@@ -9,6 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,29 +105,59 @@ fun MainApp(
     }
 
     SuzuDownloaderTheme(darkTheme = isDark) {
-        when (currentScreen) {
-            Screen.HOME -> {
-                HomeScreen(
-                    uiState = homeUiState,
-                    onNavigateToSettings = { currentScreen = Screen.SETTINGS },
-                    onDownloadUrl = homeViewModel::downloadUrl,
-                    onHistoryItemClick = homeViewModel::onHistoryItemClick,
-                )
-            }
-
-            Screen.SETTINGS -> {
-                BackHandler {
-                    currentScreen = Screen.HOME
+        AnimatedContent(
+            targetState = currentScreen,
+            transitionSpec = {
+                if (targetState == Screen.SETTINGS) {
+                    (slideInHorizontally(
+                        initialOffsetX = { fullWidth -> fullWidth },
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    ) + fadeIn(animationSpec = tween(300)))
+                        .togetherWith(
+                            slideOutHorizontally(
+                                targetOffsetX = { fullWidth -> -fullWidth / 4 },
+                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                            ) + fadeOut(animationSpec = tween(200)),
+                        )
+                } else {
+                    (slideInHorizontally(
+                        initialOffsetX = { fullWidth -> -fullWidth / 4 },
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    ) + fadeIn(animationSpec = tween(300)))
+                        .togetherWith(
+                            slideOutHorizontally(
+                                targetOffsetX = { fullWidth -> fullWidth },
+                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                            ) + fadeOut(animationSpec = tween(200)),
+                        )
+                }
+            },
+            label = "ScreenTransition",
+        ) { screen ->
+            when (screen) {
+                Screen.HOME -> {
+                    HomeScreen(
+                        uiState = homeUiState,
+                        onNavigateToSettings = { currentScreen = Screen.SETTINGS },
+                        onDownloadUrl = homeViewModel::downloadUrl,
+                        onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                    )
                 }
 
-                SettingsScreen(
-                    standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
-                    currentTheme = settingsUiState.themeMode,
-                    onNavigateBack = { currentScreen = Screen.HOME },
-                    onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
-                    onThemeSelected = settingsViewModel::setThemeMode,
-                    onClearHistoryConfirmed = settingsViewModel::clearAllHistory,
-                )
+                Screen.SETTINGS -> {
+                    BackHandler {
+                        currentScreen = Screen.HOME
+                    }
+
+                    SettingsScreen(
+                        standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                        currentTheme = settingsUiState.themeMode,
+                        onNavigateBack = { currentScreen = Screen.HOME },
+                        onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                        onThemeSelected = settingsViewModel::setThemeMode,
+                        onClearHistoryConfirmed = settingsViewModel::clearAllHistory,
+                    )
+                }
             }
         }
     }

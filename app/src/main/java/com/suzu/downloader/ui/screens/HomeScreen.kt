@@ -4,19 +4,36 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,16 +42,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.util.DateFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,21 +68,78 @@ fun HomeScreen(
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
 ) {
     var urlText by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearchActive by remember { mutableStateOf(false) }
+    var selectedPlatform by remember { mutableStateOf<SupportedPlatform?>(null) }
 
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                actions = {
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = stringResource(R.string.settings),
+            if (isSearchActive) {
+                TopAppBar(
+                    title = {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.search_history_hint),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                isSearchActive = false
+                                searchQuery = ""
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close Search",
+                            )
+                        }
+                    },
+                    actions = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = stringResource(R.string.clear),
+                                )
+                            }
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.app_name)) },
+                    actions = {
+                        IconButton(onClick = { isSearchActive = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = stringResource(R.string.search_history_hint),
+                            )
+                        }
+                        IconButton(onClick = onNavigateToSettings) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = stringResource(R.string.settings),
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -68,7 +147,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Header: Input URL / SearchBar membulat (Fallback input manual)
+            // Header: Input URL / Download Section
             UrlInputSection(
                 urlText = urlText,
                 onUrlChange = { urlText = it },
@@ -78,7 +157,43 @@ fun HomeScreen(
                 },
             )
 
-            // Content Area: 2-kolom LazyVerticalGrid / Empty State
+            // Category Filter Chips
+            val platformFilters = listOf(
+                null to stringResource(R.string.category_all),
+                SupportedPlatform.INSTAGRAM to "Instagram",
+                SupportedPlatform.FACEBOOK to "Facebook",
+                SupportedPlatform.TIKTOK to "TikTok",
+                SupportedPlatform.X to "X",
+                SupportedPlatform.DIRECT_LINK to "Direct",
+            )
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+            ) {
+                items(platformFilters) { (platform, label) ->
+                    val isSelected = selectedPlatform == platform
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedPlatform = platform },
+                        label = { Text(label) },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else null,
+                    )
+                }
+            }
+
+            // Content Area: 2-kolom LazyVerticalGrid dengan Grouping Tanggal
             when (uiState) {
                 is HomeUiState.Loading -> {
                     Box(
@@ -101,21 +216,90 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(
-                                items = uiState.history,
-                                key = { it.id },
-                            ) { item ->
-                                DownloadHistoryCard(
-                                    item = item,
-                                    onClick = { onHistoryItemClick(item) },
+                        val filteredHistory = remember(uiState.history, selectedPlatform, searchQuery) {
+                            uiState.history.filter { item ->
+                                val matchesPlatform = selectedPlatform == null || item.platform == selectedPlatform
+                                val matchesSearch = searchQuery.isBlank() ||
+                                    item.fileName.contains(searchQuery.trim(), ignoreCase = true)
+                                matchesPlatform && matchesSearch
+                            }
+                        }
+
+                        if (filteredHistory.isEmpty()) {
+                            // Empty state jika hasil search / filter kosong
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 32.dp, vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SearchOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(64.dp),
                                 )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = stringResource(R.string.no_search_results),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = stringResource(R.string.no_search_results_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                TextButton(
+                                    onClick = {
+                                        selectedPlatform = null
+                                        searchQuery = ""
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.reset_filters))
+                                }
+                            }
+                        } else {
+                            val groupedHistory = remember(filteredHistory) {
+                                filteredHistory.groupBy { item ->
+                                    DateFormatter.getDateGroupHeader(item.timestamp)
+                                }
+                            }
+
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                groupedHistory.forEach { (dateGroup, itemsInGroup) ->
+                                    item(
+                                        key = "header_$dateGroup",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        DateGroupHeader(
+                                            title = dateGroup,
+                                            count = itemsInGroup.size,
+                                        )
+                                    }
+
+                                    items(
+                                        items = itemsInGroup,
+                                        key = { it.id },
+                                    ) { item ->
+                                        DownloadHistoryCard(
+                                            item = item,
+                                            onClick = { onHistoryItemClick(item) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

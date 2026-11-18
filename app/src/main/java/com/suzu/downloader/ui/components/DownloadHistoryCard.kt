@@ -40,6 +40,7 @@ import coil.request.ImageRequest
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.util.DateFormatter
 
 @Composable
 fun DownloadHistoryCard(
@@ -128,16 +129,19 @@ fun DownloadHistoryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val timeFormatted = DateFormatter.formatTime(item.timestamp)
                 val timeSpan = DateUtils.getRelativeTimeSpanString(
                     item.timestamp,
                     System.currentTimeMillis(),
                     DateUtils.MINUTE_IN_MILLIS,
                 ).toString()
                 Text(
-                    text = timeSpan,
+                    text = "$timeFormatted • $timeSpan",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
