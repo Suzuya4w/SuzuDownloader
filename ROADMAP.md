@@ -77,10 +77,12 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [ ] Singleton builder untuk `AppDatabase`.
 - [ ] **2.4. Repository Riwayat (`data/repository/DownloadRepository.kt`)**
   - [ ] Abstraksi operasi Room database untuk dikonsumsi oleh ViewModel dan WorkManager.
-- [ ] **2.5. MediaStore Manager (`data/media/MediaStoreManager.kt`)**
-  - [ ] Implementasi penyimpanan stream file ke `MediaStore.Video.Media` atau `MediaStore.Images.Media`.
-  - [ ] Konfigurasi direktori album: `Pictures/SuzuDownloader` / `Movies/SuzuDownloader`.
-  - [ ] Mengembalikan public `Uri` untuk disimpan ke database riwayat.
+- [ ] **2.5. MediaStore Manager & Scoped Storage Staging (`data/media/MediaStoreManager.kt`)**
+  - [ ] Implementasi direktori staging di App Private Storage (`context.externalCacheDir` / `cacheDir`).
+  - [ ] Implementasi transfer stream dari file temp cache ke `MediaStore.Video.Media`, `MediaStore.Images.Media`, atau `MediaStore.Downloads` publik via `ContentResolver.openOutputStream(uri)`.
+  - [ ] Menangani metadata `IS_PENDING = 1` selama penulisan dan `IS_PENDING = 0` saat selesai.
+  - [ ] Fungsi pembersihan otomatis untuk menghapus file temp cache setelah berhasil dipindahkan.
+  - [ ] Konfigurasi direktori album publik: `Pictures/SuzuDownloader` / `Movies/SuzuDownloader`.
 
 ---
 
@@ -103,8 +105,8 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 4: Scraper Engine & Network Layer
-> **Tujuan:** Membangun ekstraksi URL media dengan Strategy Pattern dan perlindungan anti-bot.
+### 🟢 FASE 4: Scraper Engine, Universal Multi-Thread Engine & Network Layer
+> **Tujuan:** Membangun ekstraksi URL media dengan Strategy Pattern, akselerasi multi-thread segmented download untuk direct link, dan perlindungan anti-bot / anti-rate-limit.
 
 - [ ] **4.1. Data Model Media (`data/model/MediaItem.kt`)**
   - [ ] Implementasikan struktur sesuai Seksi 8.2:
@@ -113,7 +115,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
         val title: String,
         val downloadUrls: List<String>,
         val isVideo: Boolean,
-        val sourcePlatform: String
+        val sourcePlatform: String // "Instagram", "TikTok", "X", "DirectLink"
     )
     ```
 - [ ] **4.2. Network Client & Interceptors (`data/network/`)**
@@ -121,27 +123,37 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [ ] `CookieInterceptor`: Penanganan session cookies.
   - [ ] Timeout dinamis (15-30 detik) dan mekanisme retry otomatis.
 - [ ] **4.3. URL Router / Platform Detector (`scraper/PlatformDetector.kt`)**
-  - [ ] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, dan X.
+  - [ ] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, X, serta `DIRECT_LINK`.
 - [ ] **4.4. Scraper Strategy Interface & Implementasi (`scraper/`)**
   - [ ] Interface `MediaScraper`: `suspend fun extract(url: String): Result<MediaItem>`
   - [ ] `InstagramScraper`: Ekstraksi Reel / Post / Carousel via Jsoup / anonymous endpoint.
   - [ ] `TikTokScraper`: Ekstraksi video tanpa watermark.
   - [ ] `XScraper`: Ekstraksi video / foto dari post status X/Twitter.
-- [ ] **4.5. Unit Testing Scraper (`test/.../ScraperTest.kt`)**
-  - [ ] Pengujian Regex deteksi domain.
-  - [ ] Pengujian parsing URL sampel untuk masing-masing platform.
+- [ ] **4.5. Universal Multi-Threaded Segmented Engine (`downloader/MultiThreadDownloadEngine.kt`)**
+  - [ ] Request HTTP `HEAD` untuk memeriksa `Accept-Ranges: bytes` & `Content-Length`.
+  - [ ] Segmentasi chunks byte (`Range: bytes={start}-{end}`) diunduh paralel via Coroutines.
+  - [ ] Penulisan paralel aman ke file temp App Cache menggunakan `RandomAccessFile`.
+  - [ ] **Kebijakan Batas Thread & Anti-Rate-Limit:**
+    - Direct Link / File Hosting umum: **4–8 chunks paralel**.
+    - CDN Media Sosial (Instagram, TikTok, X): Dibatasi **1–2 chunks** (atau single stream) agar tidak terkena HTTP 429 / pemblokiran IP.
+  - [ ] Fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
+- [ ] **4.6. Unit Testing Scraper & Downloader Engine (`test/.../`)**
+  - [ ] Pengujian Regex deteksi domain sosmed vs direct link.
+  - [ ] Pengujian pembagian range chunk byte dan kalkulasi offset.
 
 ---
 
-### 🟢 FASE 5: Background Download Manager (WorkManager)
-> **Tujuan:** Menjalankan proses pengunduhan di latar belakang yang tahan gangguan koneksi.
+### 🟢 FASE 5: Background Download Manager (WorkManager Orchestrator)
+> **Tujuan:** Mengorkestrasi seluruh alur unduhan di latar belakang yang tahan gangguan koneksi.
 
 - [ ] **5.1. Implementasi `DownloadWorker.kt` (`worker/DownloadWorker.kt`)**
   - [ ] Menerima input URL target dari WorkData.
-  - [ ] Memanggil Scraper Engine untuk memperoleh `MediaItem`.
-  - [ ] Mengunduh stream file dengan OkHttp.
-  - [ ] Menyimpan file fisik ke MediaStore via `MediaStoreManager`.
-  - [ ] Menyisipkan entri sukses ke Room Database via `DownloadRepository`.
+  - [ ] Evaluasi URL via `PlatformDetector`.
+  - [ ] Jika sosmed: Jalankan Scraper Engine ➔ Dapatkan `MediaItem` ➔ Jalankan download ke Cache Temp (1-2 thread).
+  - [ ] Jika direct link: Jalankan `MultiThreadDownloadEngine` ke Cache Temp (4-8 thread).
+  - [ ] Finalisasi file: Pindahkan file dari Cache Temp ke MediaStore via `MediaStoreManager`.
+  - [ ] Hapus file temp di Cache.
+  - [ ] Simpan catatan riwayat ke Room Database via `DownloadRepository`.
 - [ ] **5.2. Penanganan Jaringan & Retry Otomatis (Seksi 6)**
   - [ ] Atur constraint `NetworkType.CONNECTED`.
   - [ ] Set backoff policy jika koneksi internet terputus di tengah jalan.
