@@ -18,7 +18,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 | **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ✅ Selesai (100%) | Room DB, DAO, Repository, dan Scoped Storage Staging siap. |
 | **Sec 10: Arsitektur MVVM** | `HomeViewModel`, `SettingsViewModel`, DataStore & UDF | ✅ Selesai (100%) | `HomeViewModel` dan `SettingsViewModel` terhubung penuh ke Room DB & Preferences DataStore. |
 | **Sec 12: Networking** | OkHttp Interceptors (User-Agent randomizer, retry, timeout) | ✅ Selesai (100%) | `UserAgentInterceptor`, `InMemoryCookieJar`, `RetryInterceptor`, `NetworkClientProvider`, Thread Budget Policy siap. |
-| **Sec 13: CI/CD & Build** | Version Catalog, Kotlin DSL, GitHub Actions Workflow | ⚠️ Sebagian (50%) | Version Catalog & Gradle DSL siap; workflow GitHub Actions belum ada. |
+| **Sec 13: CI/CD & Build** | Version Catalog, Kotlin DSL, GitHub Actions Workflow | ✅ Selesai (100%) | Version Catalog, Gradle DSL, `ci.yml`, dan `release.yml` (SHA-256 & GitHub Releases) siap. |
 
 ---
 
@@ -182,16 +182,16 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 7: CI/CD Pipeline & Rilis APK
+### 🟢 FASE 7: CI/CD Pipeline & Rilis APK (SELESAI ✅)
 > **Tujuan:** Menjamin keandalan otomatisasi build dan pengujian.
 
-- [ ] **7.1. Workflow GitHub Actions (`.github/workflows/ci.yml`)**
-  - [ ] Trigger otomatis pada push dan pull request ke branch `main`.
-  - [ ] Step: Setup JDK, Gradle validation, Linting (`./gradlew lintDebug`), Unit Tests (`./gradlew testDebugUnitTest`).
-- [ ] **7.2. Release Workflow (`.github/workflows/release.yml`)**
-  - [ ] Trigger otomatis saat pembuatan tag git (contoh `v*`).
-  - [ ] Build release APK (`./gradlew assembleRelease`).
-  - [ ] Generate SHA-256 checksum dan upload artifact ke GitHub Releases.
+- [x] **7.1. Workflow GitHub Actions (`.github/workflows/ci.yml`)**
+  - [x] Trigger otomatis pada push dan pull request ke branch `main` & `master`.
+  - [x] Step: Setup JDK, Gradle validation, Linting (`./gradlew lintDebug`), Unit Tests (`./gradlew testDebugUnitTest`), dan build debug APK.
+- [x] **7.2. Release Workflow (`.github/workflows/release.yml`)**
+  - [x] Trigger otomatis saat pembuatan tag git (contoh `v*`).
+  - [x] Build release APK (`./gradlew assembleRelease`).
+  - [x] Generate SHA-256 checksum dan upload artifact ke GitHub Releases via `action-gh-release`.
 
 ---
 
