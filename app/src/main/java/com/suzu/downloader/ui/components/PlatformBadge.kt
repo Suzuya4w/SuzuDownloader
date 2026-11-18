@@ -40,6 +40,11 @@ fun PlatformBadge(
             Color.White,
             "X",
         )
+        SupportedPlatform.DIRECT_LINK -> Triple(
+            Color(0xFF2563EB),
+            Color.White,
+            "Direct",
+        )
         SupportedPlatform.UNKNOWN -> Triple(
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,

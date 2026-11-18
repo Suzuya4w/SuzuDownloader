@@ -4,6 +4,7 @@ enum class SupportedPlatform(val displayName: String) {
     INSTAGRAM("Instagram"),
     TIKTOK("TikTok"),
     X("X"),
+    DIRECT_LINK("Direct"),
     UNKNOWN("Other");
 
     companion object {
@@ -23,3 +24,27 @@ data class DownloadHistoryItem(
     val isVideo: Boolean = true,
     val timestamp: Long = System.currentTimeMillis(),
 )
+
+fun com.suzu.downloader.data.local.entity.DownloadHistoryEntity.toHistoryItem(): DownloadHistoryItem {
+    return DownloadHistoryItem(
+        id = id,
+        fileName = fileName,
+        platform = SupportedPlatform.fromString(platform),
+        thumbnailUri = thumbnailUri,
+        mediaUri = mediaUri,
+        isVideo = isVideo,
+        timestamp = timestamp,
+    )
+}
+
+fun DownloadHistoryItem.toEntity(): com.suzu.downloader.data.local.entity.DownloadHistoryEntity {
+    return com.suzu.downloader.data.local.entity.DownloadHistoryEntity(
+        id = id,
+        fileName = fileName,
+        platform = platform.name,
+        thumbnailUri = thumbnailUri,
+        mediaUri = mediaUri ?: "",
+        isVideo = isVideo,
+        timestamp = timestamp,
+    )
+}

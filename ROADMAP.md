@@ -55,11 +55,11 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 2: Lapisan Data & Media Storage (Room & MediaStore)
+### 🟢 FASE 2: Lapisan Data & Media Storage (Room & MediaStore) (SELESAI ✅)
 > **Tujuan:** Membangun penyimpanan lokal persisten untuk riwayat unduhan dan integrasi penyimpanan media publik.
 
-- [ ] **2.1. Model Entitas Room (`data/local/entity/DownloadHistoryEntity.kt`)**
-  - [ ] Buat `@Entity(tableName = "download_history")` dengan kolom:
+- [x] **2.1. Model Entitas Room (`data/local/entity/DownloadHistoryEntity.kt`)**
+  - [x] Buat `@Entity(tableName = "download_history")` dengan kolom:
     - `id: Long` (PrimaryKey autoGenerate = true)
     - `fileName: String`
     - `platform: String` (Instagram, TikTok, X, dll)
@@ -67,22 +67,22 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
     - `mediaUri: String` (URI file di MediaStore)
     - `isVideo: Boolean`
     - `timestamp: Long`
-- [ ] **2.2. Room DAO (`data/local/dao/DownloadHistoryDao.kt`)**
-  - [ ] `getAllHistory(): Flow<List<DownloadHistoryEntity>>`
-  - [ ] `insert(item: DownloadHistoryEntity): Long`
-  - [ ] `deleteById(id: Long)`
-  - [ ] `clearAll()`
-- [ ] **2.3. Room Database (`data/local/AppDatabase.kt`)**
-  - [ ] Deklarasikan `@Database(entities = [DownloadHistoryEntity::class], version = 1)`
-  - [ ] Singleton builder untuk `AppDatabase`.
-- [ ] **2.4. Repository Riwayat (`data/repository/DownloadRepository.kt`)**
-  - [ ] Abstraksi operasi Room database untuk dikonsumsi oleh ViewModel dan WorkManager.
-- [ ] **2.5. MediaStore Manager & Scoped Storage Staging (`data/media/MediaStoreManager.kt`)**
-  - [ ] Implementasi direktori staging di App Private Storage (`context.externalCacheDir` / `cacheDir`).
-  - [ ] Implementasi transfer stream dari file temp cache ke `MediaStore.Video.Media`, `MediaStore.Images.Media`, atau `MediaStore.Downloads` publik via `ContentResolver.openOutputStream(uri)`.
-  - [ ] Menangani metadata `IS_PENDING = 1` selama penulisan dan `IS_PENDING = 0` saat selesai.
-  - [ ] Fungsi pembersihan otomatis untuk menghapus file temp cache setelah berhasil dipindahkan.
-  - [ ] Konfigurasi direktori album publik: `Pictures/SuzuDownloader` / `Movies/SuzuDownloader`.
+- [x] **2.2. Room DAO (`data/local/dao/DownloadHistoryDao.kt`)**
+  - [x] `getAllHistory(): Flow<List<DownloadHistoryEntity>>`
+  - [x] `insert(item: DownloadHistoryEntity): Long`
+  - [x] `deleteById(id: Long)`
+  - [x] `clearAll()`
+- [x] **2.3. Room Database (`data/local/AppDatabase.kt`)**
+  - [x] Deklarasikan `@Database(entities = [DownloadHistoryEntity::class], version = 1)`
+  - [x] Singleton builder untuk `AppDatabase`.
+- [x] **2.4. Repository Riwayat (`data/repository/DownloadRepository.kt`)**
+  - [x] Abstraksi operasi Room database untuk dikonsumsi oleh ViewModel dan WorkManager.
+- [x] **2.5. MediaStore Manager & Scoped Storage Staging (`data/media/MediaStoreManager.kt`)**
+  - [x] Implementasi direktori staging di App Private Storage (`context.externalCacheDir` / `cacheDir`).
+  - [x] Implementasi transfer stream dari file temp cache ke `MediaStore.Video.Media`, `MediaStore.Images.Media`, atau `MediaStore.Downloads` publik via `ContentResolver.openOutputStream(uri)`.
+  - [x] Menangani metadata `IS_PENDING = 1` selama penulisan dan `IS_PENDING = 0` saat selesai.
+  - [x] Fungsi pembersihan otomatis untuk menghapus file temp cache setelah berhasil dipindahkan.
+  - [x] Konfigurasi direktori album publik: `Pictures/SuzuDownloader` / `Movies/SuzuDownloader`.
 
 ---
 
