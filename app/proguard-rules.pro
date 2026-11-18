@@ -1,0 +1,53 @@
+# Suzu Downloader ProGuard / R8 Rules
+
+# Kotlin Standard Library & Coroutines
+-keep class kotlin.** { *; }
+-keep interface kotlin.** { *; }
+-keep class kotlin.text.** { *; }
+-keep class kotlin.collections.** { *; }
+-keep class kotlin.jvm.** { *; }
+-keep class kotlin.reflect.** { *; }
+-keep class kotlin.Metadata { *; }
+-dontwarn kotlin.**
+
+-keep class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**
+
+# AndroidX Core & Startup
+-keep class androidx.startup.** { *; }
+-dontwarn androidx.startup.**
+
+# WorkManager
+-keep class androidx.work.WorkManagerInitializer { *; }
+-keep class * extends androidx.work.Worker { *; }
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep class * extends androidx.work.InputMerger { *; }
+-dontwarn androidx.work.**
+
+# Room Database
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.paging.**
+-keep class * extends androidx.room.migration.Migration
+-keep @androidx.room.Dao interface * { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.RoomOpenDelegate { *; }
+-keep class * extends androidx.room.SharedSQLiteStatement { *; }
+-keep class androidx.room.** { *; }
+
+# App Models & Entities
+-keep class com.suzu.downloader.data.local.entity.** { *; }
+-keep class com.suzu.downloader.data.model.** { *; }
+
+# OkHttp & Okio
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keep class okhttp3.** { *; }
+-keep interface okhttp3.** { *; }
+
+# Jsoup
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
+
+# Coil Image Loader
+-keep class coil.** { *; }
+-dontwarn coil.**
