@@ -8,10 +8,15 @@ import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 
 class MediaStoreManager(private val context: Context) {
+
+    private enum class StorageCategory {
+        VIDEO,
+        IMAGE,
+        DOWNLOAD,
+    }
 
     /**
      * Membuat file sementara di direktori privat aplikasi (App Cache)
@@ -42,23 +47,49 @@ class MediaStoreManager(private val context: Context) {
         }
 
         val resolver = context.contentResolver
-        val mimeType = customMimeType ?: if (isVideo) "video/mp4" else "image/jpeg"
+        val lower = displayName.lowercase()
+        val isImage = lower.endsWith(".jpg") ||
+                lower.endsWith(".jpeg") ||
+                lower.endsWith(".png") ||
+                lower.endsWith(".webp") ||
+                lower.endsWith(".gif")
 
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (isVideo) {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            }
-        } else {
-            if (isVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val category = when {
+            isVideo -> StorageCategory.VIDEO
+            isImage -> StorageCategory.IMAGE
+            else -> StorageCategory.DOWNLOAD
+        }
+
+        val mimeType = customMimeType ?: when (category) {
+            StorageCategory.VIDEO -> "video/mp4"
+            StorageCategory.IMAGE -> "image/jpeg"
+            StorageCategory.DOWNLOAD -> when {
+                lower.endsWith(".pdf") -> "application/pdf"
+                lower.endsWith(".zip") -> "application/zip"
+                lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+                else -> "application/octet-stream"
             }
         }
 
-        val relativeSubDir = if (isVideo) "Movies/SuzuDownloader" else "Pictures/SuzuDownloader"
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            when (category) {
+                StorageCategory.VIDEO -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                StorageCategory.IMAGE -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                StorageCategory.DOWNLOAD -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+        } else {
+            when (category) {
+                StorageCategory.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                StorageCategory.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                StorageCategory.DOWNLOAD -> MediaStore.Files.getContentUri("external")
+            }
+        }
+
+        val relativeSubDir = when (category) {
+            StorageCategory.VIDEO -> "Movies/SuzuDownloader"
+            StorageCategory.IMAGE -> "Pictures/SuzuDownloader"
+            StorageCategory.DOWNLOAD -> "Download/SuzuDownloader"
+        }
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -68,10 +99,10 @@ class MediaStoreManager(private val context: Context) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativeSubDir)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             } else {
-                val legacyPublicDir = if (isVideo) {
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-                } else {
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                val legacyPublicDir = when (category) {
+                    StorageCategory.VIDEO -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                    StorageCategory.IMAGE -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                    StorageCategory.DOWNLOAD -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 }
                 val suzuDir = File(legacyPublicDir, "SuzuDownloader").apply {
                     if (!exists()) mkdirs()
@@ -103,7 +134,7 @@ class MediaStoreManager(private val context: Context) {
             tempFile.delete()
 
             return insertedUri
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Bersihkan entri MediaStore jika terjadi kesalahan di tengah penulisan
             resolver.delete(insertedUri, null, null)
             return null

@@ -9,10 +9,10 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 | Bagian `architecture.md` | Deskripsi Fitur / Komponen | Status Implementasi | Keterangan & Gap |
 | :--- | :--- | :---: | :--- |
 | **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ❌ Belum ada (0%) | Belum ada receiver/service latar belakang; app masih berupa activity standar. |
-| **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ⚠️ Sebagian (85%) | Kotlin, Compose, Coil, Room, DataStore, OkHttp, Jsoup, MediaStore siap. WorkManager orchestrator di Fase 5. |
+| **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ✅ Selesai (100%) | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore telah siap dan terintegrasi penuh. |
 | **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ❌ Belum ada (0%) | Sistem notifikasi belum dibangun. |
 | **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ✅ Selesai (100%) | `AndroidManifest.xml` telah mendeklarasikan semua izin yang disyaratkan. |
-| **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ⚠️ Sebagian (50%) | Error handling telah ditangani di Scraper; WorkManager constraints di Fase 5. |
+| **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ✅ Selesai (100%) | Penanganan akun private/invalid link via Toast, auto-resume/retry saat offline via WorkManager constraints. |
 | **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (100%) | Seluruh komponen UI terhubung penuh ke ViewModel & persistensi data nyata. |
 | **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ✅ Selesai (100%) | Strategy Pattern, `MediaItem`, `ScraperFactory`, dan `MultiThreadDownloadEngine` siap. |
 | **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ✅ Selesai (100%) | Room DB, DAO, Repository, dan Scoped Storage Staging siap. |
@@ -146,21 +146,21 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 5: Background Download Manager (WorkManager Orchestrator)
+### 🟢 FASE 5: Background Download Manager (WorkManager Orchestrator) (SELESAI ✅)
 > **Tujuan:** Mengorkestrasi seluruh alur unduhan di latar belakang yang tahan gangguan koneksi.
 
-- [ ] **5.1. Implementasi `DownloadWorker.kt` (`worker/DownloadWorker.kt`)**
-  - [ ] Menerima input URL target dari WorkData.
-  - [ ] Evaluasi URL via `PlatformDetector`.
-  - [ ] Jika sosmed: Jalankan Scraper Engine ➔ Dapatkan `MediaItem` ➔ Jalankan download ke Cache Temp (1-2 thread).
-  - [ ] Jika direct link: Jalankan `MultiThreadDownloadEngine` ke Cache Temp (4-8 thread).
-  - [ ] Finalisasi file: Pindahkan file dari Cache Temp ke MediaStore via `MediaStoreManager`.
-  - [ ] Hapus file temp di Cache.
-  - [ ] Simpan catatan riwayat ke Room Database via `DownloadRepository`.
-- [ ] **5.2. Penanganan Jaringan & Retry Otomatis (Seksi 6)**
-  - [ ] Atur constraint `NetworkType.CONNECTED`.
-  - [ ] Set backoff policy jika koneksi internet terputus di tengah jalan.
-  - [ ] Tampilkan status Toast jika URL invalid atau akun private.
+- [x] **5.1. Implementasi `DownloadWorker.kt` (`worker/DownloadWorker.kt`)**
+  - [x] Menerima input URL target dari WorkData.
+  - [x] Evaluasi URL via `PlatformDetector`.
+  - [x] Jika sosmed: Jalankan Scraper Engine ➔ Dapatkan `MediaItem` ➔ Jalankan download ke Cache Temp (1-2 thread).
+  - [x] Jika direct link: Jalankan `MultiThreadDownloadEngine` ke Cache Temp (4-8 thread).
+  - [x] Finalisasi file: Pindahkan file dari Cache Temp ke MediaStore via `MediaStoreManager`.
+  - [x] Hapus file temp di Cache.
+  - [x] Simpan catatan riwayat ke Room Database via `DownloadRepository`.
+- [x] **5.2. Penanganan Jaringan & Retry Otomatis (Seksi 6)**
+  - [x] Atur constraint `NetworkType.CONNECTED` di `DownloadWorkManager`.
+  - [x] Set backoff policy jika koneksi internet terputus di tengah jalan (`BackoffPolicy.EXPONENTIAL`).
+  - [x] Tampilkan status Toast jika URL invalid atau akun private.
 
 ---
 

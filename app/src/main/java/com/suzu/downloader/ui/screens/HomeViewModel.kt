@@ -1,5 +1,6 @@
 package com.suzu.downloader.ui.screens
 
+import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,6 +10,7 @@ import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.worker.DownloadWorkManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +27,7 @@ sealed interface HomeUiEvent {
 
 class HomeViewModel(
     private val downloadRepository: DownloadRepository,
+    private val application: Application? = null,
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> = downloadRepository.getAllHistory()
@@ -54,7 +57,12 @@ class HomeViewModel(
         }
 
         viewModelScope.launch {
-            _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $trimmed"))
+            if (application != null) {
+                DownloadWorkManager.enqueue(application, trimmed)
+                _uiEvent.emit(HomeUiEvent.ShowToast("Memulai pengunduhan di latar belakang..."))
+            } else {
+                _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $trimmed"))
+            }
         }
     }
 
@@ -84,6 +92,7 @@ class HomeViewModel(
                 val application = (this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as SuzuApplication)
                 HomeViewModel(
                     downloadRepository = application.downloadRepository,
+                    application = application,
                 )
             }
         }
