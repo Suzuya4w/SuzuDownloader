@@ -1,0 +1,186 @@
+# 🗺️ Roadmap & Analisis Implementasi: Suzu Downloader
+
+Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.md](architecture.md) serta peta jalan bertahap (*step-by-step phased roadmap*) dengan sistem *checkbox tracking*. Setiap kali satu fase selesai, centang kotak yang sesuai (`[x]`) dan lanjutkan ke fase berikutnya.
+
+---
+
+## 📊 1. Matriks Kesenjangan Arsitektur (Gap Analysis Matrix)
+
+| Bagian `architecture.md` | Deskripsi Fitur / Komponen | Status Implementasi | Keterangan & Gap |
+| :--- | :--- | :---: | :--- |
+| **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ❌ Belum ada (0%) | Belum ada receiver/service latar belakang; app masih berupa activity standar. |
+| **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ⚠️ Sebagian (25%) | Baru Kotlin + Compose + Coil. Room, WorkManager, OkHttp, Jsoup belum ada. |
+| **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ❌ Belum ada (0%) | Sistem notifikasi belum dibangun. |
+| **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ❌ Belum ada (0%) | `AndroidManifest.xml` belum mendeklarasikan permission apa pun. |
+| **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ❌ Belum ada (0%) | Menunggu integrasi WorkManager dan Scraper. |
+| **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (95%) | Seluruh komponen UI sudah presisi, hanya perlu disambungkan ke data nyata. |
+| **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ❌ Belum ada (0%) | Modul scraper dan model `MediaItem` belum dibuat. |
+| **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ❌ Belum ada (0%) | Masih memakai model POJO dummy in-memory di `MainActivity.kt`. |
+| **Sec 10: Arsitektur MVVM** | `HomeViewModel` (StateFlow/SharedFlow) & UDF | ⚠️ Sebagian (20%) | Hanya ada `HomeUiState.kt`; `HomeViewModel` belum dibuat (state di `MainActivity`). |
+| **Sec 12: Networking** | OkHttp Interceptors (User-Agent randomizer, retry, timeout) | ❌ Belum ada (0%) | Network layer belum ada. |
+| **Sec 13: CI/CD & Build** | Version Catalog, Kotlin DSL, GitHub Actions Workflow | ⚠️ Sebagian (50%) | Version Catalog & Gradle DSL siap; workflow GitHub Actions belum ada. |
+
+---
+
+## 🎯 2. Peta Jalan Implementasi Bertahap (Phased Roadmap)
+
+---
+
+### 🟢 FASE 1: Fondasi Dependensi, Konfigurasi Gradle & Izin Sistem
+> **Tujuan:** Menyiapkan seluruh pustaka pihak ketiga dan hak akses Android yang diwajibkan oleh arsitektur.
+
+- [ ] **1.1. Konfigurasi Version Catalog (`gradle/libs.versions.toml`)**
+  - [ ] Tambahkan plugin KSP (`com.google.devtools.ksp`).
+  - [ ] Tambahkan pustaka Room (`androidx.room:room-runtime`, `androidx.room:room-ktx`, `androidx.room:room-compiler`).
+  - [ ] Tambahkan pustaka WorkManager (`androidx.work:work-runtime-ktx`).
+  - [ ] Tambahkan pustaka Networking: OkHttp (`com.squareup.okhttp3:okhttp`, `logging-interceptor`) dan Jsoup (`org.jsoup:jsoup`).
+  - [ ] Tambahkan pustaka DataStore Preferences (`androidx.datastore:datastore-preferences`) untuk persistensi pengaturan.
+- [ ] **1.2. Update Build Scripts (`build.gradle.kts` & `app/build.gradle.kts`)**
+  - [ ] Terapkan plugin KSP di root dan modul `:app`.
+  - [ ] Daftarkan dependensi Room, WorkManager, OkHttp, Jsoup, dan DataStore.
+  - [ ] Sinkronkan Gradle (`Sync Project`) dan pastikan build lolos tanpa konflik versi.
+- [ ] **1.3. Konfigurasi Android Manifest (`AndroidManifest.xml`)**
+  - [ ] Tambahkan permission:
+    - `android.permission.INTERNET`
+    - `android.permission.ACCESS_NETWORK_STATE`
+    - `android.permission.POST_NOTIFICATIONS` (Android 13+)
+    - `android.permission.READ_MEDIA_IMAGES` & `READ_MEDIA_VIDEO` (Android 13+)
+    - `android.permission.WRITE_EXTERNAL_STORAGE` (maxSdkVersion=28)
+  - [ ] Daftarkan `<intent-filter>` untuk menerima tautan dari Share Sheet:
+    ```xml
+    <action android:name="android.intent.action.SEND" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <data android:mimeType="text/plain" />
+    ```
+
+---
+
+### 🟢 FASE 2: Lapisan Data & Media Storage (Room & MediaStore)
+> **Tujuan:** Membangun penyimpanan lokal persisten untuk riwayat unduhan dan integrasi penyimpanan media publik.
+
+- [ ] **2.1. Model Entitas Room (`data/local/entity/DownloadHistoryEntity.kt`)**
+  - [ ] Buat `@Entity(tableName = "download_history")` dengan kolom:
+    - `id: Long` (PrimaryKey autoGenerate = true)
+    - `fileName: String`
+    - `platform: String` (Instagram, TikTok, X, dll)
+    - `thumbnailUri: String?`
+    - `mediaUri: String` (URI file di MediaStore)
+    - `isVideo: Boolean`
+    - `timestamp: Long`
+- [ ] **2.2. Room DAO (`data/local/dao/DownloadHistoryDao.kt`)**
+  - [ ] `getAllHistory(): Flow<List<DownloadHistoryEntity>>`
+  - [ ] `insert(item: DownloadHistoryEntity): Long`
+  - [ ] `deleteById(id: Long)`
+  - [ ] `clearAll()`
+- [ ] **2.3. Room Database (`data/local/AppDatabase.kt`)**
+  - [ ] Deklarasikan `@Database(entities = [DownloadHistoryEntity::class], version = 1)`
+  - [ ] Singleton builder untuk `AppDatabase`.
+- [ ] **2.4. Repository Riwayat (`data/repository/DownloadRepository.kt`)**
+  - [ ] Abstraksi operasi Room database untuk dikonsumsi oleh ViewModel dan WorkManager.
+- [ ] **2.5. MediaStore Manager (`data/media/MediaStoreManager.kt`)**
+  - [ ] Implementasi penyimpanan stream file ke `MediaStore.Video.Media` atau `MediaStore.Images.Media`.
+  - [ ] Konfigurasi direktori album: `Pictures/SuzuDownloader` / `Movies/SuzuDownloader`.
+  - [ ] Mengembalikan public `Uri` untuk disimpan ke database riwayat.
+
+---
+
+### 🟢 FASE 3: Lapisan Presentasi & MVVM Refactoring
+> **Tujuan:** Menghubungkan UI Compose yang sudah ada ke `ViewModel` dan sumber data riwayat persisten nyata (UDF Pattern).
+
+- [ ] **3.1. Buat `HomeViewModel.kt` (`ui/screens/HomeViewModel.kt`)**
+  - [ ] Inject/panggil `DownloadRepository`.
+  - [ ] Expose `val uiState: StateFlow<HomeUiState>` yang mengamati `repository.getAllHistory()`.
+  - [ ] Fungsi aksi: `downloadUrl(url: String)`, `deleteHistory(id: Long)`, `clearAllHistory()`.
+  - [ ] Expose `SharedFlow` untuk side-effects (Toast/Snackbar event).
+- [ ] **3.2. Refactor `HomeUiState.kt` & `HomeScreen.kt`**
+  - [ ] Perbarui `HomeUiState.Success` agar membungkus data riwayat dari Room.
+  - [ ] Hubungkan `HomeScreen` ke `HomeViewModel`.
+  - [ ] Hapus dummy mock list di `MainActivity.kt`.
+- [ ] **3.3. Persistensi Pengaturan (`SettingsViewModel.kt` / Preferences)**
+  - [ ] Simpan preferensi tema (System/Light/Dark) ke DataStore.
+  - [ ] Simpan status toggle "Notifikasi Siaga" ke DataStore.
+  - [ ] Hubungkan tombol "Hapus Semua Riwayat" ke fungsi `repository.clearAll()`.
+
+---
+
+### 🟢 FASE 4: Scraper Engine & Network Layer
+> **Tujuan:** Membangun ekstraksi URL media dengan Strategy Pattern dan perlindungan anti-bot.
+
+- [ ] **4.1. Data Model Media (`data/model/MediaItem.kt`)**
+  - [ ] Implementasikan struktur sesuai Seksi 8.2:
+    ```kotlin
+    data class MediaItem(
+        val title: String,
+        val downloadUrls: List<String>,
+        val isVideo: Boolean,
+        val sourcePlatform: String
+    )
+    ```
+- [ ] **4.2. Network Client & Interceptors (`data/network/`)**
+  - [ ] `UserAgentInterceptor`: Rotasi User-Agent realistis (Chrome/Firefox mobile & desktop).
+  - [ ] `CookieInterceptor`: Penanganan session cookies.
+  - [ ] Timeout dinamis (15-30 detik) dan mekanisme retry otomatis.
+- [ ] **4.3. URL Router / Platform Detector (`scraper/PlatformDetector.kt`)**
+  - [ ] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, dan X.
+- [ ] **4.4. Scraper Strategy Interface & Implementasi (`scraper/`)**
+  - [ ] Interface `MediaScraper`: `suspend fun extract(url: String): Result<MediaItem>`
+  - [ ] `InstagramScraper`: Ekstraksi Reel / Post / Carousel via Jsoup / anonymous endpoint.
+  - [ ] `TikTokScraper`: Ekstraksi video tanpa watermark.
+  - [ ] `XScraper`: Ekstraksi video / foto dari post status X/Twitter.
+- [ ] **4.5. Unit Testing Scraper (`test/.../ScraperTest.kt`)**
+  - [ ] Pengujian Regex deteksi domain.
+  - [ ] Pengujian parsing URL sampel untuk masing-masing platform.
+
+---
+
+### 🟢 FASE 5: Background Download Manager (WorkManager)
+> **Tujuan:** Menjalankan proses pengunduhan di latar belakang yang tahan gangguan koneksi.
+
+- [ ] **5.1. Implementasi `DownloadWorker.kt` (`worker/DownloadWorker.kt`)**
+  - [ ] Menerima input URL target dari WorkData.
+  - [ ] Memanggil Scraper Engine untuk memperoleh `MediaItem`.
+  - [ ] Mengunduh stream file dengan OkHttp.
+  - [ ] Menyimpan file fisik ke MediaStore via `MediaStoreManager`.
+  - [ ] Menyisipkan entri sukses ke Room Database via `DownloadRepository`.
+- [ ] **5.2. Penanganan Jaringan & Retry Otomatis (Seksi 6)**
+  - [ ] Atur constraint `NetworkType.CONNECTED`.
+  - [ ] Set backoff policy jika koneksi internet terputus di tengah jalan.
+  - [ ] Tampilkan status Toast jika URL invalid atau akun private.
+
+---
+
+### 🟢 FASE 6: Arsitektur Notifikasi & "The Invisible App"
+> **Tujuan:** Mewujudkan pengalaman utama tanpa membuka aplikasi (Direct Reply & Share Intent).
+
+- [ ] **6.1. Channel & Grouping Notifikasi (`notification/DownloadNotificationManager.kt`)**
+  - [ ] Notifikasi Induk (IDLE): Notifikasi standby dengan tombol action `[ 📋 Tempel & Unduh ]`.
+  - [ ] Notifikasi Anak (ACTIVE): Menampilkan indeterminate / determinate progress bar dan tombol `[ ⏹️ Batal ]`.
+  - [ ] Notifikasi Sukses (COMPLETED): Notifikasi yang dapat di-swipe dengan tombol `[ ▶️ Buka ]` dan `[ 🔗 Bagikan ]`.
+- [ ] **6.2. Notifikasi Pintas Direct Reply (`notification/DirectReplyReceiver.kt`)**
+  - [ ] `RemoteInput` untuk menerima paste teks langsung dari panel notifikasi Android.
+  - [ ] Memicu `DownloadWorker` segera setelah teks dikirim.
+- [ ] **6.3. Penanganan Share Intent Latar Belakang (`ui/ShareHandlerActivity.kt`)**
+  - [ ] Activity transparan / tanpa UI (`Theme.NoDisplay` atau semi-transparan).
+  - [ ] Menangkap `Intent.EXTRA_TEXT`, memvalidasi URL, memicu `DownloadWorker`, memunculkan Toast *"Memproses Unduhan..."*, dan langsung memanggil `finish()`.
+- [ ] **6.4. Standby Service (`service/StandbyService.kt`)**
+  - [ ] Foreground Service ringan untuk mempertahankan Notifikasi Siaga jika diaktifkan di Pengaturan.
+
+---
+
+### 🟢 FASE 7: CI/CD Pipeline & Rilis APK
+> **Tujuan:** Menjamin keandalan otomatisasi build dan pengujian.
+
+- [ ] **7.1. Workflow GitHub Actions (`.github/workflows/ci.yml`)**
+  - [ ] Trigger otomatis pada push dan pull request ke branch `main`.
+  - [ ] Step: Setup JDK, Gradle validation, Linting (`./gradlew lintDebug`), Unit Tests (`./gradlew testDebugUnitTest`).
+- [ ] **7.2. Release Workflow (`.github/workflows/release.yml`)**
+  - [ ] Trigger otomatis saat pembuatan tag git (contoh `v*`).
+  - [ ] Build release APK (`./gradlew assembleRelease`).
+  - [ ] Generate SHA-256 checksum dan upload artifact ke GitHub Releases.
+
+---
+
+## 📌 Aturan Pengerjaan Lanjutan
+1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
+2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.
+3. Komit pekerjaan ke Git setelah setiap fase selesai untuk menjaga riwayat proyek tetap rapi.

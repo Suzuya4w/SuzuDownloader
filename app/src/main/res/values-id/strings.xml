@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Suzu Downloader</string>
+
+    <!-- Layar Utama -->
+    <string name="settings">Pengaturan</string>
+    <string name="search_hint">Tempel tautan media di sini…</string>
+    <string name="paste">Tempel</string>
+    <string name="clear">Hapus</string>
+    <string name="download">Unduh</string>
+    <string name="empty_history_title">Belum ada unduhan</string>
+    <string name="empty_history_desc">Salin tautan dari Instagram, TikTok, atau X lalu tempel di atas, atau bagikan langsung ke Suzu Downloader.</string>
+    <string name="recent_downloads">Riwayat Unduhan</string>
+    <string name="open_media">Buka</string>
+    <string name="share_media">Bagikan</string>
+    <string name="delete_history_item">Hapus</string>
+
+    <!-- Layar Pengaturan -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="section_background_service">Layanan Latar Belakang</string>
+    <string name="standby_notification">Notifikasi Siaga</string>
+    <string name="standby_notification_desc">Tampilkan notifikasi tempel cepat &amp; unduh di panel notifikasi</string>
+    <string name="section_storage">Penyimpanan</string>
+    <string name="storage_location">Lokasi Unduhan</string>
+    <string name="storage_location_path">Pictures/SuzuDownloader</string>
+    <string name="section_appearance">Tampilan</string>
+    <string name="theme_title">Tema</string>
+    <string name="theme_system">Default Sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+    <string name="section_data">Manajemen Data</string>
+    <string name="clear_history">Hapus Semua Riwayat</string>
+    <string name="clear_history_desc">Hapus semua catatan unduhan dari database</string>
+    <string name="clear_history_dialog_title">Hapus Riwayat?</string>
+    <string name="clear_history_dialog_msg">Apakah Anda yakin ingin menghapus semua riwayat unduhan? File media yang telah tersimpan di galeri tidak akan terhapus.</string>
+    <string name="cancel">Batal</string>
+    <string name="history_cleared">Riwayat berhasil dihapus</string>
+</resources>

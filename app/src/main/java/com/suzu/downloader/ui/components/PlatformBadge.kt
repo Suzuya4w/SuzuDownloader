@@ -1,0 +1,79 @@
+package com.suzu.downloader.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+
+@Composable
+fun PlatformBadge(
+    platform: SupportedPlatform,
+    modifier: Modifier = Modifier,
+) {
+    val (backgroundColor, textColor, label) = when (platform) {
+        SupportedPlatform.INSTAGRAM -> Triple(
+            Color(0xFFE1306C),
+            Color.White,
+            "IG",
+        )
+        SupportedPlatform.TIKTOK -> Triple(
+            Color(0xFF010101),
+            Color(0xFF00F2FE),
+            "TikTok",
+        )
+        SupportedPlatform.X -> Triple(
+            Color(0xFF14171A),
+            Color.White,
+            "X",
+        )
+        SupportedPlatform.UNKNOWN -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            "Media",
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(backgroundColor.copy(alpha = 0.9f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun PlatformBadgePreview() {
+    SuzuDownloaderTheme {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlatformBadge(platform = SupportedPlatform.INSTAGRAM)
+            PlatformBadge(platform = SupportedPlatform.TIKTOK)
+            PlatformBadge(platform = SupportedPlatform.X)
+            PlatformBadge(platform = SupportedPlatform.UNKNOWN)
+        }
+    }
+}
