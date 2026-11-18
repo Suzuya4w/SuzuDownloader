@@ -1,0 +1,31 @@
+package com.suzu.downloader
+
+import android.app.Application
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.preferencesDataStore
+import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.DownloadRepository
+
+val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "suzu_preferences")
+
+class SuzuApplication : Application() {
+
+    lateinit var database: AppDatabase
+        private set
+
+    lateinit var downloadRepository: DownloadRepository
+        private set
+
+    lateinit var userPreferencesRepository: UserPreferencesRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        database = AppDatabase.getInstance(this)
+        downloadRepository = DownloadRepository(database.downloadHistoryDao())
+        userPreferencesRepository = UserPreferencesRepository(preferencesDataStore)
+    }
+}

@@ -1,5 +1,8 @@
 package com.suzu.downloader
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -8,18 +11,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
-import com.suzu.downloader.data.model.SupportedPlatform
-import com.suzu.downloader.ui.screens.AppThemeMode
 import com.suzu.downloader.ui.screens.HomeScreen
-import com.suzu.downloader.ui.screens.HomeUiState
+import com.suzu.downloader.ui.screens.HomeUiEvent
+import com.suzu.downloader.ui.screens.HomeViewModel
 import com.suzu.downloader.ui.screens.SettingsScreen
+import com.suzu.downloader.ui.screens.SettingsUiEvent
+import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 
 enum class Screen {
@@ -38,45 +45,42 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainApp() {
+fun MainApp(
+    homeViewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
+    settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
+) {
     val context = LocalContext.current
     var currentScreen by remember { mutableStateOf(Screen.HOME) }
-    var currentThemeMode by remember { mutableStateOf(AppThemeMode.SYSTEM) }
-    var standbyNotificationEnabled by remember { mutableStateOf(value = true) }
 
-    // Contoh riwayat awal untuk showcase UI (nanti dihubungkan ke Room database)
-    var historyItems by remember {
-        mutableStateOf(
-            listOf(
-                DownloadHistoryItem(
-                    id = 1L,
-                    fileName = "Suzu_IG_Reel_1.mp4",
-                    platform = SupportedPlatform.INSTAGRAM,
-                    thumbnailUri = null,
-                    isVideo = true,
-                    timestamp = System.currentTimeMillis() - 180_000,
-                ),
-                DownloadHistoryItem(
-                    id = 2L,
-                    fileName = "Suzu_TikTok_Dance.mp4",
-                    platform = SupportedPlatform.TIKTOK,
-                    thumbnailUri = null,
-                    isVideo = true,
-                    timestamp = System.currentTimeMillis() - 3_600_000,
-                ),
-                DownloadHistoryItem(
-                    id = 3L,
-                    fileName = "Suzu_X_Photo.jpg",
-                    platform = SupportedPlatform.X,
-                    thumbnailUri = null,
-                    isVideo = false,
-                    timestamp = System.currentTimeMillis() - 86_400_000,
-                ),
-            ),
-        )
+    val homeUiState by homeViewModel.uiState.collectAsState()
+    val settingsUiState by settingsViewModel.uiState.collectAsState()
+
+    // Handle one-shot events from HomeViewModel
+    LaunchedEffect(homeViewModel) {
+        homeViewModel.uiEvent.collect { event ->
+            when (event) {
+                is HomeUiEvent.ShowToast -> {
+                    Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                }
+                is HomeUiEvent.OpenMedia -> {
+                    openMediaItem(context, event.item)
+                }
+            }
+        }
     }
 
-    val isDark = when (currentThemeMode) {
+    // Handle one-shot events from SettingsViewModel
+    LaunchedEffect(settingsViewModel) {
+        settingsViewModel.uiEvent.collect { event ->
+            when (event) {
+                is SettingsUiEvent.ShowToast -> {
+                    Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val isDark = when (settingsUiState.themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
@@ -85,21 +89,11 @@ fun MainApp() {
     SuzuDownloaderTheme(darkTheme = isDark) {
         when (currentScreen) {
             Screen.HOME -> {
-                val uiState = if (historyItems.isEmpty()) {
-                    HomeUiState.Empty
-                } else {
-                    HomeUiState.Success(historyItems)
-                }
-
                 HomeScreen(
-                    uiState = uiState,
+                    uiState = homeUiState,
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
-                    onDownloadUrl = { url ->
-                        Toast.makeText(context, "Memproses: $url", Toast.LENGTH_SHORT).show()
-                    },
-                    onHistoryItemClick = { historyItem ->
-                        Toast.makeText(context, "Membuka: ${historyItem.fileName}", Toast.LENGTH_SHORT).show()
-                    },
+                    onDownloadUrl = homeViewModel::downloadUrl,
+                    onHistoryItemClick = homeViewModel::onHistoryItemClick,
                 )
             }
 
@@ -108,19 +102,34 @@ fun MainApp() {
                     currentScreen = Screen.HOME
                 }
 
-                val clearedMsg = stringResource(R.string.history_cleared)
                 SettingsScreen(
-                    standbyNotificationEnabled = standbyNotificationEnabled,
-                    currentTheme = currentThemeMode,
+                    standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                    currentTheme = settingsUiState.themeMode,
                     onNavigateBack = { currentScreen = Screen.HOME },
-                    onStandbyNotificationToggle = { standbyNotificationEnabled = it },
-                    onThemeSelected = { currentThemeMode = it },
-                    onClearHistoryConfirmed = {
-                        historyItems = emptyList()
-                        Toast.makeText(context, clearedMsg, Toast.LENGTH_SHORT).show()
-                    },
+                    onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                    onThemeSelected = settingsViewModel::setThemeMode,
+                    onClearHistoryConfirmed = settingsViewModel::clearAllHistory,
                 )
             }
         }
+    }
+}
+
+private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
+    val uriString = item.mediaUri
+    if (!uriString.isNullOrBlank()) {
+        try {
+            val uri = Uri.parse(uriString)
+            val mimeType = if (item.isVideo) "video/*" else "image/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Membuka: ${item.fileName}", Toast.LENGTH_SHORT).show()
+        }
+    } else {
+        Toast.makeText(context, "Membuka: ${item.fileName}", Toast.LENGTH_SHORT).show()
     }
 }

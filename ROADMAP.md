@@ -16,7 +16,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 | **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (95%) | Seluruh komponen UI sudah presisi, hanya perlu disambungkan ke data nyata. |
 | **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ❌ Belum ada (0%) | Modul scraper dan model `MediaItem` belum dibuat. |
 | **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ❌ Belum ada (0%) | Masih memakai model POJO dummy in-memory di `MainActivity.kt`. |
-| **Sec 10: Arsitektur MVVM** | `HomeViewModel` (StateFlow/SharedFlow) & UDF | ⚠️ Sebagian (20%) | Hanya ada `HomeUiState.kt`; `HomeViewModel` belum dibuat (state di `MainActivity`). |
+| **Sec 10: Arsitektur MVVM** | `HomeViewModel`, `SettingsViewModel`, DataStore & UDF | ✅ Selesai (100%) | `HomeViewModel` dan `SettingsViewModel` terhubung penuh ke Room DB & Preferences DataStore. |
 | **Sec 12: Networking** | OkHttp Interceptors (User-Agent randomizer, retry, timeout) | ❌ Belum ada (0%) | Network layer belum ada. |
 | **Sec 13: CI/CD & Build** | Version Catalog, Kotlin DSL, GitHub Actions Workflow | ⚠️ Sebagian (50%) | Version Catalog & Gradle DSL siap; workflow GitHub Actions belum ada. |
 
@@ -86,22 +86,22 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 3: Lapisan Presentasi & MVVM Refactoring
+### 🟢 FASE 3: Lapisan Presentasi & MVVM Refactoring (SELESAI ✅)
 > **Tujuan:** Menghubungkan UI Compose yang sudah ada ke `ViewModel` dan sumber data riwayat persisten nyata (UDF Pattern).
 
-- [ ] **3.1. Buat `HomeViewModel.kt` (`ui/screens/HomeViewModel.kt`)**
-  - [ ] Inject/panggil `DownloadRepository`.
-  - [ ] Expose `val uiState: StateFlow<HomeUiState>` yang mengamati `repository.getAllHistory()`.
-  - [ ] Fungsi aksi: `downloadUrl(url: String)`, `deleteHistory(id: Long)`, `clearAllHistory()`.
-  - [ ] Expose `SharedFlow` untuk side-effects (Toast/Snackbar event).
-- [ ] **3.2. Refactor `HomeUiState.kt` & `HomeScreen.kt`**
-  - [ ] Perbarui `HomeUiState.Success` agar membungkus data riwayat dari Room.
-  - [ ] Hubungkan `HomeScreen` ke `HomeViewModel`.
-  - [ ] Hapus dummy mock list di `MainActivity.kt`.
-- [ ] **3.3. Persistensi Pengaturan (`SettingsViewModel.kt` / Preferences)**
-  - [ ] Simpan preferensi tema (System/Light/Dark) ke DataStore.
-  - [ ] Simpan status toggle "Notifikasi Siaga" ke DataStore.
-  - [ ] Hubungkan tombol "Hapus Semua Riwayat" ke fungsi `repository.clearAll()`.
+- [x] **3.1. Buat `HomeViewModel.kt` (`ui/screens/HomeViewModel.kt`)**
+  - [x] Inject/panggil `DownloadRepository`.
+  - [x] Expose `val uiState: StateFlow<HomeUiState>` yang mengamati `repository.getAllHistory()`.
+  - [x] Fungsi aksi: `downloadUrl(url: String)`, `deleteHistory(id: Long)`, `clearAllHistory()`.
+  - [x] Expose `SharedFlow` untuk side-effects (Toast/Snackbar event).
+- [x] **3.2. Refactor `HomeUiState.kt` & `HomeScreen.kt`**
+  - [x] Perbarui `HomeUiState.Success` agar membungkus data riwayat dari Room.
+  - [x] Hubungkan `HomeScreen` ke `HomeViewModel`.
+  - [x] Hapus dummy mock list di `MainActivity.kt`.
+- [x] **3.3. Persistensi Pengaturan (`SettingsViewModel.kt` / Preferences)**
+  - [x] Simpan preferensi tema (System/Light/Dark) ke DataStore.
+  - [x] Simpan status toggle "Notifikasi Siaga" ke DataStore.
+  - [x] Hubungkan tombol "Hapus Semua Riwayat" ke fungsi `repository.clearAll()`.
 
 ---
 

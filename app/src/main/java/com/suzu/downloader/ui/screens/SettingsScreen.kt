@@ -41,19 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 
-enum class AppThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK;
-
-    @Composable
-    fun getLabel(): String = when (this) {
-        SYSTEM -> stringResource(R.string.theme_system)
-        LIGHT -> stringResource(R.string.theme_light)
-        DARK -> stringResource(R.string.theme_dark)
-    }
+@Composable
+fun AppThemeMode.getLabel(): String = when (this) {
+    AppThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+    AppThemeMode.LIGHT -> stringResource(R.string.theme_light)
+    AppThemeMode.DARK -> stringResource(R.string.theme_dark)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
