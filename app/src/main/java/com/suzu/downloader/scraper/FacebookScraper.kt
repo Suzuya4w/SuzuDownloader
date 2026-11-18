@@ -12,12 +12,20 @@ import java.util.regex.Pattern
 
 /**
  * Scraper untuk mengekstraksi video dari Facebook (Reels, Watch, Video Posts, Share Links).
+ *
+ * Menerapkan Anti-Bot Bypass khusus:
+ * Menggunakan header User-Agent resmi crawler pratinjau Facebook (facebookexternalhit)
+ * dan fallback ke browser Desktop Chrome. Hal ini memicu server Facebook untuk menyajikan
+ * tag OpenGraph (og:video) lengkap tanpa mengalihkan pengguna ke halaman login.
  */
 class FacebookScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
 ) : MediaScraper {
 
     companion object {
+        const val CRAWLER_USER_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
         private val FB_ID_PATTERN = Pattern.compile(
             "(?:reel|videos|watch/?\\?v=|share/v/|share/r/)/([a-zA-Z0-9_-]+)",
             Pattern.CASE_INSENSITIVE
@@ -29,21 +37,37 @@ class FacebookScraper(
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder()
-                .url(url)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Sec-Fetch-Mode", "navigate")
-                .build()
+            // Percobaan 1: Menggunakan User-Agent facebookexternalhit untuk membypass login wall
+            var html = fetchHtml(url, CRAWLER_USER_AGENT)
+            var parseResult = parseHtml(html, url)
 
-            val html = client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("Gagal mengakses tautan Facebook, HTTP kode: ${response.code}")
+            // Percobaan 2: Fallback ke User-Agent Desktop jika percobaan pertama belum menemukan video
+            if (parseResult.isFailure) {
+                try {
+                    html = fetchHtml(url, DESKTOP_USER_AGENT)
+                    parseResult = parseHtml(html, url)
+                } catch (_: Exception) {
                 }
-                response.body?.string().orEmpty()
             }
 
-            parseHtml(html, url).getOrThrow()
+            parseResult.getOrThrow()
+        }
+    }
+
+    private fun fetchHtml(url: String, userAgent: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Mode", "navigate")
+            .build()
+
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Gagal mengakses tautan Facebook, HTTP kode: ${response.code}")
+            }
+            response.body?.string().orEmpty()
         }
     }
 

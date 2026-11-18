@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Pengelola arsitektur notifikasi aplikasi dengan Notification Grouping dan ID terpisah:
  * - Notifikasi Siaga (Induk/Standby): ID tetap terpisah (1001), group khusus STANDBY_GROUP.
  * - Group Summary Unduhan: ID 1000, menggabungkan seluruh notifikasi aktif dan selesai agar layar rapi.
- * - Notifikasi Aktif (Anak/ACTIVE): ID unik berbasis WorkId (2000+), group DOWNLOADS_GROUP.
+ * - Notifikasi Aktif (Anak/ACTIVE): ID unik aman berbasis WorkId (2000+), group DOWNLOADS_GROUP.
  * - Notifikasi Sukses (Anak/COMPLETED): ID unik berbasis auto-increment (20000+), group DOWNLOADS_GROUP.
+ * - Anti "Ghost Notification": Dilengkapi NotificationDismissReceiver untuk menghapus summary saat semua anak di-swipe.
  */
 object DownloadNotificationManager {
 
@@ -42,9 +43,10 @@ object DownloadNotificationManager {
 
     /**
      * Menghasilkan ID unik untuk notifikasi aktif berdasarkan WorkManager Task ID.
+     * Menggunakan bitwise (and 0x7FFFFFFF) untuk menjamin ID selalu bernilai positif non-overflow.
      */
     fun getActiveNotificationId(workId: String): Int {
-        return 2000 + (Math.abs(workId.hashCode()) % 10000)
+        return 2000 + ((workId.hashCode() and 0x7FFFFFFF) % 10000)
     }
 
     /**
@@ -151,6 +153,15 @@ object DownloadNotificationManager {
     ) {
         createNotificationChannels(context)
 
+        // DeleteIntent untuk membersihkan Summary jika notifikasi di-swipe
+        val deleteIntent = Intent(context, NotificationDismissReceiver::class.java)
+        val deletePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId + 50,
+            deleteIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
@@ -159,6 +170,7 @@ object DownloadNotificationManager {
             .setOngoing(true)
             .setGroup(GROUP_DOWNLOADS_KEY)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setDeleteIntent(deletePendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (!cancelWorkId.isNullOrBlank()) {
@@ -226,6 +238,15 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        // DeleteIntent saat notifikasi sukses di-swipe oleh pengguna
+        val deleteIntent = Intent(context, NotificationDismissReceiver::class.java)
+        val deletePendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId + 50,
+            deleteIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(context.getString(R.string.notification_download_complete))
@@ -237,6 +258,7 @@ object DownloadNotificationManager {
             .addAction(android.R.drawable.ic_menu_share, context.getString(R.string.share_media), sharePendingIntent)
             .setGroup(GROUP_DOWNLOADS_KEY)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setDeleteIntent(deletePendingIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
 
         try {
@@ -248,7 +270,7 @@ object DownloadNotificationManager {
 
     /**
      * Memperbarui Notifikasi Induk Ringkasan (Group Summary) untuk GROUP_DOWNLOADS_KEY.
-     * Ini yang membuat OS Android menggabungkan seluruh notifikasi unduhan ke dalam 1 bundel yang rapi.
+     * Menggabungkan seluruh notifikasi unduhan ke dalam 1 bundel rapi di layar Android.
      */
     fun updateGroupSummary(context: Context) {
         createNotificationChannels(context)
@@ -284,9 +306,34 @@ object DownloadNotificationManager {
         }
     }
 
+    /**
+     * Memeriksa apakah masih terdapat notifikasi unduhan anak aktif di status bar.
+     * Jika semua notifikasi anak sudah di-swipe atau dihapus oleh pengguna,
+     * otomatis membatalkan Notification Summary (ID 1000) agar tidak tertinggal sebagai "Notifikasi Hantu".
+     */
+    fun checkAndCleanSummaryIfEmpty(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            try {
+                val activeNotifications = notificationManager.activeNotifications
+                val hasChildDownloads = activeNotifications.any { statusBarNotification ->
+                    statusBarNotification.id != DOWNLOAD_SUMMARY_ID &&
+                    statusBarNotification.id != STANDBY_NOTIFICATION_ID &&
+                    statusBarNotification.notification.group == GROUP_DOWNLOADS_KEY
+                }
+
+                if (!hasChildDownloads) {
+                    notificationManager.cancel(DOWNLOAD_SUMMARY_ID)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun cancelNotification(context: Context, notificationId: Int) {
         try {
             NotificationManagerCompat.from(context).cancel(notificationId)
+            checkAndCleanSummaryIfEmpty(context)
         } catch (_: SecurityException) {
         }
     }

@@ -70,6 +70,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".notification.NotificationDismissReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>
