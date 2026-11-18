@@ -2,6 +2,7 @@ package com.suzu.downloader.data.model
 
 enum class SupportedPlatform(val displayName: String) {
     INSTAGRAM("Instagram"),
+    FACEBOOK("Facebook"),
     TIKTOK("TikTok"),
     X("X"),
     DIRECT_LINK("Direct"),

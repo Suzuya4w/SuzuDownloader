@@ -13,12 +13,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.suzu.downloader.MainActivity
 import com.suzu.downloader.R
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Pengelola arsitektur notifikasi aplikasi sesuai Seksi 4 arsitektur:
- * - Notifikasi Induk (IDLE): Persistent dengan aksi Direct Reply [ 📋 Tempel & Unduh ]
- * - Notifikasi Anak (ACTIVE): Progress bar berjalan dengan aksi [ ⏹️ Batal ]
- * - Notifikasi Sukses (COMPLETED): Swipeable dengan aksi [ ▶️ Buka ] dan [ 🔗 Bagikan ]
+ * Pengelola arsitektur notifikasi aplikasi dengan Notification Grouping dan ID terpisah:
+ * - Notifikasi Siaga (Induk/Standby): ID tetap terpisah (1001), group khusus STANDBY_GROUP.
+ * - Group Summary Unduhan: ID 1000, menggabungkan seluruh notifikasi aktif dan selesai agar layar rapi.
+ * - Notifikasi Aktif (Anak/ACTIVE): ID unik berbasis WorkId (2000+), group DOWNLOADS_GROUP.
+ * - Notifikasi Sukses (Anak/COMPLETED): ID unik berbasis auto-increment (20000+), group DOWNLOADS_GROUP.
  */
 object DownloadNotificationManager {
 
@@ -26,10 +28,32 @@ object DownloadNotificationManager {
     const val CHANNEL_ACTIVE_ID = "suzu_channel_active"
     const val CHANNEL_COMPLETED_ID = "suzu_channel_completed"
 
-    const val NOTIFICATION_GROUP_KEY = "com.suzu.downloader.DOWNLOAD_GROUP"
+    // Group keys yang terpisah untuk menjaga kerapian layar
+    const val GROUP_STANDBY_KEY = "com.suzu.downloader.STANDBY_GROUP"
+    const val GROUP_DOWNLOADS_KEY = "com.suzu.downloader.DOWNLOADS_GROUP"
+
+    // Alokasi ID notifikasi yang terpisah (tidak saling menimpa)
     const val STANDBY_NOTIFICATION_ID = 1001
+    const val DOWNLOAD_SUMMARY_ID = 1000
 
     const val KEY_REPLY_URL = "key_reply_url"
+
+    private val completedNotificationCounter = AtomicInteger(20000)
+
+    /**
+     * Menghasilkan ID unik untuk notifikasi aktif berdasarkan WorkManager Task ID.
+     */
+    fun getActiveNotificationId(workId: String): Int {
+        return 2000 + (Math.abs(workId.hashCode()) % 10000)
+    }
+
+    /**
+     * Menghasilkan ID unik untuk setiap notifikasi unduhan selesai
+     * agar riwayat notifikasi tidak saling menimpa.
+     */
+    fun getNewCompletedNotificationId(): Int {
+        return completedNotificationCounter.incrementAndGet()
+    }
 
     fun createNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -67,12 +91,12 @@ object DownloadNotificationManager {
     }
 
     /**
-     * Membangun Notifikasi Induk (IDLE / Standby) yang dilengkapi aksi Direct Reply (Seksi 4).
+     * Membangun Notifikasi Siaga (Induk) yang dilengkapi aksi Direct Reply.
+     * Menggunakan GROUP_STANDBY_KEY agar terpisah dari antrean unduhan.
      */
     fun buildStandbyNotification(context: Context): Notification {
         createNotificationChannels(context)
 
-        // PendingIntent untuk membuka MainActivity saat body notifikasi disentuh
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -83,7 +107,6 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // RemoteInput untuk Direct Reply di panel notifikasi
         val remoteInput = RemoteInput.Builder(KEY_REPLY_URL)
             .setLabel(context.getString(R.string.notification_direct_reply_hint))
             .build()
@@ -109,14 +132,14 @@ object DownloadNotificationManager {
             .setContentIntent(openAppPendingIntent)
             .addAction(directReplyAction)
             .setOngoing(true)
-            .setGroup(NOTIFICATION_GROUP_KEY)
-            .setGroupSummary(true)
+            .setGroup(GROUP_STANDBY_KEY)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
 
     /**
      * Menampilkan Notifikasi Anak (ACTIVE) dengan progress bar dan tombol [ ⏹️ Batal ].
+     * Dikaitkan dengan GROUP_DOWNLOADS_KEY untuk Notification Grouping.
      */
     fun showActiveNotification(
         context: Context,
@@ -134,7 +157,8 @@ object DownloadNotificationManager {
             .setContentText(if (isIndeterminate) context.getString(R.string.processing_download) else "${context.getString(R.string.notification_downloading)} $progress%")
             .setProgress(100, progress, isIndeterminate)
             .setOngoing(true)
-            .setGroup(NOTIFICATION_GROUP_KEY)
+            .setGroup(GROUP_DOWNLOADS_KEY)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (!cancelWorkId.isNullOrBlank()) {
@@ -158,12 +182,14 @@ object DownloadNotificationManager {
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            updateGroupSummary(context)
         } catch (_: SecurityException) {
         }
     }
 
     /**
      * Menampilkan Notifikasi Sukses (COMPLETED) yang swipeable dengan tombol [ ▶️ Buka ] dan [ 🔗 Bagikan ].
+     * Tergabung dalam GROUP_DOWNLOADS_KEY agar layar notifikasi tetap rapi dan terkelompok.
      */
     fun showCompletedNotification(
         context: Context,
@@ -177,7 +203,6 @@ object DownloadNotificationManager {
         val parsedUri = Uri.parse(mediaUri)
         val mimeType = if (isVideo) "video/*" else "image/*"
 
-        // Action [ ▶️ Buka ]
         val openIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(parsedUri, mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -189,7 +214,6 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // Action [ 🔗 Bagikan ]
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, parsedUri)
@@ -211,11 +235,51 @@ object DownloadNotificationManager {
             .setContentIntent(openPendingIntent)
             .addAction(android.R.drawable.ic_media_play, context.getString(R.string.open_media), openPendingIntent)
             .addAction(android.R.drawable.ic_menu_share, context.getString(R.string.share_media), sharePendingIntent)
-            .setGroup(NOTIFICATION_GROUP_KEY)
+            .setGroup(GROUP_DOWNLOADS_KEY)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            updateGroupSummary(context)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /**
+     * Memperbarui Notifikasi Induk Ringkasan (Group Summary) untuk GROUP_DOWNLOADS_KEY.
+     * Ini yang membuat OS Android menggabungkan seluruh notifikasi unduhan ke dalam 1 bundel yang rapi.
+     */
+    fun updateGroupSummary(context: Context) {
+        createNotificationChannels(context)
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            openAppIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val summaryNotification = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.recent_downloads))
+            .setStyle(
+                NotificationCompat.InboxStyle()
+                    .setSummaryText(context.getString(R.string.app_name))
+            )
+            .setContentIntent(openAppPendingIntent)
+            .setGroup(GROUP_DOWNLOADS_KEY)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(DOWNLOAD_SUMMARY_ID, summaryNotification)
         } catch (_: SecurityException) {
         }
     }

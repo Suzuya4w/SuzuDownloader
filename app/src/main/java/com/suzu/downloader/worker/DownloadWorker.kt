@@ -21,13 +21,13 @@ import java.io.IOException
 /**
  * Background Worker yang mengorkestrasi seluruh alur pengunduhan:
  * 1. Menerima URL target
- * 2. Evaluasi platform via PlatformDetector
+ * 2. Evaluasi platform via PlatformDetector (Instagram, Facebook, TikTok, X, Direct)
  * 3. Ekstraksi raw media via Scraper Engine
- * 4. Pengunduhan multi-thread / streaming ke Cache Staging dengan Notifikasi Anak (ACTIVE)
+ * 4. Pengunduhan multi-thread / streaming ke Cache Staging dengan Notifikasi Aktif (ID terpisah)
  * 5. Finalisasi & publish ke MediaStore publik (IS_PENDING = 0)
  * 6. Pembersihan temp file cache
  * 7. Penyimpanan riwayat ke Room Database
- * 8. Menampilkan Notifikasi Sukses (COMPLETED)
+ * 8. Menampilkan Notifikasi Sukses dengan Notification Grouping terpisah
  */
 class DownloadWorker(
     appContext: Context,
@@ -47,11 +47,11 @@ class DownloadWorker(
 
     override suspend fun doWork(): Result {
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
-        val notificationId = id.hashCode()
+        val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank()) {
             showToast("Gagal: URL tidak boleh kosong")
-            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
         }
 
@@ -59,13 +59,13 @@ class DownloadWorker(
         val platform = PlatformDetector.detectPlatform(targetUrl)
         if (platform == SupportedPlatform.UNKNOWN) {
             showToast("Gagal: Tautan tidak valid")
-            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
         }
 
         DownloadNotificationManager.showActiveNotification(
             context = applicationContext,
-            notificationId = notificationId,
+            notificationId = activeNotificationId,
             title = "Mengekstrak informasi media…",
             progress = 5,
             isIndeterminate = true,
@@ -87,14 +87,14 @@ class DownloadWorker(
             val exception = extractionResult.exceptionOrNull()
             val errorMsg = exception?.message ?: "Gagal mengekstrak media"
             showToast("Gagal: Akun Private atau Tautan Tidak Valid")
-            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
         val mediaItem = extractionResult.getOrThrow()
         if (mediaItem.downloadUrls.isEmpty()) {
             showToast("Gagal: Tidak ditemukan tautan unduhan media")
-            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
@@ -119,7 +119,7 @@ class DownloadWorker(
 
             DownloadNotificationManager.showActiveNotification(
                 context = applicationContext,
-                notificationId = notificationId,
+                notificationId = activeNotificationId,
                 title = displayName,
                 progress = 10,
                 isIndeterminate = false,
@@ -140,7 +140,7 @@ class DownloadWorker(
                             val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
                             DownloadNotificationManager.showActiveNotification(
                                 context = applicationContext,
-                                notificationId = notificationId,
+                                notificationId = activeNotificationId,
                                 title = displayName,
                                 progress = percent,
                                 isIndeterminate = false,
@@ -160,7 +160,7 @@ class DownloadWorker(
                 tempFile.delete()
                 DownloadNotificationManager.showActiveNotification(
                     context = applicationContext,
-                    notificationId = notificationId,
+                    notificationId = activeNotificationId,
                     title = "$displayName (Dijeda)",
                     progress = 0,
                     isIndeterminate = true,
@@ -169,7 +169,7 @@ class DownloadWorker(
                 return Result.retry()
             } catch (e: Exception) {
                 tempFile.delete()
-                DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal mengunduh: ${e.localizedMessage}")
                 return Result.failure(workDataOf(KEY_ERROR to (e.localizedMessage ?: "Download error")))
             }
@@ -177,7 +177,7 @@ class DownloadWorker(
             // 4. Finalisasi: Transfer stream ke MediaStore publik & bersihkan cache
             DownloadNotificationManager.showActiveNotification(
                 context = applicationContext,
-                notificationId = notificationId,
+                notificationId = activeNotificationId,
                 title = displayName,
                 progress = 95,
                 isIndeterminate = true,
@@ -193,7 +193,7 @@ class DownloadWorker(
 
             if (mediaStoreUri == null) {
                 tempFile.delete()
-                DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal menyimpan file ke penyimpanan publik")
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
             }
@@ -212,10 +212,14 @@ class DownloadWorker(
             repository.insert(historyEntity)
         }
 
-        // 6. Notifikasi Sukses (COMPLETED)
+        // Hapus notifikasi proses aktif setelah selesai
+        DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+
+        // 6. Alokasikan ID terpisah untuk Notifikasi Sukses (COMPLETED)
+        val completedNotificationId = DownloadNotificationManager.getNewCompletedNotificationId()
         DownloadNotificationManager.showCompletedNotification(
             context = applicationContext,
-            notificationId = notificationId,
+            notificationId = completedNotificationId,
             title = lastDisplayName,
             mediaUri = lastSavedUri ?: "",
             isVideo = mediaItem.isVideo,

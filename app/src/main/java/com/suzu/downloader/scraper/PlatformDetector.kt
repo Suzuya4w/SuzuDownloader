@@ -14,6 +14,11 @@ object PlatformDetector {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val FACEBOOK_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:facebook\\.com|fb\\.watch|fb\\.com)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val TIKTOK_PATTERN = Pattern.compile(
         "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:tiktok\\.com|douyin\\.com)/.*$",
         Pattern.CASE_INSENSITIVE
@@ -41,6 +46,7 @@ object PlatformDetector {
 
         return when {
             INSTAGRAM_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.INSTAGRAM
+            FACEBOOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.FACEBOOK
             TIKTOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.TIKTOK
             X_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.X
             else -> SupportedPlatform.DIRECT_LINK
@@ -48,11 +54,12 @@ object PlatformDetector {
     }
 
     /**
-     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, TikTok, X).
+     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X).
      */
     fun isSocialMedia(url: String): Boolean {
         val platform = detectPlatform(url)
         return platform == SupportedPlatform.INSTAGRAM ||
+               platform == SupportedPlatform.FACEBOOK ||
                platform == SupportedPlatform.TIKTOK ||
                platform == SupportedPlatform.X
     }

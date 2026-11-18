@@ -25,6 +25,22 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_facebookUrls_returnsFacebook() {
+        val urls = listOf(
+            "https://www.facebook.com/reel/2324165538124881/",
+            "https://www.facebook.com/share/v/1CfFnpoVQD/",
+            "https://fb.watch/xyz123abc/",
+            "https://m.facebook.com/watch/?v=123456789",
+            "https://facebook.com/61588122567316/videos/2324165538124881/",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai FACEBOOK: $url", SupportedPlatform.FACEBOOK, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_tikTokUrls_returnsTikTok() {
         val urls = listOf(
             "https://vt.tiktok.com/ZS2Nxyz89/",

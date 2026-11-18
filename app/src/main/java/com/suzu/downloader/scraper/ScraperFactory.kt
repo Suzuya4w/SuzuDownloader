@@ -8,12 +8,14 @@ import com.suzu.downloader.data.model.SupportedPlatform
 object ScraperFactory {
 
     private val instagramScraper by lazy { InstagramScraper() }
+    private val facebookScraper by lazy { FacebookScraper() }
     private val tikTokScraper by lazy { TikTokScraper() }
     private val xScraper by lazy { XScraper() }
     private val directLinkScraper by lazy { DirectLinkScraper() }
 
     fun getScraper(platform: SupportedPlatform): MediaScraper = when (platform) {
         SupportedPlatform.INSTAGRAM -> instagramScraper
+        SupportedPlatform.FACEBOOK -> facebookScraper
         SupportedPlatform.TIKTOK -> tikTokScraper
         SupportedPlatform.X -> xScraper
         SupportedPlatform.DIRECT_LINK, SupportedPlatform.UNKNOWN -> directLinkScraper

@@ -39,11 +39,13 @@ class DirectLinkScraperTest {
     @Test
     fun scraperFactory_returnsCorrectScraperInstance() {
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.INSTAGRAM) is InstagramScraper)
+        assertTrue(ScraperFactory.getScraper(SupportedPlatform.FACEBOOK) is FacebookScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.TIKTOK) is TikTokScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.X) is XScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.DIRECT_LINK) is DirectLinkScraper)
 
         assertTrue(ScraperFactory.getScraperForUrl("https://instagram.com/reel/123") is InstagramScraper)
+        assertTrue(ScraperFactory.getScraperForUrl("https://facebook.com/reel/123") is FacebookScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://tiktok.com/@user/video/123") is TikTokScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://x.com/user/status/123") is XScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://example.com/file.zip") is DirectLinkScraper)

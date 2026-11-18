@@ -1,0 +1,64 @@
+package com.suzu.downloader.scraper
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FacebookScraperTest {
+
+    private val scraper = FacebookScraper()
+
+    @Test
+    fun parseHtml_withUserProvidedFacebookReelHtml_extractsDirectMp4VideoUrl() {
+        val sampleHtml = """
+            <!DOCTYPE html><html lang="id"><head>
+            <meta property="og:type" content="video.other" />
+            <meta property="og:title" content="New Fed incoming" />
+            <meta property="og:url" content="https://www.facebook.com/reel/2324165538124881/" />
+            <meta property="og:image" content="https://scontent-sin6-1.xx.fbcdn.net/v/t51.82787-15/thumb.jpg" />
+            <meta property="og:video" content="https://video-sin2-1.xx.fbcdn.net/o1/v/t2/f2/m367/sample_video.mp4?_nc_cat=111&amp;tag=progressive" />
+            <meta property="og:video:url" content="https://video-sin2-1.xx.fbcdn.net/o1/v/t2/f2/m367/sample_video.mp4" />
+            <meta property="og:video:type" content="video/mp4" />
+            </head><body></body></html>
+        """.trimIndent()
+
+        val url = "https://www.facebook.com/reel/2324165538124881/"
+        val result = scraper.parseHtml(sampleHtml, url)
+
+        assertTrue("Ekstraksi HTML Facebook harus sukses", result.isSuccess)
+        val mediaItem = result.getOrThrow()
+
+        assertTrue("Media harus berupa video", mediaItem.isVideo)
+        assertEquals("Facebook", mediaItem.sourcePlatform)
+        assertEquals(1, mediaItem.downloadUrls.size)
+
+        val directVideoUrl = mediaItem.downloadUrls.first()
+        assertTrue("URL unduhan harus berupa direct video fbcdn", directVideoUrl.contains("video-sin2-1.xx.fbcdn.net"))
+        assertTrue("URL unduhan harus berupa file .mp4", directVideoUrl.contains(".mp4"))
+
+        assertNotNull("Thumbnail harus diekstrak", mediaItem.thumbnailUri)
+        assertTrue(mediaItem.thumbnailUri!!.contains("thumb.jpg"))
+
+        assertTrue("Nama file harus berakhiran .mp4", mediaItem.title.endsWith(".mp4"))
+        assertTrue("Nama file harus memuat prefix Suzu_FB", mediaItem.title.startsWith("Suzu_FB_"))
+    }
+
+    @Test
+    fun parseHtml_withEmbeddedJsonVideoUrls_extractsHdVideo() {
+        val sampleHtml = """
+            <!DOCTYPE html><html><head><title>Facebook Post</title></head><body>
+            <script>
+            var config = {"browser_native_hd_url":"https:\/\/video-sin2-1.xx.fbcdn.net\/v\/hd_video.mp4?tag=123"};
+            </script>
+            </body></html>
+        """.trimIndent()
+
+        val url = "https://www.facebook.com/watch/?v=987654321"
+        val result = scraper.parseHtml(sampleHtml, url)
+
+        assertTrue(result.isSuccess)
+        val mediaItem = result.getOrThrow()
+        assertEquals("https://video-sin2-1.xx.fbcdn.net/v/hd_video.mp4?tag=123", mediaItem.downloadUrls.first())
+    }
+}

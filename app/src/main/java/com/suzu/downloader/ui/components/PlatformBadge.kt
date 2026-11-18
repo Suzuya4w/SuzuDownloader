@@ -30,6 +30,11 @@ fun PlatformBadge(
             Color.White,
             "IG",
         )
+        SupportedPlatform.FACEBOOK -> Triple(
+            Color(0xFF1877F2),
+            Color.White,
+            "FB",
+        )
         SupportedPlatform.TIKTOK -> Triple(
             Color(0xFF010101),
             Color(0xFF00F2FE),
