@@ -34,4 +34,21 @@
     <string name="clear_history_dialog_msg">Apakah Anda yakin ingin menghapus semua riwayat unduhan? File media yang telah tersimpan di galeri tidak akan terhapus.</string>
     <string name="cancel">Batal</string>
     <string name="history_cleared">Riwayat berhasil dihapus</string>
+
+    <!-- Notifikasi Strings -->
+    <string name="notification_channel_standby">Notifikasi Siaga</string>
+    <string name="notification_channel_standby_desc">Aksi unduh cepat dari panel notifikasi</string>
+    <string name="notification_channel_active">Proses Unduhan</string>
+    <string name="notification_channel_active_desc">Menampilkan progres unduhan</string>
+    <string name="notification_channel_completed">Unduhan Selesai</string>
+    <string name="notification_channel_completed_desc">Notifikasi saat file selesai diunduh</string>
+    <string name="notification_standby_title">Suzu Downloader Siaga</string>
+    <string name="notification_standby_text">Sentuh untuk tempel tautan dan unduh</string>
+    <string name="notification_action_paste_download">Tempel &amp; Unduh</string>
+    <string name="notification_direct_reply_hint">Tempel tautan di sini…</string>
+    <string name="notification_action_cancel">Batal</string>
+    <string name="notification_downloading">Mengunduh…</string>
+    <string name="notification_download_complete">Unduhan Selesai</string>
+    <string name="processing_download">Memproses unduhan…</string>
+    <string name="link_not_found">Tautan media tidak ditemukan</string>
 </resources>

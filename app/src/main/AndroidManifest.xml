@@ -10,6 +10,8 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:name=".SuzuApplication"
@@ -21,6 +23,8 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.SuzuDownloader">
+
+        <!-- Main Dashboard Activity -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -29,17 +33,43 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Invisible Share Handler Activity (The Invisible App) -->
+        <activity
+            android:name=".ui.ShareHandlerActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
-
                 <category android:name="android.intent.category.DEFAULT" />
-
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Standby Persistent Notification Service -->
+        <service
+            android:name=".service.StandbyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Notification Receivers -->
+        <receiver
+            android:name=".notification.DirectReplyReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notification.CancelDownloadReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.suzu.downloader.ACTION_CANCEL_DOWNLOAD" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

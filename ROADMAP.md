@@ -8,9 +8,9 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 | Bagian `architecture.md` | Deskripsi Fitur / Komponen | Status Implementasi | Keterangan & Gap |
 | :--- | :--- | :---: | :--- |
-| **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ❌ Belum ada (0%) | Belum ada receiver/service latar belakang; app masih berupa activity standar. |
+| **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ✅ Selesai (100%) | `ShareHandlerActivity`, `DirectReplyReceiver`, dan `StandbyService` siap mewujudkan The Invisible App. |
 | **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ✅ Selesai (100%) | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore telah siap dan terintegrasi penuh. |
-| **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ❌ Belum ada (0%) | Sistem notifikasi belum dibangun. |
+| **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ✅ Selesai (100%) | Notification Grouping (`DownloadNotificationManager`) lengkap dengan Direct Reply & Action Buttons. |
 | **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ✅ Selesai (100%) | `AndroidManifest.xml` telah mendeklarasikan semua izin yang disyaratkan. |
 | **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ✅ Selesai (100%) | Penanganan akun private/invalid link via Toast, auto-resume/retry saat offline via WorkManager constraints. |
 | **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (100%) | Seluruh komponen UI terhubung penuh ke ViewModel & persistensi data nyata. |
@@ -164,21 +164,21 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 6: Arsitektur Notifikasi & "The Invisible App"
+### 🟢 FASE 6: Arsitektur Notifikasi & "The Invisible App" (SELESAI ✅)
 > **Tujuan:** Mewujudkan pengalaman utama tanpa membuka aplikasi (Direct Reply & Share Intent).
 
-- [ ] **6.1. Channel & Grouping Notifikasi (`notification/DownloadNotificationManager.kt`)**
-  - [ ] Notifikasi Induk (IDLE): Notifikasi standby dengan tombol action `[ 📋 Tempel & Unduh ]`.
-  - [ ] Notifikasi Anak (ACTIVE): Menampilkan indeterminate / determinate progress bar dan tombol `[ ⏹️ Batal ]`.
-  - [ ] Notifikasi Sukses (COMPLETED): Notifikasi yang dapat di-swipe dengan tombol `[ ▶️ Buka ]` dan `[ 🔗 Bagikan ]`.
-- [ ] **6.2. Notifikasi Pintas Direct Reply (`notification/DirectReplyReceiver.kt`)**
-  - [ ] `RemoteInput` untuk menerima paste teks langsung dari panel notifikasi Android.
-  - [ ] Memicu `DownloadWorker` segera setelah teks dikirim.
-- [ ] **6.3. Penanganan Share Intent Latar Belakang (`ui/ShareHandlerActivity.kt`)**
-  - [ ] Activity transparan / tanpa UI (`Theme.NoDisplay` atau semi-transparan).
-  - [ ] Menangkap `Intent.EXTRA_TEXT`, memvalidasi URL, memicu `DownloadWorker`, memunculkan Toast *"Memproses Unduhan..."*, dan langsung memanggil `finish()`.
-- [ ] **6.4. Standby Service (`service/StandbyService.kt`)**
-  - [ ] Foreground Service ringan untuk mempertahankan Notifikasi Siaga jika diaktifkan di Pengaturan.
+- [x] **6.1. Channel & Grouping Notifikasi (`notification/DownloadNotificationManager.kt`)**
+  - [x] Notifikasi Induk (IDLE): Notifikasi standby dengan tombol action `[ 📋 Tempel & Unduh ]`.
+  - [x] Notifikasi Anak (ACTIVE): Menampilkan indeterminate / determinate progress bar dan tombol `[ ⏹️ Batal ]`.
+  - [x] Notifikasi Sukses (COMPLETED): Notifikasi yang dapat di-swipe dengan tombol `[ ▶️ Buka ]` dan `[ 🔗 Bagikan ]`.
+- [x] **6.2. Notifikasi Pintas Direct Reply (`notification/DirectReplyReceiver.kt`)**
+  - [x] `RemoteInput` untuk menerima paste teks langsung dari panel notifikasi Android.
+  - [x] Memicu `DownloadWorker` segera setelah teks dikirim.
+- [x] **6.3. Penanganan Share Intent Latar Belakang (`ui/ShareHandlerActivity.kt`)**
+  - [x] Activity transparan / tanpa UI (`Theme.Translucent.NoTitleBar`).
+  - [x] Menangkap `Intent.EXTRA_TEXT`, memvalidasi URL, memicu `DownloadWorker`, memunculkan Toast *"Memproses Unduhan..."*, dan langsung memanggil `finish()`.
+- [x] **6.4. Standby Service (`service/StandbyService.kt`)**
+  - [x] Foreground Service ringan untuk mempertahankan Notifikasi Siaga jika diaktifkan di Pengaturan.
 
 ---
 

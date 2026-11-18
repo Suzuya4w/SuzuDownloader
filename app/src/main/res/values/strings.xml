@@ -34,4 +34,21 @@
     <string name="clear_history_dialog_msg">Are you sure you want to delete all download history? Media files saved in your gallery will remain intact.</string>
     <string name="cancel">Cancel</string>
     <string name="history_cleared">History cleared</string>
+
+    <!-- Notification Strings -->
+    <string name="notification_channel_standby">Standby Notification</string>
+    <string name="notification_channel_standby_desc">Quick download action from notification panel</string>
+    <string name="notification_channel_active">Active Downloads</string>
+    <string name="notification_channel_active_desc">Shows download progress</string>
+    <string name="notification_channel_completed">Completed Downloads</string>
+    <string name="notification_channel_completed_desc">Notifications for finished downloads</string>
+    <string name="notification_standby_title">Suzu Downloader Standby</string>
+    <string name="notification_standby_text">Tap to paste link and download</string>
+    <string name="notification_action_paste_download">Paste &amp; Download</string>
+    <string name="notification_direct_reply_hint">Paste link here…</string>
+    <string name="notification_action_cancel">Cancel</string>
+    <string name="notification_downloading">Downloading…</string>
+    <string name="notification_download_complete">Download Complete</string>
+    <string name="processing_download">Processing download…</string>
+    <string name="link_not_found">No valid media link found</string>
 </resources>

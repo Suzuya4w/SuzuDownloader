@@ -28,6 +28,7 @@ import com.suzu.downloader.ui.screens.SettingsScreen
 import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.service.StandbyService
 
 enum class Screen {
     HOME,
@@ -77,6 +78,15 @@ fun MainApp(
                     Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    // Mengaktifkan atau menonaktifkan StandbyService sesuai preferensi pengguna
+    LaunchedEffect(settingsUiState.standbyNotificationEnabled) {
+        if (settingsUiState.standbyNotificationEnabled) {
+            StandbyService.start(context)
+        } else {
+            StandbyService.stop(context)
         }
     }
 

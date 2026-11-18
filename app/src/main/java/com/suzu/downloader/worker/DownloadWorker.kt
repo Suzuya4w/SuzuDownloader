@@ -13,9 +13,9 @@ import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.MultiThreadDownloadEngine
+import com.suzu.downloader.notification.DownloadNotificationManager
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
-import java.io.File
 import java.io.IOException
 
 /**
@@ -23,10 +23,11 @@ import java.io.IOException
  * 1. Menerima URL target
  * 2. Evaluasi platform via PlatformDetector
  * 3. Ekstraksi raw media via Scraper Engine
- * 4. Pengunduhan multi-thread / streaming ke Cache Staging
+ * 4. Pengunduhan multi-thread / streaming ke Cache Staging dengan Notifikasi Anak (ACTIVE)
  * 5. Finalisasi & publish ke MediaStore publik (IS_PENDING = 0)
  * 6. Pembersihan temp file cache
  * 7. Penyimpanan riwayat ke Room Database
+ * 8. Menampilkan Notifikasi Sukses (COMPLETED)
  */
 class DownloadWorker(
     appContext: Context,
@@ -46,9 +47,11 @@ class DownloadWorker(
 
     override suspend fun doWork(): Result {
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
+        val notificationId = id.hashCode()
 
         if (targetUrl.isBlank()) {
             showToast("Gagal: URL tidak boleh kosong")
+            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
             return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
         }
 
@@ -56,9 +59,18 @@ class DownloadWorker(
         val platform = PlatformDetector.detectPlatform(targetUrl)
         if (platform == SupportedPlatform.UNKNOWN) {
             showToast("Gagal: Tautan tidak valid")
+            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
         }
 
+        DownloadNotificationManager.showActiveNotification(
+            context = applicationContext,
+            notificationId = notificationId,
+            title = "Mengekstrak informasi media…",
+            progress = 5,
+            isIndeterminate = true,
+            cancelWorkId = id.toString(),
+        )
         setProgress(workDataOf(KEY_PROGRESS to 5, KEY_STATUS to "Mengekstrak informasi media..."))
 
         // Inisialisasi komponen data & engine
@@ -74,20 +86,20 @@ class DownloadWorker(
         if (extractionResult.isFailure) {
             val exception = extractionResult.exceptionOrNull()
             val errorMsg = exception?.message ?: "Gagal mengekstrak media"
-            // Skenario Edge Case: Akun private atau link kadaluarsa (Seksi 6)
             showToast("Gagal: Akun Private atau Tautan Tidak Valid")
+            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
         val mediaItem = extractionResult.getOrThrow()
         if (mediaItem.downloadUrls.isEmpty()) {
             showToast("Gagal: Tidak ditemukan tautan unduhan media")
+            DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
-        setProgress(workDataOf(KEY_PROGRESS to 15, KEY_STATUS to "Memulai pengunduhan file..."))
-
         var lastSavedUri: String? = null
+        var lastDisplayName: String = mediaItem.title
 
         // 3. Unduh setiap item media (mendukung single & batch/carousel)
         for ((index, directUrl) in mediaItem.downloadUrls.withIndex()) {
@@ -103,6 +115,17 @@ class DownloadWorker(
             } else {
                 mediaItem.title
             }
+            lastDisplayName = displayName
+
+            DownloadNotificationManager.showActiveNotification(
+                context = applicationContext,
+                notificationId = notificationId,
+                title = displayName,
+                progress = 10,
+                isIndeterminate = false,
+                cancelWorkId = id.toString(),
+            )
+            setProgress(workDataOf(KEY_PROGRESS to 10, KEY_STATUS to "Memulai pengunduhan file..."))
 
             // Staging di cache privat aplikasi (Seksi 9.2)
             val tempFile = mediaStoreManager.createStagingTempFile(displayName)
@@ -114,7 +137,15 @@ class DownloadWorker(
                     destinationFile = tempFile,
                     onProgress = { bytesRead, totalBytes ->
                         if (totalBytes > 0) {
-                            val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(15, 90)
+                            val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
+                            DownloadNotificationManager.showActiveNotification(
+                                context = applicationContext,
+                                notificationId = notificationId,
+                                title = displayName,
+                                progress = percent,
+                                isIndeterminate = false,
+                                cancelWorkId = id.toString(),
+                            )
                             setProgressAsync(
                                 workDataOf(
                                     KEY_PROGRESS to percent,
@@ -127,15 +158,33 @@ class DownloadWorker(
             } catch (e: IOException) {
                 // Jika koneksi terputus di tengah jalan, minta WorkManager untuk retry otomatis saat online
                 tempFile.delete()
+                DownloadNotificationManager.showActiveNotification(
+                    context = applicationContext,
+                    notificationId = notificationId,
+                    title = "$displayName (Dijeda)",
+                    progress = 0,
+                    isIndeterminate = true,
+                    cancelWorkId = id.toString(),
+                )
                 return Result.retry()
             } catch (e: Exception) {
                 tempFile.delete()
+                DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
                 showToast("Gagal mengunduh: ${e.localizedMessage}")
                 return Result.failure(workDataOf(KEY_ERROR to (e.localizedMessage ?: "Download error")))
             }
 
             // 4. Finalisasi: Transfer stream ke MediaStore publik & bersihkan cache
-            setProgress(workDataOf(KEY_PROGRESS to 92, KEY_STATUS to "Menyimpan ke galeri..."))
+            DownloadNotificationManager.showActiveNotification(
+                context = applicationContext,
+                notificationId = notificationId,
+                title = displayName,
+                progress = 95,
+                isIndeterminate = true,
+                cancelWorkId = id.toString(),
+            )
+            setProgress(workDataOf(KEY_PROGRESS to 95, KEY_STATUS to "Menyimpan ke galeri..."))
+
             val mediaStoreUri = mediaStoreManager.saveToMediaStore(
                 tempFile = tempFile,
                 displayName = displayName,
@@ -144,6 +193,7 @@ class DownloadWorker(
 
             if (mediaStoreUri == null) {
                 tempFile.delete()
+                DownloadNotificationManager.cancelNotification(applicationContext, notificationId)
                 showToast("Gagal menyimpan file ke penyimpanan publik")
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
             }
@@ -162,8 +212,17 @@ class DownloadWorker(
             repository.insert(historyEntity)
         }
 
+        // 6. Notifikasi Sukses (COMPLETED)
+        DownloadNotificationManager.showCompletedNotification(
+            context = applicationContext,
+            notificationId = notificationId,
+            title = lastDisplayName,
+            mediaUri = lastSavedUri ?: "",
+            isVideo = mediaItem.isVideo,
+        )
+
         setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to "Unduhan selesai"))
-        showToast("Unduhan selesai: ${mediaItem.title}")
+        showToast("Unduhan selesai: $lastDisplayName")
 
         return Result.success(
             workDataOf(
