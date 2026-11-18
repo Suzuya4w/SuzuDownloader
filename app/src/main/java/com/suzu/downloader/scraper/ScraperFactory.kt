@@ -1,0 +1,26 @@
+package com.suzu.downloader.scraper
+
+import com.suzu.downloader.data.model.SupportedPlatform
+
+/**
+ * Factory untuk menyediakan instance MediaScraper yang tepat berdasarkan platform terdeteksi.
+ */
+object ScraperFactory {
+
+    private val instagramScraper by lazy { InstagramScraper() }
+    private val tikTokScraper by lazy { TikTokScraper() }
+    private val xScraper by lazy { XScraper() }
+    private val directLinkScraper by lazy { DirectLinkScraper() }
+
+    fun getScraper(platform: SupportedPlatform): MediaScraper = when (platform) {
+        SupportedPlatform.INSTAGRAM -> instagramScraper
+        SupportedPlatform.TIKTOK -> tikTokScraper
+        SupportedPlatform.X -> xScraper
+        SupportedPlatform.DIRECT_LINK, SupportedPlatform.UNKNOWN -> directLinkScraper
+    }
+
+    fun getScraperForUrl(url: String): MediaScraper {
+        val platform = PlatformDetector.detectPlatform(url)
+        return getScraper(platform)
+    }
+}

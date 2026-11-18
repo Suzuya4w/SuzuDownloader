@@ -9,15 +9,15 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 | Bagian `architecture.md` | Deskripsi Fitur / Komponen | Status Implementasi | Keterangan & Gap |
 | :--- | :--- | :---: | :--- |
 | **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ❌ Belum ada (0%) | Belum ada receiver/service latar belakang; app masih berupa activity standar. |
-| **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ⚠️ Sebagian (25%) | Baru Kotlin + Compose + Coil. Room, WorkManager, OkHttp, Jsoup belum ada. |
+| **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ⚠️ Sebagian (85%) | Kotlin, Compose, Coil, Room, DataStore, OkHttp, Jsoup, MediaStore siap. WorkManager orchestrator di Fase 5. |
 | **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ❌ Belum ada (0%) | Sistem notifikasi belum dibangun. |
-| **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ❌ Belum ada (0%) | `AndroidManifest.xml` belum mendeklarasikan permission apa pun. |
-| **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ❌ Belum ada (0%) | Menunggu integrasi WorkManager dan Scraper. |
-| **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (95%) | Seluruh komponen UI sudah presisi, hanya perlu disambungkan ke data nyata. |
-| **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ❌ Belum ada (0%) | Modul scraper dan model `MediaItem` belum dibuat. |
-| **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ❌ Belum ada (0%) | Masih memakai model POJO dummy in-memory di `MainActivity.kt`. |
+| **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ✅ Selesai (100%) | `AndroidManifest.xml` telah mendeklarasikan semua izin yang disyaratkan. |
+| **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ⚠️ Sebagian (50%) | Error handling telah ditangani di Scraper; WorkManager constraints di Fase 5. |
+| **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (100%) | Seluruh komponen UI terhubung penuh ke ViewModel & persistensi data nyata. |
+| **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ✅ Selesai (100%) | Strategy Pattern, `MediaItem`, `ScraperFactory`, dan `MultiThreadDownloadEngine` siap. |
+| **Sec 9: Room & MediaStore** | `DownloadHistoryEntity`, Room DAO/DB, MediaStore injection | ✅ Selesai (100%) | Room DB, DAO, Repository, dan Scoped Storage Staging siap. |
 | **Sec 10: Arsitektur MVVM** | `HomeViewModel`, `SettingsViewModel`, DataStore & UDF | ✅ Selesai (100%) | `HomeViewModel` dan `SettingsViewModel` terhubung penuh ke Room DB & Preferences DataStore. |
-| **Sec 12: Networking** | OkHttp Interceptors (User-Agent randomizer, retry, timeout) | ❌ Belum ada (0%) | Network layer belum ada. |
+| **Sec 12: Networking** | OkHttp Interceptors (User-Agent randomizer, retry, timeout) | ✅ Selesai (100%) | `UserAgentInterceptor`, `InMemoryCookieJar`, `RetryInterceptor`, `NetworkClientProvider`, Thread Budget Policy siap. |
 | **Sec 13: CI/CD & Build** | Version Catalog, Kotlin DSL, GitHub Actions Workflow | ⚠️ Sebagian (50%) | Version Catalog & Gradle DSL siap; workflow GitHub Actions belum ada. |
 
 ---
@@ -105,11 +105,11 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 4: Scraper Engine, Universal Multi-Thread Engine & Network Layer
+### 🟢 FASE 4: Scraper Engine, Universal Multi-Thread Engine & Network Layer (SELESAI ✅)
 > **Tujuan:** Membangun ekstraksi URL media dengan Strategy Pattern, akselerasi multi-thread segmented download untuk direct link, dan perlindungan anti-bot / anti-rate-limit.
 
-- [ ] **4.1. Data Model Media (`data/model/MediaItem.kt`)**
-  - [ ] Implementasikan struktur sesuai Seksi 8.2:
+- [x] **4.1. Data Model Media (`data/model/MediaItem.kt`)**
+  - [x] Implementasikan struktur sesuai Seksi 8.2:
     ```kotlin
     data class MediaItem(
         val title: String,
@@ -118,28 +118,31 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
         val sourcePlatform: String // "Instagram", "TikTok", "X", "DirectLink"
     )
     ```
-- [ ] **4.2. Network Client & Interceptors (`data/network/`)**
-  - [ ] `UserAgentInterceptor`: Rotasi User-Agent realistis (Chrome/Firefox mobile & desktop).
-  - [ ] `CookieInterceptor`: Penanganan session cookies.
-  - [ ] Timeout dinamis (15-30 detik) dan mekanisme retry otomatis.
-- [ ] **4.3. URL Router / Platform Detector (`scraper/PlatformDetector.kt`)**
-  - [ ] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, X, serta `DIRECT_LINK`.
-- [ ] **4.4. Scraper Strategy Interface & Implementasi (`scraper/`)**
-  - [ ] Interface `MediaScraper`: `suspend fun extract(url: String): Result<MediaItem>`
-  - [ ] `InstagramScraper`: Ekstraksi Reel / Post / Carousel via Jsoup / anonymous endpoint.
-  - [ ] `TikTokScraper`: Ekstraksi video tanpa watermark.
-  - [ ] `XScraper`: Ekstraksi video / foto dari post status X/Twitter.
-- [ ] **4.5. Universal Multi-Threaded Segmented Engine (`downloader/MultiThreadDownloadEngine.kt`)**
-  - [ ] Request HTTP `HEAD` untuk memeriksa `Accept-Ranges: bytes` & `Content-Length`.
-  - [ ] Segmentasi chunks byte (`Range: bytes={start}-{end}`) diunduh paralel via Coroutines.
-  - [ ] Penulisan paralel aman ke file temp App Cache menggunakan `RandomAccessFile`.
-  - [ ] **Kebijakan Batas Thread & Anti-Rate-Limit:**
+- [x] **4.2. Network Client & Interceptors (`data/network/`)**
+  - [x] `UserAgentInterceptor`: Rotasi User-Agent realistis (Chrome/Firefox mobile & desktop).
+  - [x] `CookieInterceptor`: Penanganan session cookies via `InMemoryCookieJar`.
+  - [x] Timeout dinamis (15-30 detik) dan mekanisme retry otomatis dengan exponential backoff (`RetryInterceptor`).
+- [x] **4.3. URL Router / Platform Detector (`scraper/PlatformDetector.kt`)**
+  - [x] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, X, serta `DIRECT_LINK`.
+- [x] **4.4. Scraper Strategy Interface & Implementasi (`scraper/`)**
+  - [x] Interface `MediaScraper`: `suspend fun extract(url: String): Result<MediaItem>`
+  - [x] `InstagramScraper`: Ekstraksi Reel / Post / Carousel via Jsoup & anonymous endpoint.
+  - [x] `TikTokScraper`: Ekstraksi video tanpa watermark via API & Jsoup HTML fallback.
+  - [x] `XScraper`: Ekstraksi video / foto dari post status X/Twitter via Syndication API & OpenGraph fallback.
+  - [x] `DirectLinkScraper`: Ekstraksi nama file dan tipe media untuk unduhan langsung.
+  - [x] `ScraperFactory`: Router instansiasi scraper berdasarkan platform terdeteksi.
+- [x] **4.5. Universal Multi-Threaded Segmented Engine (`downloader/MultiThreadDownloadEngine.kt`)**
+  - [x] Request HTTP `HEAD` untuk memeriksa `Accept-Ranges: bytes` & `Content-Length`.
+  - [x] Segmentasi chunks byte (`Range: bytes={start}-{end}`) diunduh paralel via Coroutines.
+  - [x] Penulisan paralel aman ke file temp App Cache menggunakan `RandomAccessFile`.
+  - [x] **Kebijakan Batas Thread & Anti-Rate-Limit:**
     - Direct Link / File Hosting umum: **4–8 chunks paralel**.
     - CDN Media Sosial (Instagram, TikTok, X): Dibatasi **1–2 chunks** (atau single stream) agar tidak terkena HTTP 429 / pemblokiran IP.
-  - [ ] Fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
-- [ ] **4.6. Unit Testing Scraper & Downloader Engine (`test/.../`)**
-  - [ ] Pengujian Regex deteksi domain sosmed vs direct link.
-  - [ ] Pengujian pembagian range chunk byte dan kalkulasi offset.
+  - [x] Fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
+- [x] **4.6. Unit Testing Scraper & Downloader Engine (`test/.../`)**
+  - [x] Pengujian Regex deteksi domain sosmed vs direct link (`PlatformDetectorTest`).
+  - [x] Pengujian pembagian range chunk byte, kelipatan, gapless, dan kalkulasi offset (`MultiThreadDownloadEngineTest`).
+  - [x] Pengujian ekstraksi nama file dan resolusi scraper factory (`DirectLinkScraperTest`).
 
 ---
 

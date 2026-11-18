@@ -1,0 +1,111 @@
+package com.suzu.downloader.scraper
+
+import com.suzu.downloader.data.model.SupportedPlatform
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlatformDetectorTest {
+
+    @Test
+    fun detectPlatform_instagramUrls_returnsInstagram() {
+        val urls = listOf(
+            "https://www.instagram.com/reel/C8Abc123/",
+            "https://instagram.com/p/C-xyz789/?igsh=abc",
+            "https://instagr.am/p/123456",
+            "http://instagram.com/tv/C9def456/",
+            "https://www.instagram.com/share/reel/C8Abc123",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai INSTAGRAM: $url", SupportedPlatform.INSTAGRAM, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_tikTokUrls_returnsTikTok() {
+        val urls = listOf(
+            "https://vt.tiktok.com/ZS2Nxyz89/",
+            "https://vm.tiktok.com/ZM8abcde/",
+            "https://www.tiktok.com/@creator_name/video/7391234567890123456",
+            "https://m.tiktok.com/v/7391234567890123456.html",
+            "https://v.douyin.com/iJabcde/",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai TIKTOK: $url", SupportedPlatform.TIKTOK, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_xTwitterUrls_returnsX() {
+        val urls = listOf(
+            "https://twitter.com/OpenAI/status/1789123456789012345",
+            "https://x.com/Google/status/1789123456789012345?s=20",
+            "https://mobile.twitter.com/user/status/1234567890",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai X: $url", SupportedPlatform.X, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_directLinks_returnsDirectLink() {
+        val urls = listOf(
+            "https://example.com/files/installer.apk",
+            "https://archive.org/download/sample_video.mp4",
+            "https://cdn.mysite.org/archive.zip?token=123",
+            "http://192.168.1.100:8080/data.pdf",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai DIRECT_LINK: $url", SupportedPlatform.DIRECT_LINK, PlatformDetector.detectPlatform(url))
+            assertFalse(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_invalidOrEmptyUrls_returnsUnknown() {
+        val invalidUrls = listOf(
+            "",
+            "   ",
+            "not_a_url",
+            "ftp://files.example.com",
+            "halo google",
+        )
+
+        invalidUrls.forEach { url ->
+            assertEquals("Harus terdeteksi sebagai UNKNOWN: $url", SupportedPlatform.UNKNOWN, PlatformDetector.detectPlatform(url))
+            assertFalse(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun isSocialCdn_identifiesTargetCdnsAccurately() {
+        val socialCdnUrls = listOf(
+            "https://instagram.fsub1-1.fna.fbcdn.net/v/t51.2885-15/448123_n.mp4",
+            "https://scontent.cdninstagram.com/v/t50.2886-16/123_n.mp4",
+            "https://v16-webapp-prime.tiktokcdn.com/video/tos/useast2a/tos-useast2a-ve-0068c001/123.mp4",
+            "https://video.twimg.com/ext_tw_video/1789/pu/vid/avc1/720x1280/abc.mp4",
+        )
+
+        socialCdnUrls.forEach { url ->
+            assertTrue("Harus dikenali sebagai Social CDN: $url", PlatformDetector.isSocialCdn(url))
+        }
+
+        val directHostingUrls = listOf(
+            "https://example.com/downloads/bigfile.iso",
+            "https://archive.org/download/public_video.mp4",
+            "https://drive.google.com/uc?export=download&id=123",
+        )
+
+        directHostingUrls.forEach { url ->
+            assertFalse("Bukan Social CDN: $url", PlatformDetector.isSocialCdn(url))
+        }
+    }
+}

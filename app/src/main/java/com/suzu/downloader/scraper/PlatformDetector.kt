@@ -1,0 +1,75 @@
+package com.suzu.downloader.scraper
+
+import com.suzu.downloader.data.model.SupportedPlatform
+import java.util.regex.Pattern
+
+/**
+ * URL Router untuk mendeteksi jenis platform media (Instagram, TikTok, X, atau Direct Link)
+ * berdasarkan pola Regex domain dan struktur URL.
+ */
+object PlatformDetector {
+
+    private val INSTAGRAM_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:instagram\\.com|instagr\\.am)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val TIKTOK_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:tiktok\\.com|douyin\\.com)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val X_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:twitter\\.com|x\\.com)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val GENERIC_HTTP_URL = Pattern.compile(
+        "^https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    /**
+     * Mendeteksi platform dari URL input.
+     * Mengembalikan SupportedPlatform yang sesuai, atau UNKNOWN jika bukan URL HTTP valid.
+     */
+    fun detectPlatform(url: String): SupportedPlatform {
+        val trimmed = url.trim()
+        if (trimmed.isBlank() || !GENERIC_HTTP_URL.matcher(trimmed).matches()) {
+            return SupportedPlatform.UNKNOWN
+        }
+
+        return when {
+            INSTAGRAM_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.INSTAGRAM
+            TIKTOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.TIKTOK
+            X_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.X
+            else -> SupportedPlatform.DIRECT_LINK
+        }
+    }
+
+    /**
+     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, TikTok, X).
+     */
+    fun isSocialMedia(url: String): Boolean {
+        val platform = detectPlatform(url)
+        return platform == SupportedPlatform.INSTAGRAM ||
+               platform == SupportedPlatform.TIKTOK ||
+               platform == SupportedPlatform.X
+    }
+
+    /**
+     * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial
+     * (Instagram, TikTok, X) yang wajib dibatasi 1–2 thread guna mematuhi
+     * Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
+     */
+    fun isSocialCdn(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("cdninstagram.com") ||
+               lower.contains("fbcdn.net") ||
+               lower.contains("tiktokcdn.com") ||
+               lower.contains("byteoversea.com") ||
+               lower.contains("ibytedtos.com") ||
+               lower.contains("twimg.com") ||
+               lower.contains("video.twimg.com")
+    }
+}
