@@ -26,27 +26,27 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
-### 🟢 FASE 1: Fondasi Dependensi, Konfigurasi Gradle & Izin Sistem
+### 🟢 FASE 1: Fondasi Dependensi, Konfigurasi Gradle & Izin Sistem (SELESAI ✅)
 > **Tujuan:** Menyiapkan seluruh pustaka pihak ketiga dan hak akses Android yang diwajibkan oleh arsitektur.
 
-- [ ] **1.1. Konfigurasi Version Catalog (`gradle/libs.versions.toml`)**
-  - [ ] Tambahkan plugin KSP (`com.google.devtools.ksp`).
-  - [ ] Tambahkan pustaka Room (`androidx.room:room-runtime`, `androidx.room:room-ktx`, `androidx.room:room-compiler`).
-  - [ ] Tambahkan pustaka WorkManager (`androidx.work:work-runtime-ktx`).
-  - [ ] Tambahkan pustaka Networking: OkHttp (`com.squareup.okhttp3:okhttp`, `logging-interceptor`) dan Jsoup (`org.jsoup:jsoup`).
-  - [ ] Tambahkan pustaka DataStore Preferences (`androidx.datastore:datastore-preferences`) untuk persistensi pengaturan.
-- [ ] **1.2. Update Build Scripts (`build.gradle.kts` & `app/build.gradle.kts`)**
-  - [ ] Terapkan plugin KSP di root dan modul `:app`.
-  - [ ] Daftarkan dependensi Room, WorkManager, OkHttp, Jsoup, dan DataStore.
-  - [ ] Sinkronkan Gradle (`Sync Project`) dan pastikan build lolos tanpa konflik versi.
-- [ ] **1.3. Konfigurasi Android Manifest (`AndroidManifest.xml`)**
-  - [ ] Tambahkan permission:
+- [x] **1.1. Konfigurasi Version Catalog (`gradle/libs.versions.toml`)**
+  - [x] Tambahkan plugin KSP (`com.google.devtools.ksp`).
+  - [x] Tambahkan pustaka Room (`androidx.room:room-runtime`, `androidx.room:room-ktx`, `androidx.room:room-compiler`).
+  - [x] Tambahkan pustaka WorkManager (`androidx.work:work-runtime-ktx`).
+  - [x] Tambahkan pustaka Networking: OkHttp (`com.squareup.okhttp3:okhttp`, `logging-interceptor`) dan Jsoup (`org.jsoup:jsoup`).
+  - [x] Tambahkan pustaka DataStore Preferences (`androidx.datastore:datastore-preferences`) untuk persistensi pengaturan.
+- [x] **1.2. Update Build Scripts (`build.gradle.kts` & `app/build.gradle.kts`)**
+  - [x] Terapkan plugin KSP di root dan modul `:app`.
+  - [x] Daftarkan dependensi Room, WorkManager, OkHttp, Jsoup, dan DataStore.
+  - [x] Sinkronkan Gradle (`Sync Project`) dan pastikan build lolos tanpa konflik versi.
+- [x] **1.3. Konfigurasi Android Manifest (`AndroidManifest.xml`)**
+  - [x] Tambahkan permission:
     - `android.permission.INTERNET`
     - `android.permission.ACCESS_NETWORK_STATE`
     - `android.permission.POST_NOTIFICATIONS` (Android 13+)
     - `android.permission.READ_MEDIA_IMAGES` & `READ_MEDIA_VIDEO` (Android 13+)
     - `android.permission.WRITE_EXTERNAL_STORAGE` (maxSdkVersion=28)
-  - [ ] Daftarkan `<intent-filter>` untuk menerima tautan dari Share Sheet:
+  - [x] Daftarkan `<intent-filter>` untuk menerima tautan dari Share Sheet:
     ```xml
     <action android:name="android.intent.action.SEND" />
     <category android:name="android.intent.category.DEFAULT" />
