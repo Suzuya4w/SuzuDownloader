@@ -19,6 +19,17 @@ enum class HistoryViewMode {
     LIST,
 }
 
+enum class HistorySortMode {
+    NEWEST,
+    OLDEST,
+    NAME_ASC,
+    NAME_DESC,
+    SIZE_DESC,
+    SIZE_ASC,
+    STATUS_ACTIVE_FIRST,
+    STATUS_COMPLETED_FIRST,
+}
+
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val context: Context? = null,
@@ -50,6 +61,7 @@ class UserPreferencesRepository(
         val STANDBY_NOTIFICATION = booleanPreferencesKey("standby_notification")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val HISTORY_VIEW_MODE = stringPreferencesKey("history_view_mode")
+        val HISTORY_SORT_MODE = stringPreferencesKey("history_sort_mode")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -112,6 +124,23 @@ class UserPreferencesRepository(
             }
         }
 
+    val historySortMode: Flow<HistorySortMode> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            val modeName = preferences[PreferencesKeys.HISTORY_SORT_MODE] ?: HistorySortMode.NEWEST.name
+            try {
+                HistorySortMode.valueOf(modeName)
+            } catch (_: Exception) {
+                HistorySortMode.NEWEST
+            }
+        }
+
     suspend fun setThemeMode(mode: AppThemeMode) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.THEME_MODE] = mode.name
@@ -134,6 +163,12 @@ class UserPreferencesRepository(
     suspend fun setHistoryViewMode(mode: HistoryViewMode) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.HISTORY_VIEW_MODE] = mode.name
+        }
+    }
+
+    suspend fun setHistorySortMode(mode: HistorySortMode) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.HISTORY_SORT_MODE] = mode.name
         }
     }
 }

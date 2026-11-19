@@ -289,12 +289,15 @@ fun MainApp(
                         Screen.HOME -> {
                             val activeDownloads by homeViewModel.activeDownloads.collectAsState()
                             val homeViewMode by homeViewModel.viewMode.collectAsState()
+                            val homeSortMode by homeViewModel.sortMode.collectAsState()
                             HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 uiState = homeUiState,
                                 activeDownloads = activeDownloads,
                                 viewMode = homeViewMode,
+                                sortMode = homeSortMode,
                                 onToggleViewMode = homeViewModel::toggleViewMode,
+                                onSortModeChange = homeViewModel::setSortMode,
                                 onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                                 onDownloadUrl = homeViewModel::downloadUrl,
                                 onCancelDownload = homeViewModel::cancelDownload,

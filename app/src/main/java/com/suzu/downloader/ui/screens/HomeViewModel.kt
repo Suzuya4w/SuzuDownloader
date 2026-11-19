@@ -11,6 +11,7 @@ import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
+import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
@@ -67,6 +68,24 @@ class HomeViewModel(
                 preferencesRepository.setHistoryViewMode(nextMode)
             } else {
                 _fallbackViewMode.value = nextMode
+            }
+        }
+    }
+
+    private val _fallbackSortMode = MutableStateFlow(HistorySortMode.NEWEST)
+    val sortMode: StateFlow<HistorySortMode> = preferencesRepository?.historySortMode
+        ?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HistorySortMode.NEWEST,
+        ) ?: _fallbackSortMode
+
+    fun setSortMode(mode: HistorySortMode) {
+        viewModelScope.launch {
+            if (preferencesRepository != null) {
+                preferencesRepository.setHistorySortMode(mode)
+            } else {
+                _fallbackSortMode.value = mode
             }
         }
     }

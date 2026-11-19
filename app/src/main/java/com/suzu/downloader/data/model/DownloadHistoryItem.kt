@@ -1,5 +1,10 @@
 package com.suzu.downloader.data.model
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+
 enum class SupportedPlatform(val displayName: String) {
     INSTAGRAM("Instagram"),
     FACEBOOK("Facebook"),
@@ -72,4 +77,23 @@ fun DownloadHistoryItem.toEntity(): com.suzu.downloader.data.local.entity.Downlo
         isVideo = isVideo,
         timestamp = timestamp,
     )
+}
+
+fun DownloadHistoryItem.getFileSizeBytes(context: Context): Long {
+    val uriStr = mediaUri ?: return 0L
+    return try {
+        val uri = Uri.parse(uriStr)
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            File(uri.path.orEmpty()).length()
+        } else {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex != -1 && cursor.moveToFirst()) {
+                    cursor.getLong(sizeIndex)
+                } else 0L
+            } ?: 0L
+        }
+    } catch (_: Exception) {
+        0L
+    }
 }
