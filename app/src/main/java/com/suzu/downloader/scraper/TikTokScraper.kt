@@ -35,40 +35,25 @@ class TikTokScraper(
                 }
             }
 
-            var result: Result<MediaItem>? = null
-
-            // 1. Ekstraksi via API TikWM (mendukung video HD & slideshow foto tanpa watermark)
-            try {
-                val apiUrl = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(url, "UTF-8")}"
-                val apiRequest = Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    .build()
-
-                client.newCall(apiRequest).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body?.string().orEmpty()
-                        val parsed = parseTikWmJson(body, url)
-                        if (parsed.isSuccess) {
-                            result = parsed
-                        }
-                    }
-                }
-            } catch (_: Exception) {
+            // 1. Tier 1: Ekstraksi via API TikWM (mendukung video HD & slideshow foto tanpa watermark)
+            val tikWmResult = extractViaTikWm(url)
+            if (tikWmResult.isSuccess) {
+                return@runCatching tikWmResult.getOrThrow()
             }
 
-            if (result != null && result!!.isSuccess) {
-                return@runCatching result!!.getOrThrow()
-            }
-
-            // 2. Fallback via SSSTik jika TikWM gagal
+            // 2. Tier 2: Fallback via SSSTik jika TikWM gagal (video & audio)
             val ssstikFallback = extractViaSsstik(url)
             if (ssstikFallback.isSuccess) {
                 return@runCatching ssstikFallback.getOrThrow()
             }
 
-            // 3. Fallback: Ekstraksi langsung dari HTML TikTok jika kedua API eksternal gagal
+            // 3. Tier 3: Fallback via TikMate jika SSSTik gagal (video HD tanpa watermark)
+            val tikMateFallback = extractViaTikMate(url)
+            if (tikMateFallback.isSuccess) {
+                return@runCatching tikMateFallback.getOrThrow()
+            }
+
+            // 4. Tier 4: Fallback ekstraksi langsung dari HTML TikTok jika seluruh API eksternal gagal
             val pageRequest = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -90,6 +75,30 @@ class TikTokScraper(
                 val html = response.body?.string().orEmpty()
                 parseHtml(html, url).getOrThrow()
             }
+        }
+    }
+
+    /**
+     * Mengekstrak media TikTok melalui endpoint TikWM.
+     */
+    fun extractViaTikWm(url: String): Result<MediaItem> {
+        return try {
+            val apiUrl = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(url, "UTF-8")}"
+            val apiRequest = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .build()
+
+            client.newCall(apiRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(IOException("HTTP ${response.code} saat mengakses TikWM"))
+                }
+                val body = response.body?.string().orEmpty()
+                parseTikWmJson(body, url)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -199,6 +208,73 @@ class TikTokScraper(
         }
 
         return Result.failure(IOException("Gagal mengekstrak tautan media dari SSSTik"))
+    }
+
+    /**
+     * Mengekstrak media TikTok melalui endpoint TikMate.
+     */
+    fun extractViaTikMate(url: String): Result<MediaItem> {
+        return try {
+            val formBody = FormBody.Builder()
+                .add("url", url)
+                .build()
+
+            val request = Request.Builder()
+                .url("https://api.tikmate.app/api/lookup")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .header("Origin", "https://tikmate.app")
+                .header("Referer", "https://tikmate.app/")
+                .post(formBody)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(IOException("HTTP ${response.code} saat mengakses TikMate"))
+                }
+                val body = response.body?.string().orEmpty()
+                parseTikMateJson(body, url)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mem-parsing response JSON dari endpoint TikMate.
+     */
+    fun parseTikMateJson(jsonString: String, originalUrl: String): Result<MediaItem> {
+        val json = JSONObject(jsonString)
+        if (!json.optBoolean("success", false)) {
+            val msg = json.optString("message", "TikMate API lookup gagal")
+            return Result.failure(IOException(msg))
+        }
+
+        val videoId = json.optString("id").takeIf { it.isNotBlank() }
+            ?: extractIdFromUrl(originalUrl)
+            ?: "${System.currentTimeMillis()}"
+
+        val hdToken = json.optString("hd_token").takeIf { it.isNotBlank() }
+        val token = json.optString("token").takeIf { it.isNotBlank() }
+
+        val downloadUrl = when {
+            hdToken != null -> "https://tikmate.app/download/$hdToken/$videoId.mp4?hd=1"
+            token != null -> "https://tikmate.app/download/$token/$videoId.mp4"
+            else -> return Result.failure(IOException("TikMate tidak mengembalikan token unduhan yang valid"))
+        }
+
+        val cover = json.optString("cover").takeIf { it.isNotBlank() }
+        val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+
+        return Result.success(
+            MediaItem(
+                title = title,
+                downloadUrls = listOf(downloadUrl),
+                isVideo = true,
+                sourcePlatform = "TikTok",
+                thumbnailUri = cover,
+                audioUrl = null,
+            )
+        )
     }
 
     /**

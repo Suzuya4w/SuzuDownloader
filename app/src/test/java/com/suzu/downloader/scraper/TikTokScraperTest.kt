@@ -111,4 +111,60 @@ class TikTokScraperTest {
         assertTrue(item.title.endsWith(".mp3"))
         assertTrue(item.title.contains("7142393838903102234"))
     }
+
+    @Test
+    fun parseTikMateJson_withHdToken_prefersHdDownloadUrl() {
+        val json = """
+            {
+                "success": true,
+                "id": "7106594312292453675",
+                "token": "token_regular",
+                "hd_token": "token_hd_quality",
+                "cover": "https://p16-sign.tiktokcdn.com/cover.jpg",
+                "desc": "Check out frogs!"
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikMateJson(json, "https://www.tiktok.com/@tiktok/video/7106594312292453675")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertTrue(item.isVideo)
+        assertEquals("https://tikmate.app/download/token_hd_quality/7106594312292453675.mp4?hd=1", item.downloadUrls.first())
+        assertEquals("https://p16-sign.tiktokcdn.com/cover.jpg", item.thumbnailUri)
+        assertEquals("TikTok", item.sourcePlatform)
+        assertTrue(item.title.endsWith(".mp4"))
+    }
+
+    @Test
+    fun parseTikMateJson_withoutHdToken_usesRegularToken() {
+        val json = """
+            {
+                "success": true,
+                "id": "7106594312292453675",
+                "token": "token_regular_only",
+                "cover": "https://p16-sign.tiktokcdn.com/cover.jpg"
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikMateJson(json, "https://www.tiktok.com/@tiktok/video/7106594312292453675")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertTrue(item.isVideo)
+        assertEquals("https://tikmate.app/download/token_regular_only/7106594312292453675.mp4", item.downloadUrls.first())
+    }
+
+    @Test
+    fun parseTikMateJson_whenSuccessFalse_returnsFailure() {
+        val json = """
+            {
+                "success": false,
+                "message": "Video not found"
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikMateJson(json, "https://www.tiktok.com/@tiktok/video/7106594312292453675")
+        assertTrue(result.isFailure)
+    }
 }
