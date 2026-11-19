@@ -4,13 +4,14 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 
 /**
  * Komponen native Android untuk mengekstraksi track audio dari video (MP4/MKV)
- * menjadi file audio .m4a secara lossless tanpa re-encoding dan tanpa library eksternal.
+ * menjadi file audio (.m4a / .ogg) secara lossless tanpa re-encoding dan tanpa library eksternal.
  */
 object AudioExtractor {
 
@@ -22,6 +23,7 @@ object AudioExtractor {
             extractor.setDataSource(sourceVideo.absolutePath)
             var audioTrackIndex = -1
             var audioFormat: MediaFormat? = null
+            var audioMime = ""
 
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
@@ -29,6 +31,7 @@ object AudioExtractor {
                 if (mime.startsWith("audio/")) {
                     audioTrackIndex = i
                     audioFormat = format
+                    audioMime = mime
                     break
                 }
             }
@@ -39,7 +42,17 @@ object AudioExtractor {
 
             extractor.selectTrack(audioTrackIndex)
 
-            muxer = MediaMuxer(outputAudio.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            // Pilih container muxer yang tepat sesuai codec audio
+            val muxerFormat = when {
+                audioMime.equals("audio/opus", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
+                }
+                else -> {
+                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+                }
+            }
+
+            muxer = MediaMuxer(outputAudio.absolutePath, muxerFormat)
             val muxerTrackIndex = muxer.addTrack(audioFormat)
             muxer.start()
 

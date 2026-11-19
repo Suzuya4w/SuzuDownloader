@@ -290,12 +290,23 @@ fun MainApp(
                             val activeDownloads by homeViewModel.activeDownloads.collectAsState()
                             val homeViewMode by homeViewModel.viewMode.collectAsState()
                             val homeSortMode by homeViewModel.sortMode.collectAsState()
+                            val previewMediaItem by homeViewModel.previewMediaItem.collectAsState()
+                            val isExtracting by homeViewModel.isExtracting.collectAsState()
                             HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 uiState = homeUiState,
                                 activeDownloads = activeDownloads,
                                 viewMode = homeViewMode,
                                 sortMode = homeSortMode,
+                                previewMediaItem = previewMediaItem,
+                                isExtracting = isExtracting,
+                                onDismissPreview = homeViewModel::dismissPreview,
+                                onFormatSelected = { media, option ->
+                                    homeViewModel.confirmFormatDownload(media, option)
+                                },
+                                onDownloadAllCarousel = { media ->
+                                    homeViewModel.confirmDownloadAllCarousel(media)
+                                },
                                 onToggleViewMode = homeViewModel::toggleViewMode,
                                 onSortModeChange = homeViewModel::setSortMode,
                                 onNavigateToSettings = { currentScreen = Screen.SETTINGS },

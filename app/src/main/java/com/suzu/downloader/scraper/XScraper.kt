@@ -1,5 +1,6 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ class XScraper(
             var videoUrl: String? = null
             val imageUrls = mutableListOf<String>()
             var previewImage: String? = null
+            val formatOptions = mutableListOf<MediaFormatOption>()
 
             // 1. Ekstraksi via Twitter Syndication API (Anonim & mendukung multi-bitrate)
             val syndicationUrl = "https://cdn.syndication.twimg.com/tweet-result?id=$tweetId&lang=en&token=x"
@@ -62,21 +64,55 @@ class XScraper(
 
                                         var maxBitrate = -1
                                         var bestVariantUrl: String? = null
+                                        val videoVariants = mutableListOf<Pair<Int, String>>()
 
                                         for (j in 0 until variants.length()) {
                                             val variant = variants.getJSONObject(j)
                                             val contentType = variant.optString("content_type")
                                             if (contentType == "video/mp4") {
                                                 val bitrate = variant.optInt("bitrate", 0)
-                                                if (bitrate > maxBitrate) {
-                                                    maxBitrate = bitrate
-                                                    bestVariantUrl = variant.optString("url")
+                                                val vUrl = variant.optString("url")
+                                                if (vUrl.isNotBlank()) {
+                                                    videoVariants.add(bitrate to vUrl)
+                                                    if (bitrate > maxBitrate) {
+                                                        maxBitrate = bitrate
+                                                        bestVariantUrl = vUrl
+                                                    }
                                                 }
                                             }
                                         }
 
+                                        videoVariants.sortByDescending { it.first }
+                                        for ((bitrate, vUrl) in videoVariants) {
+                                            val (label, quality) = when {
+                                                bitrate >= 2_000_000 -> "1080p (Full HD)" to "1080p"
+                                                bitrate >= 800_000 -> "720p (HD)" to "720p"
+                                                bitrate >= 400_000 -> "480p (SD)" to "480p"
+                                                else -> "360p (Hemat Kuota)" to "360p"
+                                            }
+                                            formatOptions.add(
+                                                MediaFormatOption(
+                                                    id = "x_${bitrate}",
+                                                    label = label,
+                                                    downloadUrl = vUrl,
+                                                    isVideo = true,
+                                                    qualityLabel = quality,
+                                                )
+                                            )
+                                        }
+
                                         if (bestVariantUrl != null) {
                                             videoUrl = bestVariantUrl
+                                            formatOptions.add(
+                                                MediaFormatOption(
+                                                    id = "x_audio",
+                                                    label = "Audio Saja (M4A)",
+                                                    downloadUrl = bestVariantUrl,
+                                                    isVideo = false,
+                                                    qualityLabel = "Audio",
+                                                    ext = "m4a",
+                                                )
+                                            )
                                         }
                                     }
                                 } else if (type == "photo") {
@@ -121,6 +157,19 @@ class XScraper(
                 throw IOException("Gagal mengekstrak media X/Twitter. Postingan mungkin tidak berisi media atau akun dibatasi.")
             }
 
+            val isCarousel = !isVideo && imageUrls.size > 1
+            if (isCarousel) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "x_all_photos",
+                        label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                        downloadUrl = imageUrls.first(),
+                        isVideo = false,
+                        qualityLabel = "${imageUrls.size} Foto",
+                    )
+                )
+            }
+
             val extension = if (isVideo) "mp4" else "jpg"
             val title = "Suzu_X_${tweetId}_${System.currentTimeMillis()}.$extension"
 
@@ -130,6 +179,8 @@ class XScraper(
                 isVideo = isVideo,
                 sourcePlatform = "X",
                 thumbnailUri = previewImage ?: downloadUrls.firstOrNull(),
+                formatOptions = formatOptions,
+                isCarousel = isCarousel,
             )
         }
     }

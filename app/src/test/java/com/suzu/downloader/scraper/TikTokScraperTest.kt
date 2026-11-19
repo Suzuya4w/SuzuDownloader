@@ -34,6 +34,8 @@ class TikTokScraperTest {
         assertEquals("https://tikwm.com/video/media/play_hd.mp4", item.downloadUrls.first())
         assertEquals("TikTok", item.sourcePlatform)
         assertTrue(item.title.endsWith(".mp4"))
+        assertTrue(item.formatOptions.any { it.id == "tiktok_hd" })
+        assertTrue(item.formatOptions.any { it.id == "tiktok_sd" })
     }
 
     @Test
@@ -67,6 +69,8 @@ class TikTokScraperTest {
         assertEquals("https://p16-sign.tiktokcdn.com/photo_3.jpg", item.downloadUrls[2])
         assertTrue("Judul harus berekstensi .jpg", item.title.endsWith(".jpg"))
         assertTrue("Judul harus memuat kata Photo", item.title.contains("Photo"))
+        assertTrue("Harus ditandai sebagai carousel", item.isCarousel)
+        assertTrue(item.formatOptions.any { it.id == "tiktok_all_photos" })
     }
 
     @Test

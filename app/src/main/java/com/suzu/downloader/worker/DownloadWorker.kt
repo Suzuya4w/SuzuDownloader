@@ -50,6 +50,8 @@ class DownloadWorker(
         const val KEY_PLATFORM = "key_platform"
         const val KEY_DOWNLOADED_BYTES = "key_downloaded_bytes"
         const val KEY_TOTAL_BYTES = "key_total_bytes"
+        const val KEY_DIRECT_URL = "key_direct_url"
+        const val KEY_CUSTOM_TITLE = "key_custom_title"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -58,17 +60,19 @@ class DownloadWorker(
         val localizedContext = LocaleHelper.getLocalizedContext(applicationContext)
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
         val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
+        val directMediaUrl = inputData.getString(KEY_DIRECT_URL)?.trim()
+        val customTitle = inputData.getString(KEY_CUSTOM_TITLE)?.trim()
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
-        if (targetUrl.isBlank()) {
+        if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
         }
 
         // 1. Evaluasi jenis platform
-        val platform = PlatformDetector.detectPlatform(targetUrl)
-        if (platform == SupportedPlatform.UNKNOWN) {
+        val platform = PlatformDetector.detectPlatform(targetUrl.ifBlank { directMediaUrl.orEmpty() })
+        if (platform == SupportedPlatform.UNKNOWN && directMediaUrl.isNullOrBlank()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
@@ -105,25 +109,38 @@ class DownloadWorker(
         val mediaStoreManager = MediaStoreManager(applicationContext)
         val downloadEngine = MultiThreadDownloadEngine()
 
-        // 2. Ekstraksi raw media via Scraper Engine
-        val scraper = ScraperFactory.getScraper(platform)
-        val extractionResult = scraper.extract(targetUrl)
+        // 2. Dapatkan MediaItem (langsung dari directMediaUrl jika tersedia, atau ekstrak via Scraper)
+        val rawMediaItem = if (!directMediaUrl.isNullOrBlank()) {
+            val title = customTitle?.takeIf { it.isNotBlank() }
+                ?: (targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
+                ?: "Suzu_Download_${System.currentTimeMillis()}.${if (isAudioOnly) "m4a" else "mp4"}")
+            com.suzu.downloader.data.model.MediaItem(
+                title = title,
+                downloadUrls = listOf(directMediaUrl),
+                isVideo = !isAudioOnly,
+                sourcePlatform = platform.displayName,
+                thumbnailUri = null,
+            )
+        } else {
+            val scraper = ScraperFactory.getScraper(platform)
+            val extractionResult = scraper.extract(targetUrl)
 
-        if (extractionResult.isFailure) {
-            val exception = extractionResult.exceptionOrNull()
-            val errorMsg = exception?.message ?: "Gagal mengekstrak media"
-            if (errorMsg == "TIKTOK_MUSIC_PAGE") {
-                showToast(localizedContext.getString(R.string.error_tiktok_music_page))
-            } else {
-                showToast(localizedContext.getString(R.string.error_private_or_invalid))
+            if (extractionResult.isFailure) {
+                val exception = extractionResult.exceptionOrNull()
+                val errorMsg = exception?.message ?: "Gagal mengekstrak media"
+                if (errorMsg == "TIKTOK_MUSIC_PAGE") {
+                    showToast(localizedContext.getString(R.string.error_tiktok_music_page))
+                } else {
+                    showToast(localizedContext.getString(R.string.error_private_or_invalid))
+                }
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
+                recordFailure(repository, fallbackTitle, platform.displayName, targetUrl, errorMsg, isAudioOnly)
+                return Result.failure(workDataOf(KEY_ERROR to errorMsg))
             }
-            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
-            recordFailure(repository, fallbackTitle, platform.displayName, targetUrl, errorMsg, isAudioOnly)
-            return Result.failure(workDataOf(KEY_ERROR to errorMsg))
-        }
 
-        val rawMediaItem = extractionResult.getOrThrow()
+            extractionResult.getOrThrow()
+        }
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)

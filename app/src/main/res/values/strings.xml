@@ -156,4 +156,10 @@
     <string name="download_failed">Failed</string>
     <string name="action_retry">Retry</string>
     <string name="retrying_download">Retrying download…</string>
+    <string name="title_quality_picker">Choose Quality</string>
+    <string name="title_carousel_picker">Carousel Post</string>
+    <string name="carousel_slides_count">%d media slides detected</string>
+    <string name="action_download_all">Download All (%d)</string>
+    <string name="checking_media_info">Checking link &amp; media info…</string>
+    <string name="select_format_hint">Select resolution or format:</string>
 </resources>

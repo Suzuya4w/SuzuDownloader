@@ -1,5 +1,6 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
@@ -117,27 +118,29 @@ class FacebookScraper(
     fun parseHtml(html: String, originalUrl: String): Result<MediaItem> {
         val doc = Jsoup.parse(html)
         var videoUrl: String? = null
+        var hdUrl: String? = null
+        var sdUrl: String? = null
 
         // 1. Prioritaskan JSON embedded script (HD URL lebih diutamakan daripada SD)
         val hdMatcher = HD_URL_PATTERN.matcher(html)
         while (hdMatcher.find()) {
             val candidate = unescapeJsonUrl(hdMatcher.group(1).orEmpty())
             if (isValidDirectVideoUrl(candidate)) {
-                videoUrl = candidate
+                hdUrl = candidate
                 break
             }
         }
 
-        if (videoUrl.isNullOrBlank()) {
-            val sdMatcher = SD_URL_PATTERN.matcher(html)
-            while (sdMatcher.find()) {
-                val candidate = unescapeJsonUrl(sdMatcher.group(1).orEmpty())
-                if (isValidDirectVideoUrl(candidate)) {
-                    videoUrl = candidate
-                    break
-                }
+        val sdMatcher = SD_URL_PATTERN.matcher(html)
+        while (sdMatcher.find()) {
+            val candidate = unescapeJsonUrl(sdMatcher.group(1).orEmpty())
+            if (isValidDirectVideoUrl(candidate)) {
+                sdUrl = candidate
+                break
             }
         }
+
+        videoUrl = hdUrl ?: sdUrl
 
         // 2. Coba ekstraksi dari OpenGraph video tags (hanya jika berupa direct video URL valid)
         if (videoUrl.isNullOrBlank()) {
@@ -207,6 +210,40 @@ class FacebookScraper(
 
         val fileName = "Suzu_FB_${safeTitlePrefix}_${videoId}.mp4"
 
+        val formatOptions = mutableListOf<MediaFormatOption>()
+        if (!hdUrl.isNullOrBlank()) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "fb_hd",
+                    label = "HD (Kualitas Tinggi)",
+                    downloadUrl = hdUrl,
+                    isVideo = true,
+                    qualityLabel = "HD",
+                )
+            )
+        }
+        if (!sdUrl.isNullOrBlank() && sdUrl != hdUrl) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "fb_sd",
+                    label = "SD (Standar / Hemat Kuota)",
+                    downloadUrl = sdUrl,
+                    isVideo = true,
+                    qualityLabel = "SD",
+                )
+            )
+        }
+        formatOptions.add(
+            MediaFormatOption(
+                id = "fb_audio",
+                label = "Audio Saja (M4A)",
+                downloadUrl = videoUrl,
+                isVideo = false,
+                qualityLabel = "Audio",
+                ext = "m4a",
+            )
+        )
+
         return Result.success(
             MediaItem(
                 title = fileName,
@@ -214,6 +251,7 @@ class FacebookScraper(
                 isVideo = true,
                 sourcePlatform = "Facebook",
                 thumbnailUri = imageUrl,
+                formatOptions = formatOptions,
             )
         )
     }

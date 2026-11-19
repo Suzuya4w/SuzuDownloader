@@ -1,6 +1,19 @@
 package com.suzu.downloader.data.model
 
 /**
+ * Pilihan format / resolusi unduhan spesifik (misal HD 1080p, SD 720p, Audio MP3).
+ */
+data class MediaFormatOption(
+    val id: String,
+    val label: String,
+    val downloadUrl: String,
+    val isVideo: Boolean = true,
+    val qualityLabel: String? = null,
+    val fileSizeEstimate: Long? = null,
+    val ext: String = "mp4",
+)
+
+/**
  * Representasi seragam hasil ekstraksi media baik dari media sosial maupun tautan langsung.
  *
  * @property title Nama unik file atau judul postingan
@@ -8,6 +21,9 @@ package com.suzu.downloader.data.model
  * @property isVideo True jika media berupa video, False jika foto atau dokumen
  * @property sourcePlatform Sumber platform ("Instagram", "TikTok", "X", "DirectLink")
  * @property thumbnailUri URL gambar pratonton/thumbnail jika tersedia
+ * @property audioUrl URL direct audio jika tersedia langsung dari platform
+ * @property formatOptions Daftar opsi kualitas/resolusi yang dapat dipilih pengguna
+ * @property isCarousel True jika postingan berupa carousel multi-slide (Instagram / TikTok Photo)
  */
 data class MediaItem(
     val title: String,
@@ -16,4 +32,6 @@ data class MediaItem(
     val sourcePlatform: String,
     val thumbnailUri: String? = null,
     val audioUrl: String? = null,
+    val formatOptions: List<MediaFormatOption> = emptyList(),
+    val isCarousel: Boolean = false,
 )

@@ -1,5 +1,6 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
@@ -306,6 +307,15 @@ class TikTokScraper(
             }
             if (imageUrls.isNotEmpty()) {
                 val title = "Suzu_TikTok_Photo_${videoId}_${System.currentTimeMillis()}.jpg"
+                val formatOptions = listOf(
+                    MediaFormatOption(
+                        id = "tiktok_all_photos",
+                        label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                        downloadUrl = imageUrls.first(),
+                        isVideo = false,
+                        qualityLabel = "${imageUrls.size} Foto",
+                    )
+                )
                 return Result.success(
                     MediaItem(
                         title = title,
@@ -313,21 +323,59 @@ class TikTokScraper(
                         isVideo = false,
                         sourcePlatform = "TikTok",
                         thumbnailUri = coverUrl ?: imageUrls.firstOrNull(),
+                        formatOptions = formatOptions,
+                        isCarousel = imageUrls.size > 1,
                     )
                 )
             }
         }
 
         // B. Konten Video Standar (Maksimal: Prioritaskan 'hdplay', lalu 'play', lalu 'wmplay')
-        val videoUrl = data.optString("hdplay").takeIf { it.isNotBlank() }
-            ?: data.optString("play").takeIf { it.isNotBlank() }
-            ?: data.optString("wmplay").takeIf { it.isNotBlank() }
+        val hdplay = data.optString("hdplay").takeIf { it.isNotBlank() }
+        val play = data.optString("play").takeIf { it.isNotBlank() }
+        val videoUrl = hdplay ?: play ?: data.optString("wmplay").takeIf { it.isNotBlank() }
 
         if (videoUrl.isNullOrBlank()) {
             return Result.failure(IOException("Tidak ditemukan URL video TikTok yang valid."))
         }
 
         val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
+
+        val formatOptions = mutableListOf<MediaFormatOption>()
+        if (hdplay != null) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "tiktok_hd",
+                    label = "Video HD (Tanpa Watermark)",
+                    downloadUrl = hdplay,
+                    isVideo = true,
+                    qualityLabel = "HD",
+                )
+            )
+        }
+        if (play != null && play != hdplay) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "tiktok_sd",
+                    label = "Video Standar (Ukuran Ringan)",
+                    downloadUrl = play,
+                    isVideo = true,
+                    qualityLabel = "SD",
+                )
+            )
+        }
+        if (musicUrl != null) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "tiktok_music",
+                    label = "Audio Musik Asli (MP3)",
+                    downloadUrl = musicUrl,
+                    isVideo = false,
+                    qualityLabel = "MP3",
+                    ext = "mp3",
+                )
+            )
+        }
 
         val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
         return Result.success(
@@ -338,6 +386,7 @@ class TikTokScraper(
                 sourcePlatform = "TikTok",
                 thumbnailUri = coverUrl,
                 audioUrl = musicUrl,
+                formatOptions = formatOptions,
             )
         )
     }

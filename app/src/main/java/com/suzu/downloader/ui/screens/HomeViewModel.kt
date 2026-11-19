@@ -10,11 +10,14 @@ import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaFormatOption
+import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import kotlinx.coroutines.Dispatchers
@@ -24,10 +27,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface HomeUiEvent {
     data class ShowToast(val message: String) : HomeUiEvent
@@ -294,6 +299,53 @@ class HomeViewModel(
         }
     }
 
+    private val _previewMediaItem = MutableStateFlow<MediaItem?>(null)
+    val previewMediaItem: StateFlow<MediaItem?> = _previewMediaItem.asStateFlow()
+
+    private val _isExtracting = MutableStateFlow(false)
+    val isExtracting: StateFlow<Boolean> = _isExtracting.asStateFlow()
+
+    fun dismissPreview() {
+        _previewMediaItem.value = null
+    }
+
+    fun confirmFormatDownload(mediaItem: MediaItem, option: MediaFormatOption) {
+        _previewMediaItem.value = null
+        if (application == null) return
+        viewModelScope.launch {
+            val isAudio = option.ext in listOf("mp3", "m4a", "ogg") || !option.isVideo
+            val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".mp3" else ".mp4"
+            val title = if (mediaItem.title.contains('.')) {
+                mediaItem.title.substringBeforeLast('.') + ext
+            } else {
+                "${mediaItem.title}$ext"
+            }
+            DownloadWorkManager.enqueue(
+                context = application,
+                url = mediaItem.title,
+                isAudioOnly = isAudio,
+                customTitle = title,
+                directMediaUrl = option.downloadUrl,
+            )
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
+        }
+    }
+
+    fun confirmDownloadAllCarousel(mediaItem: MediaItem) {
+        _previewMediaItem.value = null
+        if (application == null) return
+        viewModelScope.launch {
+            DownloadWorkManager.enqueue(
+                context = application,
+                url = mediaItem.downloadUrls.firstOrNull() ?: mediaItem.title,
+                isAudioOnly = false,
+            )
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
+        }
+    }
+
     fun downloadUrl(url: String, isAudioOnly: Boolean = false) {
         val trimmed = url.trim()
         if (trimmed.isBlank()) {
@@ -304,13 +356,39 @@ class HomeViewModel(
         }
 
         viewModelScope.launch {
-            if (application != null) {
-                DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = isAudioOnly)
-                val msg = if (isAudioOnly) "Memulai unduhan audio di latar belakang..." else "Memulai pengunduhan di latar belakang..."
-                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
-            } else {
+            if (application == null) {
                 _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $trimmed"))
+                return@launch
             }
+
+            // Jika mode Audio Saja langsung aktif, bypass picker resolusi video
+            if (isAudioOnly) {
+                DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = true)
+                _uiEvent.emit(HomeUiEvent.ShowToast("Memulai unduhan audio di latar belakang..."))
+                return@launch
+            }
+
+            _isExtracting.value = true
+            try {
+                val scraper = ScraperFactory.getScraperForUrl(trimmed)
+                val extractionResult = withContext(Dispatchers.IO) { scraper.extract(trimmed) }
+                _isExtracting.value = false
+
+                if (extractionResult.isSuccess) {
+                    val mediaItem = extractionResult.getOrThrow()
+                    // Jika ada beberapa opsi format/resolusi, atau merupakan carousel, tampilkan picker
+                    if (mediaItem.formatOptions.size > 1 || mediaItem.isCarousel) {
+                        _previewMediaItem.value = mediaItem
+                        return@launch
+                    }
+                }
+            } catch (_: Exception) {
+                _isExtracting.value = false
+            }
+
+            // Smart Fallback: Langsung unduh kualitas terbaik jika hanya 1 opsi atau tidak perlu interaksi
+            DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = false)
+            _uiEvent.emit(HomeUiEvent.ShowToast("Memulai pengunduhan di latar belakang..."))
         }
     }
 

@@ -36,8 +36,15 @@ object DownloadWorkManager {
 
     /**
      * Memasukkan pekerjaan pengunduhan ke antrean WorkManager.
+     * Mendukung opsi customTitle dan directMediaUrl jika resolusi/format spesifik telah dipilih pengguna.
      */
-    fun enqueue(context: Context, url: String, isAudioOnly: Boolean = false): UUID {
+    fun enqueue(
+        context: Context,
+        url: String,
+        isAudioOnly: Boolean = false,
+        customTitle: String? = null,
+        directMediaUrl: String? = null,
+    ): UUID {
         val isWifiOnly = UserPreferencesRepository.getDownloadOnlyWifiSync(context)
         val networkType = if (isWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
@@ -45,14 +52,20 @@ object DownloadWorkManager {
             .setRequiredNetworkType(networkType)
             .build()
 
-        val inputData = workDataOf(
-            DownloadWorker.KEY_URL to url.trim(),
-            DownloadWorker.KEY_AUDIO_ONLY to isAudioOnly,
-        )
+        val inputBuilder = androidx.work.Data.Builder()
+            .putString(DownloadWorker.KEY_URL, url.trim())
+            .putBoolean(DownloadWorker.KEY_AUDIO_ONLY, isAudioOnly)
+
+        if (!customTitle.isNullOrBlank()) {
+            inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, customTitle)
+        }
+        if (!directMediaUrl.isNullOrBlank()) {
+            inputBuilder.putString(DownloadWorker.KEY_DIRECT_URL, directMediaUrl)
+        }
 
         val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(constraints)
-            .setInputData(inputData)
+            .setInputData(inputBuilder.build())
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
                 15,

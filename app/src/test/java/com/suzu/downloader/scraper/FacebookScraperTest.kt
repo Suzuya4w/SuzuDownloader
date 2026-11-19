@@ -99,5 +99,11 @@ class FacebookScraperTest {
         assertEquals("https://video.fjog3-1.fna.fbcdn.net/o1/v/t2/f2/m367/hd_video.mp4?tag=hd", mediaItem.downloadUrls.first())
         assertTrue(mediaItem.title.contains("1795051749818"))
         assertTrue(mediaItem.title.contains("lucky_lucky"))
+
+        // Verifikasi formatOptions (HD, SD, dan Audio)
+        assertEquals(3, mediaItem.formatOptions.size)
+        assertEquals("fb_hd", mediaItem.formatOptions[0].id)
+        assertEquals("fb_sd", mediaItem.formatOptions[1].id)
+        assertEquals("fb_audio", mediaItem.formatOptions[2].id)
     }
 }

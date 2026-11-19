@@ -83,6 +83,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaFormatOption
+import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.MediaTypeCategory
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.model.getFileSizeBytes
@@ -94,6 +96,7 @@ import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.EmptyHistoryState
+import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
@@ -125,6 +128,11 @@ fun HomeScreen(
     onDeleteItem: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
     onBulkDelete: (List<DownloadHistoryItem>, Boolean) -> Unit = { _, _ -> },
     onShareItem: (DownloadHistoryItem) -> Unit = {},
+    previewMediaItem: MediaItem? = null,
+    isExtracting: Boolean = false,
+    onDismissPreview: () -> Unit = {},
+    onFormatSelected: (MediaItem, MediaFormatOption) -> Unit = { _, _ -> },
+    onDownloadAllCarousel: (MediaItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     var urlText by remember { mutableStateOf("") }
@@ -333,6 +341,28 @@ fun HomeScreen(
                         urlText = ""
                     },
                 )
+
+                if (isExtracting) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.checking_media_info),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
 
                 // Active Downloads Progress Card Section
                 if (activeDownloads.isNotEmpty()) {
@@ -921,6 +951,15 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (previewMediaItem != null) {
+        MediaPreviewBottomSheet(
+            mediaItem = previewMediaItem,
+            onDismissRequest = onDismissPreview,
+            onFormatSelected = { onFormatSelected(previewMediaItem, it) },
+            onDownloadAllCarousel = { onDownloadAllCarousel(previewMediaItem) },
+        )
     }
 }
 

@@ -156,4 +156,10 @@
     <string name="download_failed">Gagal</string>
     <string name="action_retry">Coba Lagi</string>
     <string name="retrying_download">Mencoba mengunduh kembali…</string>
+    <string name="title_quality_picker">Pilih Kualitas</string>
+    <string name="title_carousel_picker">Postingan Carousel</string>
+    <string name="carousel_slides_count">%d slide media terdeteksi</string>
+    <string name="action_download_all">Unduh Semua (%d)</string>
+    <string name="checking_media_info">Memeriksa info tautan &amp; format…</string>
+    <string name="select_format_hint">Pilih resolusi atau format unduhan:</string>
 </resources>
