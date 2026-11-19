@@ -49,4 +49,28 @@ class DownloadFormatUtilsTest {
         assertEquals("2.5 MB", DownloadFormatUtils.formatBytes((2.5 * 1024 * 1024).toLong()))
         assertEquals("1.25 GB", DownloadFormatUtils.formatBytes((1.25 * 1024 * 1024 * 1024).toLong()))
     }
+
+    @Test
+    fun resolveMimeType_audioExtensions_returnsAudioMime() {
+        assertEquals("audio/*", DownloadFormatUtils.resolveMimeType("song.m4a", false))
+        assertEquals("audio/*", DownloadFormatUtils.resolveMimeType("track.mp3", false))
+        assertEquals("audio/*", DownloadFormatUtils.resolveMimeType("audio.wav", false))
+        assertEquals("audio/*", DownloadFormatUtils.resolveMimeType("voice.aac", false))
+        assertEquals("audio/*", DownloadFormatUtils.resolveMimeType("podcast.ogg", false))
+    }
+
+    @Test
+    fun resolveMimeType_videoExtensionsAndFlag_returnsVideoMime() {
+        assertEquals("video/*", DownloadFormatUtils.resolveMimeType("movie.mp4", true))
+        assertEquals("video/*", DownloadFormatUtils.resolveMimeType("clip.mkv", false))
+        assertEquals("video/*", DownloadFormatUtils.resolveMimeType("stream.webm", false))
+        assertEquals("video/*", DownloadFormatUtils.resolveMimeType("unknown_file", true))
+    }
+
+    @Test
+    fun resolveMimeType_imageExtensions_returnsImageMime() {
+        assertEquals("image/*", DownloadFormatUtils.resolveMimeType("photo.jpg", false))
+        assertEquals("image/*", DownloadFormatUtils.resolveMimeType("photo.png", false))
+        assertEquals("image/*", DownloadFormatUtils.resolveMimeType("sticker.webp", false))
+    }
 }

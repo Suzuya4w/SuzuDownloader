@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -56,6 +57,7 @@ import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.screens.HomeScreen
 import com.suzu.downloader.ui.screens.HomeUiEvent
 import com.suzu.downloader.ui.screens.HomeViewModel
@@ -251,32 +253,34 @@ fun MainApp(
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         if (targetState == Screen.SETTINGS) {
-                            // Membuka Pengaturan: Layar Settings masuk secara solid dari kanan ke kiri di atas Home
+                            // Membuka Pengaturan: Settings masuk dari kanan di atas Home dengan elevasi fisik
                             slideInHorizontally(
                                 initialOffsetX = { fullWidth -> fullWidth },
-                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                             ).togetherWith(
                                 slideOutHorizontally(
-                                    targetOffsetX = { fullWidth -> -fullWidth / 4 },
-                                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
-                                ) + fadeOut(animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing))
+                                    targetOffsetX = { fullWidth -> -fullWidth / 6 },
+                                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                ) + fadeOut(
+                                    animationSpec = tween(durationMillis = 200),
+                                    targetAlpha = 0.5f,
+                                )
                             ).apply {
                                 targetContentZIndex = 1f
                             }
                         } else {
-                            // Menutup Pengaturan: Layar Settings meluncur kembali ke kanan, mengungkap Home di bawahnya
-                            (slideInHorizontally(
-                                initialOffsetX = { fullWidth -> -fullWidth / 4 },
-                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
-                            ) + fadeIn(animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)))
-                                .togetherWith(
-                                    slideOutHorizontally(
-                                        targetOffsetX = { fullWidth -> fullWidth },
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
-                                    )
-                                ).apply {
-                                    targetContentZIndex = -1f
-                                }
+                            // Menutup Pengaturan: Settings meluncur keluar ke kanan, mengungkap Home yang solid di bawahnya
+                            slideInHorizontally(
+                                initialOffsetX = { fullWidth -> -fullWidth / 6 },
+                                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+                            ).togetherWith(
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> fullWidth },
+                                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+                                )
+                            ).apply {
+                                targetContentZIndex = -1f
+                            }
                         }
                     },
                     label = "ScreenNavigationTransition",
@@ -300,51 +304,57 @@ fun MainApp(
                                 currentScreen = Screen.HOME
                             }
 
-                            SettingsScreen(
+                            Surface(
                                 modifier = Modifier.fillMaxSize(),
-                                standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
-                                currentTheme = settingsUiState.themeMode,
-                                currentLanguage = settingsUiState.appLanguage,
-                                isCheckingUpdate = settingsUiState.isCheckingUpdate,
-                                updateInfo = settingsUiState.updateInfo,
-                                onNavigateBack = { currentScreen = Screen.HOME },
-                                onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
-                                onThemeSelected = settingsViewModel::setThemeMode,
-                                onLanguageSelected = { lang ->
-                                    // 1. Simpan segera secara sinkron sebelum proses recreate
-                                    UserPreferencesRepository.saveAppLanguageSync(context, lang)
-                                    settingsViewModel.setAppLanguage(lang)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-                                        val targetLocales = if (lang == AppLanguage.SYSTEM) {
-                                            LocaleList.getEmptyLocaleList()
-                                        } else {
-                                            LocaleList.forLanguageTags(lang.code)
+                                shadowElevation = 8.dp,
+                                color = backgroundColor,
+                            ) {
+                                SettingsScreen(
+                                    modifier = Modifier.fillMaxSize(),
+                                    standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                                    currentTheme = settingsUiState.themeMode,
+                                    currentLanguage = settingsUiState.appLanguage,
+                                    isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                                    updateInfo = settingsUiState.updateInfo,
+                                    onNavigateBack = { currentScreen = Screen.HOME },
+                                    onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                                    onThemeSelected = settingsViewModel::setThemeMode,
+                                    onLanguageSelected = { lang ->
+                                        // 1. Simpan segera secara sinkron sebelum proses recreate
+                                        UserPreferencesRepository.saveAppLanguageSync(context, lang)
+                                        settingsViewModel.setAppLanguage(lang)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
+                                            val targetLocales = if (lang == AppLanguage.SYSTEM) {
+                                                LocaleList.getEmptyLocaleList()
+                                            } else {
+                                                LocaleList.forLanguageTags(lang.code)
+                                            }
+                                            localeManager?.applicationLocales = targetLocales
                                         }
-                                        localeManager?.applicationLocales = targetLocales
-                                    }
-                                    if (settingsUiState.standbyNotificationEnabled) {
-                                        StandbyService.start(context)
-                                    }
-                                    (context as? android.app.Activity)?.recreate()
-                                },
-                                onCheckForUpdates = settingsViewModel::checkForUpdates,
-                                onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
-                                onOpenUpdateUrl = { url ->
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        val locContext = LocaleHelper.getLocalizedContext(context)
-                                        Toast.makeText(
-                                            context,
-                                            locContext.getString(R.string.opening_update_url, url),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                },
-                            )
+                                        if (settingsUiState.standbyNotificationEnabled) {
+                                            StandbyService.start(context)
+                                        }
+                                        (context as? android.app.Activity)?.recreate()
+                                    },
+                                    onCheckForUpdates = settingsViewModel::checkForUpdates,
+                                    onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                                    onOpenUpdateUrl = { url ->
+                                        try {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            context.startActivity(intent)
+                                        } catch (_: Exception) {
+                                            val locContext = LocaleHelper.getLocalizedContext(context)
+                                            Toast.makeText(
+                                                context,
+                                                locContext.getString(R.string.opening_update_url, url),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -366,13 +376,7 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
                 } else rawUri
             } else rawUri
 
-            val isAudio = item.fileName.endsWith(".m4a", ignoreCase = true) ||
-                    item.fileName.endsWith(".mp3", ignoreCase = true)
-            val mimeType = when {
-                isAudio -> "audio/*"
-                item.isVideo -> "video/*"
-                else -> "image/*"
-            }
+            val mimeType = DownloadFormatUtils.resolveMimeType(item.fileName, item.isVideo)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

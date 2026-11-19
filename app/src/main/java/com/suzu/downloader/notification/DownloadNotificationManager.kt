@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.suzu.downloader.MainActivity
 import com.suzu.downloader.R
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.util.LocaleHelper
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -251,7 +252,7 @@ object DownloadNotificationManager {
         val localizedContext = LocaleHelper.getLocalizedContext(context)
 
         val parsedUri = Uri.parse(mediaUri)
-        val mimeType = if (isVideo) "video/*" else "image/*"
+        val mimeType = DownloadFormatUtils.resolveMimeType(title, isVideo)
 
         val openIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(parsedUri, mimeType)

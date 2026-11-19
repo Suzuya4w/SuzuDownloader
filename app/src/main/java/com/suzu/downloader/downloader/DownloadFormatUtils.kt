@@ -7,6 +7,7 @@ import java.util.Locale
  * - Kecepatan transfer (KB/s, MB/s)
  * - Estimasi sisa waktu (ETA)
  * - Ukuran byte ke unit terstruktur (B, KB, MB, GB)
+ * - Resolusi MIME type untuk membuka media dengan aplikasi yang tepat
  */
 object DownloadFormatUtils {
 
@@ -50,6 +51,38 @@ object DownloadFormatUtils {
             mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
             kb >= 1.0 -> String.format(Locale.US, "%.0f KB", kb)
             else -> "$bytes B"
+        }
+    }
+
+    /**
+     * Menentukan MIME type yang tepat berdasarkan ekstensi nama file dan flag isVideo.
+     * Memastikan audio (.m4a, .mp3, dll) dibuka dengan aplikasi pemutar musik dan
+     * bukan penampil gambar/foto.
+     */
+    fun resolveMimeType(fileName: String, isVideo: Boolean = false): String {
+        val lower = fileName.lowercase()
+        val isAudio = lower.endsWith(".m4a") ||
+                lower.endsWith(".mp3") ||
+                lower.endsWith(".wav") ||
+                lower.endsWith(".aac") ||
+                lower.endsWith(".ogg") ||
+                lower.endsWith(".flac") ||
+                lower.endsWith(".opus")
+
+        val isImage = lower.endsWith(".jpg") ||
+                lower.endsWith(".jpeg") ||
+                lower.endsWith(".png") ||
+                lower.endsWith(".webp") ||
+                lower.endsWith(".gif")
+
+        return when {
+            isAudio -> "audio/*"
+            isVideo || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") -> "video/*"
+            isImage -> "image/*"
+            lower.endsWith(".pdf") -> "application/pdf"
+            lower.endsWith(".zip") -> "application/zip"
+            lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+            else -> if (isVideo) "video/*" else "*/*"
         }
     }
 }
