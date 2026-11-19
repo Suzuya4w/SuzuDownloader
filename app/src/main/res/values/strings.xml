@@ -181,4 +181,18 @@
     <string name="folder_permission_granted">Download folder changed: %s</string>
     <string name="folder_reset_success">Download folder restored to system default.</string>
     <string name="scoped_storage_note">Supports internal storage and external SD cards via Scoped Storage (SAF).</string>
+    <string name="action_file_info">File Information</string>
+    <string name="file_info_title">File Information</string>
+    <string name="file_info_name">File Name</string>
+    <string name="file_info_size">File Size</string>
+    <string name="file_info_format">Format &amp; Type</string>
+    <string name="file_info_resolution">Resolution</string>
+    <string name="file_info_duration">Duration</string>
+    <string name="file_info_platform">Source Platform</string>
+    <string name="file_info_source_url">Source URL</string>
+    <string name="file_info_storage_path">Storage Location</string>
+    <string name="file_info_date">Download Date</string>
+    <string name="action_copy_url">Copy Link</string>
+    <string name="copied_to_clipboard">Link copied to clipboard</string>
+    <string name="action_open_url">Open Link</string>
 </resources>

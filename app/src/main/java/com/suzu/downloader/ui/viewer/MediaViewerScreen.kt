@@ -46,7 +46,9 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,9 +87,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MediaViewerScreen(
     slides: List<MediaSlide>,
@@ -123,6 +126,7 @@ fun MediaViewerScreen(
     val currentSlide = slides[pagerState.currentPage]
     val mimeType = DownloadFormatUtils.resolveMimeType(currentSlide.fileName, currentSlide.isVideo)
     val isAudio = !currentSlide.isVideo && mimeType.startsWith("audio")
+    var showFileInfo by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -137,6 +141,7 @@ fun MediaViewerScreen(
                 onPipRequested = onPipRequested,
                 onOpenExternal = { onOpenExternal(currentSlide) },
                 onShare = { onShare(currentSlide) },
+                onInfoRequested = { showFileInfo = true },
             )
         } else if (isAudio) {
             AudioPlayerSlide(
@@ -144,6 +149,7 @@ fun MediaViewerScreen(
                 onBackPressed = onBackPressed,
                 onOpenExternal = { onOpenExternal(currentSlide) },
                 onShare = { onShare(currentSlide) },
+                onInfoRequested = { showFileInfo = true },
             )
         } else {
             // Image Slideshow (Carousel)
@@ -153,6 +159,14 @@ fun MediaViewerScreen(
                 onBackPressed = onBackPressed,
                 onOpenExternal = { onOpenExternal(slides[pagerState.currentPage]) },
                 onShare = { onShare(slides[pagerState.currentPage]) },
+                onInfoRequested = { showFileInfo = true },
+            )
+        }
+
+        if (showFileInfo) {
+            FileInfoBottomSheet(
+                slide = currentSlide,
+                onDismiss = { showFileInfo = false },
             )
         }
     }
@@ -166,6 +180,7 @@ fun VideoPlayerSlide(
     onPipRequested: () -> Unit,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
+    onInfoRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -297,6 +312,14 @@ fun VideoPlayerSlide(
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = stringResource(R.string.action_share),
+                                tint = Color.White,
+                            )
+                        }
+
+                        IconButton(onClick = onInfoRequested) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = stringResource(R.string.action_file_info),
                                 tint = Color.White,
                             )
                         }
@@ -445,6 +468,7 @@ fun ImageCarouselSlide(
     onBackPressed: () -> Unit,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
+    onInfoRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showControls by remember { mutableStateOf(true) }
@@ -525,6 +549,14 @@ fun ImageCarouselSlide(
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = stringResource(R.string.action_share),
+                            tint = Color.White,
+                        )
+                    }
+
+                    IconButton(onClick = onInfoRequested) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = stringResource(R.string.action_file_info),
                             tint = Color.White,
                         )
                     }
@@ -625,6 +657,7 @@ fun AudioPlayerSlide(
     onBackPressed: () -> Unit,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
+    onInfoRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -727,6 +760,14 @@ fun AudioPlayerSlide(
                 Icon(
                     imageVector = Icons.Default.Share,
                     contentDescription = stringResource(R.string.action_share),
+                    tint = Color.White,
+                )
+            }
+
+            IconButton(onClick = onInfoRequested) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = stringResource(R.string.action_file_info),
                     tint = Color.White,
                 )
             }

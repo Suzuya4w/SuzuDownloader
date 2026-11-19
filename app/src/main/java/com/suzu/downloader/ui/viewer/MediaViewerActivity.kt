@@ -43,6 +43,8 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_SOURCE_PLATFORM = "extra_source_platform"
         const val EXTRA_SOURCE_URL = "extra_source_url"
         const val EXTRA_THUMBNAIL_URI = "extra_thumbnail_uri"
+        const val EXTRA_TIMESTAMP = "extra_timestamp"
+        const val EXTRA_FILE_SIZE = "extra_file_size"
 
         fun start(context: Context, item: DownloadHistoryItem) {
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
@@ -53,6 +55,8 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_SOURCE_PLATFORM, item.platform.displayName)
                 putExtra(EXTRA_SOURCE_URL, item.sourceUrl)
                 putExtra(EXTRA_THUMBNAIL_URI, item.thumbnailUri)
+                putExtra(EXTRA_TIMESTAMP, item.timestamp)
+                putExtra(EXTRA_FILE_SIZE, item.totalBytes)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -69,6 +73,8 @@ class MediaViewerActivity : ComponentActivity() {
         val sourcePlatform = intent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
         val sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
         val thumbnailUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
+        val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
+        val fileSize = intent.getLongExtra(EXTRA_FILE_SIZE, 0L)
 
         isVideoSlide = isVideo
 
@@ -80,6 +86,8 @@ class MediaViewerActivity : ComponentActivity() {
             thumbnailUri = thumbnailUri,
             platform = sourcePlatform,
             sourceUrl = sourceUrl,
+            timestamp = timestamp,
+            fileSize = fileSize,
         )
 
         slidesState = listOf(fallbackSlide)
@@ -108,6 +116,8 @@ class MediaViewerActivity : ComponentActivity() {
                             thumbnailUri = entity.thumbnailUri,
                             platform = entity.platform,
                             sourceUrl = entity.sourceUrl,
+                            timestamp = entity.timestamp,
+                            fileSize = entity.totalBytes,
                         )
                     }
                     val foundIndex = slideList.indexOfFirst { it.id == itemId }.coerceAtLeast(0)

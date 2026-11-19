@@ -11,4 +11,6 @@ data class MediaSlide(
     val thumbnailUri: String? = null,
     val platform: String? = null,
     val sourceUrl: String? = null,
+    val timestamp: Long = 0L,
+    val fileSize: Long = 0L,
 )

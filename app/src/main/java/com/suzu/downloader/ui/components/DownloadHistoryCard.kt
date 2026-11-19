@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,6 +74,7 @@ fun DownloadHistoryCard(
     onDeleteClick: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
+    onInfoClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -250,6 +252,21 @@ fun DownloadHistoryCard(
                                             onClick = {
                                                 showMenu = false
                                                 onShare()
+                                            },
+                                        )
+                                    }
+                                    onInfoClick?.let { onInfo ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_file_info)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Info,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                showMenu = false
+                                                onInfo()
                                             },
                                         )
                                     }

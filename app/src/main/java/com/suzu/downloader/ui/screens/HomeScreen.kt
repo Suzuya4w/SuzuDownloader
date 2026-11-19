@@ -96,6 +96,7 @@ import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.EmptyHistoryState
+import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
@@ -149,6 +150,7 @@ fun HomeScreen(
     var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
     var singleItemToDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    var selectedItemForInfo by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     // Helper untuk mengekstrak list riwayat dari uiState
     val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
@@ -682,6 +684,9 @@ fun HomeScreen(
                                             onRetryClick = {
                                                 onRetryDownload(item)
                                             },
+                                            onInfoClick = {
+                                                selectedItemForInfo = item
+                                            },
                                         )
                                     } else {
                                         DownloadHistoryListItem(
@@ -710,6 +715,9 @@ fun HomeScreen(
                                             },
                                             onRetryClick = {
                                                 onRetryDownload(item)
+                                            },
+                                            onInfoClick = {
+                                                selectedItemForInfo = item
                                             },
                                         )
                                     }
@@ -772,6 +780,9 @@ fun HomeScreen(
                                                 onRetryClick = {
                                                     onRetryDownload(item)
                                                 },
+                                                onInfoClick = {
+                                                    selectedItemForInfo = item
+                                                },
                                             )
                                         } else {
                                             DownloadHistoryListItem(
@@ -800,6 +811,9 @@ fun HomeScreen(
                                                 },
                                                 onRetryClick = {
                                                     onRetryDownload(item)
+                                                },
+                                                onInfoClick = {
+                                                    selectedItemForInfo = item
                                                 },
                                             )
                                         }
@@ -961,6 +975,13 @@ fun HomeScreen(
             onDismissRequest = onDismissPreview,
             onFormatSelected = { onFormatSelected(previewMediaItem, it) },
             onDownloadAllCarousel = { onDownloadAllCarousel(previewMediaItem) },
+        )
+    }
+
+    selectedItemForInfo?.let { item ->
+        FileInfoBottomSheet(
+            item = item,
+            onDismiss = { selectedItemForInfo = null },
         )
     }
 }

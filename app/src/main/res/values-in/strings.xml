@@ -181,4 +181,18 @@
     <string name="folder_permission_granted">Folder unduhan berhasil diubah: %s</string>
     <string name="folder_reset_success">Folder unduhan dikembalikan ke standar sistem.</string>
     <string name="scoped_storage_note">Mendukung memori internal dan kartu MicroSD via Scoped Storage (SAF).</string>
+    <string name="action_file_info">Informasi File</string>
+    <string name="file_info_title">Informasi File</string>
+    <string name="file_info_name">Nama File</string>
+    <string name="file_info_size">Ukuran File</string>
+    <string name="file_info_format">Format &amp; Tipe</string>
+    <string name="file_info_resolution">Resolusi</string>
+    <string name="file_info_duration">Durasi</string>
+    <string name="file_info_platform">Platform Sumber</string>
+    <string name="file_info_source_url">Tautan Sumber</string>
+    <string name="file_info_storage_path">Lokasi Penyimpanan</string>
+    <string name="file_info_date">Waktu Unduh</string>
+    <string name="action_copy_url">Salin Tautan</string>
+    <string name="copied_to_clipboard">Tautan berhasil disalin ke papan klip</string>
+    <string name="action_open_url">Buka Tautan</string>
 </resources>
