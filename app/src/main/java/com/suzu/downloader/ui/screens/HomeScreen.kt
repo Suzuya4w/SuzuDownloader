@@ -177,18 +177,14 @@ fun HomeScreen(
         }
     }
 
-    val fileSizeMap = remember(filteredHistory) {
-        filteredHistory.associate { it.id to it.getFileSizeBytes(context) }
-    }
-
-    val sortedHistory = remember(filteredHistory, sortMode, fileSizeMap) {
+    val sortedHistory = remember(filteredHistory, sortMode) {
         when (sortMode) {
             HistorySortMode.NEWEST -> filteredHistory.sortedByDescending { it.timestamp }
             HistorySortMode.OLDEST -> filteredHistory.sortedBy { it.timestamp }
             HistorySortMode.NAME_ASC -> filteredHistory.sortedBy { it.fileName.lowercase() }
             HistorySortMode.NAME_DESC -> filteredHistory.sortedByDescending { it.fileName.lowercase() }
-            HistorySortMode.SIZE_DESC -> filteredHistory.sortedByDescending { fileSizeMap[it.id] ?: 0L }
-            HistorySortMode.SIZE_ASC -> filteredHistory.sortedBy { fileSizeMap[it.id] ?: 0L }
+            HistorySortMode.SIZE_DESC -> filteredHistory.sortedByDescending { it.getFileSizeBytes(context) }
+            HistorySortMode.SIZE_ASC -> filteredHistory.sortedBy { it.getFileSizeBytes(context) }
             HistorySortMode.STATUS_ACTIVE_FIRST -> filteredHistory.sortedBy { if (it.status == "FAILED") 0 else 1 }
             HistorySortMode.STATUS_COMPLETED_FIRST -> filteredHistory.sortedBy { if (it.status == "COMPLETED") 0 else 1 }
         }

@@ -195,4 +195,7 @@
     <string name="action_copy_url">Salin Tautan</string>
     <string name="copied_to_clipboard">Tautan berhasil disalin ke papan klip</string>
     <string name="action_open_url">Buka Tautan</string>
+    <string name="download_format_label">Unduh Sebagai:</string>
+    <string name="download_format_hint_video">Mengunduh video lengkap beserta suara</string>
+    <string name="download_format_hint_audio">Ekstrak lagu/suara langsung tanpa mengunduh video</string>
 </resources>

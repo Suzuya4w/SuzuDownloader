@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,10 +39,12 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.suzu.downloader.R
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.launch
@@ -156,36 +159,59 @@ fun UrlInputSection(
         }
 
         // Mode Selector: Video vs Audio
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = !isAudioOnly,
-                onClick = { isAudioOnly = false },
-                label = { Text(stringResource(R.string.download_mode_video)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Videocam,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.download_format_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                FilterChip(
+                    selected = !isAudioOnly,
+                    onClick = { isAudioOnly = false },
+                    label = { Text(stringResource(R.string.download_mode_video)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Videocam,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+                FilterChip(
+                    selected = isAudioOnly,
+                    onClick = { isAudioOnly = true },
+                    label = { Text(stringResource(R.string.download_mode_audio)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Audiotrack,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Text(
+                text = if (isAudioOnly) {
+                    stringResource(R.string.download_format_hint_audio)
+                } else {
+                    stringResource(R.string.download_format_hint_video)
                 },
-            )
-            FilterChip(
-                selected = isAudioOnly,
-                onClick = { isAudioOnly = true },
-                label = { Text(stringResource(R.string.download_mode_audio)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isAudioOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                fontSize = 11.sp,
             )
         }
     }

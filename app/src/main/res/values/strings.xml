@@ -195,4 +195,7 @@
     <string name="action_copy_url">Copy Link</string>
     <string name="copied_to_clipboard">Link copied to clipboard</string>
     <string name="action_open_url">Open Link</string>
+    <string name="download_format_label">Download As:</string>
+    <string name="download_format_hint_video">Download complete video with audio</string>
+    <string name="download_format_hint_audio">Extract music/audio directly without downloading video</string>
 </resources>

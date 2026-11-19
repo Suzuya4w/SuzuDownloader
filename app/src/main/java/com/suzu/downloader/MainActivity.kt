@@ -23,7 +23,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,6 +32,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -284,167 +285,135 @@ fun MainApp(
                 }
             }
 
-            Surface(
+            Box(
                 modifier = Modifier.fillMaxSize(),
-                color = backgroundColor,
             ) {
-                AnimatedContent(
-                    targetState = currentScreen,
+                val activeDownloads by homeViewModel.activeDownloads.collectAsState()
+                val homeViewMode by homeViewModel.viewMode.collectAsState()
+                val homeSortMode by homeViewModel.sortMode.collectAsState()
+                val previewMediaItem by homeViewModel.previewMediaItem.collectAsState()
+                val isExtracting by homeViewModel.isExtracting.collectAsState()
+
+                HomeScreen(
                     modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        if (targetState == Screen.SETTINGS) {
-                            // Membuka Pengaturan: Settings masuk dari kanan di atas Home dengan elevasi fisik
-                            slideInHorizontally(
-                                initialOffsetX = { fullWidth -> fullWidth },
-                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                            ).togetherWith(
-                                slideOutHorizontally(
-                                    targetOffsetX = { fullWidth -> -fullWidth / 6 },
-                                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                                ) + fadeOut(
-                                    animationSpec = tween(durationMillis = 200),
-                                    targetAlpha = 0.5f,
-                                )
-                            ).apply {
-                                targetContentZIndex = 1f
-                            }
-                        } else {
-                            // Menutup Pengaturan: Settings meluncur keluar ke kanan, mengungkap Home yang solid di bawahnya
-                            slideInHorizontally(
-                                initialOffsetX = { fullWidth -> -fullWidth / 6 },
-                                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-                            ).togetherWith(
-                                slideOutHorizontally(
-                                    targetOffsetX = { fullWidth -> fullWidth },
-                                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-                                )
-                            ).apply {
-                                targetContentZIndex = -1f
-                            }
-                        }
+                    uiState = homeUiState,
+                    activeDownloads = activeDownloads,
+                    viewMode = homeViewMode,
+                    sortMode = homeSortMode,
+                    previewMediaItem = previewMediaItem,
+                    isExtracting = isExtracting,
+                    onDismissPreview = homeViewModel::dismissPreview,
+                    onFormatSelected = { media, option ->
+                        homeViewModel.confirmFormatDownload(media, option)
                     },
-                    label = "ScreenNavigationTransition",
-                ) { screen ->
-                    when (screen) {
-                        Screen.HOME -> {
-                            val activeDownloads by homeViewModel.activeDownloads.collectAsState()
-                            val homeViewMode by homeViewModel.viewMode.collectAsState()
-                            val homeSortMode by homeViewModel.sortMode.collectAsState()
-                            val previewMediaItem by homeViewModel.previewMediaItem.collectAsState()
-                            val isExtracting by homeViewModel.isExtracting.collectAsState()
-                            HomeScreen(
-                                modifier = Modifier.fillMaxSize(),
-                                uiState = homeUiState,
-                                activeDownloads = activeDownloads,
-                                viewMode = homeViewMode,
-                                sortMode = homeSortMode,
-                                previewMediaItem = previewMediaItem,
-                                isExtracting = isExtracting,
-                                onDismissPreview = homeViewModel::dismissPreview,
-                                onFormatSelected = { media, option ->
-                                    homeViewModel.confirmFormatDownload(media, option)
-                                },
-                                onDownloadAllCarousel = { media ->
-                                    homeViewModel.confirmDownloadAllCarousel(media)
-                                },
-                                onToggleViewMode = homeViewModel::toggleViewMode,
-                                onSortModeChange = homeViewModel::setSortMode,
-                                onNavigateToSettings = { currentScreen = Screen.SETTINGS },
-                                onDownloadUrl = homeViewModel::downloadUrl,
-                                onPauseDownload = homeViewModel::pauseDownload,
-                                onResumeDownload = homeViewModel::resumeDownload,
-                                onCancelDownload = homeViewModel::cancelActiveTask,
-                                onRetryDownload = homeViewModel::retryDownload,
-                                onHistoryItemClick = homeViewModel::onHistoryItemClick,
-                                onDeleteItem = { item, deletePhysical ->
-                                    homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
-                                },
-                                onBulkDelete = { items, deletePhysical ->
-                                    homeViewModel.deleteMultipleHistory(items, deletePhysical)
-                                },
-                                onShareItem = { item ->
-                                    shareMediaItem(context, item)
-                                },
-                            )
-                        }
+                    onDownloadAllCarousel = { media ->
+                        homeViewModel.confirmDownloadAllCarousel(media)
+                    },
+                    onToggleViewMode = homeViewModel::toggleViewMode,
+                    onSortModeChange = homeViewModel::setSortMode,
+                    onNavigateToSettings = { currentScreen = Screen.SETTINGS },
+                    onDownloadUrl = homeViewModel::downloadUrl,
+                    onPauseDownload = homeViewModel::pauseDownload,
+                    onResumeDownload = homeViewModel::resumeDownload,
+                    onCancelDownload = homeViewModel::cancelActiveTask,
+                    onRetryDownload = homeViewModel::retryDownload,
+                    onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                    onDeleteItem = { item, deletePhysical ->
+                        homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
+                    },
+                    onBulkDelete = { items, deletePhysical ->
+                        homeViewModel.deleteMultipleHistory(items, deletePhysical)
+                    },
+                    onShareItem = { item ->
+                        shareMediaItem(context, item)
+                    },
+                )
 
-                        Screen.SETTINGS -> {
-                            BackHandler {
-                                currentScreen = Screen.HOME
-                            }
+                AnimatedVisibility(
+                    visible = currentScreen == Screen.SETTINGS,
+                    enter = slideInHorizontally(
+                        initialOffsetX = { fullWidth -> fullWidth },
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                    ),
+                    exit = slideOutHorizontally(
+                        targetOffsetX = { fullWidth -> fullWidth },
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                    ),
+                ) {
+                    BackHandler {
+                        currentScreen = Screen.HOME
+                    }
 
-                            Surface(
-                                modifier = Modifier.fillMaxSize(),
-                                shadowElevation = 8.dp,
-                                color = backgroundColor,
-                            ) {
-                                SettingsScreen(
-                                    modifier = Modifier.fillMaxSize(),
-                                    standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
-                                    downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
-                                    currentTheme = settingsUiState.themeMode,
-                                    currentLanguage = settingsUiState.appLanguage,
-                                    customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
-                                    customDownloadFolderLabel = settingsUiState.customDownloadFolderLabel,
-                                    isCheckingUpdate = settingsUiState.isCheckingUpdate,
-                                    updateInfo = settingsUiState.updateInfo,
-                                    onNavigateBack = { currentScreen = Screen.HOME },
-                                    onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
-                                    onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
-                                    onRequestSelectFolder = {
-                                        openFolderLauncher.launch(null)
-                                    },
-                                    onResetCustomFolder = {
-                                        settingsUiState.customDownloadFolderUri?.let { oldUriStr ->
-                                            try {
-                                                val oldUri = Uri.parse(oldUriStr)
-                                                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                                context.contentResolver.releasePersistableUriPermission(oldUri, takeFlags)
-                                            } catch (_: Exception) {}
-                                        }
-                                        settingsViewModel.setCustomDownloadFolder(null)
-                                    },
-                                    onThemeSelected = settingsViewModel::setThemeMode,
-                                    onLanguageSelected = { lang ->
-                                        // 1. Simpan segera secara sinkron sebelum proses recreate
-                                        UserPreferencesRepository.saveAppLanguageSync(context, lang)
-                                        settingsViewModel.setAppLanguage(lang)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-                                            val targetLocales = if (lang == AppLanguage.SYSTEM) {
-                                                LocaleList.getEmptyLocaleList()
-                                            } else {
-                                                LocaleList.forLanguageTags(lang.code)
-                                            }
-                                            localeManager?.applicationLocales = targetLocales
-                                        }
-                                        if (settingsUiState.standbyNotificationEnabled) {
-                                            StandbyService.start(context)
-                                        }
-                                        (context as? android.app.Activity)?.recreate()
-                                    },
-                                    onCheckForUpdates = settingsViewModel::checkForUpdates,
-                                    onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
-                                    stagingCacheBytes = settingsUiState.stagingCacheBytes,
-                                    onClearStagingCache = settingsViewModel::clearStagingCache,
-                                    onClearAllHistory = settingsViewModel::clearAllHistory,
-                                    onOpenUpdateUrl = { url ->
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {
-                                            val locContext = LocaleHelper.getLocalizedContext(context)
-                                            Toast.makeText(
-                                                context,
-                                                locContext.getString(R.string.opening_update_url, url),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                )
-                            }
-                        }
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shadowElevation = 8.dp,
+                        color = backgroundColor,
+                    ) {
+                        SettingsScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                            downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
+                            currentTheme = settingsUiState.themeMode,
+                            currentLanguage = settingsUiState.appLanguage,
+                            customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
+                            customDownloadFolderLabel = settingsUiState.customDownloadFolderLabel,
+                            isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                            updateInfo = settingsUiState.updateInfo,
+                            onNavigateBack = { currentScreen = Screen.HOME },
+                            onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                            onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
+                            onRequestSelectFolder = {
+                                openFolderLauncher.launch(null)
+                            },
+                            onResetCustomFolder = {
+                                settingsUiState.customDownloadFolderUri?.let { oldUriStr ->
+                                    try {
+                                        val oldUri = Uri.parse(oldUriStr)
+                                        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                        context.contentResolver.releasePersistableUriPermission(oldUri, takeFlags)
+                                    } catch (_: Exception) {}
+                                }
+                                settingsViewModel.setCustomDownloadFolder(null)
+                            },
+                            onThemeSelected = settingsViewModel::setThemeMode,
+                            onLanguageSelected = { lang ->
+                                // 1. Simpan segera secara sinkron sebelum proses recreate
+                                UserPreferencesRepository.saveAppLanguageSync(context, lang)
+                                settingsViewModel.setAppLanguage(lang)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
+                                    val targetLocales = if (lang == AppLanguage.SYSTEM) {
+                                        LocaleList.getEmptyLocaleList()
+                                    } else {
+                                        LocaleList.forLanguageTags(lang.code)
+                                    }
+                                    localeManager?.applicationLocales = targetLocales
+                                }
+                                if (settingsUiState.standbyNotificationEnabled) {
+                                    StandbyService.start(context)
+                                }
+                                (context as? android.app.Activity)?.recreate()
+                            },
+                            onCheckForUpdates = settingsViewModel::checkForUpdates,
+                            onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                            stagingCacheBytes = settingsUiState.stagingCacheBytes,
+                            onClearStagingCache = settingsViewModel::clearStagingCache,
+                            onClearAllHistory = settingsViewModel::clearAllHistory,
+                            onOpenUpdateUrl = { url ->
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    val locContext = LocaleHelper.getLocalizedContext(context)
+                                    Toast.makeText(
+                                        context,
+                                        locContext.getString(R.string.opening_update_url, url),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                        )
                     }
                 }
             }
