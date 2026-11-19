@@ -29,6 +29,11 @@ object PlatformDetector {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val YOUTUBE_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:youtube\\.com|youtu\\.be)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val GENERIC_HTTP_URL = Pattern.compile(
         "^https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+.*$",
         Pattern.CASE_INSENSITIVE
@@ -49,24 +54,26 @@ object PlatformDetector {
             FACEBOOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.FACEBOOK
             TIKTOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.TIKTOK
             X_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.X
+            YOUTUBE_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.YOUTUBE
             else -> SupportedPlatform.DIRECT_LINK
         }
     }
 
     /**
-     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X).
+     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X, YouTube).
      */
     fun isSocialMedia(url: String): Boolean {
         val platform = detectPlatform(url)
         return platform == SupportedPlatform.INSTAGRAM ||
                platform == SupportedPlatform.FACEBOOK ||
                platform == SupportedPlatform.TIKTOK ||
-               platform == SupportedPlatform.X
+               platform == SupportedPlatform.X ||
+               platform == SupportedPlatform.YOUTUBE
     }
 
     /**
      * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial
-     * (Instagram, TikTok, X) yang wajib dibatasi 1–2 thread guna mematuhi
+     * (Instagram, TikTok, X, YouTube) yang wajib dibatasi 1–2 thread guna mematuhi
      * Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
      */
     fun isSocialCdn(url: String): Boolean {
@@ -77,6 +84,8 @@ object PlatformDetector {
                lower.contains("byteoversea.com") ||
                lower.contains("ibytedtos.com") ||
                lower.contains("twimg.com") ||
-               lower.contains("video.twimg.com")
+               lower.contains("video.twimg.com") ||
+               lower.contains("googlevideo.com") ||
+               lower.contains("ytimg.com")
     }
 }

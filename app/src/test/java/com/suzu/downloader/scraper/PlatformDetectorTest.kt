@@ -71,6 +71,22 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_youtubeUrls_returnsYouTube() {
+        val urls = listOf(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com/watch?v=dQw4w9WgXcQ&feature=share",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://www.youtube.com/shorts/abcdefghijk",
+            "https://youtube.com/embed/dQw4w9WgXcQ",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai YOUTUBE: $url", SupportedPlatform.YOUTUBE, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_directLinks_returnsDirectLink() {
         val urls = listOf(
             "https://example.com/files/installer.apk",
@@ -108,6 +124,8 @@ class PlatformDetectorTest {
             "https://scontent.cdninstagram.com/v/t50.2886-16/123_n.mp4",
             "https://v16-webapp-prime.tiktokcdn.com/video/tos/useast2a/tos-useast2a-ve-0068c001/123.mp4",
             "https://video.twimg.com/ext_tw_video/1789/pu/vid/avc1/720x1280/abc.mp4",
+            "https://rr1---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
         )
 
         socialCdnUrls.forEach { url ->

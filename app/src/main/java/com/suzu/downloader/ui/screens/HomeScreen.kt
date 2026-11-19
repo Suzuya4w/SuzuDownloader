@@ -165,6 +165,7 @@ fun HomeScreen(
                 "FACEBOOK" -> item.platform == SupportedPlatform.FACEBOOK
                 "TIKTOK" -> item.platform == SupportedPlatform.TIKTOK
                 "X" -> item.platform == SupportedPlatform.X
+                "YOUTUBE" -> item.platform == SupportedPlatform.YOUTUBE
                 "DIRECT" -> item.platform == SupportedPlatform.DIRECT_LINK
                 else -> true
             }
@@ -394,6 +395,7 @@ fun HomeScreen(
                 "FACEBOOK" to "Facebook",
                 "TIKTOK" to "TikTok",
                 "X" to "X",
+                "YOUTUBE" to "YouTube",
                 "DIRECT" to stringResource(R.string.platform_direct),
             )
 

@@ -11,6 +11,7 @@ object ScraperFactory {
     private val facebookScraper by lazy { FacebookScraper() }
     private val tikTokScraper by lazy { TikTokScraper() }
     private val xScraper by lazy { XScraper() }
+    private val youTubeScraper by lazy { YouTubeScraper() }
     private val directLinkScraper by lazy { DirectLinkScraper() }
 
     fun getScraper(platform: SupportedPlatform): MediaScraper = when (platform) {
@@ -18,6 +19,7 @@ object ScraperFactory {
         SupportedPlatform.FACEBOOK -> facebookScraper
         SupportedPlatform.TIKTOK -> tikTokScraper
         SupportedPlatform.X -> xScraper
+        SupportedPlatform.YOUTUBE -> youTubeScraper
         SupportedPlatform.DIRECT_LINK, SupportedPlatform.UNKNOWN -> directLinkScraper
     }
 

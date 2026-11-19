@@ -274,6 +274,8 @@ class DownloadRepositoryTest {
         assertEquals(SupportedPlatform.INSTAGRAM, SupportedPlatform.fromString("INSTAGRAM"))
         assertEquals(SupportedPlatform.TIKTOK, SupportedPlatform.fromString("TikTok"))
         assertEquals(SupportedPlatform.X, SupportedPlatform.fromString("X"))
+        assertEquals(SupportedPlatform.YOUTUBE, SupportedPlatform.fromString("YouTube"))
+        assertEquals(SupportedPlatform.YOUTUBE, SupportedPlatform.fromString("YOUTUBE"))
         assertEquals(SupportedPlatform.DIRECT_LINK, SupportedPlatform.fromString("Direct"))
         assertEquals(SupportedPlatform.DIRECT_LINK, SupportedPlatform.fromString("DIRECT_LINK"))
         assertEquals(SupportedPlatform.UNKNOWN, SupportedPlatform.fromString("unknown_plat"))

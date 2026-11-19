@@ -45,6 +45,11 @@ fun PlatformBadge(
             Color.White,
             "X",
         )
+        SupportedPlatform.YOUTUBE -> Triple(
+            Color(0xFFFF0000),
+            Color.White,
+            "YouTube",
+        )
         SupportedPlatform.DIRECT_LINK -> Triple(
             Color(0xFF2563EB),
             Color.White,
