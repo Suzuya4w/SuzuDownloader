@@ -35,6 +35,7 @@ data class ActiveDownloadTask(
     val title: String,
     val progress: Int,
     val status: String,
+    val speed: String? = null,
     val isIndeterminate: Boolean = progress <= 5,
 )
 
@@ -57,6 +58,7 @@ class HomeViewModel(
                     val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
                         ?: (locContext?.getString(R.string.status_extracting_media) ?: "Mengunduh media...")
                     val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
+                    val speed = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_SPEED)
                     val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
                         ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
                             locContext?.getString(R.string.status_queued) ?: "Dalam antrean…"
@@ -68,6 +70,7 @@ class HomeViewModel(
                         title = title,
                         progress = progress,
                         status = status,
+                        speed = speed,
                         isIndeterminate = progress <= 5,
                     )
                 }

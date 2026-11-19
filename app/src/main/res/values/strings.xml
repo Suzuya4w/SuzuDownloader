@@ -109,6 +109,9 @@
     <string name="status_extracting_audio">Extracting audio track…</string>
     <string name="status_starting_download">Starting file download…</string>
     <string name="status_downloading_percent">Downloading: %d%%</string>
+    <string name="status_downloading_with_speed">Downloading: %1$d%% • %2$s</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_waiting_network">Waiting for connection…</string>
     <string name="status_saving_media">Saving to media library…</string>
     <string name="status_download_completed">Download completed</string>
     <string name="error_invalid_url">Invalid media link</string>

@@ -13,12 +13,14 @@ import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.MultiThreadDownloadEngine
 import com.suzu.downloader.notification.DownloadNotificationManager
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
 import java.io.IOException
+import java.util.concurrent.CancellationException
 
 /**
  * Background Worker yang mengorkestrasi seluruh alur pengunduhan:
@@ -42,6 +44,7 @@ class DownloadWorker(
         const val KEY_TITLE = "key_media_title"
         const val KEY_PROGRESS = "key_progress"
         const val KEY_STATUS = "key_status"
+        const val KEY_SPEED = "key_speed"
         const val KEY_MEDIA_URI = "key_media_uri"
         const val KEY_ERROR = "key_error"
 
@@ -175,15 +178,24 @@ class DownloadWorker(
 
             // Staging di cache privat aplikasi (Seksi 9.2)
             val tempFile = mediaStoreManager.createStagingTempFile(displayName)
+            var lastProgressPercent = 10
 
             try {
-                // Jalankan Universal Multi-Threaded Engine
+                // Jalankan Universal Multi-Threaded Engine dengan kalkulasi Speed & Resume Checkpoint
                 downloadEngine.download(
                     url = directUrl,
                     destinationFile = tempFile,
-                    onProgress = { bytesRead, totalBytes ->
+                    onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
                         if (totalBytes > 0) {
                             val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
+                            lastProgressPercent = percent
+                            val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                            val statusMsg = if (speedText.isNotBlank()) {
+                                localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
+                            } else {
+                                localizedContext.getString(R.string.status_downloading_percent, percent)
+                            }
+
                             DownloadNotificationManager.showActiveNotification(
                                 context = applicationContext,
                                 notificationId = activeNotificationId,
@@ -191,31 +203,49 @@ class DownloadWorker(
                                 progress = percent,
                                 isIndeterminate = false,
                                 cancelWorkId = id.toString(),
+                                speed = speedText,
                             )
                             setProgressAsync(
                                 workDataOf(
                                     KEY_PROGRESS to percent,
-                                    KEY_STATUS to localizedContext.getString(R.string.status_downloading_percent, percent),
+                                    KEY_STATUS to statusMsg,
                                     KEY_TITLE to displayName,
+                                    KEY_SPEED to speedText,
                                 )
                             )
                         }
                     },
                 )
             } catch (e: IOException) {
-                // Jika koneksi terputus di tengah jalan, minta WorkManager untuk retry otomatis saat online
-                tempFile.delete()
+                // Jeda unduhan tanpa menghapus file temp agar dapat di-resume saat koneksi internet aktif kembali
+                val pausedLabel = localizedContext.getString(R.string.status_paused)
+                val waitingLabel = localizedContext.getString(R.string.status_waiting_network)
                 DownloadNotificationManager.showActiveNotification(
                     context = applicationContext,
                     notificationId = activeNotificationId,
-                    title = "$displayName (Dijeda)",
-                    progress = 0,
-                    isIndeterminate = true,
+                    title = "$displayName ($pausedLabel)",
+                    progress = lastProgressPercent,
+                    isIndeterminate = false,
                     cancelWorkId = id.toString(),
+                    speed = waitingLabel,
+                )
+                setProgressAsync(
+                    workDataOf(
+                        KEY_PROGRESS to lastProgressPercent,
+                        KEY_STATUS to "$pausedLabel • $waitingLabel",
+                        KEY_TITLE to displayName,
+                        KEY_SPEED to waitingLabel,
+                    )
                 )
                 return Result.retry()
+            } catch (e: CancellationException) {
+                tempFile.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                throw e
             } catch (e: Exception) {
                 tempFile.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal mengunduh: ${e.localizedMessage}")
                 return Result.failure(workDataOf(KEY_ERROR to (e.localizedMessage ?: "Download error")))
@@ -225,6 +255,7 @@ class DownloadWorker(
             if (!tempFile.exists() || tempFile.length() < 1024) {
                 val size = if (tempFile.exists()) tempFile.length() else 0L
                 tempFile.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal: File hasil unduhan tidak valid atau korup ($size B)")
                 return Result.failure(workDataOf(KEY_ERROR to "File terlalu kecil atau korup ($size bytes)"))
@@ -242,6 +273,7 @@ class DownloadWorker(
 
             if (fileHeader.contains("<html", ignoreCase = true) || fileHeader.contains("<!doctype", ignoreCase = true)) {
                 tempFile.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal: Konten yang diunduh berupa halaman web HTML, bukan media.")
                 return Result.failure(workDataOf(KEY_ERROR to "Konten yang diunduh berupa halaman web HTML"))
@@ -314,6 +346,7 @@ class DownloadWorker(
 
             if (mediaStoreUri == null) {
                 fileToSave.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast(localizedContext.getString(R.string.notification_download_complete))
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))

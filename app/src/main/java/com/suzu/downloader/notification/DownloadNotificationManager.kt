@@ -178,6 +178,7 @@ object DownloadNotificationManager {
         progress: Int,
         isIndeterminate: Boolean,
         cancelWorkId: String? = null,
+        speed: String? = null,
     ) {
         createNotificationChannels(context)
         val localizedContext = LocaleHelper.getLocalizedContext(context)
@@ -191,10 +192,16 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val contentText = when {
+            isIndeterminate -> localizedContext.getString(R.string.processing_download)
+            !speed.isNullOrBlank() -> "${localizedContext.getString(R.string.notification_downloading)} $progress% • $speed"
+            else -> "${localizedContext.getString(R.string.notification_downloading)} $progress%"
+        }
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
-            .setContentText(if (isIndeterminate) localizedContext.getString(R.string.processing_download) else "${localizedContext.getString(R.string.notification_downloading)} $progress%")
+            .setContentText(contentText)
             .setProgress(100, progress, isIndeterminate)
             .setOngoing(true)
             .setGroup(GROUP_DOWNLOADS_KEY)

@@ -139,6 +139,8 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
     - Direct Link / File Hosting umum: **4–8 chunks paralel**.
     - CDN Media Sosial (Instagram, TikTok, X): Dibatasi **1–2 chunks** (atau single stream) agar tidak terkena HTTP 429 / pemblokiran IP.
   - [x] Fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
+  - [x] Persistent Resume Checkpoints (`.suzu_meta`) & pemulihan unduhan terputus (mirip FDM) tanpa mengulang dari 0%.
+  - [x] Pemantauan kecepatan unduhan (Download Speed & ETA) real-time dengan pembaruan progress ter-throttle.
 - [x] **4.6. Unit Testing Scraper & Downloader Engine (`test/.../`)**
   - [x] Pengujian Regex deteksi domain sosmed vs direct link (`PlatformDetectorTest`).
   - [x] Pengujian pembagian range chunk byte, kelipatan, gapless, dan kalkulasi offset (`MultiThreadDownloadEngineTest`).

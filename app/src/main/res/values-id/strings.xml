@@ -109,6 +109,9 @@
     <string name="status_extracting_audio">Mengekstrak track audio…</string>
     <string name="status_starting_download">Memulai pengunduhan file…</string>
     <string name="status_downloading_percent">Mengunduh: %d%%</string>
+    <string name="status_downloading_with_speed">Mengunduh: %1$d%% • %2$s</string>
+    <string name="status_paused">Dijeda</string>
+    <string name="status_waiting_network">Menunggu koneksi…</string>
     <string name="status_saving_media">Menyimpan ke media…</string>
     <string name="status_download_completed">Unduhan selesai</string>
     <string name="error_invalid_url">Tautan media tidak valid</string>

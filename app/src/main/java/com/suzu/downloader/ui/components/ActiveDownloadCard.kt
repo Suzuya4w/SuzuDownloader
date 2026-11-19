@@ -111,7 +111,7 @@ fun ActiveDownloadCard(
                             .height(6.dp),
                     )
                     Text(
-                        text = "${task.progress}%",
+                        text = if (!task.speed.isNullOrBlank()) "${task.progress}% • ${task.speed}" else "${task.progress}%",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,

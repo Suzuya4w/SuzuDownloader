@@ -84,4 +84,35 @@ class MultiThreadDownloadEngineTest {
         assertEquals(totalBytes - 1L, chunks.last().second)
         assertEquals(chunks[0].second + 1L, chunks[1].first)
     }
+
+    @Test
+    fun resumeMetadata_saveAndLoad_roundtripsCorrectly() {
+        val tempFolder = java.nio.file.Files.createTempDirectory("suzu_test").toFile()
+        val dummyDest = java.io.File(tempFolder, "video.mp4")
+        val metaFile = MultiThreadDownloadEngine.getMetaFile(dummyDest)
+
+        val metadata = MultiThreadDownloadEngine.ResumeMetadata(
+            url = "https://example.com/file.zip",
+            totalBytes = 10000000L,
+            chunks = listOf(
+                MultiThreadDownloadEngine.ChunkRecord(index = 0, start = 0, end = 4999999, downloaded = 2500000),
+                MultiThreadDownloadEngine.ChunkRecord(index = 1, start = 5000000, end = 9999999, downloaded = 1000000),
+            )
+        )
+
+        metadata.saveToFile(metaFile)
+        assertTrue(metaFile.exists())
+
+        val loaded = MultiThreadDownloadEngine.ResumeMetadata.loadFromFile(metaFile)
+        org.junit.Assert.assertNotNull(loaded)
+        assertEquals(metadata.url, loaded!!.url)
+        assertEquals(metadata.totalBytes, loaded.totalBytes)
+        assertEquals(2, loaded.chunks.size)
+        assertEquals(2500000L, loaded.chunks[0].downloaded)
+        assertEquals(1000000L, loaded.chunks[1].downloaded)
+
+        MultiThreadDownloadEngine.cleanupResumeMeta(dummyDest)
+        org.junit.Assert.assertFalse(metaFile.exists())
+        tempFolder.deleteRecursively()
+    }
 }

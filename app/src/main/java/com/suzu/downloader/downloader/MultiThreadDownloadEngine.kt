@@ -9,6 +9,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -19,9 +21,12 @@ import kotlin.math.min
 /**
  * Universal Multi-Threaded Segmented Download Engine (HTTP Range: bytes).
  *
- * Menerapkan chunking byte dinamis, penulisan aman via RandomAccessFile di App Cache,
- * pembatasan thread anti-rate-limit untuk CDN media sosial (1-2 thread) vs direct link (4-8 thread),
- * serta fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
+ * Menerapkan:
+ * - Chunking byte dinamis & penulisan paralel via RandomAccessFile di App Cache.
+ * - Persistent Resume Checkpoints (.suzu_meta) untuk melanjutkan unduhan terputus (mirip FDM).
+ * - Pemantauan kecepatan unduhan (Download Speed & ETA) dengan progress update yang ter-throttle.
+ * - Pembatasan thread anti-rate-limit untuk CDN media sosial (1 thread) vs direct link (4 thread).
+ * - Fallback dinamis ke single-thread streaming jika server tidak mendukung HTTP Range.
  */
 class MultiThreadDownloadEngine(
     private val client: OkHttpClient = NetworkClientProvider.downloadClient,
@@ -31,6 +36,28 @@ class MultiThreadDownloadEngine(
         const val MAX_DIRECT_THREADS = 4            // 4 paralel threads untuk direct link umum
         const val MAX_SOCIAL_THREADS = 1            // 1 thread (single stream) untuk CDN sosmed anti HTTP 429
         const val BUFFER_SIZE = 8192
+        const val META_EXT = ".suzu_meta"
+        private const val PROGRESS_THROTTLE_MS = 500L
+
+        /**
+         * Mengembalikan file metadata checkpoint untuk file unduhan tertentu.
+         */
+        fun getMetaFile(destinationFile: File): File {
+            return File(destinationFile.parentFile, destinationFile.name + META_EXT)
+        }
+
+        /**
+         * Membersihkan file metadata dan file sementara (.tmp).
+         */
+        fun cleanupResumeMeta(destinationFile: File) {
+            try {
+                val metaFile = getMetaFile(destinationFile)
+                if (metaFile.exists()) metaFile.delete()
+                val tmpFile = File(metaFile.parentFile, metaFile.name + ".tmp")
+                if (tmpFile.exists()) tmpFile.delete()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     data class DownloadResult(
@@ -38,7 +65,74 @@ class MultiThreadDownloadEngine(
         val totalBytes: Long,
         val outputFile: File,
         val isMultiThreaded: Boolean,
+        val isResumed: Boolean = false,
     )
+
+    data class ChunkRecord(
+        val index: Int,
+        val start: Long,
+        val end: Long,
+        @Volatile var downloaded: Long = 0L,
+    )
+
+    data class ResumeMetadata(
+        val url: String,
+        val totalBytes: Long,
+        val chunks: List<ChunkRecord>,
+    ) {
+        fun toJson(): String {
+            val root = JSONObject()
+            root.put("url", url)
+            root.put("totalBytes", totalBytes)
+            val arr = JSONArray()
+            for (chunk in chunks) {
+                val obj = JSONObject()
+                obj.put("index", chunk.index)
+                obj.put("start", chunk.start)
+                obj.put("end", chunk.end)
+                obj.put("downloaded", chunk.downloaded)
+                arr.put(obj)
+            }
+            root.put("chunks", arr)
+            return root.toString()
+        }
+
+        fun saveToFile(targetFile: File) {
+            try {
+                val tmp = File(targetFile.parentFile, targetFile.name + ".tmp")
+                tmp.writeText(toJson(), Charsets.UTF_8)
+                tmp.renameTo(targetFile)
+            } catch (_: Exception) {
+            }
+        }
+
+        companion object {
+            fun loadFromFile(file: File): ResumeMetadata? {
+                if (!file.exists() || file.length() == 0L) return null
+                return try {
+                    val root = JSONObject(file.readText(Charsets.UTF_8))
+                    val url = root.getString("url")
+                    val totalBytes = root.getLong("totalBytes")
+                    val arr = root.getJSONArray("chunks")
+                    val list = mutableListOf<ChunkRecord>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        list.add(
+                            ChunkRecord(
+                                index = item.getInt("index"),
+                                start = item.getLong("start"),
+                                end = item.getLong("end"),
+                                downloaded = item.optLong("downloaded", 0L),
+                            )
+                        )
+                    }
+                    ResumeMetadata(url, totalBytes, list)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
 
     /**
      * Menghitung pembagian range chunk byte (start-end) berdasarkan ukuran total dan budget thread.
@@ -88,16 +182,14 @@ class MultiThreadDownloadEngine(
 
     /**
      * Menjalankan proses pengunduhan ke file tujuan di App Cache (Staging).
+     * Mendukung pemulihan (Resume) dan kalkulasi metrik kecepatan internet secara real-time.
      */
     suspend fun download(
         url: String,
         destinationFile: File,
-        onProgress: ((bytesDownloaded: Long, totalBytes: Long) -> Unit)? = null,
+        onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
-        if (destinationFile.exists()) {
-            destinationFile.delete()
-        }
 
         // 1. Periksa kapabilitas server via HTTP HEAD Request
         var contentLength = -1L
@@ -127,22 +219,22 @@ class MultiThreadDownloadEngine(
         val useMultiThread = chunks.size > 1
 
         if (useMultiThread) {
-            // Mode Segmented Multi-Threaded Download
-            downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress)
+            val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress)
             DownloadResult(
                 success = true,
                 totalBytes = contentLength,
                 outputFile = destinationFile,
                 isMultiThreaded = true,
+                isResumed = isResumed,
             )
         } else {
-            // Mode Single-Thread Streaming Fallback
-            val totalBytes = downloadSingleStream(url, destinationFile, contentLength, onProgress)
+            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress)
             DownloadResult(
                 success = true,
                 totalBytes = totalBytes,
                 outputFile = destinationFile,
                 isMultiThreaded = false,
+                isResumed = isResumed,
             )
         }
     }
@@ -152,60 +244,152 @@ class MultiThreadDownloadEngine(
         destinationFile: File,
         totalBytes: Long,
         chunks: List<Pair<Long, Long>>,
-        onProgress: ((bytesDownloaded: Long, totalBytes: Long) -> Unit)?,
-    ) = coroutineScope {
-        // Alokasikan ukuran file di awal agar penulisan paralel di App Cache aman
-        RandomAccessFile(destinationFile, "rw").use { raf ->
-            raf.setLength(totalBytes)
+        onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
+    ): Boolean = coroutineScope {
+        val metaFile = getMetaFile(destinationFile)
+        var metadata = ResumeMetadata.loadFromFile(metaFile)
+
+        val canResume = metadata != null &&
+            metadata.url == url &&
+            metadata.totalBytes == totalBytes &&
+            metadata.chunks.size == chunks.size &&
+            destinationFile.exists() &&
+            destinationFile.length() == totalBytes
+
+        if (!canResume) {
+            cleanupResumeMeta(destinationFile)
+            if (destinationFile.exists()) {
+                destinationFile.delete()
+            }
+            RandomAccessFile(destinationFile, "rw").use { raf ->
+                raf.setLength(totalBytes)
+            }
+            metadata = ResumeMetadata(
+                url = url,
+                totalBytes = totalBytes,
+                chunks = chunks.mapIndexed { idx, (start, end) ->
+                    ChunkRecord(index = idx, start = start, end = end, downloaded = 0L)
+                }
+            )
+            metadata.saveToFile(metaFile)
         }
 
-        val totalDownloaded = AtomicLong(0L)
+        val safeMetadata = metadata!!
+        val initialDownloaded = safeMetadata.chunks.sumOf { it.downloaded }
+        val totalDownloaded = AtomicLong(initialDownloaded)
+        val lastProgressTime = AtomicLong(System.currentTimeMillis())
+        val lastProgressBytes = AtomicLong(initialDownloaded)
+        val smoothedSpeed = AtomicLong(0L)
 
-        val deferreds = chunks.map { (startByte, endByte) ->
+        val notifyProgress = { currentTotal: Long, force: Boolean ->
+            val now = System.currentTimeMillis()
+            val lastTime = lastProgressTime.get()
+            val elapsed = now - lastTime
+            if (force || elapsed >= PROGRESS_THROTTLE_MS || currentTotal >= totalBytes) {
+                if (lastProgressTime.compareAndSet(lastTime, now) || force) {
+                    val prevBytes = lastProgressBytes.getAndSet(currentTotal)
+                    val deltaBytes = (currentTotal - prevBytes).coerceAtLeast(0L)
+                    val instantSpeed = if (elapsed > 0) (deltaBytes * 1000L) / elapsed else 0L
+                    val currentSmooth = smoothedSpeed.get()
+                    val nextSmooth = if (currentSmooth == 0L) instantSpeed else (currentSmooth * 3 + instantSpeed) / 4
+                    smoothedSpeed.set(nextSmooth)
+                    onProgress?.invoke(currentTotal, totalBytes, nextSmooth)
+                }
+            }
+        }
+
+        // Tampilkan progres awal jika melanjutkan (Resume)
+        if (canResume && initialDownloaded > 0) {
+            notifyProgress(initialDownloaded, true)
+        }
+
+        val deferreds = safeMetadata.chunks.map { chunk ->
             async(Dispatchers.IO) {
-                downloadChunk(url, destinationFile, startByte, endByte, totalDownloaded, totalBytes, onProgress)
+                val startByte = chunk.start + chunk.downloaded
+                val endByte = chunk.end
+                if (startByte <= endByte) {
+                    downloadChunk(
+                        url = url,
+                        destinationFile = destinationFile,
+                        chunk = chunk,
+                        startByte = startByte,
+                        endByte = endByte,
+                        totalDownloaded = totalDownloaded,
+                        totalBytes = totalBytes,
+                        metaFile = metaFile,
+                        metadata = safeMetadata,
+                        onProgress = notifyProgress,
+                    )
+                }
             }
         }
 
         deferreds.awaitAll()
+
+        // Hapus metadata saat unduhan telah selesai 100%
+        cleanupResumeMeta(destinationFile)
+        notifyProgress(totalBytes, true)
+        canResume
     }
 
     private fun downloadChunk(
         url: String,
         destinationFile: File,
+        chunk: ChunkRecord,
         startByte: Long,
         endByte: Long,
         totalDownloaded: AtomicLong,
         totalBytes: Long,
-        onProgress: ((bytesDownloaded: Long, totalBytes: Long) -> Unit)?,
+        metaFile: File,
+        metadata: ResumeMetadata,
+        onProgress: (currentTotal: Long, force: Boolean) -> Unit,
     ) {
         val request = Request.Builder()
             .url(url)
             .header("Range", "bytes=$startByte-$endByte")
             .build()
 
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful && response.code != 206) {
-                throw IOException("Gagal mengunduh segmen range $startByte-$endByte, HTTP kode: ${response.code}")
-            }
+        var lastSaveTime = System.currentTimeMillis()
 
-            val contentType = response.header("Content-Type").orEmpty().lowercase()
-            if (contentType.contains("text/html")) {
-                throw IOException("Server mengembalikan halaman web HTML alih-alih media binary.")
-            }
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.code != 206) {
+                    throw IOException("Server tidak merespons Range dengan HTTP 206 Partial Content (kode: ${response.code})")
+                }
 
-            val body = response.body ?: throw IOException("Empty response body for range $startByte-$endByte")
-            body.byteStream().use { input ->
-                RandomAccessFile(destinationFile, "rw").use { raf ->
-                    raf.seek(startByte)
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        raf.write(buffer, 0, bytesRead)
-                        val currentTotal = totalDownloaded.addAndGet(bytesRead.toLong())
-                        onProgress?.invoke(currentTotal, totalBytes)
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    throw IOException("Server mengembalikan halaman web HTML alih-alih media binary.")
+                }
+
+                val body = response.body ?: throw IOException("Empty response body for range $startByte-$endByte")
+                body.byteStream().use { input ->
+                    RandomAccessFile(destinationFile, "rw").use { raf ->
+                        raf.seek(startByte)
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            raf.write(buffer, 0, bytesRead)
+                            chunk.downloaded += bytesRead
+                            val currentTotal = totalDownloaded.addAndGet(bytesRead.toLong())
+                            onProgress(currentTotal, false)
+
+                            // Simpan metadata ke disk berkala (setiap 2 detik) agar aman dari force close
+                            val now = System.currentTimeMillis()
+                            if (now - lastSaveTime >= 2000L) {
+                                lastSaveTime = now
+                                synchronized(metadata) {
+                                    metadata.saveToFile(metaFile)
+                                }
+                            }
+                        }
                     }
                 }
+            }
+        } finally {
+            // Pastikan checkpoint byte chunk tersimpan ke disk saat thread selesai atau koneksi drop
+            synchronized(metadata) {
+                metadata.saveToFile(metaFile)
             }
         }
     }
@@ -214,9 +398,18 @@ class MultiThreadDownloadEngine(
         url: String,
         destinationFile: File,
         knownLength: Long,
-        onProgress: ((bytesDownloaded: Long, totalBytes: Long) -> Unit)?,
-    ): Long {
-        val request = Request.Builder().url(url).build()
+        acceptRanges: Boolean,
+        onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
+    ): Pair<Long, Boolean> {
+        val existingBytes = if (destinationFile.exists()) destinationFile.length() else 0L
+        val canResume = acceptRanges && knownLength > 0 && existingBytes > 0 && existingBytes < knownLength
+
+        val requestBuilder = Request.Builder().url(url)
+        if (canResume) {
+            requestBuilder.header("Range", "bytes=$existingBytes-")
+        }
+
+        val request = requestBuilder.build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Gagal mengunduh file, HTTP kode: ${response.code}")
@@ -227,35 +420,64 @@ class MultiThreadDownloadEngine(
                 throw IOException("Server mengembalikan halaman web HTML alih-alih media biner.")
             }
 
+            val isPartial = response.code == 206
+            val isResumed = canResume && isPartial
+            val appendMode = isResumed
+            val effectiveLength = if (knownLength > 0) knownLength else response.body?.contentLength() ?: -1L
+
             val body = response.body ?: throw IOException("Empty response body")
-            val effectiveLength = if (knownLength > 0) knownLength else body.contentLength()
+            var totalRead = if (appendMode) existingBytes else 0L
+
+            var lastProgressTime = System.currentTimeMillis()
+            var lastProgressBytes = totalRead
+            var smoothedSpeed = 0L
+
+            val notifyProgress = { currentTotal: Long, force: Boolean ->
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastProgressTime
+                if (force || elapsed >= PROGRESS_THROTTLE_MS || (effectiveLength > 0 && currentTotal >= effectiveLength)) {
+                    val deltaBytes = (currentTotal - lastProgressBytes).coerceAtLeast(0L)
+                    val instantSpeed = if (elapsed > 0) (deltaBytes * 1000L) / elapsed else 0L
+                    smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 3 + instantSpeed) / 4
+                    lastProgressTime = now
+                    lastProgressBytes = currentTotal
+                    onProgress?.invoke(currentTotal, effectiveLength, smoothedSpeed)
+                }
+            }
+
+            if (isResumed && totalRead > 0) {
+                notifyProgress(totalRead, true)
+            }
 
             body.byteStream().use { input ->
-                FileOutputStream(destinationFile).use { output ->
+                FileOutputStream(destinationFile, appendMode).use { output ->
                     val buffer = ByteArray(BUFFER_SIZE)
                     var bytesRead: Int
-                    var totalRead = 0L
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
-                        onProgress?.invoke(totalRead, effectiveLength)
+                        notifyProgress(totalRead, false)
                     }
-                    if (totalRead <= 512) {
-                        val header = try {
-                            val sample = ByteArray(minOf(128, totalRead.toInt()))
-                            java.io.FileInputStream(destinationFile).use { it.read(sample) }
-                            String(sample, Charsets.UTF_8)
-                        } catch (_: Exception) {
-                            ""
-                        }
-                        if (header.contains("<html", ignoreCase = true) || header.contains("<!doctype", ignoreCase = true)) {
-                            destinationFile.delete()
-                            throw IOException("Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).")
-                        }
-                    }
-                    return totalRead
                 }
             }
+
+            notifyProgress(totalRead, true)
+
+            if (totalRead <= 512) {
+                val header = try {
+                    val sample = ByteArray(minOf(128, totalRead.toInt()))
+                    java.io.FileInputStream(destinationFile).use { it.read(sample) }
+                    String(sample, Charsets.UTF_8)
+                } catch (_: Exception) {
+                    ""
+                }
+                if (header.contains("<html", ignoreCase = true) || header.contains("<!doctype", ignoreCase = true)) {
+                    destinationFile.delete()
+                    throw IOException("Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).")
+                }
+            }
+
+            return Pair(totalRead, isResumed)
         }
     }
 }
