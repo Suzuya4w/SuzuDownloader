@@ -190,6 +190,7 @@
     <string name="file_info_duration">Duration</string>
     <string name="file_info_platform">Source Platform</string>
     <string name="file_info_source_url">Source URL</string>
+    <string name="file_info_source_not_available">Not available (restored from storage)</string>
     <string name="file_info_storage_path">Storage Location</string>
     <string name="file_info_date">Download Date</string>
     <string name="action_copy_url">Copy Link</string>

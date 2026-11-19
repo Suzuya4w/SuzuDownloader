@@ -164,17 +164,19 @@ fun UrlInputSection(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
+            Text(
+                text = stringResource(R.string.download_format_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.download_format_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                )
-
                 FilterChip(
                     selected = !isAudioOnly,
                     onClick = { isAudioOnly = false },

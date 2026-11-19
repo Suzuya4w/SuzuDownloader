@@ -211,9 +211,10 @@ fun FileInfoBottomSheet(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!thumbnailUri.isNullOrBlank()) {
+                    val thumbSource = thumbnailUri?.takeIf { it.isNotBlank() } ?: mediaUri.takeIf { it.isNotBlank() }
+                    if (!thumbSource.isNullOrBlank()) {
                         AsyncImage(
-                            model = thumbnailUri,
+                            model = thumbSource,
                             contentDescription = null,
                             modifier = Modifier
                                 .size(64.dp)
@@ -327,7 +328,10 @@ fun FileInfoBottomSheet(
                         )
                     }
 
-                    if (!sourceUrl.isNullOrBlank()) {
+                    val isHttpUrl = !sourceUrl.isNullOrBlank() &&
+                            (sourceUrl.startsWith("http://", ignoreCase = true) || sourceUrl.startsWith("https://", ignoreCase = true))
+
+                    if (isHttpUrl) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = stringResource(R.string.file_info_source_url),
@@ -336,7 +340,7 @@ fun FileInfoBottomSheet(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = sourceUrl,
+                                text = sourceUrl.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
@@ -377,7 +381,13 @@ fun FileInfoBottomSheet(
                                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(sourceUrl))
                                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                             context.startActivity(intent)
-                                        } catch (_: Exception) {}
+                                        } catch (_: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.error_invalid_url),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     },
                                     modifier = Modifier.weight(1f),
                                 ) {
@@ -394,6 +404,11 @@ fun FileInfoBottomSheet(
                                 }
                             }
                         }
+                    } else {
+                        InfoItemRow(
+                            label = stringResource(R.string.file_info_source_url),
+                            value = stringResource(R.string.file_info_source_not_available),
+                        )
                     }
                 }
             }

@@ -190,6 +190,7 @@
     <string name="file_info_duration">Durasi</string>
     <string name="file_info_platform">Platform Sumber</string>
     <string name="file_info_source_url">Tautan Sumber</string>
+    <string name="file_info_source_not_available">Tidak tersedia (dipulihkan dari memori)</string>
     <string name="file_info_storage_path">Lokasi Penyimpanan</string>
     <string name="file_info_date">Waktu Unduh</string>
     <string name="action_copy_url">Salin Tautan</string>

@@ -53,6 +53,7 @@ class DownloadWorker(
         const val KEY_TOTAL_BYTES = "key_total_bytes"
         const val KEY_DIRECT_URL = "key_direct_url"
         const val KEY_CUSTOM_TITLE = "key_custom_title"
+        const val KEY_THUMBNAIL_URL = "key_thumbnail_url"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -63,6 +64,7 @@ class DownloadWorker(
         val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
         val directMediaUrl = inputData.getString(KEY_DIRECT_URL)?.trim()
         val customTitle = inputData.getString(KEY_CUSTOM_TITLE)?.trim()
+        val inputThumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.trim()
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -120,7 +122,8 @@ class DownloadWorker(
                 downloadUrls = listOf(directMediaUrl),
                 isVideo = !isAudioOnly,
                 sourcePlatform = platform.displayName,
-                thumbnailUri = null,
+                thumbnailUri = inputThumbnailUrl,
+                sourceUrl = targetUrl,
             )
         } else {
             val scraper = ScraperFactory.getScraper(platform)
@@ -412,16 +415,26 @@ class DownloadWorker(
             repository.deletePausedOrFailed(finalDisplayName, targetUrl)
 
             val fileSizeBytes = fileToSave.length()
+            // Prioritaskan URI lokal untuk thumbnail agar video/gambar bisa dimuat instan dan offline
+            val resolvedThumbnailUri = when {
+                finalIsVideo || !isAudioOnly -> lastSavedUri ?: mediaItem.thumbnailUri
+                else -> mediaItem.thumbnailUri
+            }
+
+            val validSourceUrl = if (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true)) {
+                targetUrl
+            } else null
+
             // 5. Simpan catatan ke Room Database
             val historyEntity = DownloadHistoryEntity(
                 fileName = finalDisplayName,
                 platform = mediaItem.sourcePlatform,
-                thumbnailUri = mediaItem.thumbnailUri,
+                thumbnailUri = resolvedThumbnailUri,
                 mediaUri = lastSavedUri,
                 isVideo = finalIsVideo,
                 timestamp = System.currentTimeMillis(),
                 status = "COMPLETED",
-                sourceUrl = targetUrl,
+                sourceUrl = validSourceUrl,
                 isAudioOnly = isAudioOnly,
                 downloadedBytes = fileSizeBytes,
                 totalBytes = fileSizeBytes,

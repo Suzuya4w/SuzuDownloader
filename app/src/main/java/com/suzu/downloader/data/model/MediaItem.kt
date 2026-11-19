@@ -24,6 +24,7 @@ data class MediaFormatOption(
  * @property audioUrl URL direct audio jika tersedia langsung dari platform
  * @property formatOptions Daftar opsi kualitas/resolusi yang dapat dipilih pengguna
  * @property isCarousel True jika postingan berupa carousel multi-slide (Instagram / TikTok Photo)
+ * @property sourceUrl Tautan sumber asli dari halaman/postingan media
  */
 data class MediaItem(
     val title: String,
@@ -34,4 +35,5 @@ data class MediaItem(
     val audioUrl: String? = null,
     val formatOptions: List<MediaFormatOption> = emptyList(),
     val isCarousel: Boolean = false,
+    val sourceUrl: String? = null,
 )

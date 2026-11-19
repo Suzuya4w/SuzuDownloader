@@ -113,6 +113,7 @@ fun DownloadHistoryCard(
                         else MaterialTheme.colorScheme.surfaceContainerHighest
                     ),
             ) {
+                val thumbnailSource = item.thumbnailUri?.takeIf { it.isNotBlank() } ?: item.mediaUri?.takeIf { it.isNotBlank() }
                 if (isFailed) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -125,10 +126,10 @@ fun DownloadHistoryCard(
                             modifier = Modifier.size(48.dp),
                         )
                     }
-                } else if (item.thumbnailUri != null) {
+                } else if (thumbnailSource != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
-                            .data(item.thumbnailUri)
+                            .data(thumbnailSource)
                             .crossfade(enable = true)
                             .build(),
                         contentDescription = item.fileName,

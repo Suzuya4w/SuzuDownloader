@@ -286,6 +286,8 @@ class HomeViewModel(
             for (item in currentList) {
                 if (item.status == "COMPLETED" && !mediaStoreManager.checkMediaExists(item.mediaUri)) {
                     downloadRepository.deleteById(item.id)
+                } else if (item.sourceUrl != null && !item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
+                    downloadRepository.insert(item.copy(sourceUrl = null))
                 }
             }
 
@@ -320,12 +322,17 @@ class HomeViewModel(
             } else {
                 "${mediaItem.title}$ext"
             }
+            val originalUrl = mediaItem.sourceUrl?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            } ?: option.downloadUrl
+
             DownloadWorkManager.enqueue(
                 context = application,
-                url = mediaItem.title,
+                url = originalUrl,
                 isAudioOnly = isAudio,
                 customTitle = title,
                 directMediaUrl = option.downloadUrl,
+                thumbnailUri = mediaItem.thumbnailUri,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
@@ -336,10 +343,15 @@ class HomeViewModel(
         _previewMediaItem.value = null
         if (application == null) return
         viewModelScope.launch {
+            val originalUrl = mediaItem.sourceUrl?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            } ?: mediaItem.downloadUrls.firstOrNull() ?: mediaItem.title
+
             DownloadWorkManager.enqueue(
                 context = application,
-                url = mediaItem.downloadUrls.firstOrNull() ?: mediaItem.title,
+                url = originalUrl,
                 isAudioOnly = false,
+                thumbnailUri = mediaItem.thumbnailUri,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
@@ -375,7 +387,8 @@ class HomeViewModel(
                 _isExtracting.value = false
 
                 if (extractionResult.isSuccess) {
-                    val mediaItem = extractionResult.getOrThrow()
+                    val rawMediaItem = extractionResult.getOrThrow()
+                    val mediaItem = rawMediaItem.copy(sourceUrl = trimmed)
                     // Jika ada beberapa opsi format/resolusi, atau merupakan carousel, tampilkan picker
                     if (mediaItem.formatOptions.size > 1 || mediaItem.isCarousel) {
                         _previewMediaItem.value = mediaItem
