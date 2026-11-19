@@ -36,6 +36,12 @@ data class DownloadHistoryItem(
     val mediaUri: String? = null,
     val isVideo: Boolean = true,
     val timestamp: Long = System.currentTimeMillis(),
+    val status: String = "COMPLETED", // "COMPLETED", "FAILED", "PAUSED"
+    val sourceUrl: String? = null,
+    val errorMessage: String? = null,
+    val isAudioOnly: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
 ) {
     val relativeStoragePath: String
         get() = com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
@@ -64,6 +70,12 @@ fun com.suzu.downloader.data.local.entity.DownloadHistoryEntity.toHistoryItem():
         mediaUri = mediaUri,
         isVideo = isVideo,
         timestamp = timestamp,
+        status = status,
+        sourceUrl = sourceUrl,
+        errorMessage = errorMessage,
+        isAudioOnly = isAudioOnly,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
     )
 }
 
@@ -76,6 +88,12 @@ fun DownloadHistoryItem.toEntity(): com.suzu.downloader.data.local.entity.Downlo
         mediaUri = mediaUri ?: "",
         isVideo = isVideo,
         timestamp = timestamp,
+        status = status,
+        sourceUrl = sourceUrl,
+        errorMessage = errorMessage,
+        isAudioOnly = isAudioOnly,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
     )
 }
 

@@ -283,9 +283,9 @@ class MediaStoreManager(private val context: Context) {
     }
 
     /**
-     * Membuat file sementara di direktori privat aplikasi (App Cache)
+     * Membuat atau mengambil file sementara di direktori privat aplikasi (App Cache)
      * untuk tempat penulisan segmen chunks via RandomAccessFile.
-     * Lokasi ini terisolasi dan bebas dari batasan Scoped Storage Android 10+.
+     * Menggunakan penamaan deterministik agar mendukung resume checkpoint (.suzu_meta).
      */
     fun createStagingTempFile(fileName: String): File {
         val baseCacheDir = context.externalCacheDir ?: context.cacheDir
@@ -293,7 +293,22 @@ class MediaStoreManager(private val context: Context) {
             if (!exists()) mkdirs()
         }
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        return File.createTempFile("suzu_${safeName}_", ".tmp", stagingDir)
+        return File(stagingDir, "suzu_${safeName}.tmp")
+    }
+
+    /**
+     * Membersihkan file staging dan metadata checkpoint untuk file tertentu.
+     */
+    fun cleanupStagingFile(fileName: String) {
+        try {
+            val baseCacheDir = context.externalCacheDir ?: context.cacheDir
+            val stagingDir = File(baseCacheDir, "staging")
+            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val target = File(stagingDir, "suzu_${safeName}.tmp")
+            if (target.exists()) target.delete()
+            val meta = File(stagingDir, "suzu_${safeName}.tmp.suzu_meta")
+            if (meta.exists()) meta.delete()
+        } catch (_: Exception) {}
     }
 
     /**

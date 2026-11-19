@@ -300,7 +300,10 @@ fun MainApp(
                                 onSortModeChange = homeViewModel::setSortMode,
                                 onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                                 onDownloadUrl = homeViewModel::downloadUrl,
-                                onCancelDownload = homeViewModel::cancelDownload,
+                                onPauseDownload = homeViewModel::pauseDownload,
+                                onResumeDownload = homeViewModel::resumeDownload,
+                                onCancelDownload = homeViewModel::cancelActiveTask,
+                                onRetryDownload = homeViewModel::retryDownload,
                                 onHistoryItemClick = homeViewModel::onHistoryItemClick,
                                 onDeleteItem = { item, deletePhysical ->
                                     homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
@@ -327,12 +330,14 @@ fun MainApp(
                                 SettingsScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                                    downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
                                     currentTheme = settingsUiState.themeMode,
                                     currentLanguage = settingsUiState.appLanguage,
                                     isCheckingUpdate = settingsUiState.isCheckingUpdate,
                                     updateInfo = settingsUiState.updateInfo,
                                     onNavigateBack = { currentScreen = Screen.HOME },
                                     onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                                    onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
                                     onThemeSelected = settingsViewModel::setThemeMode,
                                     onLanguageSelected = { lang ->
                                         // 1. Simpan segera secara sinkron sebelum proses recreate

@@ -8,22 +8,41 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.flow.Flow
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
  * Helper orchestrator untuk mengantrekan pekerjaan pengunduhan ke WorkManager
- * dengan batasan jaringan (NetworkType.CONNECTED) dan kebijakan retry otomatis (Seksi 5.2).
+ * dengan batasan jaringan dinamis (Wi-Fi Only / Connected) dan pelacakan jeda (Pause/Resume).
  */
 object DownloadWorkManager {
+
+    private val pausedWorkIds = Collections.synchronizedSet(mutableSetOf<String>())
+
+    fun markAsPaused(workId: String) {
+        pausedWorkIds.add(workId)
+    }
+
+    fun unmarkPaused(workId: String) {
+        pausedWorkIds.remove(workId)
+    }
+
+    fun isPaused(workId: String): Boolean {
+        return pausedWorkIds.contains(workId)
+    }
 
     /**
      * Memasukkan pekerjaan pengunduhan ke antrean WorkManager.
      */
     fun enqueue(context: Context, url: String, isAudioOnly: Boolean = false): UUID {
+        val isWifiOnly = UserPreferencesRepository.getDownloadOnlyWifiSync(context)
+        val networkType = if (isWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(networkType)
             .build()
 
         val inputData = workDataOf(

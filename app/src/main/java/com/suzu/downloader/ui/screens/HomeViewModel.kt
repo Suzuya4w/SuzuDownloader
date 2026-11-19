@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -41,6 +42,10 @@ data class ActiveDownloadTask(
     val status: String,
     val speed: String? = null,
     val isIndeterminate: Boolean = progress <= 5,
+    val isPaused: Boolean = false,
+    val targetUrl: String? = null,
+    val isAudioOnly: Boolean = false,
+    val platform: String? = null,
 )
 
 class HomeViewModel(
@@ -91,49 +96,156 @@ class HomeViewModel(
     }
 
     val activeDownloads: StateFlow<List<ActiveDownloadTask>> = if (application != null) {
-        DownloadWorkManager.getDownloadTasksFlow(application)
-            .map { workInfos ->
-                workInfos.filter {
-                    it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
-                }.map { info ->
-                    val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
-                    val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
-                        ?: (locContext?.getString(R.string.status_extracting_media) ?: "Mengunduh media...")
-                    val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
-                    val speed = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_SPEED)
-                    val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
-                        ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
-                            locContext?.getString(R.string.status_queued) ?: "Dalam antrean…"
-                        } else {
-                            locContext?.getString(R.string.status_processing) ?: "Memproses…"
-                        }
-                    ActiveDownloadTask(
-                        id = info.id.toString(),
-                        title = title,
-                        progress = progress,
-                        status = status,
-                        speed = speed,
-                        isIndeterminate = progress <= 5,
-                    )
-                }
+        combine(
+            DownloadWorkManager.getDownloadTasksFlow(application),
+            downloadRepository.getPausedDownloads(),
+        ) { workInfos, pausedEntities ->
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            val activeList = workInfos.filter {
+                it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
+            }.map { info ->
+                val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
+                    ?: locContext.getString(R.string.status_extracting_media)
+                val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
+                val speed = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_SPEED)
+                val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
+                    ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
+                        locContext.getString(R.string.status_queued)
+                    } else {
+                        locContext.getString(R.string.status_processing)
+                    }
+                val targetUrl = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_URL)
+                val isAudioOnly = info.progress.getBoolean(com.suzu.downloader.worker.DownloadWorker.KEY_AUDIO_ONLY, false)
+                val platform = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_PLATFORM)
+
+                ActiveDownloadTask(
+                    id = info.id.toString(),
+                    title = title,
+                    progress = progress,
+                    status = status,
+                    speed = speed,
+                    isIndeterminate = progress <= 5,
+                    isPaused = false,
+                    targetUrl = targetUrl,
+                    isAudioOnly = isAudioOnly,
+                    platform = platform,
+                )
             }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue = emptyList(),
-            )
+
+            val pausedList = pausedEntities.map { entity ->
+                val progress = if (entity.totalBytes > 0) {
+                    ((entity.downloadedBytes * 100) / entity.totalBytes).toInt().coerceIn(0, 99)
+                } else entity.downloadedBytes.toInt().coerceIn(0, 99)
+                val pausedLabel = locContext.getString(R.string.status_paused)
+                val status = if (progress > 0) "$pausedLabel ($progress%)" else pausedLabel
+
+                ActiveDownloadTask(
+                    id = entity.id.toString(),
+                    title = entity.fileName,
+                    progress = progress,
+                    status = status,
+                    speed = null,
+                    isIndeterminate = false,
+                    isPaused = true,
+                    targetUrl = entity.sourceUrl,
+                    isAudioOnly = entity.isAudioOnly,
+                    platform = entity.platform,
+                )
+            }
+
+            activeList + pausedList
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
     } else {
         kotlinx.coroutines.flow.MutableStateFlow(emptyList())
     }
 
+    fun pauseDownload(task: ActiveDownloadTask) {
+        if (application == null) return
+        viewModelScope.launch {
+            DownloadWorkManager.markAsPaused(task.id)
+            try {
+                DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(task.id))
+            } catch (_: Exception) {}
+
+            val entity = com.suzu.downloader.data.local.entity.DownloadHistoryEntity(
+                fileName = task.title,
+                platform = task.platform ?: com.suzu.downloader.data.model.SupportedPlatform.UNKNOWN.displayName,
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = !task.isAudioOnly,
+                timestamp = System.currentTimeMillis(),
+                status = "PAUSED",
+                sourceUrl = task.targetUrl,
+                isAudioOnly = task.isAudioOnly,
+                downloadedBytes = task.progress.toLong(),
+                totalBytes = 100L,
+            )
+            downloadRepository.insert(entity)
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_paused)))
+        }
+    }
+
+    fun resumeDownload(task: ActiveDownloadTask) {
+        if (application == null || task.targetUrl.isNullOrBlank()) return
+        viewModelScope.launch {
+            val idLong = task.id.toLongOrNull()
+            if (idLong != null) {
+                downloadRepository.deleteById(idLong)
+            }
+            DownloadWorkManager.enqueue(application, task.targetUrl, task.isAudioOnly)
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_resumed)))
+        }
+    }
+
+    fun cancelActiveTask(task: ActiveDownloadTask) {
+        if (application == null) return
+        viewModelScope.launch {
+            if (task.isPaused) {
+                val idLong = task.id.toLongOrNull()
+                if (idLong != null) {
+                    downloadRepository.deleteById(idLong)
+                }
+                val mediaStoreManager = MediaStoreManager(application)
+                mediaStoreManager.cleanupStagingFile(task.title)
+            } else {
+                try {
+                    DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(task.id))
+                } catch (_: Exception) {}
+            }
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_cancelled)))
+        }
+    }
+
     fun cancelDownload(workId: String) {
-        if (application != null) {
+        val matchingTask = activeDownloads.value.firstOrNull { it.id == workId }
+        if (matchingTask != null) {
+            cancelActiveTask(matchingTask)
+        } else if (application != null) {
             try {
                 DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(workId))
                 viewModelScope.launch {
-                    _uiEvent.emit(HomeUiEvent.ShowToast("Pengunduhan dibatalkan"))
+                    val locContext = LocaleHelper.getLocalizedContext(application)
+                    _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_cancelled)))
                 }
             } catch (_: Exception) {}
+        }
+    }
+
+    fun retryDownload(item: DownloadHistoryItem) {
+        if (application == null || item.sourceUrl.isNullOrBlank()) return
+        viewModelScope.launch {
+            downloadRepository.deleteById(item.id)
+            DownloadWorkManager.enqueue(application, item.sourceUrl, item.isAudioOnly)
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.retrying_download)))
         }
     }
 
@@ -164,10 +276,10 @@ class HomeViewModel(
             if (application == null) return@launch
             val mediaStoreManager = MediaStoreManager(application)
 
-            // 1. Auto-Prune (Bersihkan riwayat yatim/hantu)
+            // 1. Auto-Prune (Bersihkan riwayat yatim/hantu hanya untuk status COMPLETED)
             val currentList = downloadRepository.getAllHistoryList()
             for (item in currentList) {
-                if (!mediaStoreManager.checkMediaExists(item.mediaUri)) {
+                if (item.status == "COMPLETED" && !mediaStoreManager.checkMediaExists(item.mediaUri)) {
                     downloadRepository.deleteById(item.id)
                 }
             }
@@ -203,6 +315,10 @@ class HomeViewModel(
     }
 
     fun onHistoryItemClick(item: DownloadHistoryItem) {
+        if (item.status == "FAILED") {
+            retryDownload(item)
+            return
+        }
         viewModelScope.launch {
             val exists = if (application != null) {
                 MediaStoreManager(application).checkMediaExists(item.mediaUri)

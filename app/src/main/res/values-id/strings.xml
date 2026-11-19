@@ -58,6 +58,9 @@
     <string name="section_background_service">Layanan Latar Belakang</string>
     <string name="standby_notification">Notifikasi Siaga</string>
     <string name="standby_notification_desc">Tampilkan notifikasi tempel cepat &amp; unduh di panel notifikasi</string>
+    <string name="section_network">Jaringan &amp; Kuota</string>
+    <string name="download_wifi_only">Hanya unduh lewat Wi-Fi</string>
+    <string name="download_wifi_only_desc">Batasi pengunduhan hanya saat terhubung ke Wi-Fi untuk menghemat kuota seluler</string>
     <string name="section_storage">Penyimpanan &amp; Lokasi Unduhan</string>
     <string name="storage_location">Lokasi Penyimpanan Media</string>
     <string name="storage_location_desc">Media dikelompokkan secara otomatis ke folder penyimpanan publik:</string>
@@ -146,4 +149,11 @@
     <string name="error_tiktok_music_page">Tautan halaman musik/sound TikTok tidak didukung langsung. Silakan salin tautan videonya dan pilih mode \'Audio Saja\'.</string>
     <string name="notification_action_audio_only">Audio Saja (M4A)</string>
     <string name="notification_direct_reply_audio_hint">Tempel tautan (audio saja)…</string>
+    <string name="action_pause">Jeda</string>
+    <string name="action_resume">Lanjutkan</string>
+    <string name="download_paused">Pengunduhan dijeda</string>
+    <string name="download_resumed">Melanjutkan pengunduhan…</string>
+    <string name="download_failed">Gagal</string>
+    <string name="action_retry">Coba Lagi</string>
+    <string name="retrying_download">Mencoba mengunduh kembali…</string>
 </resources>

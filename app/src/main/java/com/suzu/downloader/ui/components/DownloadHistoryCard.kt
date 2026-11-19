@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Card
@@ -70,16 +72,24 @@ fun DownloadHistoryCard(
     isSelectionMode: Boolean = false,
     onDeleteClick: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
+    onRetryClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    val isFailed = item.status == "FAILED"
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
-                onClick = onClick,
+                onClick = {
+                    if (isFailed && onRetryClick != null && !isSelectionMode) {
+                        onRetryClick()
+                    } else {
+                        onClick()
+                    }
+                },
                 onLongClick = onLongClick,
             ),
         shape = RoundedCornerShape(12.dp),
@@ -97,9 +107,24 @@ fun DownloadHistoryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(
+                        if (isFailed) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                    ),
             ) {
-                if (item.thumbnailUri != null) {
+                if (isFailed) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(48.dp),
+                        )
+                    }
+                } else if (item.thumbnailUri != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(item.thumbnailUri)
@@ -149,7 +174,7 @@ fun DownloadHistoryCard(
                 )
 
                 // Video indicator overlay
-                if (item.isVideo) {
+                if (!isFailed && item.isVideo) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -184,7 +209,7 @@ fun DownloadHistoryCard(
                         modifier = Modifier.weight(1f),
                     )
 
-                    if (!isSelectionMode && (onDeleteClick != null || onShareClick != null)) {
+                    if (!isSelectionMode && (onDeleteClick != null || onShareClick != null || (isFailed && onRetryClick != null))) {
                         Box {
                             IconButton(
                                 onClick = { showMenu = true },
@@ -201,21 +226,33 @@ fun DownloadHistoryCard(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false },
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.open_media)) },
-                                    onClick = {
-                                        showMenu = false
-                                        onClick()
-                                    },
-                                )
-                                onShareClick?.let { onShare ->
+                                if (isFailed) {
+                                    onRetryClick?.let { onRetry ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_retry)) },
+                                            onClick = {
+                                                showMenu = false
+                                                onRetry()
+                                            },
+                                        )
+                                    }
+                                } else {
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.share_media)) },
+                                        text = { Text(stringResource(R.string.open_media)) },
                                         onClick = {
                                             showMenu = false
-                                            onShare()
+                                            onClick()
                                         },
                                     )
+                                    onShareClick?.let { onShare ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.share_media)) },
+                                            onClick = {
+                                                showMenu = false
+                                                onShare()
+                                            },
+                                        )
+                                    }
                                 }
                                 onDeleteClick?.let { onDelete ->
                                     DropdownMenuItem(
@@ -231,25 +268,48 @@ fun DownloadHistoryCard(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 2.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Folder,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = item.relativeStoragePath,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (isFailed) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = item.errorMessage ?: stringResource(R.string.download_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Folder,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = item.relativeStoragePath,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 val timeFormatted = DateFormatter.formatTime(item.timestamp)

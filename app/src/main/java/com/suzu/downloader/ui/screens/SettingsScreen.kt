@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,12 +74,14 @@ fun AppLanguage.getLabel(): String = when (this) {
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     standbyNotificationEnabled: Boolean = true,
+    downloadOnlyWifi: Boolean = false,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     isCheckingUpdate: Boolean = false,
     updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
+    onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
@@ -136,6 +139,39 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         onStandbyNotificationToggle(!standbyNotificationEnabled)
+                    },
+                )
+            }
+
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section: Network & Data
+            item {
+                SectionHeader(title = stringResource(R.string.section_network))
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.download_wifi_only))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.download_wifi_only_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = downloadOnlyWifi,
+                            onCheckedChange = onDownloadOnlyWifiToggle,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        onDownloadOnlyWifiToggle(!downloadOnlyWifi)
                     },
                 )
             }

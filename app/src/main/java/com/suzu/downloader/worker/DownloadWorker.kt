@@ -47,6 +47,9 @@ class DownloadWorker(
         const val KEY_SPEED = "key_speed"
         const val KEY_MEDIA_URI = "key_media_uri"
         const val KEY_ERROR = "key_error"
+        const val KEY_PLATFORM = "key_platform"
+        const val KEY_DOWNLOADED_BYTES = "key_downloaded_bytes"
+        const val KEY_TOTAL_BYTES = "key_total_bytes"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -90,6 +93,9 @@ class DownloadWorker(
                 KEY_PROGRESS to 5,
                 KEY_STATUS to extractingTitle,
                 KEY_TITLE to extractingTitle,
+                KEY_URL to targetUrl,
+                KEY_AUDIO_ONLY to isAudioOnly,
+                KEY_PLATFORM to platform.displayName,
             )
         )
 
@@ -112,6 +118,8 @@ class DownloadWorker(
                 showToast(localizedContext.getString(R.string.error_private_or_invalid))
             }
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+            val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
+            recordFailure(repository, fallbackTitle, platform.displayName, targetUrl, errorMsg, isAudioOnly)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
@@ -119,6 +127,7 @@ class DownloadWorker(
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, targetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
@@ -173,6 +182,9 @@ class DownloadWorker(
                     KEY_PROGRESS to 10,
                     KEY_STATUS to localizedContext.getString(R.string.status_starting_download),
                     KEY_TITLE to displayName,
+                    KEY_URL to targetUrl,
+                    KEY_AUDIO_ONLY to isAudioOnly,
+                    KEY_PLATFORM to platform.displayName,
                 )
             )
 
@@ -211,6 +223,11 @@ class DownloadWorker(
                                     KEY_STATUS to statusMsg,
                                     KEY_TITLE to displayName,
                                     KEY_SPEED to speedText,
+                                    KEY_URL to targetUrl,
+                                    KEY_AUDIO_ONLY to isAudioOnly,
+                                    KEY_PLATFORM to platform.displayName,
+                                    KEY_DOWNLOADED_BYTES to bytesRead,
+                                    KEY_TOTAL_BYTES to totalBytes,
                                 )
                             )
                         }
@@ -235,20 +252,31 @@ class DownloadWorker(
                         KEY_STATUS to "$pausedLabel • $waitingLabel",
                         KEY_TITLE to displayName,
                         KEY_SPEED to waitingLabel,
+                        KEY_URL to targetUrl,
+                        KEY_AUDIO_ONLY to isAudioOnly,
+                        KEY_PLATFORM to platform.displayName,
                     )
                 )
                 return Result.retry()
             } catch (e: CancellationException) {
-                tempFile.delete()
-                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
-                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                val isExplicitlyPaused = DownloadWorkManager.isPaused(id.toString())
+                if (isExplicitlyPaused) {
+                    DownloadWorkManager.unmarkPaused(id.toString())
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                } else {
+                    tempFile.delete()
+                    MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                }
                 throw e
             } catch (e: Exception) {
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast("Gagal mengunduh: ${e.localizedMessage}")
-                return Result.failure(workDataOf(KEY_ERROR to (e.localizedMessage ?: "Download error")))
+                val msg = e.localizedMessage ?: "Download error"
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                showToast("Gagal mengunduh: $msg")
+                return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
             // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML (302 bytes redirect)
@@ -257,8 +285,10 @@ class DownloadWorker(
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast("Gagal: File hasil unduhan tidak valid atau korup ($size B)")
-                return Result.failure(workDataOf(KEY_ERROR to "File terlalu kecil atau korup ($size bytes)"))
+                val msg = "File hasil unduhan tidak valid atau korup ($size B)"
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                showToast("Gagal: $msg")
+                return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
             val fileHeader = try {
@@ -275,8 +305,10 @@ class DownloadWorker(
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast("Gagal: Konten yang diunduh berupa halaman web HTML, bukan media.")
-                return Result.failure(workDataOf(KEY_ERROR to "Konten yang diunduh berupa halaman web HTML"))
+                val msg = "Konten yang diunduh berupa halaman web HTML, bukan media."
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                showToast("Gagal: $msg")
+                return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
             var fileToSave = tempFile
@@ -348,11 +380,16 @@ class DownloadWorker(
                 fileToSave.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast(localizedContext.getString(R.string.notification_download_complete))
-                return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
+                val msg = "Gagal menulis ke MediaStore"
+                recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo)
+                showToast(msg)
+                return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
             lastSavedUri = mediaStoreUri.toString()
+
+            // Bersihkan entri PAUSED atau FAILED yang sebelumnya tersimpan untuk file/URL ini
+            repository.deletePausedOrFailed(finalDisplayName, targetUrl)
 
             // 5. Simpan catatan ke Room Database
             val historyEntity = DownloadHistoryEntity(
@@ -362,6 +399,9 @@ class DownloadWorker(
                 mediaUri = lastSavedUri,
                 isVideo = finalIsVideo,
                 timestamp = System.currentTimeMillis(),
+                status = "COMPLETED",
+                sourceUrl = targetUrl,
+                isAudioOnly = isAudioOnly,
             )
             repository.insert(historyEntity)
         }
@@ -392,6 +432,34 @@ class DownloadWorker(
                 KEY_MEDIA_URI to (lastSavedUri ?: ""),
             )
         )
+    }
+
+    private suspend fun recordFailure(
+        repository: DownloadRepository,
+        fileName: String,
+        platformName: String,
+        targetUrl: String,
+        errorMsg: String,
+        isAudioOnly: Boolean,
+        thumbnailUri: String? = null,
+        isVideo: Boolean = true,
+    ) {
+        try {
+            repository.deletePausedOrFailed(fileName, targetUrl)
+            val failedEntity = DownloadHistoryEntity(
+                fileName = fileName,
+                platform = platformName,
+                thumbnailUri = thumbnailUri,
+                mediaUri = "",
+                isVideo = isVideo,
+                timestamp = System.currentTimeMillis(),
+                status = "FAILED",
+                sourceUrl = targetUrl,
+                errorMessage = errorMsg,
+                isAudioOnly = isAudioOnly,
+            )
+            repository.insert(failedEntity)
+        } catch (_: Exception) {}
     }
 
     private fun showToast(message: String) {

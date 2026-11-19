@@ -25,6 +25,14 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
 
     override suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = items.toList()
 
+    override fun getPausedDownloads(): Flow<List<DownloadHistoryEntity>> {
+        return MutableStateFlow(items.filter { it.status == "PAUSED" })
+    }
+
+    override suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity> {
+        return items.filter { it.status == "PAUSED" }
+    }
+
     override suspend fun countByFileName(fileName: String): Int = items.count { it.fileName == fileName }
 
     override suspend fun insert(item: DownloadHistoryEntity): Long {
@@ -38,6 +46,13 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         val removed = items.removeAll { it.id == id }
         flow.value = items.sortedByDescending { it.timestamp }
         return if (removed) 1 else 0
+    }
+
+    override suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int {
+        val countBefore = items.size
+        items.removeAll { (it.status == "PAUSED" || it.status == "FAILED") && (it.fileName == fileName || it.sourceUrl == sourceUrl) }
+        flow.value = items.sortedByDescending { it.timestamp }
+        return countBefore - items.size
     }
 
     override suspend fun clearAll(): Int {
@@ -140,6 +155,79 @@ class DownloadRepositoryTest {
     }
 
     @Test
+    fun getPausedDownloads_returnsOnlyPausedItems() = runBlocking {
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 1L,
+                fileName = "active.mp4",
+                platform = "Direct",
+                thumbnailUri = null,
+                mediaUri = "content://media/1",
+                isVideo = true,
+                timestamp = 100L,
+                status = "COMPLETED"
+            )
+        )
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 2L,
+                fileName = "paused.mp4",
+                platform = "Direct",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = true,
+                timestamp = 200L,
+                status = "PAUSED",
+                sourceUrl = "https://example.com/paused.mp4"
+            )
+        )
+
+        val paused = repository.getPausedDownloads().first()
+        assertEquals(1, paused.size)
+        assertEquals("paused.mp4", paused[0].fileName)
+        assertEquals("PAUSED", paused[0].status)
+
+        val pausedList = repository.getPausedDownloadsList()
+        assertEquals(1, pausedList.size)
+        assertEquals(2L, pausedList[0].id)
+    }
+
+    @Test
+    fun deletePausedOrFailed_deletesMatchingItems() = runBlocking {
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 1L,
+                fileName = "fail1.mp4",
+                platform = "Direct",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = true,
+                timestamp = 100L,
+                status = "FAILED",
+                sourceUrl = "https://example.com/fail1.mp4"
+            )
+        )
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 2L,
+                fileName = "keep.mp4",
+                platform = "Direct",
+                thumbnailUri = null,
+                mediaUri = "content://media/2",
+                isVideo = true,
+                timestamp = 200L,
+                status = "COMPLETED"
+            )
+        )
+
+        val deleted = repository.deletePausedOrFailed("fail1.mp4", null)
+        assertEquals(1, deleted)
+
+        val pausedOrFailed = repository.getPausedDownloadsList()
+        assertTrue(pausedOrFailed.isEmpty())
+    }
+
+    @Test
     fun entityAndModelMappers_convertAccurately() {
         val entity = DownloadHistoryEntity(
             id = 5L,
@@ -149,6 +237,10 @@ class DownloadRepositoryTest {
             mediaUri = "content://media/5",
             isVideo = true,
             timestamp = 12345L,
+            status = "FAILED",
+            sourceUrl = "https://tiktok.com/123",
+            errorMessage = "Connection error",
+            isAudioOnly = false,
         )
 
         val item = entity.toHistoryItem()
@@ -159,6 +251,9 @@ class DownloadRepositoryTest {
         assertEquals("content://media/5", item.mediaUri)
         assertTrue(item.isVideo)
         assertEquals(12345L, item.timestamp)
+        assertEquals("FAILED", item.status)
+        assertEquals("https://tiktok.com/123", item.sourceUrl)
+        assertEquals("Connection error", item.errorMessage)
 
         val convertedBack = item.toEntity()
         assertEquals(entity.id, convertedBack.id)
@@ -167,6 +262,9 @@ class DownloadRepositoryTest {
         assertEquals(entity.mediaUri, convertedBack.mediaUri)
         assertEquals(entity.isVideo, convertedBack.isVideo)
         assertEquals(entity.timestamp, convertedBack.timestamp)
+        assertEquals(entity.status, convertedBack.status)
+        assertEquals(entity.sourceUrl, convertedBack.sourceUrl)
+        assertEquals(entity.errorMessage, convertedBack.errorMessage)
     }
 
     @Test

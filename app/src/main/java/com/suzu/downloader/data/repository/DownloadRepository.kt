@@ -11,6 +11,12 @@ class DownloadRepository(
 
     suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = dao.getAllHistoryList()
 
+    fun getPausedDownloads(): Flow<List<DownloadHistoryEntity>> = dao.getPausedDownloads()
+
+    suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity> = dao.getPausedDownloadsList()
+
+    suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int = dao.deletePausedOrFailed(fileName, sourceUrl)
+
     suspend fun existsByFileName(fileName: String): Boolean = dao.countByFileName(fileName) > 0
 
     suspend fun insert(item: DownloadHistoryEntity): Long = dao.insert(item)

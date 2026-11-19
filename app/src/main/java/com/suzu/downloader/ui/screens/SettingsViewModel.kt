@@ -32,6 +32,7 @@ data class SettingsUiState(
     val standbyNotificationEnabled: Boolean = true,
     val isCheckingUpdate: Boolean = false,
     val updateInfo: UpdateInfo? = null,
+    val downloadOnlyWifi: Boolean = false,
 )
 
 sealed interface SettingsUiEvent {
@@ -59,15 +60,17 @@ class SettingsViewModel(
         preferencesRepository.themeMode,
         preferencesRepository.appLanguage,
         preferencesRepository.standbyNotificationEnabled,
+        preferencesRepository.downloadOnlyWifi,
         _isCheckingUpdate,
         _updateInfo,
-    ) { theme, language, standby, isChecking, update ->
+    ) { args: Array<Any?> ->
         SettingsUiState(
-            themeMode = theme,
-            appLanguage = language,
-            standbyNotificationEnabled = standby,
-            isCheckingUpdate = isChecking,
-            updateInfo = update,
+            themeMode = args[0] as AppThemeMode,
+            appLanguage = args[1] as AppLanguage,
+            standbyNotificationEnabled = args[2] as Boolean,
+            downloadOnlyWifi = args[3] as Boolean,
+            isCheckingUpdate = args[4] as Boolean,
+            updateInfo = args[5] as? UpdateInfo,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -93,6 +96,12 @@ class SettingsViewModel(
     fun setStandbyNotificationEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setStandbyNotificationEnabled(enabled)
+        }
+    }
+
+    fun setDownloadOnlyWifi(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDownloadOnlyWifi(enabled)
         }
     }
 

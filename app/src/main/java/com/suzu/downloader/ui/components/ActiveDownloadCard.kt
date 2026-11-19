@@ -13,6 +13,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -33,7 +36,9 @@ import com.suzu.downloader.ui.screens.ActiveDownloadTask
 @Composable
 fun ActiveDownloadCard(
     task: ActiveDownloadTask,
-    onCancel: (String) -> Unit,
+    onPause: (ActiveDownloadTask) -> Unit = {},
+    onResume: (ActiveDownloadTask) -> Unit = {},
+    onCancel: (ActiveDownloadTask) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -42,7 +47,11 @@ fun ActiveDownloadCard(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+            containerColor = if (task.isPaused) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+            },
         ),
     ) {
         Column(
@@ -55,9 +64,9 @@ fun ActiveDownloadCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Default.Downloading,
+                    imageVector = if (task.isPaused) Icons.Default.PauseCircle else Icons.Default.Downloading,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (task.isPaused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -77,8 +86,37 @@ fun ActiveDownloadCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                if (task.isPaused) {
+                    IconButton(
+                        onClick = { onResume(task) },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = stringResource(R.string.action_resume),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = { onPause(task) },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = stringResource(R.string.action_pause),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
                 IconButton(
-                    onClick = { onCancel(task.id) },
+                    onClick = { onCancel(task) },
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
@@ -109,12 +147,13 @@ fun ActiveDownloadCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(6.dp),
+                        color = if (task.isPaused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
                     )
                     Text(
                         text = if (!task.speed.isNullOrBlank()) "${task.progress}% • ${task.speed}" else "${task.progress}%",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (task.isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                     )
                 }
             }

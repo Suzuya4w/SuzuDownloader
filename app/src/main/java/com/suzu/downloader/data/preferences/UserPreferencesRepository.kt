@@ -37,6 +37,7 @@ class UserPreferencesRepository(
     companion object {
         private const val PREFS_NAME = "suzu_user_preferences"
         private const val KEY_APP_LANG = "app_language"
+        private const val KEY_DOWNLOAD_ONLY_WIFI = "download_only_wifi"
 
         fun getAppLanguageSync(context: Context): AppLanguage {
             return try {
@@ -54,6 +55,22 @@ class UserPreferencesRepository(
                 prefs.edit().putString(KEY_APP_LANG, language.code).commit()
             } catch (_: Exception) {}
         }
+
+        fun getDownloadOnlyWifiSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_DOWNLOAD_ONLY_WIFI, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveDownloadOnlyWifiSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_DOWNLOAD_ONLY_WIFI, enabled).apply()
+            } catch (_: Exception) {}
+        }
     }
 
     private object PreferencesKeys {
@@ -62,6 +79,7 @@ class UserPreferencesRepository(
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val HISTORY_VIEW_MODE = stringPreferencesKey("history_view_mode")
         val HISTORY_SORT_MODE = stringPreferencesKey("history_sort_mode")
+        val DOWNLOAD_ONLY_WIFI = booleanPreferencesKey("download_only_wifi")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -140,6 +158,25 @@ class UserPreferencesRepository(
                 HistorySortMode.NEWEST
             }
         }
+
+    val downloadOnlyWifi: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.DOWNLOAD_ONLY_WIFI] ?: false
+        }
+
+    suspend fun setDownloadOnlyWifi(enabled: Boolean) {
+        context?.let { saveDownloadOnlyWifiSync(it, enabled) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.DOWNLOAD_ONLY_WIFI] = enabled
+        }
+    }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         dataStore.edit { preferences ->

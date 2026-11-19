@@ -117,7 +117,10 @@ fun HomeScreen(
     onSortModeChange: (HistorySortMode) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onDownloadUrl: (String, Boolean) -> Unit = { _, _ -> },
-    onCancelDownload: (String) -> Unit = {},
+    onPauseDownload: (ActiveDownloadTask) -> Unit = {},
+    onResumeDownload: (ActiveDownloadTask) -> Unit = {},
+    onCancelDownload: (ActiveDownloadTask) -> Unit = {},
+    onRetryDownload: (DownloadHistoryItem) -> Unit = {},
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
     onDeleteItem: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
     onBulkDelete: (List<DownloadHistoryItem>, Boolean) -> Unit = { _, _ -> },
@@ -175,8 +178,8 @@ fun HomeScreen(
             HistorySortMode.NAME_DESC -> filteredHistory.sortedByDescending { it.fileName.lowercase() }
             HistorySortMode.SIZE_DESC -> filteredHistory.sortedByDescending { fileSizeMap[it.id] ?: 0L }
             HistorySortMode.SIZE_ASC -> filteredHistory.sortedBy { fileSizeMap[it.id] ?: 0L }
-            HistorySortMode.STATUS_ACTIVE_FIRST -> filteredHistory
-            HistorySortMode.STATUS_COMPLETED_FIRST -> filteredHistory
+            HistorySortMode.STATUS_ACTIVE_FIRST -> filteredHistory.sortedBy { if (it.status == "FAILED") 0 else 1 }
+            HistorySortMode.STATUS_COMPLETED_FIRST -> filteredHistory.sortedBy { if (it.status == "COMPLETED") 0 else 1 }
         }
     }
 
@@ -341,6 +344,8 @@ fun HomeScreen(
                         activeDownloads.forEach { task ->
                             ActiveDownloadCard(
                                 task = task,
+                                onPause = onPauseDownload,
+                                onResume = onResumeDownload,
                                 onCancel = onCancelDownload,
                             )
                         }
@@ -642,6 +647,9 @@ fun HomeScreen(
                                             onShareClick = {
                                                 onShareItem(item)
                                             },
+                                            onRetryClick = {
+                                                onRetryDownload(item)
+                                            },
                                         )
                                     } else {
                                         DownloadHistoryListItem(
@@ -667,6 +675,9 @@ fun HomeScreen(
                                             },
                                             onShareClick = {
                                                 onShareItem(item)
+                                            },
+                                            onRetryClick = {
+                                                onRetryDownload(item)
                                             },
                                         )
                                     }
@@ -726,6 +737,9 @@ fun HomeScreen(
                                                 onShareClick = {
                                                     onShareItem(item)
                                                 },
+                                                onRetryClick = {
+                                                    onRetryDownload(item)
+                                                },
                                             )
                                         } else {
                                             DownloadHistoryListItem(
@@ -751,6 +765,9 @@ fun HomeScreen(
                                                 },
                                                 onShareClick = {
                                                     onShareItem(item)
+                                                },
+                                                onRetryClick = {
+                                                    onRetryDownload(item)
                                                 },
                                             )
                                         }
