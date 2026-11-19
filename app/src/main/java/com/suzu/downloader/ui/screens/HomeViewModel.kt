@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.repository.DownloadRepository
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 sealed interface HomeUiEvent {
     data class ShowToast(val message: String) : HomeUiEvent
     data class OpenMedia(val item: DownloadHistoryItem) : HomeUiEvent
+    data class MediaFileNotFound(val item: DownloadHistoryItem) : HomeUiEvent
 }
 
 class HomeViewModel(
@@ -68,14 +70,29 @@ class HomeViewModel(
 
     fun onHistoryItemClick(item: DownloadHistoryItem) {
         viewModelScope.launch {
-            _uiEvent.emit(HomeUiEvent.OpenMedia(item))
+            val exists = if (application != null) {
+                MediaStoreManager(application).checkMediaExists(item.mediaUri)
+            } else true
+
+            if (exists) {
+                _uiEvent.emit(HomeUiEvent.OpenMedia(item))
+            } else {
+                _uiEvent.emit(HomeUiEvent.MediaFileNotFound(item))
+            }
         }
     }
 
-    fun deleteHistory(id: Long) {
+    fun deleteHistory(id: Long, deletePhysicalFile: Boolean = false, mediaUri: String? = null) {
         viewModelScope.launch {
-            downloadRepository.deleteById(id)
-            _uiEvent.emit(HomeUiEvent.ShowToast("Riwayat berhasil dihapus"))
+            if (deletePhysicalFile && application != null && !mediaUri.isNullOrBlank()) {
+                val deleted = MediaStoreManager(application).deletePhysicalMedia(mediaUri)
+                downloadRepository.deleteById(id)
+                val msg = if (deleted) "File dan riwayat berhasil dihapus" else "Riwayat dihapus (file fisik sudah tidak ada)"
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+            } else {
+                downloadRepository.deleteById(id)
+                _uiEvent.emit(HomeUiEvent.ShowToast("Riwayat berhasil dihapus"))
+            }
         }
     }
 

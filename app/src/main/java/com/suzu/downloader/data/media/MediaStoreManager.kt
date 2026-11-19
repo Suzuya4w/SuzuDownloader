@@ -28,6 +28,45 @@ class MediaStoreManager(private val context: Context) {
         }
     }
 
+    /**
+     * Memeriksa apakah file fisik media masih eksis di memori perangkat
+     * atau telah dihapus manual oleh pengguna (misal lewat Google Foto / File Manager).
+     */
+    fun checkMediaExists(mediaUriString: String?): Boolean {
+        if (mediaUriString.isNullOrBlank()) return false
+        return try {
+            val uri = Uri.parse(mediaUriString)
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                File(uri.path.orEmpty()).exists()
+            } else {
+                context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { cursor ->
+                    cursor.moveToFirst()
+                } ?: false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Menghapus file fisik media dari penyimpanan perangkat (MediaStore / publik).
+     */
+    fun deletePhysicalMedia(mediaUriString: String?): Boolean {
+        if (mediaUriString.isNullOrBlank()) return false
+        return try {
+            val uri = Uri.parse(mediaUriString)
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(uri.path.orEmpty())
+                if (file.exists()) file.delete() else true
+            } else {
+                val deletedRows = context.contentResolver.delete(uri, null, null)
+                deletedRows > 0
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private enum class StorageCategory {
         VIDEO,
         IMAGE,

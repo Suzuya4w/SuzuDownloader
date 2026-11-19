@@ -18,6 +18,13 @@
     <string name="open_media">Buka</string>
     <string name="share_media">Bagikan</string>
     <string name="delete_history_item">Hapus</string>
+    <string name="delete_dialog_title">Hapus Unduhan</string>
+    <string name="delete_dialog_msg">Pilih cara penghapusan item ini:</string>
+    <string name="delete_history_only">Riwayat Saja</string>
+    <string name="delete_history_and_file">File &amp; Riwayat</string>
+    <string name="file_not_found_title">File Tidak Ditemukan</string>
+    <string name="file_not_found_desc">File fisik telah dihapus dari perangkat (misal melalui Google Foto atau File Manager).\n\nApakah Anda ingin menghapus kartu ini dari riwayat unduhan?</string>
+    <string name="delete_from_history">Hapus dari Riwayat</string>
 
     <!-- Layar Pengaturan -->
     <string name="settings_title">Pengaturan</string>

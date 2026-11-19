@@ -12,85 +12,154 @@ import java.io.IOException
 import java.util.regex.Pattern
 
 /**
- * Scraper untuk mengekstraksi video TikTok tanpa watermark.
+ * Scraper untuk mengekstraksi video TikTok (tanpa watermark & kualitas maksimal HD)
+ * serta mendukung unduhan multi-foto untuk konten Slideshow / Photo Mode.
  */
 class TikTokScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
 ) : MediaScraper {
 
-    private val videoIdPattern = Pattern.compile("video/([0-9]+)")
+    companion object {
+        private val VIDEO_ID_PATTERN = Pattern.compile("(?:video|photo|v)/([0-9]+)")
+    }
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
-            // 1. Ekstrak video via endpoint API publik TikWM (tanpa watermark & andal)
-            var videoUrl: String? = null
-            var coverUrl: String? = null
-            var videoId = "video_${System.currentTimeMillis()}"
+            var result: Result<MediaItem>? = null
 
-            val apiUrl = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(url, "UTF-8")}"
-            val apiRequest = Request.Builder()
-                .url(apiUrl)
-                .header("Accept", "application/json")
-                .build()
-
+            // 1. Ekstraksi via API TikWM (mendukung video HD & slideshow foto tanpa watermark)
             try {
+                val apiUrl = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(url, "UTF-8")}"
+                val apiRequest = Request.Builder()
+                    .url(apiUrl)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .build()
+
                 client.newCall(apiRequest).execute().use { response ->
                     if (response.isSuccessful) {
                         val body = response.body?.string().orEmpty()
-                        val json = JSONObject(body)
-                        if (json.optInt("code", -1) == 0) {
-                            val data = json.getJSONObject("data")
-                            // Preferensi "play" (tanpa watermark) atau "hdplay"
-                            videoUrl = data.optString("play").takeIf { it.isNotBlank() }
-                                ?: data.optString("wmplay").takeIf { it.isNotBlank() }
-                            coverUrl = data.optString("cover").takeIf { it.isNotBlank() }
-                            videoId = data.optString("id").takeIf { it.isNotBlank() } ?: videoId
+                        val parsed = parseTikWmJson(body, url)
+                        if (parsed.isSuccess) {
+                            result = parsed
                         }
                     }
                 }
             } catch (_: Exception) {
-                // Lanjut ke fallback jika API eksternal gagal
             }
 
-            // 2. Fallback: Ekstraksi langsung dari HTML TikTok
-            if (videoUrl == null) {
-                val pageRequest = Request.Builder()
-                    .url(url)
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .build()
+            if (result != null && result!!.isSuccess) {
+                return@runCatching result!!.getOrThrow()
+            }
 
-                client.newCall(pageRequest).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val html = response.body?.string().orEmpty()
-                        val doc = Jsoup.parse(html)
+            // 2. Fallback: Ekstraksi langsung dari HTML TikTok jika API eksternal gagal
+            val pageRequest = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
 
-                        // Cari dari OpenGraph
-                        val ogVideo = doc.selectFirst("meta[property=og:video], meta[property=og:video:url]")?.attr("content")
-                        val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")
+            client.newCall(pageRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Gagal mengakses TikTok, HTTP kode: ${response.code}")
+                }
+                val html = response.body?.string().orEmpty()
+                parseHtml(html, url).getOrThrow()
+            }
+        }
+    }
 
-                        if (!ogVideo.isNullOrBlank()) videoUrl = ogVideo
-                        if (!ogImage.isNullOrBlank()) coverUrl = ogImage
+    /**
+     * Mem-parsing response JSON dari endpoint TikWM.
+     * Terisolasi dari panggilan HTTP agar dapat diuji via Unit Test.
+     */
+    fun parseTikWmJson(jsonString: String, originalUrl: String): Result<MediaItem> {
+        val json = JSONObject(jsonString)
+        if (json.optInt("code", -1) != 0) {
+            val msg = json.optString("msg", "API response error")
+            return Result.failure(IOException("Gagal mengambil data TikTok: $msg"))
+        }
 
-                        val matcher = videoIdPattern.matcher(url)
-                        if (matcher.find()) {
-                            videoId = matcher.group(1) ?: videoId
-                        }
-                    }
+        val data = json.getJSONObject("data")
+        val videoId = data.optString("id").takeIf { it.isNotBlank() }
+            ?: extractIdFromUrl(originalUrl)
+            ?: "${System.currentTimeMillis()}"
+        val coverUrl = data.optString("cover").takeIf { it.isNotBlank() }
+
+        // A. Cek apakah konten berupa Slideshow / Photo Mode
+        val imagesArray = data.optJSONArray("images")
+        if (imagesArray != null && imagesArray.length() > 0) {
+            val imageUrls = mutableListOf<String>()
+            for (i in 0 until imagesArray.length()) {
+                val imgUrl = imagesArray.optString(i)
+                if (imgUrl.isNotBlank()) {
+                    imageUrls.add(imgUrl)
                 }
             }
+            if (imageUrls.isNotEmpty()) {
+                val title = "Suzu_TikTok_Photo_${videoId}_${System.currentTimeMillis()}.jpg"
+                return Result.success(
+                    MediaItem(
+                        title = title,
+                        downloadUrls = imageUrls,
+                        isVideo = false,
+                        sourcePlatform = "TikTok",
+                        thumbnailUri = coverUrl ?: imageUrls.firstOrNull(),
+                    )
+                )
+            }
+        }
 
-            val finalVideoUrl = videoUrl
-                ?: throw IOException("Gagal mengekstrak video TikTok. Pastikan tautan valid dan video bersifat publik.")
+        // B. Konten Video Standar (Maksimal: Prioritaskan 'hdplay', lalu 'play', lalu 'wmplay')
+        val videoUrl = data.optString("hdplay").takeIf { it.isNotBlank() }
+            ?: data.optString("play").takeIf { it.isNotBlank() }
+            ?: data.optString("wmplay").takeIf { it.isNotBlank() }
 
-            val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+        if (videoUrl.isNullOrBlank()) {
+            return Result.failure(IOException("Tidak ditemukan URL video TikTok yang valid."))
+        }
 
+        val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+        return Result.success(
             MediaItem(
                 title = title,
-                downloadUrls = listOf(finalVideoUrl),
+                downloadUrls = listOf(videoUrl),
                 isVideo = true,
                 sourcePlatform = "TikTok",
                 thumbnailUri = coverUrl,
             )
+        )
+    }
+
+    /**
+     * Mem-parsing string HTML TikTok untuk ekstraksi video fallback.
+     */
+    fun parseHtml(html: String, originalUrl: String): Result<MediaItem> {
+        val doc = Jsoup.parse(html)
+        val videoId = extractIdFromUrl(originalUrl) ?: "${System.currentTimeMillis()}"
+
+        val ogVideo = doc.selectFirst("meta[property=og:video], meta[property=og:video:url]")?.attr("content")
+        val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")
+
+        if (ogVideo.isNullOrBlank()) {
+            return Result.failure(IOException("Gagal menemukan media di halaman TikTok."))
         }
+
+        val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+        return Result.success(
+            MediaItem(
+                title = title,
+                downloadUrls = listOf(ogVideo),
+                isVideo = true,
+                sourcePlatform = "TikTok",
+                thumbnailUri = ogImage,
+            )
+        )
+    }
+
+    private fun extractIdFromUrl(url: String): String? {
+        val matcher = VIDEO_ID_PATTERN.matcher(url)
+        return if (matcher.find()) matcher.group(1) else null
     }
 }

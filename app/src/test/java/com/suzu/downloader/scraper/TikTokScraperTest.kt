@@ -1,0 +1,94 @@
+package com.suzu.downloader.scraper
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TikTokScraperTest {
+
+    private val scraper = TikTokScraper()
+
+    @Test
+    fun parseTikWmJson_withHdVideo_prefersHdPlayOverPlay() {
+        val json = """
+            {
+                "code": 0,
+                "msg": "success",
+                "data": {
+                    "id": "7106594312292453678",
+                    "title": "Cool Video",
+                    "cover": "https://p16-sign.tiktokcdn.com/cover.jpg",
+                    "play": "https://tikwm.com/video/media/play_sd.mp4",
+                    "hdplay": "https://tikwm.com/video/media/play_hd.mp4",
+                    "wmplay": "https://tikwm.com/video/media/play_wm.mp4"
+                }
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikWmJson(json, "https://www.tiktok.com/@user/video/7106594312292453678")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertTrue("Item harus berupa video", item.isVideo)
+        assertEquals("https://tikwm.com/video/media/play_hd.mp4", item.downloadUrls.first())
+        assertEquals("TikTok", item.sourcePlatform)
+        assertTrue(item.title.endsWith(".mp4"))
+    }
+
+    @Test
+    fun parseTikWmJson_withPhotoSlideshow_extractsImagesArrayAndMarksNotVideo() {
+        val json = """
+            {
+                "code": 0,
+                "msg": "success",
+                "data": {
+                    "id": "7421987654321098765",
+                    "title": "Photo Dump",
+                    "cover": "https://p16-sign.tiktokcdn.com/thumb.jpg",
+                    "play": "https://tikwm.com/video/media/dummy_black_video.mp4",
+                    "images": [
+                        "https://p16-sign.tiktokcdn.com/photo_1.jpg",
+                        "https://p16-sign.tiktokcdn.com/photo_2.jpg",
+                        "https://p16-sign.tiktokcdn.com/photo_3.jpg"
+                    ]
+                }
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikWmJson(json, "https://www.tiktok.com/@user/photo/7421987654321098765")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertFalse("Slideshow harus berupa foto, bukan video", item.isVideo)
+        assertEquals(3, item.downloadUrls.size)
+        assertEquals("https://p16-sign.tiktokcdn.com/photo_1.jpg", item.downloadUrls[0])
+        assertEquals("https://p16-sign.tiktokcdn.com/photo_2.jpg", item.downloadUrls[1])
+        assertEquals("https://p16-sign.tiktokcdn.com/photo_3.jpg", item.downloadUrls[2])
+        assertTrue("Judul harus berekstensi .jpg", item.title.endsWith(".jpg"))
+        assertTrue("Judul harus memuat kata Photo", item.title.contains("Photo"))
+    }
+
+    @Test
+    fun parseTikWmJson_withoutHdPlay_fallsBackToPlay() {
+        val json = """
+            {
+                "code": 0,
+                "msg": "success",
+                "data": {
+                    "id": "7106594312292453678",
+                    "title": "Standard Video",
+                    "cover": "https://p16-sign.tiktokcdn.com/cover.jpg",
+                    "play": "https://tikwm.com/video/media/play_sd.mp4"
+                }
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikWmJson(json, "https://www.tiktok.com/@user/video/7106594312292453678")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertTrue(item.isVideo)
+        assertEquals("https://tikwm.com/video/media/play_sd.mp4", item.downloadUrls.first())
+    }
+}

@@ -10,6 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -18,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
@@ -52,6 +57,7 @@ fun MainApp(
 ) {
     val context = LocalContext.current
     var currentScreen by remember { mutableStateOf(Screen.HOME) }
+    var missingMediaItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     val homeUiState by homeViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
@@ -65,6 +71,9 @@ fun MainApp(
                 }
                 is HomeUiEvent.OpenMedia -> {
                     openMediaItem(context, event.item)
+                }
+                is HomeUiEvent.MediaFileNotFound -> {
+                    missingMediaItem = event.item
                 }
             }
         }
@@ -96,6 +105,30 @@ fun MainApp(
         AppThemeMode.DARK -> true
     }
 
+    if (missingMediaItem != null) {
+        val item = missingMediaItem!!
+        AlertDialog(
+            onDismissRequest = { missingMediaItem = null },
+            title = { Text(stringResource(R.string.file_not_found_title)) },
+            text = { Text(stringResource(R.string.file_not_found_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        homeViewModel.deleteHistory(item.id, deletePhysicalFile = false)
+                        missingMediaItem = null
+                    }
+                ) {
+                    Text(stringResource(R.string.delete_from_history), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { missingMediaItem = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
     SuzuDownloaderTheme(darkTheme = isDark) {
         when (currentScreen) {
             Screen.HOME -> {
@@ -104,6 +137,9 @@ fun MainApp(
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                     onDownloadUrl = homeViewModel::downloadUrl,
                     onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                    onDeleteItemClick = { item, deletePhysical ->
+                        homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
+                    },
                 )
             }
 

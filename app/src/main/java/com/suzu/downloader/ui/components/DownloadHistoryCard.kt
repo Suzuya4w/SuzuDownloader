@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
@@ -46,6 +49,7 @@ import com.suzu.downloader.ui.util.DateFormatter
 fun DownloadHistoryCard(
     item: DownloadHistoryItem,
     onClick: () -> Unit,
+    onDeleteClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -88,6 +92,24 @@ fun DownloadHistoryCard(
                             modifier = Modifier.size(48.dp),
                         )
                     }
+                }
+
+                // Tombol Hapus Cepat di pojok kiri atas thumbnail
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable(onClick = onDeleteClick)
+                        .padding(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = stringResource(R.string.delete_history_item),
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
                 }
 
                 // Platform badge di pojok kanan atas kartu (Section 7.1)
