@@ -36,6 +36,7 @@ class DownloadWorker(
 
     companion object {
         const val KEY_URL = "key_target_url"
+        const val KEY_AUDIO_ONLY = "key_audio_only"
         const val KEY_TITLE = "key_media_title"
         const val KEY_PROGRESS = "key_progress"
         const val KEY_STATUS = "key_status"
@@ -47,6 +48,7 @@ class DownloadWorker(
 
     override suspend fun doWork(): Result {
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
+        val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank()) {
@@ -66,12 +68,18 @@ class DownloadWorker(
         DownloadNotificationManager.showActiveNotification(
             context = applicationContext,
             notificationId = activeNotificationId,
-            title = "Mengekstrak informasi media…",
+            title = if (isAudioOnly) "Mengekstrak audio…" else "Mengekstrak informasi media…",
             progress = 5,
             isIndeterminate = true,
             cancelWorkId = id.toString(),
         )
-        setProgress(workDataOf(KEY_PROGRESS to 5, KEY_STATUS to "Mengekstrak informasi media..."))
+        setProgress(
+            workDataOf(
+                KEY_PROGRESS to 5,
+                KEY_STATUS to "Mengekstrak informasi media...",
+                KEY_TITLE to if (isAudioOnly) "Mengekstrak audio..." else "Mengekstrak informasi...",
+            )
+        )
 
         // Inisialisasi komponen data & engine
         val database = AppDatabase.getInstance(applicationContext)
@@ -91,15 +99,34 @@ class DownloadWorker(
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
-        val mediaItem = extractionResult.getOrThrow()
-        if (mediaItem.downloadUrls.isEmpty()) {
+        val rawMediaItem = extractionResult.getOrThrow()
+        if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast("Gagal: Tidak ditemukan tautan unduhan media")
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
+        // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
+        val mediaItem = if (isAudioOnly && !rawMediaItem.audioUrl.isNullOrBlank()) {
+            val audioTitle = if (rawMediaItem.title.contains('.')) {
+                rawMediaItem.title.substringBeforeLast('.') + ".mp3"
+            } else {
+                "${rawMediaItem.title}.mp3"
+            }
+            com.suzu.downloader.data.model.MediaItem(
+                title = audioTitle,
+                downloadUrls = listOf(rawMediaItem.audioUrl),
+                isVideo = false,
+                sourcePlatform = rawMediaItem.sourcePlatform,
+                thumbnailUri = rawMediaItem.thumbnailUri,
+            )
+        } else {
+            rawMediaItem
+        }
+
         var lastSavedUri: String? = null
         var lastDisplayName: String = mediaItem.title
+        var lastIsVideo: Boolean = mediaItem.isVideo
 
         // 3. Unduh setiap item media (mendukung single & batch/carousel)
         for ((index, directUrl) in mediaItem.downloadUrls.withIndex()) {
@@ -125,7 +152,13 @@ class DownloadWorker(
                 isIndeterminate = false,
                 cancelWorkId = id.toString(),
             )
-            setProgress(workDataOf(KEY_PROGRESS to 10, KEY_STATUS to "Memulai pengunduhan file..."))
+            setProgress(
+                workDataOf(
+                    KEY_PROGRESS to 10,
+                    KEY_STATUS to "Memulai pengunduhan file...",
+                    KEY_TITLE to displayName,
+                )
+            )
 
             // Staging di cache privat aplikasi (Seksi 9.2)
             val tempFile = mediaStoreManager.createStagingTempFile(displayName)
@@ -150,6 +183,7 @@ class DownloadWorker(
                                 workDataOf(
                                     KEY_PROGRESS to percent,
                                     KEY_STATUS to "Mengunduh: $percent%",
+                                    KEY_TITLE to displayName,
                                 )
                             )
                         }
@@ -200,25 +234,73 @@ class DownloadWorker(
                 return Result.failure(workDataOf(KEY_ERROR to "Konten yang diunduh berupa halaman web HTML"))
             }
 
+            var fileToSave = tempFile
+            var finalDisplayName = displayName
+            var finalIsVideo = mediaItem.isVideo
+
+            // Jika mode Audio Saja aktif dan file yang diunduh berupa video (misal Reels/X/FB)
+            if (isAudioOnly && mediaItem.isVideo) {
+                DownloadNotificationManager.showActiveNotification(
+                    context = applicationContext,
+                    notificationId = activeNotificationId,
+                    title = "Mengekstrak audio…",
+                    progress = 92,
+                    isIndeterminate = true,
+                    cancelWorkId = id.toString(),
+                )
+                setProgress(
+                    workDataOf(
+                        KEY_PROGRESS to 92,
+                        KEY_STATUS to "Mengekstrak track audio...",
+                        KEY_TITLE to displayName,
+                    )
+                )
+
+                val audioName = if (displayName.contains('.')) {
+                    displayName.substringBeforeLast('.') + ".m4a"
+                } else {
+                    "$displayName.m4a"
+                }
+                val tempAudioFile = mediaStoreManager.createStagingTempFile(audioName)
+                val extractRes = com.suzu.downloader.downloader.AudioExtractor.extractAudio(tempFile, tempAudioFile)
+                if (extractRes.isSuccess) {
+                    tempFile.delete()
+                    fileToSave = tempAudioFile
+                    finalDisplayName = audioName
+                    finalIsVideo = false
+                } else {
+                    tempAudioFile.delete()
+                }
+            }
+
+            lastDisplayName = finalDisplayName
+            lastIsVideo = finalIsVideo
+
             // 4. Finalisasi: Transfer stream ke MediaStore publik & bersihkan cache
             DownloadNotificationManager.showActiveNotification(
                 context = applicationContext,
                 notificationId = activeNotificationId,
-                title = displayName,
+                title = finalDisplayName,
                 progress = 95,
                 isIndeterminate = true,
                 cancelWorkId = id.toString(),
             )
-            setProgress(workDataOf(KEY_PROGRESS to 95, KEY_STATUS to "Menyimpan ke galeri..."))
+            setProgress(
+                workDataOf(
+                    KEY_PROGRESS to 95,
+                    KEY_STATUS to "Menyimpan ke media...",
+                    KEY_TITLE to finalDisplayName,
+                )
+            )
 
             val mediaStoreUri = mediaStoreManager.saveToMediaStore(
-                tempFile = tempFile,
-                displayName = displayName,
-                isVideo = mediaItem.isVideo,
+                tempFile = fileToSave,
+                displayName = finalDisplayName,
+                isVideo = finalIsVideo,
             )
 
             if (mediaStoreUri == null) {
-                tempFile.delete()
+                fileToSave.delete()
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 showToast("Gagal menyimpan file ke penyimpanan publik")
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
@@ -228,11 +310,11 @@ class DownloadWorker(
 
             // 5. Simpan catatan ke Room Database
             val historyEntity = DownloadHistoryEntity(
-                fileName = displayName,
+                fileName = finalDisplayName,
                 platform = mediaItem.sourcePlatform,
                 thumbnailUri = mediaItem.thumbnailUri,
                 mediaUri = lastSavedUri,
-                isVideo = mediaItem.isVideo,
+                isVideo = finalIsVideo,
                 timestamp = System.currentTimeMillis(),
             )
             repository.insert(historyEntity)
@@ -241,7 +323,7 @@ class DownloadWorker(
         // Hapus notifikasi proses aktif setelah selesai
         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
 
-        val targetFolder = MediaStoreManager.resolveRelativeSubDir(lastDisplayName, mediaItem.isVideo)
+        val targetFolder = MediaStoreManager.resolveRelativeSubDir(lastDisplayName, lastIsVideo)
 
         // 6. Alokasikan ID terpisah untuk Notifikasi Sukses (COMPLETED)
         val completedNotificationId = DownloadNotificationManager.getNewCompletedNotificationId()
@@ -250,7 +332,7 @@ class DownloadWorker(
             notificationId = completedNotificationId,
             title = lastDisplayName,
             mediaUri = lastSavedUri ?: "",
-            isVideo = mediaItem.isVideo,
+            isVideo = lastIsVideo,
             storagePath = targetFolder,
         )
 

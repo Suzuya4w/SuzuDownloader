@@ -158,10 +158,13 @@ fun MainApp(
     SuzuDownloaderTheme(darkTheme = isDark) {
         when (currentScreen) {
             Screen.HOME -> {
+                val activeDownloads by homeViewModel.activeDownloads.collectAsState()
                 HomeScreen(
                     uiState = homeUiState,
+                    activeDownloads = activeDownloads,
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                     onDownloadUrl = homeViewModel::downloadUrl,
+                    onCancelDownload = homeViewModel::cancelDownload,
                     onHistoryItemClick = homeViewModel::onHistoryItemClick,
                 )
             }
@@ -174,9 +177,22 @@ fun MainApp(
                 SettingsScreen(
                     standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
                     currentTheme = settingsUiState.themeMode,
+                    isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                    updateInfo = settingsUiState.updateInfo,
                     onNavigateBack = { currentScreen = Screen.HOME },
                     onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                     onThemeSelected = settingsViewModel::setThemeMode,
+                    onCheckForUpdates = settingsViewModel::checkForUpdates,
+                    onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                    onOpenUpdateUrl = { url ->
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Membuka link pembaruan: $url", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
             }
         }
@@ -195,7 +211,13 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
                 } else rawUri
             } else rawUri
 
-            val mimeType = if (item.isVideo) "video/*" else "image/*"
+            val isAudio = item.fileName.endsWith(".m4a", ignoreCase = true) ||
+                    item.fileName.endsWith(".mp3", ignoreCase = true)
+            val mimeType = when {
+                isAudio -> "audio/*"
+                item.isVideo -> "video/*"
+                else -> "image/*"
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

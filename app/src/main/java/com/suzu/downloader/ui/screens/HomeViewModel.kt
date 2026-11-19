@@ -28,6 +28,14 @@ sealed interface HomeUiEvent {
     data class MediaFileNotFound(val item: DownloadHistoryItem) : HomeUiEvent
 }
 
+data class ActiveDownloadTask(
+    val id: String,
+    val title: String,
+    val progress: Int,
+    val status: String,
+    val isIndeterminate: Boolean = progress <= 5,
+)
+
 class HomeViewModel(
     private val downloadRepository: DownloadRepository,
     private val application: Application? = null,
@@ -35,6 +43,46 @@ class HomeViewModel(
 
     init {
         syncHistoryWithStorage()
+    }
+
+    val activeDownloads: StateFlow<List<ActiveDownloadTask>> = if (application != null) {
+        DownloadWorkManager.getDownloadTasksFlow(application)
+            .map { workInfos ->
+                workInfos.filter {
+                    it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
+                }.map { info ->
+                    val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
+                        ?: "Mengunduh media..."
+                    val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
+                    val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
+                        ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) "Dalam antrean..." else "Memproses..."
+                    ActiveDownloadTask(
+                        id = info.id.toString(),
+                        title = title,
+                        progress = progress,
+                        status = status,
+                        isIndeterminate = progress <= 5,
+                    )
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList(),
+            )
+    } else {
+        kotlinx.coroutines.flow.MutableStateFlow(emptyList())
+    }
+
+    fun cancelDownload(workId: String) {
+        if (application != null) {
+            try {
+                DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(workId))
+                viewModelScope.launch {
+                    _uiEvent.emit(HomeUiEvent.ShowToast("Pengunduhan dibatalkan"))
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     val uiState: StateFlow<HomeUiState> = downloadRepository.getAllHistory()
@@ -82,7 +130,7 @@ class HomeViewModel(
         }
     }
 
-    fun downloadUrl(url: String) {
+    fun downloadUrl(url: String, isAudioOnly: Boolean = false) {
         val trimmed = url.trim()
         if (trimmed.isBlank()) {
             viewModelScope.launch {
@@ -93,8 +141,9 @@ class HomeViewModel(
 
         viewModelScope.launch {
             if (application != null) {
-                DownloadWorkManager.enqueue(application, trimmed)
-                _uiEvent.emit(HomeUiEvent.ShowToast("Memulai pengunduhan di latar belakang..."))
+                DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = isAudioOnly)
+                val msg = if (isAudioOnly) "Memulai unduhan audio di latar belakang..." else "Memulai pengunduhan di latar belakang..."
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
             } else {
                 _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $trimmed"))
             }

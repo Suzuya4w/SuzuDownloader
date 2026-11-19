@@ -68,4 +68,17 @@
     <string name="notification_saved_to">Tersimpan di: %s</string>
     <string name="processing_download">Memproses unduhan…</string>
     <string name="link_not_found">Tautan media tidak ditemukan</string>
+
+    <!-- Fitur Baru Roadmap (A, B, C) -->
+    <string name="download_mode_video">Video (MP4)</string>
+    <string name="download_mode_audio">Audio Saja (M4A)</string>
+    <string name="active_downloads">Sedang Mengunduh</string>
+    <string name="section_about">Tentang &amp; Pembaruan</string>
+    <string name="app_version">Versi Aplikasi</string>
+    <string name="check_updates">Periksa Pembaruan</string>
+    <string name="checking_updates">Memeriksa pembaruan rilis…</string>
+    <string name="update_available_title">Pembaruan Tersedia</string>
+    <string name="download_apk">Unduh APK</string>
+    <string name="close">Tutup</string>
+    <string name="category_audio">Audio</string>
 </resources>

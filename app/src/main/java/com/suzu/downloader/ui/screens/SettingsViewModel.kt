@@ -5,11 +5,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.network.UpdateChecker
+import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +25,8 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val standbyNotificationEnabled: Boolean = true,
+    val isCheckingUpdate: Boolean = false,
+    val updateInfo: UpdateInfo? = null,
 )
 
 sealed interface SettingsUiEvent {
@@ -30,15 +36,23 @@ sealed interface SettingsUiEvent {
 class SettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     private val downloadRepository: DownloadRepository,
+    private val updateChecker: UpdateChecker = UpdateChecker(),
 ) : ViewModel() {
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
         preferencesRepository.standbyNotificationEnabled,
-    ) { theme, standby ->
+        _isCheckingUpdate,
+        _updateInfo,
+    ) { theme, standby, isChecking, update ->
         SettingsUiState(
             themeMode = theme,
             standbyNotificationEnabled = standby,
+            isCheckingUpdate = isChecking,
+            updateInfo = update,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -66,6 +80,28 @@ class SettingsViewModel(
             downloadRepository.clearAll()
             _uiEvent.emit(SettingsUiEvent.ShowToast("Semua riwayat berhasil dibersihkan"))
         }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            val result = updateChecker.checkForUpdates()
+            _isCheckingUpdate.value = false
+
+            result.onSuccess { info ->
+                if (info.hasUpdate) {
+                    _updateInfo.value = info
+                } else {
+                    _uiEvent.emit(SettingsUiEvent.ShowToast("Suzu Downloader sudah versi terbaru (${BuildConfig.VERSION_NAME})"))
+                }
+            }.onFailure { err ->
+                _uiEvent.emit(SettingsUiEvent.ShowToast("Gagal memeriksa pembaruan: ${err.localizedMessage ?: "Tidak dapat terhubung"}"))
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateInfo.value = null
     }
 
     companion object {

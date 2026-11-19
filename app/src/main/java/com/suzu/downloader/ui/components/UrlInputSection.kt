@@ -1,5 +1,7 @@
 package com.suzu.downloader.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,10 +12,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,7 +27,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -41,105 +50,142 @@ import kotlinx.coroutines.launch
 fun UrlInputSection(
     urlText: String,
     onUrlChange: (String) -> Unit,
-    onDownloadClick: (String) -> Unit,
+    onDownloadClick: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
+    var isAudioOnly by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = urlText,
-            onValueChange = onUrlChange,
-            modifier = Modifier.weight(1f),
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.search_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Link,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            },
-            trailingIcon = {
-                if (urlText.isNotEmpty()) {
-                    IconButton(onClick = { onUrlChange("") }) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = stringResource(R.string.clear),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                val clipEntry = clipboard.getClipEntry()
-                                val clipItem = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-                                val text = clipItem?.coerceToText(context)?.toString()
-                                if (!text.isNullOrBlank()) {
-                                    onUrlChange(text.trim())
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = urlText,
+                onValueChange = onUrlChange,
+                modifier = Modifier.weight(1f),
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.search_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Link,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                trailingIcon = {
+                    if (urlText.isNotEmpty()) {
+                        IconButton(onClick = { onUrlChange("") }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = stringResource(R.string.clear),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val clipEntry = clipboard.getClipEntry()
+                                    val clipItem = clipEntry?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                                    val text = clipItem?.coerceToText(context)?.toString()
+                                    if (!text.isNullOrBlank()) {
+                                        onUrlChange(text.trim())
+                                    }
                                 }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentPaste,
-                            contentDescription = stringResource(R.string.paste),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Go,
-            ),
-            keyboardActions = KeyboardActions(
-                onGo = {
-                    if (urlText.isNotBlank()) {
-                        keyboardController?.hide()
-                        onDownloadClick(urlText.trim())
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = stringResource(R.string.paste),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 },
-            ),
-        )
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Go,
+                ),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        if (urlText.isNotBlank()) {
+                            keyboardController?.hide()
+                            onDownloadClick(urlText.trim(), isAudioOnly)
+                        }
+                    },
+                ),
+            )
 
-        Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
-        FilledIconButton(
-            onClick = {
-                if (urlText.isNotBlank()) {
-                    keyboardController?.hide()
-                    onDownloadClick(urlText.trim())
-                }
-            },
-            enabled = urlText.isNotBlank(),
-            modifier = Modifier.size(52.dp),
-            shape = RoundedCornerShape(26.dp),
+            FilledIconButton(
+                onClick = {
+                    if (urlText.isNotBlank()) {
+                        keyboardController?.hide()
+                        onDownloadClick(urlText.trim(), isAudioOnly)
+                    }
+                },
+                enabled = urlText.isNotBlank(),
+                modifier = Modifier.size(52.dp),
+                shape = RoundedCornerShape(26.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = stringResource(R.string.download),
+                )
+            }
+        }
+
+        // Mode Selector: Video vs Audio
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Default.Download,
-                contentDescription = stringResource(R.string.download),
+            FilterChip(
+                selected = !isAudioOnly,
+                onClick = { isAudioOnly = false },
+                label = { Text(stringResource(R.string.download_mode_video)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+            FilterChip(
+                selected = isAudioOnly,
+                onClick = { isAudioOnly = true },
+                label = { Text(stringResource(R.string.download_mode_audio)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
             )
         }
     }
@@ -152,7 +198,7 @@ private fun UrlInputSectionEmptyPreview() {
         UrlInputSection(
             urlText = "",
             onUrlChange = {},
-            onDownloadClick = {},
+            onDownloadClick = { _, _ -> },
         )
     }
 }
@@ -164,7 +210,7 @@ private fun UrlInputSectionFilledPreview() {
         UrlInputSection(
             urlText = "https://www.instagram.com/reel/C8xyz123/",
             onUrlChange = {},
-            onDownloadClick = {},
+            onDownloadClick = { _, _ -> },
         )
     }
 }

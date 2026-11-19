@@ -21,13 +21,14 @@ object DownloadWorkManager {
     /**
      * Memasukkan pekerjaan pengunduhan ke antrean WorkManager.
      */
-    fun enqueue(context: Context, url: String): UUID {
+    fun enqueue(context: Context, url: String, isAudioOnly: Boolean = false): UUID {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
         val inputData = workDataOf(
             DownloadWorker.KEY_URL to url.trim(),
+            DownloadWorker.KEY_AUDIO_ONLY to isAudioOnly,
         )
 
         val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()

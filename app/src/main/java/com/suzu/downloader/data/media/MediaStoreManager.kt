@@ -17,12 +17,18 @@ class MediaStoreManager(private val context: Context) {
     companion object {
         fun resolveRelativeSubDir(displayName: String, isVideo: Boolean): String {
             val lower = displayName.lowercase()
+            val isAudio = lower.endsWith(".m4a") ||
+                    lower.endsWith(".mp3") ||
+                    lower.endsWith(".aac") ||
+                    lower.endsWith(".wav") ||
+                    lower.endsWith(".ogg")
             val isImage = lower.endsWith(".jpg") ||
                     lower.endsWith(".jpeg") ||
                     lower.endsWith(".png") ||
                     lower.endsWith(".webp") ||
                     lower.endsWith(".gif")
             return when {
+                isAudio -> "Music/SuzuDownloader"
                 isVideo -> "Movies/SuzuDownloader"
                 isImage -> "Pictures/SuzuDownloader"
                 else -> "Download/SuzuDownloader"
@@ -86,7 +92,16 @@ class MediaStoreManager(private val context: Context) {
             seenFileNames = seenFileNames,
         )
 
-        // 3. Scan folder Download via MediaStore (Android 10+)
+        // 3. Scan folder Audio via MediaStore
+        scanCollection(
+            contentUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            isVideo = false,
+            folderName = "Music/SuzuDownloader",
+            into = restoredList,
+            seenFileNames = seenFileNames,
+        )
+
+        // 4. Scan folder Download via MediaStore (Android 10+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             scanCollection(
                 contentUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -97,7 +112,7 @@ class MediaStoreManager(private val context: Context) {
             )
         }
 
-        // 4. Fallback Direct Filesystem Scan (folder fisik Movies, Pictures, Download)
+        // 5. Fallback Direct Filesystem Scan (folder fisik Movies, Pictures, Music, Download)
         scanDirectDirectories(into = restoredList, seenFileNames = seenFileNames)
 
         return restoredList
@@ -186,6 +201,7 @@ class MediaStoreManager(private val context: Context) {
         val targetDirs = listOf(
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SuzuDownloader"),
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
         )
 
@@ -262,6 +278,7 @@ class MediaStoreManager(private val context: Context) {
     private enum class StorageCategory {
         VIDEO,
         IMAGE,
+        AUDIO,
         DOWNLOAD,
     }
 
@@ -295,6 +312,11 @@ class MediaStoreManager(private val context: Context) {
 
         val resolver = context.contentResolver
         val lower = displayName.lowercase()
+        val isAudio = lower.endsWith(".m4a") ||
+                lower.endsWith(".mp3") ||
+                lower.endsWith(".aac") ||
+                lower.endsWith(".wav") ||
+                lower.endsWith(".ogg")
         val isImage = lower.endsWith(".jpg") ||
                 lower.endsWith(".jpeg") ||
                 lower.endsWith(".png") ||
@@ -302,12 +324,19 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".gif")
 
         val category = when {
+            isAudio -> StorageCategory.AUDIO
             isVideo -> StorageCategory.VIDEO
             isImage -> StorageCategory.IMAGE
             else -> StorageCategory.DOWNLOAD
         }
 
         val mimeType = customMimeType ?: when (category) {
+            StorageCategory.AUDIO -> when {
+                lower.endsWith(".mp3") -> "audio/mpeg"
+                lower.endsWith(".wav") -> "audio/wav"
+                lower.endsWith(".ogg") -> "audio/ogg"
+                else -> "audio/mp4"
+            }
             StorageCategory.VIDEO -> "video/mp4"
             StorageCategory.IMAGE -> "image/jpeg"
             StorageCategory.DOWNLOAD -> when {
@@ -320,12 +349,14 @@ class MediaStoreManager(private val context: Context) {
 
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             when (category) {
+                StorageCategory.AUDIO -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 StorageCategory.VIDEO -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 StorageCategory.IMAGE -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 StorageCategory.DOWNLOAD -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             }
         } else {
             when (category) {
+                StorageCategory.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 StorageCategory.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 StorageCategory.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 StorageCategory.DOWNLOAD -> MediaStore.Files.getContentUri("external")
@@ -343,6 +374,7 @@ class MediaStoreManager(private val context: Context) {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             } else {
                 val legacyPublicDir = when (category) {
+                    StorageCategory.AUDIO -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                     StorageCategory.VIDEO -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
                     StorageCategory.IMAGE -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
                     StorageCategory.DOWNLOAD -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)

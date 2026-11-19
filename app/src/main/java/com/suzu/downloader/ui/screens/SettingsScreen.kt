@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -15,9 +16,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,8 +46,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 
 @Composable
@@ -58,9 +65,14 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     standbyNotificationEnabled: Boolean = true,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
+    isCheckingUpdate: Boolean = false,
+    updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onDismissUpdateDialog: () -> Unit = {},
+    onOpenUpdateUrl: (String) -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
 
@@ -150,6 +162,13 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
+                                text = "• Audio: Music/SuzuDownloader",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
                                 text = "• " + stringResource(R.string.storage_location_other),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
@@ -194,8 +213,73 @@ fun SettingsScreen(
                 )
             }
 
+            // Section 4: About & In-App Updates (Roadmap Fitur C)
+            item {
+                SectionHeader(title = stringResource(R.string.section_about))
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.app_version))
+                    },
+                    supportingContent = {
+                        Text("v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        FilledTonalButton(
+                            onClick = onCheckForUpdates,
+                            enabled = !isCheckingUpdate,
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(stringResource(R.string.check_updates))
+                            }
+                        }
+                    },
+                )
+            }
+
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
+    }
+
+    // Dialog Pembaruan Tersedia (Update Dialog)
+    if (updateInfo != null) {
+        AlertDialog(
+            onDismissRequest = onDismissUpdateDialog,
+            title = {
+                Text("${stringResource(R.string.update_available_title)} (${updateInfo.latestVersion})")
+            },
+            text = {
+                Text(updateInfo.releaseNotes)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onOpenUpdateUrl(updateInfo.downloadUrl)
+                        onDismissUpdateDialog()
+                    },
+                ) {
+                    Text(stringResource(R.string.download_apk))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissUpdateDialog) {
+                    Text(stringResource(R.string.close))
+                }
+            },
+        )
     }
 
     // Dialog Pemilihan Tema

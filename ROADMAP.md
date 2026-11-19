@@ -195,6 +195,29 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
+### 🟢 FASE 8: Peningkatan Fitur v1.1 & Kesiapan Repositori Publik (SELESAI ✅)
+> **Tujuan:** Dokumentasi repositori publik (README & LICENSE GPLv3), pemantauan unduhan aktif di layar utama, ekstraksi audio native, dan pengecekan pembaruan APK via GitHub Releases.
+
+- [x] **8.1. Dokumentasi & Lisensi Repositori**
+  - [x] Buat `README.md` komprehensif (fitur, badges, tech stack, cara build).
+  - [x] Tambahkan file lisensi `LICENSE` (GNU General Public License v3.0 / GPLv3).
+- [x] **8.2. Active Downloads Progress Card di Layar Utama (Fitur A)**
+  - [x] Buat komponen `ActiveDownloadCard.kt` dengan progress bar real-time dan tombol pembatalan.
+  - [x] `HomeViewModel` mengamati `DownloadWorkManager.getDownloadTasksFlow()` untuk status unduhan aktif.
+  - [x] Tampilkan kartu di atas grid riwayat `HomeScreen.kt`.
+- [x] **8.3. Audio Extractor Native M4A/MP3 (Fitur B)**
+  - [x] Buat `AudioExtractor.kt` menggunakan native Android `MediaExtractor` + `MediaMuxer` (lossless, 0 KB external library).
+  - [x] Tambahkan pemilih mode unduh di `UrlInputSection`: `Video (MP4)` vs `Audio Saja (M4A)`.
+  - [x] Simpan unduhan audio ke `Music/SuzuDownloader` (`MediaStore.Audio.Media`).
+  - [x] Dukung direct audio stream dari scraper (misal TikTok `music.play_url`).
+- [x] **8.4. In-App Update Checker via GitHub Releases (Fitur C)**
+  - [x] Buat `UpdateChecker.kt` untuk memeriksa tag rilis terbaru dari endpoint GitHub Releases API.
+  - [x] Integrasikan tombol "Periksa Pembaruan" dan dialog update APK di `SettingsScreen.kt`.
+- [ ] **8.5. In-App Media Player (Fitur D - Ditolak/Ditunda)**
+  - [x] Diputuskan untuk tidak diimplementasikan demi menjaga ukuran APK tetap di bawah 5 MB. Pemutaran diserahkan ke pemutar audio/video bawaan sistem (`ACTION_VIEW`).
+
+---
+
 ## 📌 Aturan Pengerjaan Lanjutan
 1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
 2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.

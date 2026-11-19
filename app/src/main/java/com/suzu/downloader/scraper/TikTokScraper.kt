@@ -120,6 +120,8 @@ class TikTokScraper(
             return Result.failure(IOException("Tidak ditemukan URL video TikTok yang valid."))
         }
 
+        val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
+
         val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
         return Result.success(
             MediaItem(
@@ -128,6 +130,7 @@ class TikTokScraper(
                 isVideo = true,
                 sourcePlatform = "TikTok",
                 thumbnailUri = coverUrl,
+                audioUrl = musicUrl,
             )
         )
     }

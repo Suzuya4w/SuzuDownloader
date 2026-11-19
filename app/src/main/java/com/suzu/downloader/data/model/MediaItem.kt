@@ -15,4 +15,5 @@ data class MediaItem(
     val isVideo: Boolean,
     val sourcePlatform: String,
     val thumbnailUri: String? = null,
+    val audioUrl: String? = null,
 )

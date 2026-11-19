@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.ui.components.ActiveDownloadCard
 import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.EmptyHistoryState
@@ -64,8 +65,10 @@ import com.suzu.downloader.ui.util.DateFormatter
 fun HomeScreen(
     modifier: Modifier = Modifier,
     uiState: HomeUiState = HomeUiState.Empty,
+    activeDownloads: List<ActiveDownloadTask> = emptyList(),
     onNavigateToSettings: () -> Unit = {},
-    onDownloadUrl: (String) -> Unit = {},
+    onDownloadUrl: (String, Boolean) -> Unit = { _, _ -> },
+    onCancelDownload: (String) -> Unit = {},
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
 ) {
     var urlText by remember { mutableStateOf("") }
@@ -152,11 +155,27 @@ fun HomeScreen(
             UrlInputSection(
                 urlText = urlText,
                 onUrlChange = { urlText = it },
-                onDownloadClick = { url ->
-                    onDownloadUrl(url)
+                onDownloadClick = { url, isAudioOnly ->
+                    onDownloadUrl(url, isAudioOnly)
                     urlText = ""
                 },
             )
+
+            // Active Downloads Progress Card Section (Roadmap Fitur A)
+            if (activeDownloads.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                ) {
+                    activeDownloads.forEach { task ->
+                        ActiveDownloadCard(
+                            task = task,
+                            onCancel = onCancelDownload,
+                        )
+                    }
+                }
+            }
 
             // Category Filter Chips
             val platformFilters = listOf(
