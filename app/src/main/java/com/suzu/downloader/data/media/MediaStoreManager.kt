@@ -250,6 +250,8 @@ class MediaStoreManager(private val context: Context) {
                         mediaUri = finalUri.toString(),
                         isVideo = isVideo,
                         timestamp = file.lastModified(),
+                        downloadedBytes = file.length(),
+                        totalBytes = file.length(),
                     )
                 )
             }
@@ -309,6 +311,54 @@ class MediaStoreManager(private val context: Context) {
             val meta = File(stagingDir, "suzu_${safeName}.tmp.suzu_meta")
             if (meta.exists()) meta.delete()
         } catch (_: Exception) {}
+    }
+
+    /**
+     * Menghitung total ukuran berkas cache sementara / staging (dalam bytes).
+     */
+    fun getStagingCacheSizeBytes(): Long {
+        return try {
+            val baseCacheDirs = listOfNotNull(context.externalCacheDir, context.cacheDir)
+            var total = 0L
+            for (dir in baseCacheDirs) {
+                val stagingDir = File(dir, "staging")
+                if (stagingDir.exists() && stagingDir.isDirectory) {
+                    val files = stagingDir.listFiles() ?: emptyArray()
+                    for (file in files) {
+                        if (file.isFile) total += file.length()
+                    }
+                }
+            }
+            total
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * Membersihkan seluruh berkas sementara di folder staging.
+     * Mengembalikan jumlah total bytes yang berhasil dibebaskan.
+     */
+    fun clearStagingCache(): Long {
+        return try {
+            val baseCacheDirs = listOfNotNull(context.externalCacheDir, context.cacheDir)
+            var bytesFreed = 0L
+            for (dir in baseCacheDirs) {
+                val stagingDir = File(dir, "staging")
+                if (stagingDir.exists() && stagingDir.isDirectory) {
+                    val files = stagingDir.listFiles() ?: emptyArray()
+                    for (file in files) {
+                        val len = file.length()
+                        if (file.delete()) {
+                            bytesFreed += len
+                        }
+                    }
+                }
+            }
+            bytesFreed
+        } catch (_: Exception) {
+            0L
+        }
     }
 
     /**

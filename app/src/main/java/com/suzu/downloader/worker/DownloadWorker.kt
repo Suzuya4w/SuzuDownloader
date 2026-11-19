@@ -408,6 +408,7 @@ class DownloadWorker(
             // Bersihkan entri PAUSED atau FAILED yang sebelumnya tersimpan untuk file/URL ini
             repository.deletePausedOrFailed(finalDisplayName, targetUrl)
 
+            val fileSizeBytes = fileToSave.length()
             // 5. Simpan catatan ke Room Database
             val historyEntity = DownloadHistoryEntity(
                 fileName = finalDisplayName,
@@ -419,6 +420,8 @@ class DownloadWorker(
                 status = "COMPLETED",
                 sourceUrl = targetUrl,
                 isAudioOnly = isAudioOnly,
+                downloadedBytes = fileSizeBytes,
+                totalBytes = fileSizeBytes,
             )
             repository.insert(historyEntity)
         }

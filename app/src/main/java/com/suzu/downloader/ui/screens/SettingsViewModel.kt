@@ -10,12 +10,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.network.UpdateChecker
 import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.downloader.DownloadFormatUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -33,11 +36,12 @@ data class SettingsUiState(
     val isCheckingUpdate: Boolean = false,
     val updateInfo: UpdateInfo? = null,
     val downloadOnlyWifi: Boolean = false,
+    val stagingCacheBytes: Long = 0L,
 )
 
 sealed interface SettingsUiEvent {
     data class ShowToast(val message: String) : SettingsUiEvent
-    data class ShowToastRes(@StringRes val resId: Int, val formatArgs: List<Any> = emptyList()) : SettingsUiEvent
+    data class ShowToastRes(@param:StringRes val resId: Int, val formatArgs: List<Any> = emptyList()) : SettingsUiEvent
 }
 
 class SettingsViewModel(
@@ -49,6 +53,11 @@ class SettingsViewModel(
 
     private val _isCheckingUpdate = MutableStateFlow(false)
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
+    private val _stagingCacheBytes = MutableStateFlow(0L)
+
+    init {
+        refreshCacheSize()
+    }
 
     private val initialLanguage = if (application != null) {
         UserPreferencesRepository.getAppLanguageSync(application)
@@ -63,6 +72,7 @@ class SettingsViewModel(
         preferencesRepository.downloadOnlyWifi,
         _isCheckingUpdate,
         _updateInfo,
+        _stagingCacheBytes,
     ) { args: Array<Any?> ->
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
@@ -71,6 +81,7 @@ class SettingsViewModel(
             downloadOnlyWifi = args[3] as Boolean,
             isCheckingUpdate = args[4] as Boolean,
             updateInfo = args[5] as? UpdateInfo,
+            stagingCacheBytes = args[6] as Long,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -80,6 +91,25 @@ class SettingsViewModel(
 
     private val _uiEvent = MutableSharedFlow<SettingsUiEvent>()
     val uiEvent: SharedFlow<SettingsUiEvent> = _uiEvent.asSharedFlow()
+
+    fun refreshCacheSize() {
+        if (application != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val size = MediaStoreManager(application).getStagingCacheSizeBytes()
+                _stagingCacheBytes.value = size
+            }
+        }
+    }
+
+    fun clearStagingCache() {
+        if (application == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = MediaStoreManager(application).clearStagingCache()
+            _stagingCacheBytes.value = MediaStoreManager(application).getStagingCacheSizeBytes()
+            val formatted = DownloadFormatUtils.formatBytes(freed)
+            _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.cache_cleared, listOf(formatted)))
+        }
+    }
 
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {

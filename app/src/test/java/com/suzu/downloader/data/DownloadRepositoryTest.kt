@@ -4,6 +4,7 @@ import com.suzu.downloader.data.local.dao.DownloadHistoryDao
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.data.model.getFileSizeBytes
 import com.suzu.downloader.data.model.toEntity
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.repository.DownloadRepository
@@ -276,5 +277,37 @@ class DownloadRepositoryTest {
         assertEquals(SupportedPlatform.DIRECT_LINK, SupportedPlatform.fromString("Direct"))
         assertEquals(SupportedPlatform.DIRECT_LINK, SupportedPlatform.fromString("DIRECT_LINK"))
         assertEquals(SupportedPlatform.UNKNOWN, SupportedPlatform.fromString("unknown_plat"))
+    }
+
+    @Test
+    fun getFileSizeBytes_withCachedTotalBytes_returnsDirectlyWithoutContext() {
+        val item = DownloadHistoryItem(
+            id = 100L,
+            fileName = "cached_video.mp4",
+            platform = SupportedPlatform.TIKTOK,
+            thumbnailUri = null,
+            mediaUri = "content://media/100",
+            isVideo = true,
+            timestamp = 1000L,
+            totalBytes = 15_000_000L,
+        )
+        val size = item.getFileSizeBytes(null)
+        assertEquals(15_000_000L, size)
+    }
+
+    @Test
+    fun getFileSizeBytes_withNullMediaUriAndZeroTotalBytes_returnsZero() {
+        val item = DownloadHistoryItem(
+            id = 101L,
+            fileName = "empty.mp4",
+            platform = SupportedPlatform.DIRECT_LINK,
+            thumbnailUri = null,
+            mediaUri = null,
+            isVideo = true,
+            timestamp = 1000L,
+            totalBytes = 0L,
+        )
+        val size = item.getFileSizeBytes(null)
+        assertEquals(0L, size)
     }
 }

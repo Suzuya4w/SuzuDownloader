@@ -204,6 +204,12 @@ fun MainApp(
         }
     }
 
+    LaunchedEffect(currentScreen) {
+        if (currentScreen == Screen.SETTINGS) {
+            settingsViewModel.refreshCacheSize()
+        }
+    }
+
     val currentLocale = remember(settingsUiState.appLanguage) {
         LocaleHelper.getLocale(settingsUiState.appLanguage)
     }
@@ -370,6 +376,9 @@ fun MainApp(
                                     },
                                     onCheckForUpdates = settingsViewModel::checkForUpdates,
                                     onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                                    stagingCacheBytes = settingsUiState.stagingCacheBytes,
+                                    onClearStagingCache = settingsViewModel::clearStagingCache,
+                                    onClearAllHistory = settingsViewModel::clearAllHistory,
                                     onOpenUpdateUrl = { url ->
                                         try {
                                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))

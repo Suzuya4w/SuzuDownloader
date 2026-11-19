@@ -97,7 +97,9 @@ fun DownloadHistoryItem.toEntity(): com.suzu.downloader.data.local.entity.Downlo
     )
 }
 
-fun DownloadHistoryItem.getFileSizeBytes(context: Context): Long {
+fun DownloadHistoryItem.getFileSizeBytes(context: Context? = null): Long {
+    if (totalBytes > 0L) return totalBytes
+    if (context == null) return 0L
     val uriStr = mediaUri ?: return 0L
     return try {
         val uri = Uri.parse(uriStr)

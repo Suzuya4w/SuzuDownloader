@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Folder
@@ -53,6 +54,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.network.UpdateInfo
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 
 @Composable
@@ -87,9 +89,13 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
     onOpenUpdateUrl: (String) -> Unit = {},
+    stagingCacheBytes: Long = 0L,
+    onClearStagingCache: () -> Unit = {},
+    onClearAllHistory: () -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
+    var showClearHistoryDialog by remember { mutableStateOf(value = false) }
 
     Scaffold(
         modifier = modifier,
@@ -281,7 +287,68 @@ fun SettingsScreen(
                 )
             }
 
-            // Section 4: About & In-App Updates (Roadmap Fitur C)
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section 4: Data Management (Cache & History)
+            item {
+                SectionHeader(title = stringResource(R.string.section_data))
+            }
+            item {
+                val formattedCache = DownloadFormatUtils.formatBytes(stagingCacheBytes)
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.clear_cache))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.clear_cache_desc, formattedCache))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        FilledTonalButton(
+                            onClick = onClearStagingCache,
+                            enabled = stagingCacheBytes > 0L,
+                        ) {
+                            Text(stringResource(R.string.clear))
+                        }
+                    },
+                    modifier = Modifier.clickable(enabled = stagingCacheBytes > 0L) {
+                        onClearStagingCache()
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = stringResource(R.string.clear_history),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.clear_history_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteForever,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showClearHistoryDialog = true
+                    },
+                )
+            }
+
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section 5: About & In-App Updates (Roadmap Fitur C)
             item {
                 SectionHeader(title = stringResource(R.string.section_about))
             }
@@ -428,6 +495,34 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showLanguageDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    // Dialog Konfirmasi Hapus Semua Riwayat
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            title = { Text(stringResource(R.string.clear_history_dialog_title)) },
+            text = { Text(stringResource(R.string.clear_history_dialog_msg)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearAllHistory()
+                        showClearHistoryDialog = false
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.clear_history),
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

@@ -85,6 +85,9 @@
     <string name="clear_history_dialog_msg">Are you sure you want to delete all download history? Media files saved in your gallery will remain intact.</string>
     <string name="cancel">Cancel</string>
     <string name="history_cleared">History cleared</string>
+    <string name="clear_cache">Clear Temporary Cache</string>
+    <string name="clear_cache_desc">Free up storage from incomplete staging downloads (%s)</string>
+    <string name="cache_cleared">Temporary cache cleared (%s freed)</string>
 
     <!-- Notification Strings -->
     <string name="notification_channel_standby">Standby Notification</string>

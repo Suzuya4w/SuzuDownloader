@@ -84,6 +84,9 @@
     <string name="clear_history_dialog_msg">Apakah Anda yakin ingin menghapus semua riwayat unduhan? File media yang telah tersimpan di galeri tidak akan terhapus.</string>
     <string name="cancel">Batal</string>
     <string name="history_cleared">Riwayat berhasil dihapus</string>
+    <string name="clear_cache">Bersihkan Cache Sementara</string>
+    <string name="clear_cache_desc">Bebaskan memori dari sisa berkas unduhan sementara (%s)</string>
+    <string name="cache_cleared">Cache sementara berhasil dibersihkan (%s dibebaskan)</string>
 
     <!-- Notifikasi Strings -->
     <string name="notification_channel_standby">Notifikasi Siaga</string>
