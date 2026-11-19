@@ -1,5 +1,6 @@
 package com.suzu.downloader.data.preferences
 
+import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -15,7 +16,30 @@ import java.io.IOException
 
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
+    private val context: Context? = null,
 ) {
+    companion object {
+        private const val PREFS_NAME = "suzu_user_preferences"
+        private const val KEY_APP_LANG = "app_language"
+
+        fun getAppLanguageSync(context: Context): AppLanguage {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val code = prefs.getString(KEY_APP_LANG, null)
+                AppLanguage.fromCode(code)
+            } catch (_: Exception) {
+                AppLanguage.SYSTEM
+            }
+        }
+
+        fun saveAppLanguageSync(context: Context, language: AppLanguage) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_APP_LANG, language.code).apply()
+            } catch (_: Exception) {}
+        }
+    }
+
     private object PreferencesKeys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val STANDBY_NOTIFICATION = booleanPreferencesKey("standby_notification")
@@ -61,6 +85,7 @@ class UserPreferencesRepository(
         }
         .map { preferences ->
             val langCode = preferences[PreferencesKeys.APP_LANGUAGE]
+                ?: context?.let { getAppLanguageSync(it).code }
             AppLanguage.fromCode(langCode)
         }
 
@@ -71,6 +96,7 @@ class UserPreferencesRepository(
     }
 
     suspend fun setAppLanguage(language: AppLanguage) {
+        context?.let { saveAppLanguageSync(it, language) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.APP_LANGUAGE] = language.code
         }

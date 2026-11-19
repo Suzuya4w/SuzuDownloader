@@ -29,7 +29,7 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         database = AppDatabase.getInstance(this)
         downloadRepository = DownloadRepository(database.downloadHistoryDao())
-        userPreferencesRepository = UserPreferencesRepository(preferencesDataStore)
+        userPreferencesRepository = UserPreferencesRepository(preferencesDataStore, this)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -1,5 +1,6 @@
 package com.suzu.downloader.ui.screens
 
+import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -39,10 +40,17 @@ class SettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     private val downloadRepository: DownloadRepository,
     private val updateChecker: UpdateChecker = UpdateChecker(),
+    private val application: Application? = null,
 ) : ViewModel() {
 
     private val _isCheckingUpdate = MutableStateFlow(false)
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
+
+    private val initialLanguage = if (application != null) {
+        UserPreferencesRepository.getAppLanguageSync(application)
+    } else {
+        AppLanguage.SYSTEM
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
@@ -61,7 +69,7 @@ class SettingsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState(),
+        initialValue = SettingsUiState(appLanguage = initialLanguage),
     )
 
     private val _uiEvent = MutableSharedFlow<SettingsUiEvent>()
@@ -121,6 +129,7 @@ class SettingsViewModel(
                 SettingsViewModel(
                     preferencesRepository = application.userPreferencesRepository,
                     downloadRepository = application.downloadRepository,
+                    application = application,
                 )
             }
         }

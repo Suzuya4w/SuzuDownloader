@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +39,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.ui.screens.HomeScreen
 import com.suzu.downloader.ui.screens.HomeUiEvent
 import com.suzu.downloader.ui.screens.HomeViewModel
@@ -54,6 +56,13 @@ enum class Screen {
 }
 
 class MainActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
+        val context = updateBaseContextLocale(newBase, appLanguage)
+        super.attachBaseContext(context)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -63,6 +72,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun updateBaseContextLocale(context: Context, appLanguage: AppLanguage): Context {
+    if (appLanguage == AppLanguage.SYSTEM) {
+        return context
+    }
+    val locale = when (appLanguage) {
+        AppLanguage.ENGLISH -> java.util.Locale.forLanguageTag("en")
+        AppLanguage.INDONESIAN -> java.util.Locale.forLanguageTag("id")
+        AppLanguage.SYSTEM -> java.util.Locale.getDefault()
+    }
+    java.util.Locale.setDefault(locale)
+    val config = Configuration(context.resources.configuration)
+    config.setLocale(locale)
+    config.setLayoutDirection(locale)
+    return context.createConfigurationContext(config)
+}
+
 @Composable
 fun MainApp(
     homeViewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory),
@@ -70,7 +95,7 @@ fun MainApp(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var currentScreen by remember { mutableStateOf(Screen.HOME) }
+    var currentScreen by rememberSaveable { mutableStateOf(Screen.HOME) }
 
     val homeUiState by homeViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
@@ -155,23 +180,6 @@ fun MainApp(
         }
     }
 
-    // Sinkronkan preferensi bahasa ke Android 13+ (Per-App Language) jika didukung OS
-    LaunchedEffect(settingsUiState.appLanguage) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-            if (localeManager != null) {
-                val targetLocales = if (settingsUiState.appLanguage == AppLanguage.SYSTEM) {
-                    LocaleList.getEmptyLocaleList()
-                } else {
-                    LocaleList.forLanguageTags(settingsUiState.appLanguage.code)
-                }
-                if (localeManager.applicationLocales != targetLocales) {
-                    localeManager.applicationLocales = targetLocales
-                }
-            }
-        }
-    }
-
     val currentLocale = remember(settingsUiState.appLanguage) {
         when (settingsUiState.appLanguage) {
             AppLanguage.SYSTEM -> java.util.Locale.getDefault()
@@ -234,7 +242,19 @@ fun MainApp(
                         onNavigateBack = { currentScreen = Screen.HOME },
                         onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                         onThemeSelected = settingsViewModel::setThemeMode,
-                        onLanguageSelected = settingsViewModel::setAppLanguage,
+                        onLanguageSelected = { lang ->
+                            settingsViewModel.setAppLanguage(lang)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
+                                val targetLocales = if (lang == AppLanguage.SYSTEM) {
+                                    LocaleList.getEmptyLocaleList()
+                                } else {
+                                    LocaleList.forLanguageTags(lang.code)
+                                }
+                                localeManager?.applicationLocales = targetLocales
+                            }
+                            (context as? android.app.Activity)?.recreate()
+                        },
                         onCheckForUpdates = settingsViewModel::checkForUpdates,
                         onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
                         onOpenUpdateUrl = { url ->
