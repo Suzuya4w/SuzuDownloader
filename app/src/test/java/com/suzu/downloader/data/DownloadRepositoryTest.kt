@@ -23,6 +23,10 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
 
     override fun getAllHistory(): Flow<List<DownloadHistoryEntity>> = flow
 
+    override suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = items.toList()
+
+    override suspend fun countByFileName(fileName: String): Int = items.count { it.fileName == fileName }
+
     override suspend fun insert(item: DownloadHistoryEntity): Long {
         items.removeAll { it.id == item.id }
         items.add(item)

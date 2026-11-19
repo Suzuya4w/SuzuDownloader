@@ -12,6 +12,12 @@ interface DownloadHistoryDao {
     @Query("SELECT * FROM download_history ORDER BY timestamp DESC")
     fun getAllHistory(): Flow<List<DownloadHistoryEntity>>
 
+    @Query("SELECT * FROM download_history")
+    suspend fun getAllHistoryList(): List<DownloadHistoryEntity>
+
+    @Query("SELECT COUNT(*) FROM download_history WHERE fileName = :fileName")
+    suspend fun countByFileName(fileName: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: DownloadHistoryEntity): Long
 

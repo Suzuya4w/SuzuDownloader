@@ -9,6 +9,10 @@ class DownloadRepository(
 ) {
     fun getAllHistory(): Flow<List<DownloadHistoryEntity>> = dao.getAllHistory()
 
+    suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = dao.getAllHistoryList()
+
+    suspend fun existsByFileName(fileName: String): Boolean = dao.countByFileName(fileName) > 0
+
     suspend fun insert(item: DownloadHistoryEntity): Long = dao.insert(item)
 
     suspend fun deleteById(id: Long): Int = dao.deleteById(id)

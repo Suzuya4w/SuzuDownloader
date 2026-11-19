@@ -12,6 +12,7 @@ import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.worker.DownloadWorkManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +33,10 @@ class HomeViewModel(
     private val application: Application? = null,
 ) : ViewModel() {
 
+    init {
+        syncHistoryWithStorage()
+    }
+
     val uiState: StateFlow<HomeUiState> = downloadRepository.getAllHistory()
         .map { entities ->
             if (entities.isEmpty()) {
@@ -48,6 +53,34 @@ class HomeViewModel(
 
     private val _uiEvent = MutableSharedFlow<HomeUiEvent>()
     val uiEvent: SharedFlow<HomeUiEvent> = _uiEvent.asSharedFlow()
+
+    /**
+     * Penyelarasan Dua Arah (Two-Way Sync):
+     * 1. Auto-Prune: Membersihkan riwayat yang file fisiknya telah dihapus dari luar (Google Foto/ZArchiver)
+     * 2. Auto-Restore: Memulihkan entri jika pengguna pernah mengunduh file sebelumnya (misal pasca reinstall)
+     */
+    fun syncHistoryWithStorage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (application == null) return@launch
+            val mediaStoreManager = MediaStoreManager(application)
+
+            // 1. Auto-Prune (Bersihkan riwayat yatim/hantu)
+            val currentList = downloadRepository.getAllHistoryList()
+            for (item in currentList) {
+                if (!mediaStoreManager.checkMediaExists(item.mediaUri)) {
+                    downloadRepository.deleteById(item.id)
+                }
+            }
+
+            // 2. Auto-Restore (Pulihkan file lama di folder SuzuDownloader jika ada)
+            val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
+            for (file in existingOnDisk) {
+                if (!downloadRepository.existsByFileName(file.fileName)) {
+                    downloadRepository.insert(file)
+                }
+            }
+        }
+    }
 
     fun downloadUrl(url: String) {
         val trimmed = url.trim()
@@ -77,7 +110,9 @@ class HomeViewModel(
             if (exists) {
                 _uiEvent.emit(HomeUiEvent.OpenMedia(item))
             } else {
-                _uiEvent.emit(HomeUiEvent.MediaFileNotFound(item))
+                // Auto-Prune instan saat diklik jika file fisik sudah hilang
+                downloadRepository.deleteById(item.id)
+                _uiEvent.emit(HomeUiEvent.ShowToast("File fisik tidak ditemukan di perangkat, riwayat telah dibersihkan."))
             }
         }
     }
