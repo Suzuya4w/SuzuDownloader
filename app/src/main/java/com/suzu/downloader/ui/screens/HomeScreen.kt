@@ -19,14 +19,26 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,14 +65,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaTypeCategory
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.data.model.mediaTypeCategory
+import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.ui.components.ActiveDownloadCard
 import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
+import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
+
+enum class HistoryGroupMode {
+    DATE,
+    MEDIA_TYPE,
+    PLATFORM,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,20 +90,110 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     uiState: HomeUiState = HomeUiState.Empty,
     activeDownloads: List<ActiveDownloadTask> = emptyList(),
+    viewMode: HistoryViewMode = HistoryViewMode.GRID,
+    onToggleViewMode: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onDownloadUrl: (String, Boolean) -> Unit = { _, _ -> },
     onCancelDownload: (String) -> Unit = {},
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
+    onDeleteItem: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
+    onBulkDelete: (List<DownloadHistoryItem>, Boolean) -> Unit = { _, _ -> },
+    onShareItem: (DownloadHistoryItem) -> Unit = {},
 ) {
+    val context = LocalContext.current
     var urlText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
-    var selectedPlatform by remember { mutableStateOf<SupportedPlatform?>(null) }
+
+    var selectedFilterKey by rememberSaveable { mutableStateOf("ALL") }
+    var groupMode by rememberSaveable { mutableStateOf(HistoryGroupMode.DATE) }
+    var showGroupMenu by remember { mutableStateOf(false) }
+
+    // Multi-select & Bulk Delete state
+    var isSelectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
+    var singleItemToDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    // Helper untuk mengekstrak list riwayat dari uiState
+    val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
+
+    val filteredHistory = remember(currentHistoryList, selectedFilterKey, searchQuery) {
+        currentHistoryList.filter { item ->
+            val matchesFilter = when (selectedFilterKey) {
+                "ALL" -> true
+                "VIDEO" -> item.mediaTypeCategory == MediaTypeCategory.VIDEO
+                "IMAGE" -> item.mediaTypeCategory == MediaTypeCategory.IMAGE
+                "AUDIO" -> item.mediaTypeCategory == MediaTypeCategory.AUDIO
+                "DOCUMENT" -> item.mediaTypeCategory == MediaTypeCategory.DOCUMENT
+                "INSTAGRAM" -> item.platform == SupportedPlatform.INSTAGRAM
+                "FACEBOOK" -> item.platform == SupportedPlatform.FACEBOOK
+                "TIKTOK" -> item.platform == SupportedPlatform.TIKTOK
+                "X" -> item.platform == SupportedPlatform.X
+                "DIRECT" -> item.platform == SupportedPlatform.DIRECT_LINK
+                else -> true
+            }
+            val matchesSearch = searchQuery.isBlank() ||
+                item.fileName.contains(searchQuery.trim(), ignoreCase = true)
+            matchesFilter && matchesSearch
+        }
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
-            if (isSearchActive) {
+            if (isSelectionMode) {
+                // Contextual Action Bar saat Multi-Select aktif
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.selection_count, selectedIds.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                            )
+                        }
+                    },
+                    actions = {
+                        val isAllSelected = filteredHistory.isNotEmpty() && selectedIds.size == filteredHistory.size
+                        IconButton(
+                            onClick = {
+                                selectedIds = if (isAllSelected) {
+                                    emptySet()
+                                } else {
+                                    filteredHistory.map { it.id }.toSet()
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isAllSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                                contentDescription = if (isAllSelected) stringResource(R.string.deselect_all) else stringResource(R.string.select_all),
+                            )
+                        }
+                        IconButton(
+                            onClick = { showBulkDeleteDialog = true },
+                            enabled = selectedIds.isNotEmpty(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = stringResource(R.string.delete_history_item),
+                                tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                            )
+                        }
+                    },
+                )
+            } else if (isSearchActive) {
                 TopAppBar(
                     title = {
                         TextField(
@@ -136,6 +249,20 @@ fun HomeScreen(
                                 contentDescription = stringResource(R.string.search_history_hint),
                             )
                         }
+                        IconButton(onClick = onToggleViewMode) {
+                            Icon(
+                                imageVector = if (viewMode == HistoryViewMode.GRID) {
+                                    Icons.AutoMirrored.Filled.ViewList
+                                } else {
+                                    Icons.Default.GridView
+                                },
+                                contentDescription = if (viewMode == HistoryViewMode.GRID) {
+                                    stringResource(R.string.view_mode_list)
+                                } else {
+                                    stringResource(R.string.view_mode_grid)
+                                },
+                            )
+                        }
                         IconButton(onClick = onNavigateToSettings) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
@@ -152,40 +279,46 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Header: Input URL / Download Section
-            UrlInputSection(
-                urlText = urlText,
-                onUrlChange = { urlText = it },
-                onDownloadClick = { url, isAudioOnly ->
-                    onDownloadUrl(url, isAudioOnly)
-                    urlText = ""
-                },
-            )
+            // Header: Input URL / Download Section (hanya tampil jika tidak dalam mode seleksi)
+            if (!isSelectionMode) {
+                UrlInputSection(
+                    urlText = urlText,
+                    onUrlChange = { urlText = it },
+                    onDownloadClick = { url, isAudioOnly ->
+                        onDownloadUrl(url, isAudioOnly)
+                        urlText = ""
+                    },
+                )
 
-            // Active Downloads Progress Card Section (Roadmap Fitur A)
-            if (activeDownloads.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                ) {
-                    activeDownloads.forEach { task ->
-                        ActiveDownloadCard(
-                            task = task,
-                            onCancel = onCancelDownload,
-                        )
+                // Active Downloads Progress Card Section
+                if (activeDownloads.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                    ) {
+                        activeDownloads.forEach { task ->
+                            ActiveDownloadCard(
+                                task = task,
+                                onCancel = onCancelDownload,
+                            )
+                        }
                     }
                 }
             }
 
-            // Category Filter Chips
-            val platformFilters = listOf(
-                null to stringResource(R.string.category_all),
-                SupportedPlatform.INSTAGRAM to "Instagram",
-                SupportedPlatform.FACEBOOK to "Facebook",
-                SupportedPlatform.TIKTOK to "TikTok",
-                SupportedPlatform.X to "X",
-                SupportedPlatform.DIRECT_LINK to stringResource(R.string.platform_direct),
+            // Expanded Filter & Grouping Controls
+            val filterOptions = listOf(
+                "ALL" to stringResource(R.string.category_all),
+                "VIDEO" to "🎬 " + stringResource(R.string.filter_video),
+                "IMAGE" to "🖼️ " + stringResource(R.string.filter_image),
+                "AUDIO" to "🎵 " + stringResource(R.string.filter_audio),
+                "DOCUMENT" to "📁 " + stringResource(R.string.filter_document),
+                "INSTAGRAM" to "Instagram",
+                "FACEBOOK" to "Facebook",
+                "TIKTOK" to "TikTok",
+                "X" to "X",
+                "DIRECT" to stringResource(R.string.platform_direct),
             )
 
             LazyRow(
@@ -193,13 +326,77 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(vertical = 4.dp),
             ) {
-                items(platformFilters) { (platform, label) ->
-                    val isSelected = selectedPlatform == platform
+                // Grouping Mode Chip dengan Dropdown Menu
+                item {
+                    Box {
+                        FilterChip(
+                            selected = true,
+                            onClick = { showGroupMenu = true },
+                            label = {
+                                val groupLabel = when (groupMode) {
+                                    HistoryGroupMode.DATE -> stringResource(R.string.group_by_date)
+                                    HistoryGroupMode.MEDIA_TYPE -> stringResource(R.string.group_by_media_type)
+                                    HistoryGroupMode.PLATFORM -> stringResource(R.string.group_by_platform)
+                                }
+                                Text("${stringResource(R.string.group_by)}: $groupLabel")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                        )
+
+                        DropdownMenu(
+                            expanded = showGroupMenu,
+                            onDismissRequest = { showGroupMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("📅 " + stringResource(R.string.group_by_date)) },
+                                onClick = {
+                                    groupMode = HistoryGroupMode.DATE
+                                    showGroupMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("📁 " + stringResource(R.string.group_by_media_type)) },
+                                onClick = {
+                                    groupMode = HistoryGroupMode.MEDIA_TYPE
+                                    showGroupMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("🌐 " + stringResource(R.string.group_by_platform)) },
+                                onClick = {
+                                    groupMode = HistoryGroupMode.PLATFORM
+                                    showGroupMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Filter Category Chips
+                items(filterOptions) { (key, label) ->
+                    val isSelected = selectedFilterKey == key
                     FilterChip(
                         selected = isSelected,
-                        onClick = { selectedPlatform = platform },
+                        onClick = { selectedFilterKey = key },
                         label = { Text(label) },
                         leadingIcon = if (isSelected) {
                             {
@@ -214,7 +411,7 @@ fun HomeScreen(
                 }
             }
 
-            // Content Area: 2-kolom LazyVerticalGrid dengan Grouping Tanggal
+            // Content Area: LazyVerticalGrid yang mendukung Mode Grid (2 kolom) & Mode List (1 kolom)
             when (uiState) {
                 is HomeUiState.Loading -> {
                     Box(
@@ -236,89 +433,148 @@ fun HomeScreen(
                         EmptyHistoryState(
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else if (filteredHistory.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 32.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SearchOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(64.dp),
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = stringResource(R.string.no_search_results),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.no_search_results_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            TextButton(
+                                onClick = {
+                                    selectedFilterKey = "ALL"
+                                    searchQuery = ""
+                                },
+                            ) {
+                                Text(stringResource(R.string.reset_filters))
+                            }
+                        }
                     } else {
-                        val filteredHistory = remember(uiState.history, selectedPlatform, searchQuery) {
-                            uiState.history.filter { item ->
-                                val matchesPlatform = selectedPlatform == null || item.platform == selectedPlatform
-                                val matchesSearch = searchQuery.isBlank() ||
-                                    item.fileName.contains(searchQuery.trim(), ignoreCase = true)
-                                matchesPlatform && matchesSearch
+                        val groupedHistory = remember(filteredHistory, groupMode, context) {
+                            when (groupMode) {
+                                HistoryGroupMode.DATE -> {
+                                    filteredHistory.groupBy { item ->
+                                        DateFormatter.getDateGroupHeader(item.timestamp, context)
+                                    }
+                                }
+                                HistoryGroupMode.MEDIA_TYPE -> {
+                                    filteredHistory.groupBy { item ->
+                                        when (item.mediaTypeCategory) {
+                                            MediaTypeCategory.VIDEO -> "🎬 " + context.getString(R.string.filter_video)
+                                            MediaTypeCategory.IMAGE -> "🖼️ " + context.getString(R.string.filter_image)
+                                            MediaTypeCategory.AUDIO -> "🎵 " + context.getString(R.string.filter_audio)
+                                            MediaTypeCategory.DOCUMENT -> "📁 " + context.getString(R.string.filter_document)
+                                        }
+                                    }
+                                }
+                                HistoryGroupMode.PLATFORM -> {
+                                    filteredHistory.groupBy { item ->
+                                        item.platform.displayName
+                                    }
+                                }
                             }
                         }
 
-                        if (filteredHistory.isEmpty()) {
-                            // Empty state jika hasil search / filter kosong
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 32.dp, vertical = 48.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SearchOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(64.dp),
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = stringResource(R.string.no_search_results),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = stringResource(R.string.no_search_results_desc),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                TextButton(
-                                    onClick = {
-                                        selectedPlatform = null
-                                        searchQuery = ""
-                                    },
+                        val columnCount = if (viewMode == HistoryViewMode.GRID) 2 else 1
+
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columnCount),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            groupedHistory.forEach { (groupTitle, itemsInGroup) ->
+                                item(
+                                    key = "header_$groupTitle",
+                                    span = { GridItemSpan(maxLineSpan) },
                                 ) {
-                                    Text(stringResource(R.string.reset_filters))
+                                    DateGroupHeader(
+                                        title = groupTitle,
+                                        count = itemsInGroup.size,
+                                    )
                                 }
-                            }
-                        } else {
-                            val context = LocalContext.current
-                            val groupedHistory = remember(filteredHistory, context) {
-                                filteredHistory.groupBy { item ->
-                                    DateFormatter.getDateGroupHeader(item.timestamp, context)
-                                }
-                            }
 
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                groupedHistory.forEach { (dateGroup, itemsInGroup) ->
-                                    item(
-                                        key = "header_$dateGroup",
-                                        span = { GridItemSpan(maxLineSpan) },
-                                    ) {
-                                        DateGroupHeader(
-                                            title = dateGroup,
-                                            count = itemsInGroup.size,
-                                        )
-                                    }
+                                items(
+                                    items = itemsInGroup,
+                                    key = { it.id },
+                                ) { item ->
+                                    val isSelected = selectedIds.contains(item.id)
 
-                                    items(
-                                        items = itemsInGroup,
-                                        key = { it.id },
-                                    ) { item ->
+                                    if (viewMode == HistoryViewMode.GRID) {
                                         DownloadHistoryCard(
                                             item = item,
-                                            onClick = { onHistoryItemClick(item) },
+                                            isSelected = isSelected,
+                                            isSelectionMode = isSelectionMode,
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                                } else {
+                                                    onHistoryItemClick(item)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (!isSelectionMode) {
+                                                    isSelectionMode = true
+                                                    selectedIds = setOf(item.id)
+                                                }
+                                            },
+                                            onDeleteClick = {
+                                                singleItemToDelete = item
+                                            },
+                                            onShareClick = {
+                                                onShareItem(item)
+                                            },
+                                        )
+                                    } else {
+                                        DownloadHistoryListItem(
+                                            item = item,
+                                            isSelected = isSelected,
+                                            isSelectionMode = isSelectionMode,
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                                } else {
+                                                    onHistoryItemClick(item)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (!isSelectionMode) {
+                                                    isSelectionMode = true
+                                                    selectedIds = setOf(item.id)
+                                                }
+                                            },
+                                            onDeleteClick = {
+                                                singleItemToDelete = item
+                                            },
+                                            onShareClick = {
+                                                onShareItem(item)
+                                            },
                                         )
                                     }
                                 }
@@ -328,6 +584,87 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // Single Item Delete Confirmation Dialog
+    singleItemToDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { singleItemToDelete = null },
+            title = { Text(stringResource(R.string.delete_dialog_title)) },
+            text = { Text(stringResource(R.string.delete_dialog_msg) + "\n\n${item.fileName}") },
+            dismissButton = {
+                TextButton(onClick = { singleItemToDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            val toDelete = item
+                            singleItemToDelete = null
+                            onDeleteItem(toDelete, false)
+                        },
+                    ) {
+                        Text(stringResource(R.string.delete_history_only))
+                    }
+                    TextButton(
+                        onClick = {
+                            val toDelete = item
+                            singleItemToDelete = null
+                            onDeleteItem(toDelete, true)
+                        },
+                    ) {
+                        Text(
+                            stringResource(R.string.delete_history_and_file),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    // Bulk Delete Confirmation Dialog
+    if (showBulkDeleteDialog && selectedIds.isNotEmpty()) {
+        val itemsToDelete = filteredHistory.filter { selectedIds.contains(it.id) }
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteDialog = false },
+            title = { Text(stringResource(R.string.bulk_delete_title, itemsToDelete.size)) },
+            text = { Text(stringResource(R.string.bulk_delete_msg)) },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(
+                        onClick = {
+                            showBulkDeleteDialog = false
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                            onBulkDelete(itemsToDelete, false)
+                        },
+                    ) {
+                        Text(stringResource(R.string.bulk_delete_history_only, itemsToDelete.size))
+                    }
+                    TextButton(
+                        onClick = {
+                            showBulkDeleteDialog = false
+                            isSelectionMode = false
+                            selectedIds = emptySet()
+                            onBulkDelete(itemsToDelete, true)
+                        },
+                    ) {
+                        Text(
+                            stringResource(R.string.bulk_delete_files_and_history, itemsToDelete.size),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+        )
     }
 }
 

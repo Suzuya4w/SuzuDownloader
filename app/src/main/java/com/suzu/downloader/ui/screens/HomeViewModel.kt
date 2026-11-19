@@ -11,11 +11,14 @@ import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
+import com.suzu.downloader.data.preferences.HistoryViewMode
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,10 +45,30 @@ data class ActiveDownloadTask(
 class HomeViewModel(
     private val downloadRepository: DownloadRepository,
     private val application: Application? = null,
+    private val preferencesRepository: UserPreferencesRepository? = null,
 ) : ViewModel() {
 
     init {
         syncHistoryWithStorage()
+    }
+
+    private val _fallbackViewMode = MutableStateFlow(HistoryViewMode.GRID)
+    val viewMode: StateFlow<HistoryViewMode> = preferencesRepository?.historyViewMode
+        ?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HistoryViewMode.GRID,
+        ) ?: _fallbackViewMode
+
+    fun toggleViewMode() {
+        val nextMode = if (viewMode.value == HistoryViewMode.GRID) HistoryViewMode.LIST else HistoryViewMode.GRID
+        viewModelScope.launch {
+            if (preferencesRepository != null) {
+                preferencesRepository.setHistoryViewMode(nextMode)
+            } else {
+                _fallbackViewMode.value = nextMode
+            }
+        }
     }
 
     val activeDownloads: StateFlow<List<ActiveDownloadTask>> = if (application != null) {
@@ -190,6 +213,25 @@ class HomeViewModel(
         }
     }
 
+    fun deleteMultipleHistory(items: List<DownloadHistoryItem>, deletePhysicalFiles: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaStoreManager = application?.let { MediaStoreManager(it) }
+            for (item in items) {
+                if (deletePhysicalFiles && mediaStoreManager != null && !item.mediaUri.isNullOrBlank()) {
+                    mediaStoreManager.deletePhysicalMedia(item.mediaUri)
+                }
+                downloadRepository.deleteById(item.id)
+            }
+            val count = items.size
+            val msg = if (deletePhysicalFiles) {
+                "$count file dan riwayat berhasil dihapus"
+            } else {
+                "$count riwayat berhasil dihapus"
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+        }
+    }
+
     fun clearAllHistory() {
         viewModelScope.launch {
             downloadRepository.clearAll()
@@ -204,6 +246,7 @@ class HomeViewModel(
                 HomeViewModel(
                     downloadRepository = application.downloadRepository,
                     application = application,
+                    preferencesRepository = application.userPreferencesRepository,
                 )
             }
         }

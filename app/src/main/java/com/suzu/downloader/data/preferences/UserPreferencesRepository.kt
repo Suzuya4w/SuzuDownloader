@@ -14,6 +14,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
+enum class HistoryViewMode {
+    GRID,
+    LIST,
+}
+
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val context: Context? = null,
@@ -44,6 +49,7 @@ class UserPreferencesRepository(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val STANDBY_NOTIFICATION = booleanPreferencesKey("standby_notification")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val HISTORY_VIEW_MODE = stringPreferencesKey("history_view_mode")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -89,6 +95,23 @@ class UserPreferencesRepository(
             AppLanguage.fromCode(langCode)
         }
 
+    val historyViewMode: Flow<HistoryViewMode> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            val modeName = preferences[PreferencesKeys.HISTORY_VIEW_MODE] ?: HistoryViewMode.GRID.name
+            try {
+                HistoryViewMode.valueOf(modeName)
+            } catch (_: Exception) {
+                HistoryViewMode.GRID
+            }
+        }
+
     suspend fun setThemeMode(mode: AppThemeMode) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.THEME_MODE] = mode.name
@@ -105,6 +128,12 @@ class UserPreferencesRepository(
     suspend fun setStandbyNotificationEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.STANDBY_NOTIFICATION] = enabled
+        }
+    }
+
+    suspend fun setHistoryViewMode(mode: HistoryViewMode) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.HISTORY_VIEW_MODE] = mode.name
         }
     }
 }

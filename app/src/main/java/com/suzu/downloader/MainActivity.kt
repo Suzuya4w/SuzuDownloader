@@ -288,14 +288,26 @@ fun MainApp(
                     when (screen) {
                         Screen.HOME -> {
                             val activeDownloads by homeViewModel.activeDownloads.collectAsState()
+                            val homeViewMode by homeViewModel.viewMode.collectAsState()
                             HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 uiState = homeUiState,
                                 activeDownloads = activeDownloads,
+                                viewMode = homeViewMode,
+                                onToggleViewMode = homeViewModel::toggleViewMode,
                                 onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                                 onDownloadUrl = homeViewModel::downloadUrl,
                                 onCancelDownload = homeViewModel::cancelDownload,
                                 onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                                onDeleteItem = { item, deletePhysical ->
+                                    homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
+                                },
+                                onBulkDelete = { items, deletePhysical ->
+                                    homeViewModel.deleteMultipleHistory(items, deletePhysical)
+                                },
+                                onShareItem = { item ->
+                                    shareMediaItem(context, item)
+                                },
                             )
                         }
 
@@ -396,5 +408,33 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
             locContext.getString(R.string.opening_file, item.fileName),
             Toast.LENGTH_SHORT
         ).show()
+    }
+}
+
+private fun shareMediaItem(context: Context, item: DownloadHistoryItem) {
+    val uriString = item.mediaUri
+    if (!uriString.isNullOrBlank()) {
+        try {
+            val rawUri = Uri.parse(uriString)
+            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(rawUri.path.orEmpty())
+                if (file.exists()) {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } else rawUri
+            } else rawUri
+
+            val mimeType = DownloadFormatUtils.resolveMimeType(item.fileName, item.isVideo)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val locContext = LocaleHelper.getLocalizedContext(context)
+            context.startActivity(Intent.createChooser(intent, locContext.getString(R.string.share_media)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Exception) {
+        }
     }
 }

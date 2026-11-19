@@ -16,6 +16,13 @@ enum class SupportedPlatform(val displayName: String) {
     }
 }
 
+enum class MediaTypeCategory(val displayName: String) {
+    VIDEO("Video"),
+    IMAGE("Photo"),
+    AUDIO("Audio"),
+    DOCUMENT("Document"),
+}
+
 data class DownloadHistoryItem(
     val id: Long = 0,
     val fileName: String,
@@ -28,6 +35,20 @@ data class DownloadHistoryItem(
     val relativeStoragePath: String
         get() = com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
 }
+
+val DownloadHistoryItem.mediaTypeCategory: MediaTypeCategory
+    get() {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".m4a") || lower.endsWith(".mp3") || lower.endsWith(".wav") ||
+                    lower.endsWith(".aac") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
+                    lower.endsWith(".opus") -> MediaTypeCategory.AUDIO
+            isVideo || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") -> MediaTypeCategory.VIDEO
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+                    lower.endsWith(".webp") || lower.endsWith(".gif") -> MediaTypeCategory.IMAGE
+            else -> MediaTypeCategory.DOCUMENT
+        }
+    }
 
 fun com.suzu.downloader.data.local.entity.DownloadHistoryEntity.toHistoryItem(): DownloadHistoryItem {
     return DownloadHistoryItem(

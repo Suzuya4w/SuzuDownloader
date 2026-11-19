@@ -1,10 +1,11 @@
 package com.suzu.downloader.ui.components
 
-import android.text.format.DateUtils
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,14 +17,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,26 +52,42 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaTypeCategory
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.data.model.mediaTypeCategory
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadHistoryCard(
     item: DownloadHistoryItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
+    onDeleteClick: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    var showMenu by remember { mutableStateOf(false) }
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
@@ -85,13 +113,30 @@ fun DownloadHistoryCard(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
+                        val iconVector = when (item.mediaTypeCategory) {
+                            MediaTypeCategory.AUDIO -> Icons.Default.Audiotrack
+                            MediaTypeCategory.VIDEO -> Icons.Outlined.Movie
+                            MediaTypeCategory.DOCUMENT -> Icons.Default.Description
+                            MediaTypeCategory.IMAGE -> Icons.Outlined.Movie
+                        }
                         Icon(
-                            imageVector = Icons.Outlined.Movie,
+                            imageVector = iconVector,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(48.dp),
                         )
                     }
+                }
+
+                // Checkbox saat mode seleksi aktif
+                if (isSelectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp),
+                    )
                 }
 
                 // Platform badge di pojok kanan atas kartu (Section 7.1)
@@ -125,13 +170,66 @@ fun DownloadHistoryCard(
             Column(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Text(
-                    text = item.fileName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.fileName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    if (!isSelectionMode && (onDeleteClick != null || onShareClick != null)) {
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.size(24.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.open_media)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onClick()
+                                    },
+                                )
+                                onShareClick?.let { onShare ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.share_media)) },
+                                        onClick = {
+                                            showMenu = false
+                                            onShare()
+                                        },
+                                    )
+                                }
+                                onDeleteClick?.let { onDelete ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.delete_history_item)) },
+                                        onClick = {
+                                            showMenu = false
+                                            onDelete()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "📁 ${item.relativeStoragePath}",
