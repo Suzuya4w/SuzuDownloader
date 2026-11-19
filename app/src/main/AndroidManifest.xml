@@ -55,6 +55,14 @@
             </intent-filter>
         </activity>
 
+        <!-- In-App Media Viewer & PiP Player -->
+        <activity
+            android:name=".ui.viewer.MediaViewerActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:theme="@style/Theme.SuzuDownloader" />
+
         <!-- Standby Persistent Notification Service -->
         <service
             android:name=".service.StandbyService"

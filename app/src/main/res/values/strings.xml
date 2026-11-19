@@ -165,4 +165,12 @@
     <string name="action_download_all">Download All (%d)</string>
     <string name="checking_media_info">Checking link &amp; media info…</string>
     <string name="select_format_hint">Select resolution or format:</string>
+    <string name="action_pip">Picture-in-Picture</string>
+    <string name="action_open_external">Open in External App</string>
+    <string name="action_share">Share</string>
+    <string name="carousel_slide_indicator">Slide %1$d of %2$d</string>
+    <string name="video_player_title">Video Player</string>
+    <string name="audio_player_title">Audio Player</string>
+    <string name="image_viewer_title">Photo Viewer</string>
+    <string name="viewer_error_load">Unable to load media file.</string>
 </resources>

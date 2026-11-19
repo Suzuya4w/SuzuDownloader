@@ -73,4 +73,13 @@ class DownloadFormatUtilsTest {
         assertEquals("image/*", DownloadFormatUtils.resolveMimeType("photo.png", false))
         assertEquals("image/*", DownloadFormatUtils.resolveMimeType("sticker.webp", false))
     }
+
+    @Test
+    fun formatDuration_formatsProperly() {
+        assertEquals("00:00", DownloadFormatUtils.formatDuration(0L))
+        assertEquals("00:00", DownloadFormatUtils.formatDuration(-100L))
+        assertEquals("00:45", DownloadFormatUtils.formatDuration(45_000L))
+        assertEquals("03:15", DownloadFormatUtils.formatDuration(195_000L))
+        assertEquals("01:05:20", DownloadFormatUtils.formatDuration(3_920_000L))
+    }
 }

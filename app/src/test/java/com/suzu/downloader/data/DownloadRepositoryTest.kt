@@ -34,6 +34,10 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return items.filter { it.status == "PAUSED" }
     }
 
+    override suspend fun getCompletedBySourceUrl(sourceUrl: String): List<DownloadHistoryEntity> {
+        return items.filter { it.sourceUrl == sourceUrl && it.status == "COMPLETED" }.sortedBy { it.id }
+    }
+
     override suspend fun countByFileName(fileName: String): Int = items.count { it.fileName == fileName }
 
     override suspend fun insert(item: DownloadHistoryEntity): Long {
@@ -311,5 +315,18 @@ class DownloadRepositoryTest {
         )
         val size = item.getFileSizeBytes(null)
         assertEquals(0L, size)
+    }
+
+    @Test
+    fun getCompletedBySourceUrl_returnsOnlyMatchingCompletedEntities() = runBlocking {
+        repository.insert(DownloadHistoryEntity(id = 1, fileName = "slide1.jpg", platform = "Instagram", mediaUri = "uri1", sourceUrl = "https://instagram.com/p/123", status = "COMPLETED"))
+        repository.insert(DownloadHistoryEntity(id = 2, fileName = "slide2.jpg", platform = "Instagram", mediaUri = "uri2", sourceUrl = "https://instagram.com/p/123", status = "COMPLETED"))
+        repository.insert(DownloadHistoryEntity(id = 3, fileName = "slide3.jpg", platform = "Instagram", mediaUri = "uri3", sourceUrl = "https://instagram.com/p/123", status = "FAILED"))
+        repository.insert(DownloadHistoryEntity(id = 4, fileName = "other.jpg", platform = "TikTok", mediaUri = "uri4", sourceUrl = "https://tiktok.com/@user/1", status = "COMPLETED"))
+
+        val results = repository.getCompletedBySourceUrl("https://instagram.com/p/123")
+        assertEquals(2, results.size)
+        assertEquals("slide1.jpg", results[0].fileName)
+        assertEquals("slide2.jpg", results[1].fileName)
     }
 }

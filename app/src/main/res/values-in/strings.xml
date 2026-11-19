@@ -165,4 +165,12 @@
     <string name="action_download_all">Unduh Semua (%d)</string>
     <string name="checking_media_info">Memeriksa info tautan &amp; format…</string>
     <string name="select_format_hint">Pilih resolusi atau format unduhan:</string>
+    <string name="action_pip">Picture-in-Picture</string>
+    <string name="action_open_external">Buka di Aplikasi Lain</string>
+    <string name="action_share">Bagikan</string>
+    <string name="carousel_slide_indicator">Slide %1$d dari %2$d</string>
+    <string name="video_player_title">Pemutar Video</string>
+    <string name="audio_player_title">Pemutar Audio</string>
+    <string name="image_viewer_title">Penampil Foto</string>
+    <string name="viewer_error_load">Tidak dapat memuat file media.</string>
 </resources>

@@ -1,0 +1,221 @@
+package com.suzu.downloader.ui.viewer
+
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import com.suzu.downloader.R
+import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaTypeCategory
+import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.util.LocaleHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MediaViewerActivity : ComponentActivity() {
+
+    private var isInPiPMode by mutableStateOf(false)
+    private var isVideoSlide by mutableStateOf(false)
+    private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
+    private var initialIndexState by mutableStateOf(0)
+
+    companion object {
+        const val EXTRA_ITEM_ID = "extra_item_id"
+        const val EXTRA_FILE_NAME = "extra_file_name"
+        const val EXTRA_MEDIA_URI = "extra_media_uri"
+        const val EXTRA_IS_VIDEO = "extra_is_video"
+        const val EXTRA_SOURCE_PLATFORM = "extra_source_platform"
+        const val EXTRA_SOURCE_URL = "extra_source_url"
+        const val EXTRA_THUMBNAIL_URI = "extra_thumbnail_uri"
+
+        fun start(context: Context, item: DownloadHistoryItem) {
+            val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM_ID, item.id)
+                putExtra(EXTRA_FILE_NAME, item.fileName)
+                putExtra(EXTRA_MEDIA_URI, item.mediaUri.orEmpty())
+                putExtra(EXTRA_IS_VIDEO, item.isVideo)
+                putExtra(EXTRA_SOURCE_PLATFORM, item.platform.displayName)
+                putExtra(EXTRA_SOURCE_URL, item.sourceUrl)
+                putExtra(EXTRA_THUMBNAIL_URI, item.thumbnailUri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
+        val fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
+        val mediaUri = intent.getStringExtra(EXTRA_MEDIA_URI).orEmpty()
+        val isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
+        val sourcePlatform = intent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
+        val sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
+        val thumbnailUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
+
+        isVideoSlide = isVideo
+
+        val fallbackSlide = MediaSlide(
+            id = itemId,
+            fileName = fileName,
+            mediaUri = mediaUri,
+            isVideo = isVideo,
+            thumbnailUri = thumbnailUri,
+            platform = sourcePlatform,
+            sourceUrl = sourceUrl,
+        )
+
+        slidesState = listOf(fallbackSlide)
+        initialIndexState = 0
+
+        // Ambil slide saudara jika berasal dari postingan carousel yang sama
+        if (!sourceUrl.isNullOrBlank()) {
+            lifecycleScope.launch {
+                val siblings = withContext(Dispatchers.IO) {
+                    try {
+                        AppDatabase.getInstance(applicationContext)
+                            .downloadHistoryDao()
+                            .getCompletedBySourceUrl(sourceUrl)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+
+                if (siblings.size > 1) {
+                    val slideList = siblings.map { entity ->
+                        MediaSlide(
+                            id = entity.id,
+                            fileName = entity.fileName,
+                            mediaUri = entity.mediaUri,
+                            isVideo = entity.isVideo,
+                            thumbnailUri = entity.thumbnailUri,
+                            platform = entity.platform,
+                            sourceUrl = entity.sourceUrl,
+                        )
+                    }
+                    val foundIndex = slideList.indexOfFirst { it.id == itemId }.coerceAtLeast(0)
+                    slidesState = slideList
+                    initialIndexState = foundIndex
+                }
+            }
+        }
+
+        setContent {
+            SuzuDownloaderTheme {
+                MediaViewerScreen(
+                    slides = slidesState,
+                    initialIndex = initialIndexState,
+                    isInPiP = isInPiPMode,
+                    onBackPressed = { finish() },
+                    onPipRequested = { enterPiP() },
+                    onOpenExternal = { slide -> openInExternalApp(slide) },
+                    onShare = { slide -> shareMedia(slide) },
+                )
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isVideoSlide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterPiP()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPiPMode = isInPictureInPictureMode
+    }
+
+    private fun enterPiP() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val pipParams = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(pipParams)
+            } catch (e: Exception) {
+                // Fallback rasio default jika aspek rasio ditolak oleh OS
+                try {
+                    enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun openInExternalApp(slide: MediaSlide) {
+        val locContext = LocaleHelper.getLocalizedContext(this)
+        if (slide.mediaUri.isBlank()) {
+            Toast.makeText(this, locContext.getString(R.string.viewer_error_load), Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        try {
+            val rawUri = Uri.parse(slide.mediaUri)
+            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(rawUri.path.orEmpty())
+                if (file.exists()) {
+                    FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                } else rawUri
+            } else rawUri
+
+            val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun shareMedia(slide: MediaSlide) {
+        val locContext = LocaleHelper.getLocalizedContext(this)
+        if (slide.mediaUri.isBlank()) return
+
+        try {
+            val rawUri = Uri.parse(slide.mediaUri)
+            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(rawUri.path.orEmpty())
+                if (file.exists()) {
+                    FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                } else rawUri
+            } else rawUri
+
+            val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(
+                Intent.createChooser(shareIntent, locContext.getString(R.string.share_media))
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
+        }
+    }
+}

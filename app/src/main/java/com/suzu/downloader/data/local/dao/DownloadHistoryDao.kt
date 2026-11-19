@@ -21,6 +21,9 @@ interface DownloadHistoryDao {
     @Query("SELECT * FROM download_history WHERE status = 'PAUSED'")
     suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity>
 
+    @Query("SELECT * FROM download_history WHERE sourceUrl = :sourceUrl AND status = 'COMPLETED' ORDER BY id ASC")
+    suspend fun getCompletedBySourceUrl(sourceUrl: String): List<DownloadHistoryEntity>
+
     @Query("SELECT COUNT(*) FROM download_history WHERE fileName = :fileName")
     suspend fun countByFileName(fileName: String): Int
 

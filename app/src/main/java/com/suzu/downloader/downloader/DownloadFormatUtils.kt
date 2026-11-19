@@ -55,6 +55,22 @@ object DownloadFormatUtils {
     }
 
     /**
+     * Memformat durasi waktu dalam milidetik ke representasi mm:ss atau hh:mm:ss.
+     */
+    fun formatDuration(millis: Long): String {
+        if (millis <= 0) return "00:00"
+        val totalSeconds = millis / 1000
+        val seconds = totalSeconds % 60
+        val minutes = (totalSeconds / 60) % 60
+        val hours = totalSeconds / 3600
+        return if (hours > 0) {
+            String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    /**
      * Menentukan MIME type yang tepat berdasarkan ekstensi nama file dan flag isVideo.
      * Memastikan audio (.m4a, .mp3, dll) dibuka dengan aplikasi pemutar musik dan
      * bukan penampil gambar/foto.

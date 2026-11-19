@@ -56,6 +56,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.MediaTypeCategory
+import com.suzu.downloader.data.model.mediaTypeCategory
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.screens.HomeScreen
@@ -66,6 +68,7 @@ import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.LocaleHelper
+import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import com.suzu.downloader.service.StandbyService
 import java.io.File
 
@@ -404,6 +407,15 @@ fun MainApp(
 }
 
 private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
+    val category = item.mediaTypeCategory
+    if (item.isVideo || category == MediaTypeCategory.IMAGE || category == MediaTypeCategory.AUDIO) {
+        MediaViewerActivity.start(context, item)
+    } else {
+        openInExternalApp(context, item)
+    }
+}
+
+private fun openInExternalApp(context: Context, item: DownloadHistoryItem) {
     val locContext = LocaleHelper.getLocalizedContext(context)
     val uriString = item.mediaUri
     if (!uriString.isNullOrBlank()) {

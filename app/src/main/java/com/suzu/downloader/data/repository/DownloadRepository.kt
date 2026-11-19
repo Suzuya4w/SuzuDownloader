@@ -15,6 +15,8 @@ class DownloadRepository(
 
     suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity> = dao.getPausedDownloadsList()
 
+    suspend fun getCompletedBySourceUrl(sourceUrl: String): List<DownloadHistoryEntity> = dao.getCompletedBySourceUrl(sourceUrl)
+
     suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int = dao.deletePausedOrFailed(fileName, sourceUrl)
 
     suspend fun existsByFileName(fileName: String): Boolean = dao.countByFileName(fileName) > 0
