@@ -37,6 +37,8 @@ data class SettingsUiState(
     val updateInfo: UpdateInfo? = null,
     val downloadOnlyWifi: Boolean = false,
     val stagingCacheBytes: Long = 0L,
+    val customDownloadFolderUri: String? = null,
+    val customDownloadFolderLabel: String? = null,
 )
 
 sealed interface SettingsUiEvent {
@@ -65,28 +67,40 @@ class SettingsViewModel(
         AppLanguage.SYSTEM
     }
 
+    private val initialFolderUri = if (application != null) {
+        UserPreferencesRepository.getCustomDownloadFolderUriSync(application)
+    } else null
+
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
         preferencesRepository.appLanguage,
         preferencesRepository.standbyNotificationEnabled,
         preferencesRepository.downloadOnlyWifi,
+        preferencesRepository.customDownloadFolderUri,
         _isCheckingUpdate,
         _updateInfo,
         _stagingCacheBytes,
     ) { args: Array<Any?> ->
+        val customUri = args[4] as? String
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
             standbyNotificationEnabled = args[2] as Boolean,
             downloadOnlyWifi = args[3] as Boolean,
-            isCheckingUpdate = args[4] as Boolean,
-            updateInfo = args[5] as? UpdateInfo,
-            stagingCacheBytes = args[6] as Long,
+            customDownloadFolderUri = customUri,
+            customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(customUri),
+            isCheckingUpdate = args[5] as Boolean,
+            updateInfo = args[6] as? UpdateInfo,
+            stagingCacheBytes = args[7] as Long,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState(appLanguage = initialLanguage),
+        initialValue = SettingsUiState(
+            appLanguage = initialLanguage,
+            customDownloadFolderUri = initialFolderUri,
+            customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(initialFolderUri),
+        ),
     )
 
     private val _uiEvent = MutableSharedFlow<SettingsUiEvent>()
@@ -139,6 +153,18 @@ class SettingsViewModel(
         viewModelScope.launch {
             downloadRepository.clearAll()
             _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.history_cleared))
+        }
+    }
+
+    fun setCustomDownloadFolder(uriString: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setCustomDownloadFolderUri(uriString)
+            if (!uriString.isNullOrBlank()) {
+                val label = UserPreferencesRepository.getReadablePathFromTreeUri(uriString) ?: uriString
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.folder_permission_granted, listOf(label)))
+            } else {
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.folder_reset_success))
+            }
         }
     }
 

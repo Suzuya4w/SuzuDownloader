@@ -353,11 +353,30 @@ fun MainApp(
                                     downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
                                     currentTheme = settingsUiState.themeMode,
                                     currentLanguage = settingsUiState.appLanguage,
+                                    customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
+                                    customDownloadFolderLabel = settingsUiState.customDownloadFolderLabel,
                                     isCheckingUpdate = settingsUiState.isCheckingUpdate,
                                     updateInfo = settingsUiState.updateInfo,
                                     onNavigateBack = { currentScreen = Screen.HOME },
                                     onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                                     onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
+                                    onSelectCustomFolder = { treeUri ->
+                                        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                        try {
+                                            context.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+                                        } catch (_: Exception) {}
+                                        settingsViewModel.setCustomDownloadFolder(treeUri.toString())
+                                    },
+                                    onResetCustomFolder = {
+                                        settingsUiState.customDownloadFolderUri?.let { oldUriStr ->
+                                            try {
+                                                val oldUri = Uri.parse(oldUriStr)
+                                                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                                context.contentResolver.releasePersistableUriPermission(oldUri, takeFlags)
+                                            } catch (_: Exception) {}
+                                        }
+                                        settingsViewModel.setCustomDownloadFolder(null)
+                                    },
                                     onThemeSelected = settingsViewModel::setThemeMode,
                                     onLanguageSelected = { lang ->
                                         // 1. Simpan segera secara sinkron sebelum proses recreate

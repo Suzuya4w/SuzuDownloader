@@ -1,5 +1,8 @@
 package com.suzu.downloader.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,8 +20,10 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Wifi
@@ -79,11 +84,15 @@ fun SettingsScreen(
     downloadOnlyWifi: Boolean = false,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
+    customDownloadFolderUri: String? = null,
+    customDownloadFolderLabel: String? = null,
     isCheckingUpdate: Boolean = false,
     updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
+    onSelectCustomFolder: (Uri) -> Unit = {},
+    onResetCustomFolder: () -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
@@ -96,6 +105,14 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
     var showClearHistoryDialog by remember { mutableStateOf(value = false) }
+
+    val openDocumentTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            onSelectCustomFolder(uri)
+        }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -189,6 +206,64 @@ fun SettingsScreen(
                 SectionHeader(title = stringResource(R.string.section_storage))
             }
             item {
+                val hasCustomFolder = !customDownloadFolderLabel.isNullOrBlank()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.custom_storage_title))
+                    },
+                    supportingContent = {
+                        Column(modifier = Modifier.padding(top = 4.dp)) {
+                            Text(
+                                text = if (hasCustomFolder) {
+                                    stringResource(R.string.custom_storage_custom_prefix) + " " + customDownloadFolderLabel
+                                } else {
+                                    stringResource(R.string.custom_storage_default)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (hasCustomFolder) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (hasCustomFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.scoped_storage_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            )
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasCustomFolder) {
+                                IconButton(onClick = onResetCustomFolder) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.RestartAlt,
+                                        contentDescription = stringResource(R.string.action_reset_folder),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { openDocumentTreeLauncher.launch(null) }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderOpen,
+                                    contentDescription = stringResource(R.string.action_select_folder),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        openDocumentTreeLauncher.launch(null)
+                    },
+                )
+            }
+            item {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.storage_location))
@@ -229,13 +304,6 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
                     },
                 )
             }

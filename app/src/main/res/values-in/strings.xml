@@ -173,4 +173,12 @@
     <string name="audio_player_title">Pemutar Audio</string>
     <string name="image_viewer_title">Penampil Foto</string>
     <string name="viewer_error_load">Tidak dapat memuat file media.</string>
+    <string name="custom_storage_title">Folder Unduhan</string>
+    <string name="custom_storage_default">Standar Sistem (Otomatis MediaStore)</string>
+    <string name="custom_storage_custom_prefix">Folder Kustom:</string>
+    <string name="action_select_folder">Pilih Folder</string>
+    <string name="action_reset_folder">Kembalikan ke Standar</string>
+    <string name="folder_permission_granted">Folder unduhan berhasil diubah: %s</string>
+    <string name="folder_reset_success">Folder unduhan dikembalikan ke standar sistem.</string>
+    <string name="scoped_storage_note">Mendukung memori internal dan kartu MicroSD via Scoped Storage (SAF).</string>
 </resources>

@@ -6,8 +6,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -479,5 +481,73 @@ class MediaStoreManager(private val context: Context) {
             resolver.delete(insertedUri, null, null)
             return null
         }
+    }
+
+    /**
+     * Menyimpan file hasil unduhan langsung ke folder kustom yang dipilih pengguna via SAF.
+     * Mengembalikan URI dokumen SAF (content://.../document/...) jika sukses.
+     */
+    fun saveToCustomFolderSaf(
+        tempFile: File,
+        displayName: String,
+        treeUriString: String,
+        customMimeType: String? = null,
+    ): Uri? {
+        if (!tempFile.exists() || tempFile.length() == 0L) return null
+        val resolver = context.contentResolver
+        return try {
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            val mimeType = customMimeType ?: DownloadFormatUtils.resolveMimeType(displayName)
+
+            val newDocUri = DocumentsContract.createDocument(
+                resolver,
+                parentDocUri,
+                mimeType,
+                displayName,
+            ) ?: return null
+
+            resolver.openOutputStream(newDocUri)?.use { outStream ->
+                FileInputStream(tempFile).use { inStream ->
+                    inStream.copyTo(outStream)
+                }
+                outStream.flush()
+            } ?: throw IOException("Gagal membuka OutputStream untuk dokumen SAF: $newDocUri")
+
+            tempFile.delete()
+            newDocUri
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Titik simpan utama yang cerdas: Jika pengguna menentukan folder kustom via SAF,
+     * file akan disimpan langsung ke folder tersebut. Jika gagal (misal SD card dicabut)
+     * atau jika tidak ada folder kustom, otomatis dialihkan ke MediaStore standar.
+     */
+    fun saveDownloadedMedia(
+        tempFile: File,
+        displayName: String,
+        isVideo: Boolean,
+        customFolderUri: String? = null,
+        customMimeType: String? = null,
+    ): Uri? {
+        if (!customFolderUri.isNullOrBlank()) {
+            val safUri = saveToCustomFolderSaf(
+                tempFile = tempFile,
+                displayName = displayName,
+                treeUriString = customFolderUri,
+                customMimeType = customMimeType,
+            )
+            if (safUri != null) return safUri
+        }
+        return saveToMediaStore(
+            tempFile = tempFile,
+            displayName = displayName,
+            isVideo = isVideo,
+            customMimeType = customMimeType,
+        )
     }
 }

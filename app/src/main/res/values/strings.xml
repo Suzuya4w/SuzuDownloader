@@ -173,4 +173,12 @@
     <string name="audio_player_title">Audio Player</string>
     <string name="image_viewer_title">Photo Viewer</string>
     <string name="viewer_error_load">Unable to load media file.</string>
+    <string name="custom_storage_title">Download Folder</string>
+    <string name="custom_storage_default">System Default (Automatic MediaStore)</string>
+    <string name="custom_storage_custom_prefix">Custom Folder:</string>
+    <string name="action_select_folder">Choose Folder</string>
+    <string name="action_reset_folder">Reset to Default</string>
+    <string name="folder_permission_granted">Download folder changed: %s</string>
+    <string name="folder_reset_success">Download folder restored to system default.</string>
+    <string name="scoped_storage_note">Supports internal storage and external SD cards via Scoped Storage (SAF).</string>
 </resources>

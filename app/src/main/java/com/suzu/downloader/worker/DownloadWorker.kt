@@ -12,6 +12,7 @@ import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.MultiThreadDownloadEngine
@@ -387,23 +388,25 @@ class DownloadWorker(
                 )
             )
 
-            val mediaStoreUri = mediaStoreManager.saveToMediaStore(
+            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
+            val savedMediaUri = mediaStoreManager.saveDownloadedMedia(
                 tempFile = fileToSave,
                 displayName = finalDisplayName,
                 isVideo = finalIsVideo,
+                customFolderUri = customFolderUri,
             )
 
-            if (mediaStoreUri == null) {
+            if (savedMediaUri == null) {
                 fileToSave.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = "Gagal menulis ke MediaStore"
+                val msg = "Gagal menyimpan file ke penyimpanan perangkat"
                 recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo)
                 showToast(msg)
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
-            lastSavedUri = mediaStoreUri.toString()
+            lastSavedUri = savedMediaUri.toString()
 
             // Bersihkan entri PAUSED atau FAILED yang sebelumnya tersimpan untuk file/URL ini
             repository.deletePausedOrFailed(finalDisplayName, targetUrl)

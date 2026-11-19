@@ -1,0 +1,29 @@
+package com.suzu.downloader.data.preferences
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class UserPreferencesRepositoryTest {
+
+    @Test
+    fun getReadablePathFromTreeUri_nullOrBlank_returnsNull() {
+        assertNull(UserPreferencesRepository.getReadablePathFromTreeUri(null))
+        assertNull(UserPreferencesRepository.getReadablePathFromTreeUri(""))
+        assertNull(UserPreferencesRepository.getReadablePathFromTreeUri("   "))
+    }
+
+    @Test
+    fun getReadablePathFromTreeUri_primaryStorage_formatsInternalStoragePath() {
+        val uri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FSuzuCustom"
+        val label = UserPreferencesRepository.getReadablePathFromTreeUri(uri)
+        assertEquals("Internal: /Download/SuzuCustom", label)
+    }
+
+    @Test
+    fun getReadablePathFromTreeUri_sdCardStorage_formatsSdCardPath() {
+        val uri = "content://com.android.externalstorage.documents/tree/1234-5678%3AMedia%2FDownloads"
+        val label = UserPreferencesRepository.getReadablePathFromTreeUri(uri)
+        assertEquals("SD Card (1234-5678): /Media/Downloads", label)
+    }
+}
