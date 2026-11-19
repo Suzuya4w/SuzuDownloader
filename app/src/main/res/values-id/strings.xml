@@ -4,11 +4,16 @@
     <!-- Layar Utama -->
     <string name="settings">Pengaturan</string>
     <string name="search_hint">Tempel tautan media di sini…</string>
+    <string name="search_history_hint">Cari file yang telah diunduh…</string>
+    <string name="category_all">Semua</string>
+    <string name="no_search_results">Tidak ada unduhan yang cocok</string>
+    <string name="no_search_results_desc">Coba cari dengan nama file lain atau ubah filter platform.</string>
+    <string name="reset_filters">Reset Filter</string>
     <string name="paste">Tempel</string>
     <string name="clear">Hapus</string>
     <string name="download">Unduh</string>
     <string name="empty_history_title">Belum ada unduhan</string>
-    <string name="empty_history_desc">Salin tautan dari Instagram, TikTok, atau X lalu tempel di atas, atau bagikan langsung ke Suzu Downloader.</string>
+    <string name="empty_history_desc">Salin tautan dari Instagram, TikTok, Facebook, atau X lalu tempel di atas, atau bagikan langsung ke Suzu Downloader.</string>
     <string name="recent_downloads">Riwayat Unduhan</string>
     <string name="open_media">Buka</string>
     <string name="share_media">Bagikan</string>
@@ -19,9 +24,13 @@
     <string name="section_background_service">Layanan Latar Belakang</string>
     <string name="standby_notification">Notifikasi Siaga</string>
     <string name="standby_notification_desc">Tampilkan notifikasi tempel cepat &amp; unduh di panel notifikasi</string>
-    <string name="section_storage">Penyimpanan</string>
-    <string name="storage_location">Lokasi Unduhan</string>
-    <string name="storage_location_path">Pictures/SuzuDownloader</string>
+    <string name="section_storage">Penyimpanan &amp; Lokasi Unduhan</string>
+    <string name="storage_location">Lokasi Penyimpanan Media</string>
+    <string name="storage_location_desc">Media dikelompokkan secara otomatis ke folder penyimpanan publik:</string>
+    <string name="storage_location_video">Video: Movies/SuzuDownloader</string>
+    <string name="storage_location_image">Foto / Gambar: Pictures/SuzuDownloader</string>
+    <string name="storage_location_other">Dokumen &amp; File Lain: Download/SuzuDownloader</string>
+    <string name="storage_location_path">Movies/ • Pictures/ • Download/SuzuDownloader</string>
     <string name="section_appearance">Tampilan</string>
     <string name="theme_title">Tema</string>
     <string name="theme_system">Default Sistem</string>
@@ -49,6 +58,7 @@
     <string name="notification_action_cancel">Batal</string>
     <string name="notification_downloading">Mengunduh…</string>
     <string name="notification_download_complete">Unduhan Selesai</string>
+    <string name="notification_saved_to">Tersimpan di: %s</string>
     <string name="processing_download">Memproses unduhan…</string>
     <string name="link_not_found">Tautan media tidak ditemukan</string>
 </resources>

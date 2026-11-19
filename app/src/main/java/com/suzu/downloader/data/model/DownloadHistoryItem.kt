@@ -24,7 +24,10 @@ data class DownloadHistoryItem(
     val mediaUri: String? = null,
     val isVideo: Boolean = true,
     val timestamp: Long = System.currentTimeMillis(),
-)
+) {
+    val relativeStoragePath: String
+        get() = com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
+}
 
 fun com.suzu.downloader.data.local.entity.DownloadHistoryEntity.toHistoryItem(): DownloadHistoryItem {
     return DownloadHistoryItem(

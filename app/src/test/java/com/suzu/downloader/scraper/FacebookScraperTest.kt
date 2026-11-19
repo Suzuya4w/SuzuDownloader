@@ -61,4 +61,43 @@ class FacebookScraperTest {
         val mediaItem = result.getOrThrow()
         assertEquals("https://video-sin2-1.xx.fbcdn.net/v/hd_video.mp4?tag=123", mediaItem.downloadUrls.first())
     }
+
+    @Test
+    fun parseHtml_withLookasideCrawlerUrl_rejectsCorruptRedirectUrl() {
+        val sampleHtml = """
+            <!DOCTYPE html><html><head><title>Lookaside Test</title></head><body>
+            <script>
+            var config = {"browser_native_hd_url":"https:\/\/lookaside.fbsbx.com\/lookaside\/crawler\/media\/?media_id=2324165538124881"};
+            </script>
+            </body></html>
+        """.trimIndent()
+
+        val url = "https://www.facebook.com/reel/2324165538124881"
+        val result = scraper.parseHtml(sampleHtml, url)
+
+        assertTrue("Harus menolak lookaside crawler redirect URL yang menyebabkan 302 bytes corrupt", result.isFailure)
+    }
+
+    @Test
+    fun parseHtml_withDesktopJson_prefersHdOverSdAndExtractsFbcdn() {
+        val sampleHtml = """
+            <!DOCTYPE html><html><head><title>3 comments | lucky lucky | Aha</title></head><body>
+            <script>
+            var config = {
+                "browser_native_hd_url": "https:\/\/video.fjog3-1.fna.fbcdn.net\/o1\/v\/t2\/f2\/m367\/hd_video.mp4?tag=hd",
+                "browser_native_sd_url": "https:\/\/video.fjog3-1.fna.fbcdn.net\/o1\/v\/t2\/f2\/m367\/sd_video.mp4?tag=sd"
+            };
+            </script>
+            </body></html>
+        """.trimIndent()
+
+        val url = "https://www.facebook.com/reel/1795051749818"
+        val result = scraper.parseHtml(sampleHtml, url)
+
+        assertTrue(result.isSuccess)
+        val mediaItem = result.getOrThrow()
+        assertEquals("https://video.fjog3-1.fna.fbcdn.net/o1/v/t2/f2/m367/hd_video.mp4?tag=hd", mediaItem.downloadUrls.first())
+        assertTrue(mediaItem.title.contains("1795051749818"))
+        assertTrue(mediaItem.title.contains("lucky_lucky"))
+    }
 }

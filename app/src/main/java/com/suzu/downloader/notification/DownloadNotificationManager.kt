@@ -209,6 +209,7 @@ object DownloadNotificationManager {
         title: String,
         mediaUri: String,
         isVideo: Boolean,
+        storagePath: String? = null,
     ) {
         createNotificationChannels(context)
 
@@ -247,10 +248,20 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val displayContent = if (!storagePath.isNullOrBlank()) {
+            context.getString(R.string.notification_saved_to, storagePath)
+        } else {
+            title
+        }
+
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(context.getString(R.string.notification_download_complete))
-            .setContentText(title)
+            .setContentText(if (!storagePath.isNullOrBlank()) "$title • $displayContent" else title)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(if (!storagePath.isNullOrBlank()) "$title\n$displayContent" else title)
+            )
             .setAutoCancel(true)
             .setOngoing(false)
             .setContentIntent(openPendingIntent)

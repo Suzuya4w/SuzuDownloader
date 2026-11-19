@@ -189,6 +189,11 @@ class MultiThreadDownloadEngine(
                 throw IOException("Gagal mengunduh segmen range $startByte-$endByte, HTTP kode: ${response.code}")
             }
 
+            val contentType = response.header("Content-Type").orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                throw IOException("Server mengembalikan halaman web HTML alih-alih media binary.")
+            }
+
             val body = response.body ?: throw IOException("Empty response body for range $startByte-$endByte")
             body.byteStream().use { input ->
                 RandomAccessFile(destinationFile, "rw").use { raf ->
@@ -217,6 +222,11 @@ class MultiThreadDownloadEngine(
                 throw IOException("Gagal mengunduh file, HTTP kode: ${response.code}")
             }
 
+            val contentType = response.header("Content-Type").orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                throw IOException("Server mengembalikan halaman web HTML alih-alih media biner.")
+            }
+
             val body = response.body ?: throw IOException("Empty response body")
             val effectiveLength = if (knownLength > 0) knownLength else body.contentLength()
 
@@ -229,6 +239,19 @@ class MultiThreadDownloadEngine(
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
                         onProgress?.invoke(totalRead, effectiveLength)
+                    }
+                    if (totalRead <= 512) {
+                        val header = try {
+                            val sample = ByteArray(minOf(128, totalRead.toInt()))
+                            java.io.FileInputStream(destinationFile).use { it.read(sample) }
+                            String(sample, Charsets.UTF_8)
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (header.contains("<html", ignoreCase = true) || header.contains("<!doctype", ignoreCase = true)) {
+                            destinationFile.delete()
+                            throw IOException("Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).")
+                        }
                     }
                     return totalRead
                 }

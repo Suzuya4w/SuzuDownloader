@@ -13,38 +13,74 @@ import java.util.regex.Pattern
 /**
  * Scraper untuk mengekstraksi video dari Facebook (Reels, Watch, Video Posts, Share Links).
  *
- * Menerapkan Anti-Bot Bypass khusus:
- * Menggunakan header User-Agent resmi crawler pratinjau Facebook (facebookexternalhit)
- * dan fallback ke browser Desktop Chrome. Hal ini memicu server Facebook untuk menyajikan
- * tag OpenGraph (og:video) lengkap tanpa mengalihkan pengguna ke halaman login.
+ * Menerapkan Anti-Bot & Link Sanitization:
+ * - Menggunakan Desktop User-Agent sebagai prioritas utama (menyajikan video fbcdn.net utuh)
+ * - Memvalidasi URL direct video stream agar terhindar dari crawler redirect page (lookaside.fbsbx.com)
+ *   yang menyebabkan file terunduh hanya berukuran 302 bytes (HTML redirect) dan corrupt.
  */
 class FacebookScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
 ) : MediaScraper {
 
     companion object {
-        const val CRAWLER_USER_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
         const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        const val MOBILE_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro Build/UD1A.231105.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.113 Mobile Safari/537.36"
+        const val CRAWLER_USER_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
         private val FB_ID_PATTERN = Pattern.compile(
             "(?:reel|videos|watch/?\\?v=|share/v/|share/r/)/([a-zA-Z0-9_-]+)",
             Pattern.CASE_INSENSITIVE
         )
 
-        private val HD_URL_PATTERN = Pattern.compile("\"(?:browser_native_hd_url|playable_url_quality_hd)\":\"(https:[^\"]+)\"")
-        private val SD_URL_PATTERN = Pattern.compile("\"(?:browser_native_sd_url|playable_url)\":\"(https:[^\"]+)\"")
+        private val HD_URL_PATTERN = Pattern.compile("\"(?:browser_native_hd_url|playable_url_quality_hd)\"\\s*:\\s*\"(https:[^\"]+)\"")
+        private val SD_URL_PATTERN = Pattern.compile("\"(?:browser_native_sd_url|playable_url)\"\\s*:\\s*\"(https:[^\"]+)\"")
+        private val BASE_URL_PATTERN = Pattern.compile("\"base_url\"\\s*:\\s*\"(https:[^\"]+)\"")
+        private val DIRECT_FBCDN_PATTERN = Pattern.compile("(https:\\\\/\\\\/video[^\"'\\s\\\\]+fbcdn\\.net[^\"'\\s\\\\]+)")
+
+        /**
+         * Memvalidasi apakah URL merupakan tautan video stream biner yang valid.
+         * Mengeliminasi URL redirect lookaside (yang menghasilkan file 302 bytes corrupt)
+         * serta tautan halaman web HTML Facebook.
+         */
+        fun isValidDirectVideoUrl(url: String): Boolean {
+            if (url.isBlank()) return false
+            // lookaside.fbsbx.com mengembalikan HTML redirect 302 bytes, bukan konten video
+            if (url.contains("lookaside.fbsbx.com", ignoreCase = true)) return false
+            if (url.contains("facebook.com/", ignoreCase = true)) {
+                val isWebPage = url.contains("/reel/", ignoreCase = true) ||
+                        url.contains("/watch", ignoreCase = true) ||
+                        url.contains("/videos/", ignoreCase = true) ||
+                        url.contains("/v/", ignoreCase = true) ||
+                        url.contains("video.php", ignoreCase = true) ||
+                        url.contains("/share/", ignoreCase = true) ||
+                        url.contains("/login", ignoreCase = true)
+                if (isWebPage) return false
+            }
+            return url.contains("fbcdn.net", ignoreCase = true) ||
+                    url.contains(".mp4", ignoreCase = true) ||
+                    url.contains("bytestart=", ignoreCase = true)
+        }
     }
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
-            // Percobaan 1: Menggunakan User-Agent facebookexternalhit untuk membypass login wall
-            var html = fetchHtml(url, CRAWLER_USER_AGENT)
+            // Percobaan 1: Menggunakan Desktop User-Agent (prioritas utama untuk mendapatkan raw stream fbcdn)
+            var html = fetchHtml(url, DESKTOP_USER_AGENT)
             var parseResult = parseHtml(html, url)
 
-            // Percobaan 2: Fallback ke User-Agent Desktop jika percobaan pertama belum menemukan video
+            // Percobaan 2: Fallback ke Mobile Chrome jika Desktop belum menemukan URL yang valid
             if (parseResult.isFailure) {
                 try {
-                    html = fetchHtml(url, DESKTOP_USER_AGENT)
+                    html = fetchHtml(url, MOBILE_USER_AGENT)
+                    parseResult = parseHtml(html, url)
+                } catch (_: Exception) {
+                }
+            }
+
+            // Percobaan 3: Fallback ke Crawler User-Agent (hanya jika menghasilkan direct binary stream yang valid)
+            if (parseResult.isFailure) {
+                try {
+                    html = fetchHtml(url, CRAWLER_USER_AGENT)
                     parseResult = parseHtml(html, url)
                 } catch (_: Exception) {
                 }
@@ -61,6 +97,9 @@ class FacebookScraper(
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-User", "?1")
             .build()
 
         return client.newCall(request).execute().use { response ->
@@ -77,22 +116,66 @@ class FacebookScraper(
      */
     fun parseHtml(html: String, originalUrl: String): Result<MediaItem> {
         val doc = Jsoup.parse(html)
+        var videoUrl: String? = null
 
-        // 1. Coba ekstraksi dari OpenGraph video tags
-        var videoUrl = doc.selectFirst("meta[property=og:video]")?.attr("content")?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("meta[property=og:video:secure_url]")?.attr("content")?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("meta[property=og:video:url]")?.attr("content")?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("meta[property=twitter:player:stream]")?.attr("content")?.takeIf { it.isNotBlank() }
+        // 1. Prioritaskan JSON embedded script (HD URL lebih diutamakan daripada SD)
+        val hdMatcher = HD_URL_PATTERN.matcher(html)
+        while (hdMatcher.find()) {
+            val candidate = unescapeJsonUrl(hdMatcher.group(1).orEmpty())
+            if (isValidDirectVideoUrl(candidate)) {
+                videoUrl = candidate
+                break
+            }
+        }
 
-        // 2. Jika belum ditemukan, cari dari JSON embedded script (HD atau SD URL)
         if (videoUrl.isNullOrBlank()) {
-            val hdMatcher = HD_URL_PATTERN.matcher(html)
-            if (hdMatcher.find()) {
-                videoUrl = unescapeJsonUrl(hdMatcher.group(1).orEmpty())
-            } else {
-                val sdMatcher = SD_URL_PATTERN.matcher(html)
-                if (sdMatcher.find()) {
-                    videoUrl = unescapeJsonUrl(sdMatcher.group(1).orEmpty())
+            val sdMatcher = SD_URL_PATTERN.matcher(html)
+            while (sdMatcher.find()) {
+                val candidate = unescapeJsonUrl(sdMatcher.group(1).orEmpty())
+                if (isValidDirectVideoUrl(candidate)) {
+                    videoUrl = candidate
+                    break
+                }
+            }
+        }
+
+        // 2. Coba ekstraksi dari OpenGraph video tags (hanya jika berupa direct video URL valid)
+        if (videoUrl.isNullOrBlank()) {
+            val ogCandidates = listOfNotNull(
+                doc.selectFirst("meta[property=og:video]")?.attr("content"),
+                doc.selectFirst("meta[property=og:video:secure_url]")?.attr("content"),
+                doc.selectFirst("meta[property=og:video:url]")?.attr("content"),
+                doc.selectFirst("meta[property=twitter:player:stream]")?.attr("content"),
+            )
+            for (og in ogCandidates) {
+                val cleanOg = unescapeJsonUrl(og.trim())
+                if (isValidDirectVideoUrl(cleanOg)) {
+                    videoUrl = cleanOg
+                    break
+                }
+            }
+        }
+
+        // 3. Fallback: Ekstraksi base_url video dari representations JSON
+        if (videoUrl.isNullOrBlank()) {
+            val baseMatcher = BASE_URL_PATTERN.matcher(html)
+            while (baseMatcher.find()) {
+                val candidate = unescapeJsonUrl(baseMatcher.group(1).orEmpty())
+                if (isValidDirectVideoUrl(candidate)) {
+                    videoUrl = candidate
+                    break
+                }
+            }
+        }
+
+        // 4. Fallback: Ekstraksi direct fbcdn video link regex dari body
+        if (videoUrl.isNullOrBlank()) {
+            val fbcdnMatcher = DIRECT_FBCDN_PATTERN.matcher(html)
+            while (fbcdnMatcher.find()) {
+                val candidate = unescapeJsonUrl(fbcdnMatcher.group(1).orEmpty())
+                if (isValidDirectVideoUrl(candidate)) {
+                    videoUrl = candidate
+                    break
                 }
             }
         }
@@ -103,11 +186,11 @@ class FacebookScraper(
             )
         }
 
-        // 3. Ekstrak gambar sampul/thumbnail
+        // 5. Ekstrak gambar sampul/thumbnail
         val imageUrl = doc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: doc.selectFirst("meta[property=og:image:secure_url]")?.attr("content")
 
-        // 4. Ekstrak judul dan ID video untuk nama file
+        // 6. Ekstrak judul dan ID video untuk nama file
         val rawTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")
             ?: doc.title()
             ?: "Facebook_Video"
@@ -116,6 +199,7 @@ class FacebookScraper(
         val videoId = if (matcher.find()) matcher.group(1) ?: "${System.currentTimeMillis()}" else "${System.currentTimeMillis()}"
 
         val safeTitlePrefix = rawTitle
+            .replace(Regex("&[a-zA-Z0-9#]+;"), " ")
             .replace(Regex("[^a-zA-Z0-9]"), "_")
             .trim('_')
             .take(30)
@@ -138,6 +222,7 @@ class FacebookScraper(
         return escapedUrl
             .replace("\\/", "/")
             .replace("\\u0025", "%")
+            .replace("\\u0026", "&")
             .replace("&amp;", "&")
     }
 }

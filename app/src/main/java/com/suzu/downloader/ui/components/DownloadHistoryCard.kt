@@ -129,6 +129,15 @@ fun DownloadHistoryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "📁 ${item.relativeStoragePath}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
                 val timeFormatted = DateFormatter.formatTime(item.timestamp)
                 val timeSpan = DateUtils.getRelativeTimeSpanString(
                     item.timestamp,

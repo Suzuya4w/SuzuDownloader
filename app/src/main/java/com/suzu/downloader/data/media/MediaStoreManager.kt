@@ -12,6 +12,22 @@ import java.io.IOException
 
 class MediaStoreManager(private val context: Context) {
 
+    companion object {
+        fun resolveRelativeSubDir(displayName: String, isVideo: Boolean): String {
+            val lower = displayName.lowercase()
+            val isImage = lower.endsWith(".jpg") ||
+                    lower.endsWith(".jpeg") ||
+                    lower.endsWith(".png") ||
+                    lower.endsWith(".webp") ||
+                    lower.endsWith(".gif")
+            return when {
+                isVideo -> "Movies/SuzuDownloader"
+                isImage -> "Pictures/SuzuDownloader"
+                else -> "Download/SuzuDownloader"
+            }
+        }
+    }
+
     private enum class StorageCategory {
         VIDEO,
         IMAGE,
@@ -85,11 +101,7 @@ class MediaStoreManager(private val context: Context) {
             }
         }
 
-        val relativeSubDir = when (category) {
-            StorageCategory.VIDEO -> "Movies/SuzuDownloader"
-            StorageCategory.IMAGE -> "Pictures/SuzuDownloader"
-            StorageCategory.DOWNLOAD -> "Download/SuzuDownloader"
-        }
+        val relativeSubDir = resolveRelativeSubDir(displayName, isVideo)
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)

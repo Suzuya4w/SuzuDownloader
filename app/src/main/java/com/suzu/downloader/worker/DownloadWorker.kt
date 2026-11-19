@@ -174,6 +174,32 @@ class DownloadWorker(
                 return Result.failure(workDataOf(KEY_ERROR to (e.localizedMessage ?: "Download error")))
             }
 
+            // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML (302 bytes redirect)
+            if (!tempFile.exists() || tempFile.length() < 1024) {
+                val size = if (tempFile.exists()) tempFile.length() else 0L
+                tempFile.delete()
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                showToast("Gagal: File hasil unduhan tidak valid atau korup ($size B)")
+                return Result.failure(workDataOf(KEY_ERROR to "File terlalu kecil atau korup ($size bytes)"))
+            }
+
+            val fileHeader = try {
+                tempFile.inputStream().use { input ->
+                    val sample = ByteArray(minOf(128, tempFile.length().toInt()))
+                    val read = input.read(sample)
+                    if (read > 0) String(sample, 0, read, Charsets.UTF_8) else ""
+                }
+            } catch (_: Exception) {
+                ""
+            }
+
+            if (fileHeader.contains("<html", ignoreCase = true) || fileHeader.contains("<!doctype", ignoreCase = true)) {
+                tempFile.delete()
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                showToast("Gagal: Konten yang diunduh berupa halaman web HTML, bukan media.")
+                return Result.failure(workDataOf(KEY_ERROR to "Konten yang diunduh berupa halaman web HTML"))
+            }
+
             // 4. Finalisasi: Transfer stream ke MediaStore publik & bersihkan cache
             DownloadNotificationManager.showActiveNotification(
                 context = applicationContext,
@@ -215,6 +241,8 @@ class DownloadWorker(
         // Hapus notifikasi proses aktif setelah selesai
         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
 
+        val targetFolder = MediaStoreManager.resolveRelativeSubDir(lastDisplayName, mediaItem.isVideo)
+
         // 6. Alokasikan ID terpisah untuk Notifikasi Sukses (COMPLETED)
         val completedNotificationId = DownloadNotificationManager.getNewCompletedNotificationId()
         DownloadNotificationManager.showCompletedNotification(
@@ -223,10 +251,11 @@ class DownloadWorker(
             title = lastDisplayName,
             mediaUri = lastSavedUri ?: "",
             isVideo = mediaItem.isVideo,
+            storagePath = targetFolder,
         )
 
         setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to "Unduhan selesai"))
-        showToast("Unduhan selesai: $lastDisplayName")
+        showToast("Unduhan selesai: Tersimpan di $targetFolder")
 
         return Result.success(
             workDataOf(

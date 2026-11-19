@@ -24,9 +24,14 @@
     <string name="section_background_service">Background Service</string>
     <string name="standby_notification">Standby Notification</string>
     <string name="standby_notification_desc">Keep persistent notification for quick paste &amp; download</string>
-    <string name="section_storage">Storage</string>
-    <string name="storage_location">Download Location</string>
-    <string name="storage_location_path">Pictures/SuzuDownloader</string>
+    <string name="section_storage">Storage &amp; File Locations</string>
+    <string name="storage_location">Media Storage Locations</string>
+    <string name="storage_location_desc">Files are automatically categorized into public storage folders:</string>
+    <string name="storage_location_video">Videos: Movies/SuzuDownloader</string>
+    <string name="storage_location_image">Photos / Images: Pictures/SuzuDownloader</string>
+    <string name="storage_location_other">Documents &amp; Files: Download/SuzuDownloader</string>
+    <string name="storage_location_path">Movies/ • Pictures/ • Download/SuzuDownloader</string>
+    <string name="notification_saved_to">Saved to: %s</string>
     <string name="section_appearance">Appearance</string>
     <string name="theme_title">Theme</string>
     <string name="theme_system">System Default</string>
