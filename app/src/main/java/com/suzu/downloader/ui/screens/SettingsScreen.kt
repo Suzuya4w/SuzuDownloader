@@ -61,10 +61,8 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
-    onClearHistoryConfirmed: () -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
-    var showClearHistoryDialog by remember { mutableStateOf(value = false) }
 
     Scaffold(
         modifier = modifier,
@@ -197,38 +195,6 @@ fun SettingsScreen(
             }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-
-            // Section 4: Clear History (Section 7.2)
-            item {
-                SectionHeader(title = stringResource(R.string.section_data))
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            text = stringResource(R.string.clear_history),
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.clear_history_desc))
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteForever,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    colors = ListItemDefaults.colors(
-                        headlineColor = MaterialTheme.colorScheme.error,
-                    ),
-                    modifier = Modifier.clickable {
-                        showClearHistoryDialog = true
-                    },
-                )
-            }
         }
     }
 
@@ -268,33 +234,6 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-
-    // Dialog Konfirmasi Hapus Riwayat (Section 7.2)
-    if (showClearHistoryDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearHistoryDialog = false },
-            title = { Text(stringResource(R.string.clear_history_dialog_title)) },
-            text = { Text(stringResource(R.string.clear_history_dialog_msg)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearHistoryDialog = false
-                        onClearHistoryConfirmed()
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.clear),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearHistoryDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

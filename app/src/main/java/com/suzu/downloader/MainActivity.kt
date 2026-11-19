@@ -1,16 +1,22 @@
 package com.suzu.downloader
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,7 +24,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
@@ -30,6 +40,7 @@ import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.service.StandbyService
+import java.io.File
 
 enum class Screen {
     HOME,
@@ -52,10 +63,56 @@ fun MainApp(
     settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var currentScreen by remember { mutableStateOf(Screen.HOME) }
 
     val homeUiState by homeViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
+
+    // 1. Permintaan Izin Runtime Storage & Notifikasi agar file unduhan lama
+    //    dari instalasi sebelumnya (sebelum uninstall) terbaca kembali secara otomatis.
+    val permissionsToRequest = remember {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.READ_MEDIA_VIDEO)
+            perms.add(Manifest.permission.READ_MEDIA_IMAGES)
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        perms.toTypedArray()
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        // Segera sinkronkan riwayat dengan penyimpanan saat izin telah diputuskan
+        homeViewModel.syncHistoryWithStorage()
+    }
+
+    LaunchedEffect(Unit) {
+        val hasMissingPermission = permissionsToRequest.any { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (hasMissingPermission) {
+            permissionLauncher.launch(permissionsToRequest)
+        } else {
+            homeViewModel.syncHistoryWithStorage()
+        }
+    }
+
+    // Selalu sinkronkan riwayat setiap kali aplikasi kembali aktif ke layar depan (ON_RESUME)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                homeViewModel.syncHistoryWithStorage()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Handle one-shot events from HomeViewModel
     LaunchedEffect(homeViewModel) {
@@ -98,11 +155,6 @@ fun MainApp(
         AppThemeMode.DARK -> true
     }
 
-    // Selalu sinkronkan riwayat dengan penyimpanan saat aplikasi aktif
-    LaunchedEffect(Unit) {
-        homeViewModel.syncHistoryWithStorage()
-    }
-
     SuzuDownloaderTheme(darkTheme = isDark) {
         when (currentScreen) {
             Screen.HOME -> {
@@ -111,9 +163,6 @@ fun MainApp(
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                     onDownloadUrl = homeViewModel::downloadUrl,
                     onHistoryItemClick = homeViewModel::onHistoryItemClick,
-                    onDeleteItemClick = { item, deletePhysical ->
-                        homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
-                    },
                 )
             }
 
@@ -128,7 +177,6 @@ fun MainApp(
                     onNavigateBack = { currentScreen = Screen.HOME },
                     onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                     onThemeSelected = settingsViewModel::setThemeMode,
-                    onClearHistoryConfirmed = settingsViewModel::clearAllHistory,
                 )
             }
         }
@@ -139,11 +187,19 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
     val uriString = item.mediaUri
     if (!uriString.isNullOrBlank()) {
         try {
-            val uri = Uri.parse(uriString)
+            val rawUri = Uri.parse(uriString)
+            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(rawUri.path.orEmpty())
+                if (file.exists()) {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } else rawUri
+            } else rawUri
+
             val mimeType = if (item.isVideo) "video/*" else "image/*"
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
         } catch (e: Exception) {

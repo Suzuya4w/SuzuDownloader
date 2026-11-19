@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -68,61 +67,11 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit = {},
     onDownloadUrl: (String) -> Unit = {},
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
-    onDeleteItemClick: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
 ) {
     var urlText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var selectedPlatform by remember { mutableStateOf<SupportedPlatform?>(null) }
-    var itemToDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
-
-    if (itemToDelete != null) {
-        val item = itemToDelete!!
-        AlertDialog(
-            onDismissRequest = { itemToDelete = null },
-            title = { Text(stringResource(R.string.delete_dialog_title)) },
-            text = {
-                Column {
-                    Text(
-                        text = item.fileName,
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.delete_dialog_msg),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteItemClick(item, true)
-                        itemToDelete = null
-                    }
-                ) {
-                    Text(stringResource(R.string.delete_history_and_file), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { itemToDelete = null }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                    TextButton(
-                        onClick = {
-                            onDeleteItemClick(item, false)
-                            itemToDelete = null
-                        }
-                    ) {
-                        Text(stringResource(R.string.delete_history_only))
-                    }
-                }
-            }
-        )
-    }
 
     Scaffold(
         modifier = modifier,
@@ -349,7 +298,6 @@ fun HomeScreen(
                                         DownloadHistoryCard(
                                             item = item,
                                             onClick = { onHistoryItemClick(item) },
-                                            onDeleteClick = { itemToDelete = item },
                                         )
                                     }
                                 }

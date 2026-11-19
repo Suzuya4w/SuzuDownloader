@@ -39,7 +39,8 @@ class MediaStoreManager(private val context: Context) {
         return try {
             val uri = Uri.parse(mediaUriString)
             if (uri.scheme.equals("file", ignoreCase = true)) {
-                File(uri.path.orEmpty()).exists()
+                val file = File(uri.path.orEmpty())
+                file.exists() && file.length() > 0L
             } else {
                 val existsInDb = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { cursor ->
                     cursor.moveToFirst()
@@ -47,10 +48,9 @@ class MediaStoreManager(private val context: Context) {
                 if (!existsInDb) return false
 
                 // Verifikasi keberadaan file fisik riil jika dihapus via aplikasi pihak ketiga (ZArchiver, dll)
+                // Membuka InputStream akan melempar FileNotFoundException jika file fisik telah dihapus dari filesystem.
                 try {
-                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                        afd.length > 0
-                    } ?: false
+                    context.contentResolver.openInputStream(uri)?.use { true } ?: false
                 } catch (_: Exception) {
                     false
                 }
@@ -66,40 +66,39 @@ class MediaStoreManager(private val context: Context) {
      */
     fun scanAndRestoreExistingDownloads(): List<DownloadHistoryEntity> {
         val restoredList = mutableListOf<DownloadHistoryEntity>()
+        val seenFileNames = mutableSetOf<String>()
 
-        // 1. Scan folder Video (Movies/SuzuDownloader)
+        // 1. Scan folder Video via MediaStore
         scanCollection(
-            contentUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            },
+            contentUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             isVideo = true,
             folderName = "Movies/SuzuDownloader",
             into = restoredList,
+            seenFileNames = seenFileNames,
         )
 
-        // 2. Scan folder Gambar (Pictures/SuzuDownloader)
+        // 2. Scan folder Gambar via MediaStore
         scanCollection(
-            contentUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            },
+            contentUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             isVideo = false,
             folderName = "Pictures/SuzuDownloader",
             into = restoredList,
+            seenFileNames = seenFileNames,
         )
 
-        // 3. Scan folder Download (Download/SuzuDownloader) pada Android 10+
+        // 3. Scan folder Download via MediaStore (Android 10+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             scanCollection(
-                contentUri = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                contentUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 isVideo = false,
                 folderName = "Download/SuzuDownloader",
                 into = restoredList,
+                seenFileNames = seenFileNames,
             )
         }
+
+        // 4. Fallback Direct Filesystem Scan (folder fisik Movies, Pictures, Download)
+        scanDirectDirectories(into = restoredList, seenFileNames = seenFileNames)
 
         return restoredList
     }
@@ -109,6 +108,7 @@ class MediaStoreManager(private val context: Context) {
         isVideo: Boolean,
         folderName: String,
         into: MutableList<DownloadHistoryEntity>,
+        seenFileNames: MutableSet<String>,
     ) {
         val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             arrayOf(
@@ -127,9 +127,9 @@ class MediaStoreManager(private val context: Context) {
         }
 
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            "(${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'Suzu_%' OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?)"
         } else {
-            "${MediaStore.MediaColumns.DATA} LIKE ?"
+            "(${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'Suzu_%' OR ${MediaStore.MediaColumns.DATA} LIKE ?)"
         }
         val selectionArgs = arrayOf("%$folderName%")
 
@@ -148,21 +148,16 @@ class MediaStoreManager(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
                     val displayName = cursor.getString(nameCol) ?: continue
+                    if (!seenFileNames.add(displayName)) continue
+
                     val dateAdded = if (dateCol != -1) cursor.getLong(dateCol) * 1000L else System.currentTimeMillis()
                     val itemUri = ContentUris.withAppendedId(contentUri, mediaId)
-
-                    val platform = when {
-                        displayName.contains("_FB_", ignoreCase = true) || displayName.contains("Facebook", ignoreCase = true) -> "Facebook"
-                        displayName.contains("_TikTok_", ignoreCase = true) -> "TikTok"
-                        displayName.contains("_Instagram_", ignoreCase = true) || displayName.contains("_IG_", ignoreCase = true) -> "Instagram"
-                        displayName.contains("_X_", ignoreCase = true) || displayName.contains("Twitter", ignoreCase = true) -> "X"
-                        else -> "Direct"
-                    }
+                    val platform = resolvePlatformFromFileName(displayName)
 
                     val entity = DownloadHistoryEntity(
                         fileName = displayName,
                         platform = platform,
-                        thumbnailUri = if (!isVideo) itemUri.toString() else null,
+                        thumbnailUri = itemUri.toString(),
                         mediaUri = itemUri.toString(),
                         isVideo = isVideo,
                         timestamp = dateAdded,
@@ -171,6 +166,77 @@ class MediaStoreManager(private val context: Context) {
                 }
             }
         } catch (_: Exception) {
+        }
+    }
+
+    private fun resolvePlatformFromFileName(fileName: String): String {
+        return when {
+            fileName.contains("_FB_", ignoreCase = true) || fileName.contains("Facebook", ignoreCase = true) -> "Facebook"
+            fileName.contains("_TikTok_", ignoreCase = true) -> "TikTok"
+            fileName.contains("_Instagram_", ignoreCase = true) || fileName.contains("_IG_", ignoreCase = true) -> "Instagram"
+            fileName.contains("_X_", ignoreCase = true) || fileName.contains("Twitter", ignoreCase = true) -> "X"
+            else -> "Direct"
+        }
+    }
+
+    private fun scanDirectDirectories(
+        into: MutableList<DownloadHistoryEntity>,
+        seenFileNames: MutableSet<String>,
+    ) {
+        val targetDirs = listOf(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
+        )
+
+        for (dir in targetDirs) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            val files = dir.listFiles() ?: continue
+            for (file in files) {
+                if (file.isDirectory || file.length() == 0L) continue
+                val name = file.name
+                if (!seenFileNames.add(name)) continue
+
+                val lower = name.lowercase()
+                val isVideo = lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov")
+                val isImage = lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".gif")
+
+                val collection = when {
+                    isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    isImage -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
+                }
+
+                var resolvedUri: Uri? = null
+                try {
+                    context.contentResolver.query(
+                        collection,
+                        arrayOf(MediaStore.MediaColumns._ID),
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(name),
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                            resolvedUri = ContentUris.withAppendedId(collection, id)
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                val finalUri = resolvedUri ?: Uri.fromFile(file)
+                val platform = resolvePlatformFromFileName(name)
+
+                into.add(
+                    DownloadHistoryEntity(
+                        fileName = name,
+                        platform = platform,
+                        thumbnailUri = finalUri.toString(),
+                        mediaUri = finalUri.toString(),
+                        isVideo = isVideo,
+                        timestamp = file.lastModified(),
+                    )
+                )
+            }
         }
     }
 

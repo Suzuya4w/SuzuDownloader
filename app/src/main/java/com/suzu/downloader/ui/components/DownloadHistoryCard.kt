@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,7 +48,6 @@ import com.suzu.downloader.ui.util.DateFormatter
 fun DownloadHistoryCard(
     item: DownloadHistoryItem,
     onClick: () -> Unit,
-    onDeleteClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -92,24 +90,6 @@ fun DownloadHistoryCard(
                             modifier = Modifier.size(48.dp),
                         )
                     }
-                }
-
-                // Tombol Hapus Cepat di pojok kiri atas thumbnail
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .clickable(onClick = onDeleteClick)
-                        .padding(5.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = stringResource(R.string.delete_history_item),
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp),
-                    )
                 }
 
                 // Platform badge di pojok kanan atas kartu (Section 7.1)

@@ -5,13 +5,16 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.VideoFrameDecoder
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 
 val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "suzu_preferences")
 
-class SuzuApplication : Application() {
+class SuzuApplication : Application(), ImageLoaderFactory {
 
     lateinit var database: AppDatabase
         private set
@@ -27,5 +30,14 @@ class SuzuApplication : Application() {
         database = AppDatabase.getInstance(this)
         downloadRepository = DownloadRepository(database.downloadHistoryDao())
         userPreferencesRepository = UserPreferencesRepository(preferencesDataStore)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .components {
+                add(VideoFrameDecoder.Factory())
+            }
+            .crossfade(true)
+            .build()
     }
 }
