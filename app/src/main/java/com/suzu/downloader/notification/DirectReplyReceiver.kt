@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import java.util.regex.Pattern
 
@@ -34,11 +35,14 @@ class DirectReplyReceiver : BroadcastReceiver() {
             val matcher = URL_PATTERN.matcher(trimmed)
             val extractedUrl = if (matcher.find()) matcher.group(0) else trimmed
 
+            val localizedContext = LocaleHelper.getLocalizedContext(context)
+
             // Picu background download
             DownloadWorkManager.enqueue(context, extractedUrl)
-            Toast.makeText(context, context.getString(R.string.processing_download), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, localizedContext.getString(R.string.processing_download), Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, context.getString(R.string.link_not_found), Toast.LENGTH_SHORT).show()
+            val localizedContext = LocaleHelper.getLocalizedContext(context)
+            Toast.makeText(context, localizedContext.getString(R.string.link_not_found), Toast.LENGTH_SHORT).show()
         }
 
         // Perbarui Notifikasi Induk agar status input pada sistem OS Android kembali normal

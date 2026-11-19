@@ -12,6 +12,7 @@ import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,14 +53,15 @@ class HomeViewModel(
                 workInfos.filter {
                     it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
                 }.map { info ->
+                    val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
                     val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
-                        ?: (application?.getString(R.string.status_extracting_media) ?: "Mengunduh media...")
+                        ?: (locContext?.getString(R.string.status_extracting_media) ?: "Mengunduh media...")
                     val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
                     val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
                         ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
-                            application?.getString(R.string.status_queued) ?: "Dalam antrean…"
+                            locContext?.getString(R.string.status_queued) ?: "Dalam antrean…"
                         } else {
-                            application?.getString(R.string.status_processing) ?: "Memproses…"
+                            locContext?.getString(R.string.status_processing) ?: "Memproses…"
                         }
                     ActiveDownloadTask(
                         id = info.id.toString(),

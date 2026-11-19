@@ -6,6 +6,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import java.util.UUID
 
@@ -36,6 +37,7 @@ class CancelDownloadReceiver : BroadcastReceiver() {
             NotificationManagerCompat.from(context).cancel(notificationId)
         }
 
-        Toast.makeText(context, context.getString(R.string.download_cancelled), Toast.LENGTH_SHORT).show()
+        val localizedContext = LocaleHelper.getLocalizedContext(context)
+        Toast.makeText(context, localizedContext.getString(R.string.download_cancelled), Toast.LENGTH_SHORT).show()
     }
 }

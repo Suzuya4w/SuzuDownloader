@@ -1,10 +1,13 @@
 package com.suzu.downloader.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import com.suzu.downloader.R
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
 import java.util.regex.Pattern
 
@@ -14,6 +17,12 @@ import java.util.regex.Pattern
  * dan langsung menutup dirinya sendiri (finish) tanpa menginterupsi pengguna.
  */
 class ShareHandlerActivity : Activity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
+        val context = LocaleHelper.applyLocale(newBase, appLanguage)
+        super.attachBaseContext(context)
+    }
 
     companion object {
         private val URL_PATTERN = Pattern.compile(

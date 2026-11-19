@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.suzu.downloader.MainActivity
 import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.LocaleHelper
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -59,32 +60,33 @@ object DownloadNotificationManager {
 
     fun createNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val localizedContext = LocaleHelper.getLocalizedContext(context)
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
             val standbyChannel = NotificationChannel(
                 CHANNEL_STANDBY_ID,
-                context.getString(R.string.notification_channel_standby),
+                localizedContext.getString(R.string.notification_channel_standby),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = context.getString(R.string.notification_channel_standby_desc)
+                description = localizedContext.getString(R.string.notification_channel_standby_desc)
                 setShowBadge(false)
             }
 
             val activeChannel = NotificationChannel(
                 CHANNEL_ACTIVE_ID,
-                context.getString(R.string.notification_channel_active),
+                localizedContext.getString(R.string.notification_channel_active),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = context.getString(R.string.notification_channel_active_desc)
+                description = localizedContext.getString(R.string.notification_channel_active_desc)
                 setShowBadge(false)
             }
 
             val completedChannel = NotificationChannel(
                 CHANNEL_COMPLETED_ID,
-                context.getString(R.string.notification_channel_completed),
+                localizedContext.getString(R.string.notification_channel_completed),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notification_channel_completed_desc)
+                description = localizedContext.getString(R.string.notification_channel_completed_desc)
                 setShowBadge(true)
             }
 
@@ -98,6 +100,7 @@ object DownloadNotificationManager {
      */
     fun buildStandbyNotification(context: Context): Notification {
         createNotificationChannels(context)
+        val localizedContext = LocaleHelper.getLocalizedContext(context)
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -110,7 +113,7 @@ object DownloadNotificationManager {
         )
 
         val remoteInput = RemoteInput.Builder(KEY_REPLY_URL)
-            .setLabel(context.getString(R.string.notification_direct_reply_hint))
+            .setLabel(localizedContext.getString(R.string.notification_direct_reply_hint))
             .build()
 
         val replyIntent = Intent(context, DirectReplyReceiver::class.java)
@@ -123,14 +126,14 @@ object DownloadNotificationManager {
 
         val directReplyAction = NotificationCompat.Action.Builder(
             android.R.drawable.ic_input_add,
-            context.getString(R.string.notification_action_paste_download),
+            localizedContext.getString(R.string.notification_action_paste_download),
             replyPendingIntent
         ).addRemoteInput(remoteInput).build()
 
         return NotificationCompat.Builder(context, CHANNEL_STANDBY_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(context.getString(R.string.notification_standby_title))
-            .setContentText(context.getString(R.string.notification_standby_text))
+            .setContentTitle(localizedContext.getString(R.string.notification_standby_title))
+            .setContentText(localizedContext.getString(R.string.notification_standby_text))
             .setContentIntent(openAppPendingIntent)
             .addAction(directReplyAction)
             .setOngoing(true)
@@ -152,6 +155,7 @@ object DownloadNotificationManager {
         cancelWorkId: String? = null,
     ) {
         createNotificationChannels(context)
+        val localizedContext = LocaleHelper.getLocalizedContext(context)
 
         // DeleteIntent untuk membersihkan Summary jika notifikasi di-swipe
         val deleteIntent = Intent(context, NotificationDismissReceiver::class.java)
@@ -165,7 +169,7 @@ object DownloadNotificationManager {
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
-            .setContentText(if (isIndeterminate) context.getString(R.string.processing_download) else "${context.getString(R.string.notification_downloading)} $progress%")
+            .setContentText(if (isIndeterminate) localizedContext.getString(R.string.processing_download) else "${localizedContext.getString(R.string.notification_downloading)} $progress%")
             .setProgress(100, progress, isIndeterminate)
             .setOngoing(true)
             .setGroup(GROUP_DOWNLOADS_KEY)
@@ -187,7 +191,7 @@ object DownloadNotificationManager {
             )
             builder.addAction(
                 android.R.drawable.ic_delete,
-                context.getString(R.string.notification_action_cancel),
+                localizedContext.getString(R.string.notification_action_cancel),
                 cancelPendingIntent
             )
         }
@@ -212,6 +216,7 @@ object DownloadNotificationManager {
         storagePath: String? = null,
     ) {
         createNotificationChannels(context)
+        val localizedContext = LocaleHelper.getLocalizedContext(context)
 
         val parsedUri = Uri.parse(mediaUri)
         val mimeType = if (isVideo) "video/*" else "image/*"
@@ -235,7 +240,7 @@ object DownloadNotificationManager {
         val sharePendingIntent = PendingIntent.getActivity(
             context,
             notificationId + 20,
-            Intent.createChooser(shareIntent, context.getString(R.string.share_media)),
+            Intent.createChooser(shareIntent, localizedContext.getString(R.string.share_media)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -249,14 +254,14 @@ object DownloadNotificationManager {
         )
 
         val displayContent = if (!storagePath.isNullOrBlank()) {
-            context.getString(R.string.notification_saved_to, storagePath)
+            localizedContext.getString(R.string.notification_saved_to, storagePath)
         } else {
             title
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(context.getString(R.string.notification_download_complete))
+            .setContentTitle(localizedContext.getString(R.string.notification_download_complete))
             .setContentText(if (!storagePath.isNullOrBlank()) "$title • $displayContent" else title)
             .setStyle(
                 NotificationCompat.BigTextStyle()
@@ -265,8 +270,8 @@ object DownloadNotificationManager {
             .setAutoCancel(true)
             .setOngoing(false)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_media_play, context.getString(R.string.open_media), openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_share, context.getString(R.string.share_media), sharePendingIntent)
+            .addAction(android.R.drawable.ic_media_play, localizedContext.getString(R.string.open_media), openPendingIntent)
+            .addAction(android.R.drawable.ic_menu_share, localizedContext.getString(R.string.share_media), sharePendingIntent)
             .setGroup(GROUP_DOWNLOADS_KEY)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setDeleteIntent(deletePendingIntent)
@@ -285,6 +290,7 @@ object DownloadNotificationManager {
      */
     fun updateGroupSummary(context: Context) {
         createNotificationChannels(context)
+        val localizedContext = LocaleHelper.getLocalizedContext(context)
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -298,11 +304,11 @@ object DownloadNotificationManager {
 
         val summaryNotification = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(context.getString(R.string.recent_downloads))
+            .setContentTitle(localizedContext.getString(R.string.app_name))
+            .setContentText(localizedContext.getString(R.string.recent_downloads))
             .setStyle(
                 NotificationCompat.InboxStyle()
-                    .setSummaryText(context.getString(R.string.app_name))
+                    .setSummaryText(localizedContext.getString(R.string.app_name))
             )
             .setContentIntent(openAppPendingIntent)
             .setGroup(GROUP_DOWNLOADS_KEY)

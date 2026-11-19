@@ -165,10 +165,11 @@ fun MainApp(
                     Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
                 }
                 is SettingsUiEvent.ShowToastRes -> {
+                    val locContext = LocaleHelper.getLocalizedContext(context)
                     val msg = if (event.formatArgs.isEmpty()) {
-                        context.getString(event.resId)
+                        locContext.getString(event.resId)
                     } else {
-                        context.getString(event.resId, *event.formatArgs.toTypedArray())
+                        locContext.getString(event.resId, *event.formatArgs.toTypedArray())
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
@@ -256,6 +257,9 @@ fun MainApp(
                                 }
                                 localeManager?.applicationLocales = targetLocales
                             }
+                            if (settingsUiState.standbyNotificationEnabled) {
+                                StandbyService.start(context)
+                            }
                             (context as? android.app.Activity)?.recreate()
                         },
                         onCheckForUpdates = settingsViewModel::checkForUpdates,
@@ -266,9 +270,10 @@ fun MainApp(
                                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(intent)
                             } catch (_: Exception) {
+                                val locContext = LocaleHelper.getLocalizedContext(context)
                                 Toast.makeText(
                                     context,
-                                    context.getString(R.string.opening_update_url, url),
+                                    locContext.getString(R.string.opening_update_url, url),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -281,6 +286,7 @@ fun MainApp(
 }
 
 private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
+    val locContext = LocaleHelper.getLocalizedContext(context)
     val uriString = item.mediaUri
     if (!uriString.isNullOrBlank()) {
         try {
@@ -308,14 +314,14 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
         } catch (e: Exception) {
             Toast.makeText(
                 context,
-                context.getString(R.string.opening_file, item.fileName),
+                locContext.getString(R.string.opening_file, item.fileName),
                 Toast.LENGTH_SHORT
             ).show()
         }
     } else {
         Toast.makeText(
             context,
-            context.getString(R.string.opening_file, item.fileName),
+            locContext.getString(R.string.opening_file, item.fileName),
             Toast.LENGTH_SHORT
         ).show()
     }

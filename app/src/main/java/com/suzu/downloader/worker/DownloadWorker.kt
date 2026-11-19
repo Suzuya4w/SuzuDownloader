@@ -17,6 +17,7 @@ import com.suzu.downloader.downloader.MultiThreadDownloadEngine
 import com.suzu.downloader.notification.DownloadNotificationManager
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
+import com.suzu.downloader.ui.util.LocaleHelper
 import java.io.IOException
 
 /**
@@ -48,12 +49,13 @@ class DownloadWorker(
     }
 
     override suspend fun doWork(): Result {
+        val localizedContext = LocaleHelper.getLocalizedContext(applicationContext)
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
         val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank()) {
-            showToast(applicationContext.getString(R.string.error_invalid_url))
+            showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
         }
@@ -61,15 +63,15 @@ class DownloadWorker(
         // 1. Evaluasi jenis platform
         val platform = PlatformDetector.detectPlatform(targetUrl)
         if (platform == SupportedPlatform.UNKNOWN) {
-            showToast(applicationContext.getString(R.string.error_invalid_url))
+            showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
         }
 
         val extractingTitle = if (isAudioOnly) {
-            applicationContext.getString(R.string.status_extracting_audio)
+            localizedContext.getString(R.string.status_extracting_audio)
         } else {
-            applicationContext.getString(R.string.status_extracting_media)
+            localizedContext.getString(R.string.status_extracting_media)
         }
 
         DownloadNotificationManager.showActiveNotification(
@@ -101,14 +103,14 @@ class DownloadWorker(
         if (extractionResult.isFailure) {
             val exception = extractionResult.exceptionOrNull()
             val errorMsg = exception?.message ?: "Gagal mengekstrak media"
-            showToast(applicationContext.getString(R.string.error_private_or_invalid))
+            showToast(localizedContext.getString(R.string.error_private_or_invalid))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
         val rawMediaItem = extractionResult.getOrThrow()
         if (rawMediaItem.downloadUrls.isEmpty()) {
-            showToast(applicationContext.getString(R.string.error_invalid_url))
+            showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
@@ -162,7 +164,7 @@ class DownloadWorker(
             setProgress(
                 workDataOf(
                     KEY_PROGRESS to 10,
-                    KEY_STATUS to applicationContext.getString(R.string.status_starting_download),
+                    KEY_STATUS to localizedContext.getString(R.string.status_starting_download),
                     KEY_TITLE to displayName,
                 )
             )
@@ -189,7 +191,7 @@ class DownloadWorker(
                             setProgressAsync(
                                 workDataOf(
                                     KEY_PROGRESS to percent,
-                                    KEY_STATUS to applicationContext.getString(R.string.status_downloading_percent, percent),
+                                    KEY_STATUS to localizedContext.getString(R.string.status_downloading_percent, percent),
                                     KEY_TITLE to displayName,
                                 )
                             )
@@ -250,7 +252,7 @@ class DownloadWorker(
                 DownloadNotificationManager.showActiveNotification(
                     context = applicationContext,
                     notificationId = activeNotificationId,
-                    title = applicationContext.getString(R.string.status_extracting_audio),
+                    title = localizedContext.getString(R.string.status_extracting_audio),
                     progress = 92,
                     isIndeterminate = true,
                     cancelWorkId = id.toString(),
@@ -258,7 +260,7 @@ class DownloadWorker(
                 setProgress(
                     workDataOf(
                         KEY_PROGRESS to 92,
-                        KEY_STATUS to applicationContext.getString(R.string.status_extracting_audio),
+                        KEY_STATUS to localizedContext.getString(R.string.status_extracting_audio),
                         KEY_TITLE to displayName,
                     )
                 )
@@ -295,7 +297,7 @@ class DownloadWorker(
             setProgress(
                 workDataOf(
                     KEY_PROGRESS to 95,
-                    KEY_STATUS to applicationContext.getString(R.string.status_saving_media),
+                    KEY_STATUS to localizedContext.getString(R.string.status_saving_media),
                     KEY_TITLE to finalDisplayName,
                 )
             )
@@ -309,7 +311,7 @@ class DownloadWorker(
             if (mediaStoreUri == null) {
                 fileToSave.delete()
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast(applicationContext.getString(R.string.notification_download_complete))
+                showToast(localizedContext.getString(R.string.notification_download_complete))
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
             }
 
@@ -343,9 +345,9 @@ class DownloadWorker(
             storagePath = targetFolder,
         )
 
-        val completeMsg = applicationContext.getString(R.string.status_download_completed)
+        val completeMsg = localizedContext.getString(R.string.status_download_completed)
         setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to completeMsg))
-        showToast(completeMsg + ": " + applicationContext.getString(R.string.notification_saved_to, targetFolder))
+        showToast(completeMsg + ": " + localizedContext.getString(R.string.notification_saved_to, targetFolder))
 
         return Result.success(
             workDataOf(

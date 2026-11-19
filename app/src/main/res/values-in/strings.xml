@@ -1,0 +1,116 @@
+<resources>
+    <string name="app_name">Suzu Downloader</string>
+
+    <!-- Layar Utama -->
+    <string name="settings">Pengaturan</string>
+    <string name="search_hint">Tempel tautan media di sini…</string>
+    <string name="search_history_hint">Cari file yang telah diunduh…</string>
+    <string name="category_all">Semua</string>
+    <string name="no_search_results">Tidak ada unduhan yang cocok</string>
+    <string name="no_search_results_desc">Coba cari dengan nama file lain atau ubah filter platform.</string>
+    <string name="reset_filters">Reset Filter</string>
+    <string name="paste">Tempel</string>
+    <string name="clear">Hapus</string>
+    <string name="download">Unduh</string>
+    <string name="empty_history_title">Belum ada unduhan</string>
+    <string name="empty_history_desc">Salin tautan dari Instagram, TikTok, Facebook, atau X lalu tempel di atas, atau bagikan langsung ke Suzu Downloader.</string>
+    <string name="recent_downloads">Riwayat Unduhan</string>
+    <string name="open_media">Buka</string>
+    <string name="share_media">Bagikan</string>
+    <string name="delete_history_item">Hapus</string>
+    <string name="delete_dialog_title">Hapus Unduhan</string>
+    <string name="delete_dialog_msg">Pilih cara penghapusan item ini:</string>
+    <string name="delete_history_only">Riwayat Saja</string>
+    <string name="delete_history_and_file">File &amp; Riwayat</string>
+    <string name="file_not_found_title">File Tidak Ditemukan</string>
+    <string name="file_not_found_desc">File fisik telah dihapus dari perangkat (misal melalui Google Foto atau File Manager).\n\nApakah Anda ingin menghapus kartu ini dari riwayat unduhan?</string>
+    <string name="delete_from_history">Hapus dari Riwayat</string>
+
+    <!-- Layar Pengaturan -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="section_background_service">Layanan Latar Belakang</string>
+    <string name="standby_notification">Notifikasi Siaga</string>
+    <string name="standby_notification_desc">Tampilkan notifikasi tempel cepat &amp; unduh di panel notifikasi</string>
+    <string name="section_storage">Penyimpanan &amp; Lokasi Unduhan</string>
+    <string name="storage_location">Lokasi Penyimpanan Media</string>
+    <string name="storage_location_desc">Media dikelompokkan secara otomatis ke folder penyimpanan publik:</string>
+    <string name="storage_location_video">Video: Movies/SuzuDownloader</string>
+    <string name="storage_location_image">Foto / Gambar: Pictures/SuzuDownloader</string>
+    <string name="storage_location_other">Dokumen &amp; File Lain: Download/SuzuDownloader</string>
+    <string name="storage_location_path">Movies/ • Pictures/ • Download/SuzuDownloader</string>
+    <string name="section_appearance">Tampilan</string>
+    <string name="theme_title">Tema</string>
+    <string name="theme_system">Default Sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+    <string name="language_title">Bahasa</string>
+    <string name="language_system">Default Sistem</string>
+    <string name="language_en">English</string>
+    <string name="language_id">Bahasa Indonesia</string>
+    <string name="section_data">Manajemen Data</string>
+    <string name="clear_history">Hapus Semua Riwayat</string>
+    <string name="clear_history_desc">Hapus semua catatan unduhan dari database</string>
+    <string name="clear_history_dialog_title">Hapus Riwayat?</string>
+    <string name="clear_history_dialog_msg">Apakah Anda yakin ingin menghapus semua riwayat unduhan? File media yang telah tersimpan di galeri tidak akan terhapus.</string>
+    <string name="cancel">Batal</string>
+    <string name="history_cleared">Riwayat berhasil dihapus</string>
+
+    <!-- Notifikasi Strings -->
+    <string name="notification_channel_standby">Notifikasi Siaga</string>
+    <string name="notification_channel_standby_desc">Aksi unduh cepat dari panel notifikasi</string>
+    <string name="notification_channel_active">Proses Unduhan</string>
+    <string name="notification_channel_active_desc">Menampilkan progres unduhan</string>
+    <string name="notification_channel_completed">Unduhan Selesai</string>
+    <string name="notification_channel_completed_desc">Notifikasi saat file selesai diunduh</string>
+    <string name="notification_standby_title">Suzu Downloader Siaga</string>
+    <string name="notification_standby_text">Sentuh untuk tempel tautan dan unduh</string>
+    <string name="notification_action_paste_download">Tempel &amp; Unduh</string>
+    <string name="notification_direct_reply_hint">Tempel tautan di sini…</string>
+    <string name="notification_action_cancel">Batal</string>
+    <string name="notification_downloading">Mengunduh…</string>
+    <string name="notification_download_complete">Unduhan Selesai</string>
+    <string name="notification_saved_to">Tersimpan di: %s</string>
+    <string name="processing_download">Memproses unduhan…</string>
+    <string name="link_not_found">Tautan media tidak ditemukan</string>
+
+    <!-- Fitur Baru Roadmap (A, B, C) -->
+    <string name="download_mode_video">Video (MP4)</string>
+    <string name="download_mode_audio">Audio Saja (M4A)</string>
+    <string name="active_downloads">Sedang Mengunduh</string>
+    <string name="section_about">Tentang &amp; Pembaruan</string>
+    <string name="app_version">Versi Aplikasi</string>
+    <string name="check_updates">Periksa Pembaruan</string>
+    <string name="checking_updates">Memeriksa pembaruan rilis…</string>
+    <string name="update_available_title">Pembaruan Tersedia</string>
+    <string name="download_apk">Unduh APK</string>
+    <string name="close">Tutup</string>
+    <string name="category_audio">Audio</string>
+    <string name="storage_location_audio">Audio: Music/SuzuDownloader</string>
+    <string name="platform_direct">Direct</string>
+
+    <!-- Dynamic Status & Feedback -->
+    <string name="update_already_latest">Suzu Downloader sudah versi terbaru (%s)</string>
+    <string name="update_check_failed">Gagal memeriksa pembaruan: %s</string>
+    <string name="opening_file">Membuka: %s</string>
+    <string name="opening_update_url">Membuka tautan pembaruan: %s</string>
+    <string name="download_cancelled">Unduhan dibatalkan</string>
+    <string name="date_today">Hari Ini</string>
+    <string name="date_yesterday">Kemarin</string>
+    <string name="item_count_label">%d item</string>
+    <string name="time_just_now">Baru saja</string>
+    <string name="time_minutes_ago">%d menit lalu</string>
+    <string name="time_hours_ago">%d jam lalu</string>
+    <string name="time_days_ago">%d hari lalu</string>
+
+    <!-- Worker & Progress Status -->
+    <string name="status_queued">Dalam antrean…</string>
+    <string name="status_processing">Memproses…</string>
+    <string name="status_extracting_media">Mengekstrak informasi media…</string>
+    <string name="status_extracting_audio">Mengekstrak track audio…</string>
+    <string name="status_starting_download">Memulai pengunduhan file…</string>
+    <string name="status_downloading_percent">Mengunduh: %d%%</string>
+    <string name="status_saving_media">Menyimpan ke media…</string>
+    <string name="status_download_completed">Unduhan selesai</string>
+    <string name="error_invalid_url">Tautan media tidak valid</string>
+    <string name="error_private_or_invalid">Gagal: Akun private atau tautan tidak valid</string>
+</resources>

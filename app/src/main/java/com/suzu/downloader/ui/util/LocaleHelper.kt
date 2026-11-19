@@ -4,14 +4,15 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import com.suzu.downloader.data.model.AppLanguage
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import java.util.Locale
 
 object LocaleHelper {
 
     fun getLocale(appLanguage: AppLanguage): Locale {
         return when (appLanguage) {
-            AppLanguage.ENGLISH -> Locale.forLanguageTag("en")
-            AppLanguage.INDONESIAN -> Locale.forLanguageTag("id")
+            AppLanguage.ENGLISH -> Locale.ENGLISH
+            AppLanguage.INDONESIAN -> Locale.forLanguageTag("in-ID")
             AppLanguage.SYSTEM -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     val systemLocales = android.content.res.Resources.getSystem().configuration.locales
@@ -35,5 +36,10 @@ object LocaleHelper {
         config.setLocale(locale)
         config.setLayoutDirection(locale)
         return context.createConfigurationContext(config)
+    }
+
+    fun getLocalizedContext(context: Context): Context {
+        val lang = UserPreferencesRepository.getAppLanguageSync(context)
+        return applyLocale(context, lang)
     }
 }
