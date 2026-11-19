@@ -336,7 +336,23 @@ class TikTokScraper(
                     )
                 }
 
-                // 3. Opsi Musik Pengiring Slideshow (jika ada)
+                // 3. Opsi Video Animasi / Dynamic Video Slideshow (jika didukung TikTok API)
+                val dynamicVideoUrl = data.optString("play").takeIf { it.isNotBlank() }
+                    ?: data.optString("wmplay").takeIf { it.isNotBlank() }
+                if (dynamicVideoUrl != null) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_dynamic_video",
+                            label = "Video Animasi Slideshow (MP4)",
+                            downloadUrl = dynamicVideoUrl,
+                            isVideo = true,
+                            qualityLabel = "Video MP4",
+                            ext = "mp4",
+                        )
+                    )
+                }
+
+                // 4. Opsi Musik Pengiring Slideshow (jika ada)
                 val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
                 if (musicUrl != null) {
                     formatOptions.add(

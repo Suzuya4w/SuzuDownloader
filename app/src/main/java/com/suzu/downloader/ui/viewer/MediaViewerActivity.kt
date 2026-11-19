@@ -94,8 +94,13 @@ class MediaViewerActivity : ComponentActivity() {
         slidesState = listOf(fallbackSlide)
         initialIndexState = 0
 
-        // Ambil slide saudara jika berasal dari postingan carousel yang sama
-        if (!sourceUrl.isNullOrBlank()) {
+        val clickedMime = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
+        val isClickedAudio = !isVideo && clickedMime.startsWith("audio")
+
+        // Ambil slide saudara jika berasal dari postingan carousel yang sama.
+        // HANYA kelompokkan file yang sejenis (gambar dengan gambar, atau video dengan video).
+        // File audio TIDAK BOLEH dicampur ke dalam carousel slide gambar/video!
+        if (!isClickedAudio && !sourceUrl.isNullOrBlank()) {
             lifecycleScope.launch {
                 val siblings = withContext(Dispatchers.IO) {
                     try {
@@ -107,8 +112,20 @@ class MediaViewerActivity : ComponentActivity() {
                     }
                 }
 
-                if (siblings.size > 1) {
-                    val slideList = siblings.map { entity ->
+                // Filter agar hanya menyertakan jenis media yang sama persis dengan yang sedang dibuka
+                val matchingSiblings = siblings.filter { entity ->
+                    val entityMime = DownloadFormatUtils.resolveMimeType(entity.fileName, entity.isVideo)
+                    val isEntityAudio = !entity.isVideo && entityMime.startsWith("audio")
+                    if (isVideo) {
+                        entity.isVideo
+                    } else {
+                        // Gambar: bukan video dan bukan file audio
+                        !entity.isVideo && !isEntityAudio
+                    }
+                }
+
+                if (matchingSiblings.size > 1) {
+                    val slideList = matchingSiblings.map { entity ->
                         MediaSlide(
                             id = entity.id,
                             fileName = entity.fileName,

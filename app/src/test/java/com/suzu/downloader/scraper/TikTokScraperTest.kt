@@ -74,6 +74,7 @@ class TikTokScraperTest {
         assertTrue(item.formatOptions.any { it.id == "tiktok_photo_1" })
         assertTrue(item.formatOptions.any { it.id == "tiktok_photo_2" })
         assertTrue(item.formatOptions.any { it.id == "tiktok_photo_3" })
+        assertTrue(item.formatOptions.any { it.id == "tiktok_dynamic_video" })
     }
 
     @Test

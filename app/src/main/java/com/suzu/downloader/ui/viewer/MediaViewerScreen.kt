@@ -117,11 +117,18 @@ fun MediaViewerScreen(
         return
     }
 
-    val safeInitialIndex = initialIndex.coerceIn(0, slides.size - 1)
+    val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialIndex,
         pageCount = { slides.size },
     )
+
+    LaunchedEffect(initialIndex, slides) {
+        val targetPage = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+        if (slides.isNotEmpty() && pagerState.currentPage != targetPage) {
+            pagerState.scrollToPage(targetPage)
+        }
+    }
 
     val currentSlide = slides[pagerState.currentPage]
     val mimeType = DownloadFormatUtils.resolveMimeType(currentSlide.fileName, currentSlide.isVideo)

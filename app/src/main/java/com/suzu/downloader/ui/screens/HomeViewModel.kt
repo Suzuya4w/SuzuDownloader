@@ -322,6 +322,10 @@ class HomeViewModel(
             val isAudio = option.ext in listOf("mp3", "m4a", "ogg") || !option.isVideo
             val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".mp3" else ".mp4"
             val title = when {
+                option.id == "tiktok_dynamic_video" -> {
+                    val base = mediaItem.title.substringBeforeLast('.')
+                    "${base}_dynamic$ext"
+                }
                 option.id.startsWith("tiktok_photo_") -> {
                     val idx = option.id.substringAfter("tiktok_photo_")
                     val base = mediaItem.title.substringBeforeLast('.')
