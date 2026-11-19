@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +61,7 @@ fun UrlInputSection(
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var isAudioOnly by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -88,7 +90,10 @@ fun UrlInputSection(
                 },
                 trailingIcon = {
                     if (urlText.isNotEmpty()) {
-                        IconButton(onClick = { onUrlChange("") }) {
+                        IconButton(onClick = {
+                            onUrlChange("")
+                            focusManager.clearFocus()
+                        }) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
                                 contentDescription = stringResource(R.string.clear),
@@ -104,6 +109,8 @@ fun UrlInputSection(
                                     val text = clipItem?.coerceToText(context)?.toString()
                                     if (!text.isNullOrBlank()) {
                                         onUrlChange(text.trim())
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
                                     }
                                 }
                             },
@@ -131,6 +138,7 @@ fun UrlInputSection(
                 keyboardActions = KeyboardActions(
                     onGo = {
                         if (urlText.isNotBlank()) {
+                            focusManager.clearFocus()
                             keyboardController?.hide()
                             onDownloadClick(urlText.trim(), isAudioOnly)
                         }
@@ -143,6 +151,7 @@ fun UrlInputSection(
             FilledIconButton(
                 onClick = {
                     if (urlText.isNotBlank()) {
+                        focusManager.clearFocus()
                         keyboardController?.hide()
                         onDownloadClick(urlText.trim(), isAudioOnly)
                     }
@@ -179,7 +188,10 @@ fun UrlInputSection(
             ) {
                 FilterChip(
                     selected = !isAudioOnly,
-                    onClick = { isAudioOnly = false },
+                    onClick = {
+                        focusManager.clearFocus()
+                        isAudioOnly = false
+                    },
                     label = { Text(stringResource(R.string.download_mode_video)) },
                     leadingIcon = {
                         Icon(
@@ -191,7 +203,10 @@ fun UrlInputSection(
                 )
                 FilterChip(
                     selected = isAudioOnly,
-                    onClick = { isAudioOnly = true },
+                    onClick = {
+                        focusManager.clearFocus()
+                        isAudioOnly = true
+                    },
                     label = { Text(stringResource(R.string.download_mode_audio)) },
                     leadingIcon = {
                         Icon(

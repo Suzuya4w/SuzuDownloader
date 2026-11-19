@@ -636,7 +636,10 @@ fun ZoomableImage(
                 translationX = offset.x,
                 translationY = offset.y,
             )
-            .transformable(state = transformState),
+            .transformable(
+                state = transformState,
+                canPan = { scale > 1.05f },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(

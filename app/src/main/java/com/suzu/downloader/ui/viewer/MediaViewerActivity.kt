@@ -32,6 +32,7 @@ class MediaViewerActivity : ComponentActivity() {
 
     private var isInPiPMode by mutableStateOf(false)
     private var isVideoSlide by mutableStateOf(false)
+    private var isNavigatingAway = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
 
@@ -142,9 +143,14 @@ class MediaViewerActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        isNavigatingAway = false
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (isVideoSlide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (isVideoSlide && !isNavigatingAway && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enterPiP()
         }
     }
@@ -182,6 +188,7 @@ class MediaViewerActivity : ComponentActivity() {
         }
 
         try {
+            isNavigatingAway = true
             val rawUri = Uri.parse(slide.mediaUri)
             val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
                 val file = File(rawUri.path.orEmpty())
@@ -198,6 +205,7 @@ class MediaViewerActivity : ComponentActivity() {
             }
             startActivity(intent)
         } catch (_: Exception) {
+            isNavigatingAway = false
             Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
         }
     }
@@ -207,6 +215,7 @@ class MediaViewerActivity : ComponentActivity() {
         if (slide.mediaUri.isBlank()) return
 
         try {
+            isNavigatingAway = true
             val rawUri = Uri.parse(slide.mediaUri)
             val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
                 val file = File(rawUri.path.orEmpty())
@@ -225,6 +234,7 @@ class MediaViewerActivity : ComponentActivity() {
                 Intent.createChooser(shareIntent, locContext.getString(R.string.share_media))
             )
         } catch (_: Exception) {
+            isNavigatingAway = false
             Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
         }
     }

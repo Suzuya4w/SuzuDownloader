@@ -314,13 +314,25 @@ class HomeViewModel(
     fun confirmFormatDownload(mediaItem: MediaItem, option: MediaFormatOption) {
         _previewMediaItem.value = null
         if (application == null) return
+        if (option.id == "tiktok_all_photos" || option.id == "instagram_all_photos") {
+            confirmDownloadAllCarousel(mediaItem)
+            return
+        }
         viewModelScope.launch {
             val isAudio = option.ext in listOf("mp3", "m4a", "ogg") || !option.isVideo
             val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".mp3" else ".mp4"
-            val title = if (mediaItem.title.contains('.')) {
-                mediaItem.title.substringBeforeLast('.') + ext
-            } else {
-                "${mediaItem.title}$ext"
+            val title = when {
+                option.id.startsWith("tiktok_photo_") -> {
+                    val idx = option.id.substringAfter("tiktok_photo_")
+                    val base = mediaItem.title.substringBeforeLast('.')
+                    "${base}_slide_$idx$ext"
+                }
+                mediaItem.title.contains('.') -> {
+                    mediaItem.title.substringBeforeLast('.') + ext
+                }
+                else -> {
+                    "${mediaItem.title}$ext"
+                }
             }
             val originalUrl = mediaItem.sourceUrl?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
@@ -332,7 +344,7 @@ class HomeViewModel(
                 isAudioOnly = isAudio,
                 customTitle = title,
                 directMediaUrl = option.downloadUrl,
-                thumbnailUri = mediaItem.thumbnailUri,
+                thumbnailUri = if (!isAudio) option.downloadUrl else mediaItem.thumbnailUri,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))

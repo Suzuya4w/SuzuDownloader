@@ -71,6 +71,9 @@ class TikTokScraperTest {
         assertTrue("Judul harus memuat kata Photo", item.title.contains("Photo"))
         assertTrue("Harus ditandai sebagai carousel", item.isCarousel)
         assertTrue(item.formatOptions.any { it.id == "tiktok_all_photos" })
+        assertTrue(item.formatOptions.any { it.id == "tiktok_photo_1" })
+        assertTrue(item.formatOptions.any { it.id == "tiktok_photo_2" })
+        assertTrue(item.formatOptions.any { it.id == "tiktok_photo_3" })
     }
 
     @Test

@@ -307,15 +307,50 @@ class TikTokScraper(
             }
             if (imageUrls.isNotEmpty()) {
                 val title = "Suzu_TikTok_Photo_${videoId}_${System.currentTimeMillis()}.jpg"
-                val formatOptions = listOf(
-                    MediaFormatOption(
-                        id = "tiktok_all_photos",
-                        label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
-                        downloadUrl = imageUrls.first(),
-                        isVideo = false,
-                        qualityLabel = "${imageUrls.size} Foto",
+                val formatOptions = mutableListOf<MediaFormatOption>()
+
+                // 1. Opsi Unduh Semua Foto (jika lebih dari 1 gambar)
+                if (imageUrls.size > 1) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_all_photos",
+                            label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                            downloadUrl = imageUrls.first(),
+                            isVideo = false,
+                            qualityLabel = "${imageUrls.size} Foto",
+                        )
                     )
-                )
+                }
+
+                // 2. Opsi Unduh Perorangan / Individual Slide Foto
+                imageUrls.forEachIndexed { index, imgUrl ->
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_photo_${index + 1}",
+                            label = "Foto ${index + 1} dari ${imageUrls.size}",
+                            downloadUrl = imgUrl,
+                            isVideo = false,
+                            qualityLabel = "Foto ${index + 1}",
+                            ext = "jpg",
+                        )
+                    )
+                }
+
+                // 3. Opsi Musik Pengiring Slideshow (jika ada)
+                val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
+                if (musicUrl != null) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_music",
+                            label = "Musik Pengiring (Audio MP3)",
+                            downloadUrl = musicUrl,
+                            isVideo = false,
+                            qualityLabel = "Audio",
+                            ext = "mp3",
+                        )
+                    )
+                }
+
                 return Result.success(
                     MediaItem(
                         title = title,
@@ -323,6 +358,7 @@ class TikTokScraper(
                         isVideo = false,
                         sourcePlatform = "TikTok",
                         thumbnailUri = coverUrl ?: imageUrls.firstOrNull(),
+                        audioUrl = musicUrl,
                         formatOptions = formatOptions,
                         isCarousel = imageUrls.size > 1,
                     )
