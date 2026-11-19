@@ -18,6 +18,10 @@ import java.util.regex.Pattern
 class DirectReplyReceiver : BroadcastReceiver() {
 
     companion object {
+        const val ACTION_DOWNLOAD_VIDEO = "com.suzu.downloader.notification.ACTION_DOWNLOAD_VIDEO"
+        const val ACTION_DOWNLOAD_AUDIO = "com.suzu.downloader.notification.ACTION_DOWNLOAD_AUDIO"
+        const val EXTRA_AUDIO_ONLY = "extra_audio_only"
+
         private val URL_PATTERN = Pattern.compile(
             "https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+[^\\s]*",
             Pattern.CASE_INSENSITIVE
@@ -30,6 +34,8 @@ class DirectReplyReceiver : BroadcastReceiver() {
             ?: intent.getStringExtra(DownloadNotificationManager.KEY_REPLY_URL)
 
         val trimmed = rawInput?.trim().orEmpty()
+        val isAudioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false) ||
+                intent.action == ACTION_DOWNLOAD_AUDIO
 
         if (trimmed.isNotBlank()) {
             val matcher = URL_PATTERN.matcher(trimmed)
@@ -38,8 +44,13 @@ class DirectReplyReceiver : BroadcastReceiver() {
             val localizedContext = LocaleHelper.getLocalizedContext(context)
 
             // Picu background download
-            DownloadWorkManager.enqueue(context, extractedUrl)
-            Toast.makeText(context, localizedContext.getString(R.string.processing_download), Toast.LENGTH_SHORT).show()
+            DownloadWorkManager.enqueue(context, extractedUrl, isAudioOnly = isAudioOnly)
+            val toastMsg = if (isAudioOnly) {
+                localizedContext.getString(R.string.status_extracting_audio)
+            } else {
+                localizedContext.getString(R.string.processing_download)
+            }
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
         } else {
             val localizedContext = LocaleHelper.getLocalizedContext(context)
             Toast.makeText(context, localizedContext.getString(R.string.link_not_found), Toast.LENGTH_SHORT).show()

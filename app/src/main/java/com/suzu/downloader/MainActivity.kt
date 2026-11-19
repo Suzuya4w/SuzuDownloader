@@ -17,6 +17,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -217,68 +225,100 @@ fun MainApp(
         LocalContext provides localizedContext,
     ) {
         SuzuDownloaderTheme(darkTheme = isDark) {
-            when (currentScreen) {
-                Screen.HOME -> {
-                    val activeDownloads by homeViewModel.activeDownloads.collectAsState()
-                    HomeScreen(
-                        uiState = homeUiState,
-                        activeDownloads = activeDownloads,
-                        onNavigateToSettings = { currentScreen = Screen.SETTINGS },
-                        onDownloadUrl = homeViewModel::downloadUrl,
-                        onCancelDownload = homeViewModel::cancelDownload,
-                        onHistoryItemClick = homeViewModel::onHistoryItemClick,
-                    )
-                }
-
-                Screen.SETTINGS -> {
-                    BackHandler {
-                        currentScreen = Screen.HOME
+            AnimatedContent(
+                targetState = currentScreen,
+                transitionSpec = {
+                    if (targetState == Screen.SETTINGS) {
+                        // Membuka Pengaturan: Slide masuk dari kanan ke kiri
+                        (slideInHorizontally(
+                            initialOffsetX = { fullWidth -> fullWidth },
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                        ) + fadeIn(animationSpec = tween(320)))
+                            .togetherWith(
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> -fullWidth / 4 },
+                                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                                ) + fadeOut(animationSpec = tween(320))
+                            )
+                    } else {
+                        // Menutup Pengaturan: Slide kembali dari kiri ke kanan
+                        (slideInHorizontally(
+                            initialOffsetX = { fullWidth -> -fullWidth / 4 },
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                        ) + fadeIn(animationSpec = tween(320)))
+                            .togetherWith(
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> fullWidth },
+                                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                                ) + fadeOut(animationSpec = tween(320))
+                            )
+                    }
+                },
+                label = "ScreenNavigationTransition",
+            ) { screen ->
+                when (screen) {
+                    Screen.HOME -> {
+                        val activeDownloads by homeViewModel.activeDownloads.collectAsState()
+                        HomeScreen(
+                            uiState = homeUiState,
+                            activeDownloads = activeDownloads,
+                            onNavigateToSettings = { currentScreen = Screen.SETTINGS },
+                            onDownloadUrl = homeViewModel::downloadUrl,
+                            onCancelDownload = homeViewModel::cancelDownload,
+                            onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                        )
                     }
 
-                    SettingsScreen(
-                        standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
-                        currentTheme = settingsUiState.themeMode,
-                        currentLanguage = settingsUiState.appLanguage,
-                        isCheckingUpdate = settingsUiState.isCheckingUpdate,
-                        updateInfo = settingsUiState.updateInfo,
-                        onNavigateBack = { currentScreen = Screen.HOME },
-                        onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
-                        onThemeSelected = settingsViewModel::setThemeMode,
-                        onLanguageSelected = { lang ->
-                            // 1. Simpan segera secara sinkron sebelum proses recreate
-                            UserPreferencesRepository.saveAppLanguageSync(context, lang)
-                            settingsViewModel.setAppLanguage(lang)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-                                val targetLocales = if (lang == AppLanguage.SYSTEM) {
-                                    LocaleList.getEmptyLocaleList()
-                                } else {
-                                    LocaleList.forLanguageTags(lang.code)
+                    Screen.SETTINGS -> {
+                        BackHandler {
+                            currentScreen = Screen.HOME
+                        }
+
+                        SettingsScreen(
+                            standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                            currentTheme = settingsUiState.themeMode,
+                            currentLanguage = settingsUiState.appLanguage,
+                            isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                            updateInfo = settingsUiState.updateInfo,
+                            onNavigateBack = { currentScreen = Screen.HOME },
+                            onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                            onThemeSelected = settingsViewModel::setThemeMode,
+                            onLanguageSelected = { lang ->
+                                // 1. Simpan segera secara sinkron sebelum proses recreate
+                                UserPreferencesRepository.saveAppLanguageSync(context, lang)
+                                settingsViewModel.setAppLanguage(lang)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
+                                    val targetLocales = if (lang == AppLanguage.SYSTEM) {
+                                        LocaleList.getEmptyLocaleList()
+                                    } else {
+                                        LocaleList.forLanguageTags(lang.code)
+                                    }
+                                    localeManager?.applicationLocales = targetLocales
                                 }
-                                localeManager?.applicationLocales = targetLocales
-                            }
-                            if (settingsUiState.standbyNotificationEnabled) {
-                                StandbyService.start(context)
-                            }
-                            (context as? android.app.Activity)?.recreate()
-                        },
-                        onCheckForUpdates = settingsViewModel::checkForUpdates,
-                        onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
-                        onOpenUpdateUrl = { url ->
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(intent)
-                            } catch (_: Exception) {
-                                val locContext = LocaleHelper.getLocalizedContext(context)
-                                Toast.makeText(
-                                    context,
-                                    locContext.getString(R.string.opening_update_url, url),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                    )
+                                if (settingsUiState.standbyNotificationEnabled) {
+                                    StandbyService.start(context)
+                                }
+                                (context as? android.app.Activity)?.recreate()
+                            },
+                            onCheckForUpdates = settingsViewModel::checkForUpdates,
+                            onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                            onOpenUpdateUrl = { url ->
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    val locContext = LocaleHelper.getLocalizedContext(context)
+                                    Toast.makeText(
+                                        context,
+                                        locContext.getString(R.string.opening_update_url, url),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

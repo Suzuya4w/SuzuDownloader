@@ -116,7 +116,10 @@ object DownloadNotificationManager {
             .setLabel(localizedContext.getString(R.string.notification_direct_reply_hint))
             .build()
 
-        val replyIntent = Intent(context, DirectReplyReceiver::class.java)
+        val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+            action = DirectReplyReceiver.ACTION_DOWNLOAD_VIDEO
+            putExtra(DirectReplyReceiver.EXTRA_AUDIO_ONLY, false)
+        }
         val replyPendingIntent = PendingIntent.getBroadcast(
             context,
             1,
@@ -130,12 +133,34 @@ object DownloadNotificationManager {
             replyPendingIntent
         ).addRemoteInput(remoteInput).build()
 
+        val remoteInputAudio = RemoteInput.Builder(KEY_REPLY_URL)
+            .setLabel(localizedContext.getString(R.string.notification_direct_reply_audio_hint))
+            .build()
+
+        val replyAudioIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+            action = DirectReplyReceiver.ACTION_DOWNLOAD_AUDIO
+            putExtra(DirectReplyReceiver.EXTRA_AUDIO_ONLY, true)
+        }
+        val replyAudioPendingIntent = PendingIntent.getBroadcast(
+            context,
+            2,
+            replyAudioIntent,
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val directReplyAudioAction = NotificationCompat.Action.Builder(
+            android.R.drawable.ic_media_play,
+            localizedContext.getString(R.string.notification_action_audio_only),
+            replyAudioPendingIntent
+        ).addRemoteInput(remoteInputAudio).build()
+
         return NotificationCompat.Builder(context, CHANNEL_STANDBY_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(localizedContext.getString(R.string.notification_standby_title))
             .setContentText(localizedContext.getString(R.string.notification_standby_text))
             .setContentIntent(openAppPendingIntent)
             .addAction(directReplyAction)
+            .addAction(directReplyAudioAction)
             .setOngoing(true)
             .setGroup(GROUP_STANDBY_KEY)
             .setPriority(NotificationCompat.PRIORITY_LOW)

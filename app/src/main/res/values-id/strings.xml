@@ -113,4 +113,7 @@
     <string name="status_download_completed">Unduhan selesai</string>
     <string name="error_invalid_url">Tautan media tidak valid</string>
     <string name="error_private_or_invalid">Gagal: Akun private atau tautan tidak valid</string>
+    <string name="error_tiktok_music_page">Tautan halaman musik/sound TikTok tidak didukung langsung. Silakan salin tautan videonya dan pilih mode \'Audio Saja\'.</string>
+    <string name="notification_action_audio_only">Audio Saja (M4A)</string>
+    <string name="notification_direct_reply_audio_hint">Tempel tautan (audio saja)…</string>
 </resources>

@@ -113,4 +113,7 @@
     <string name="status_download_completed">Download completed</string>
     <string name="error_invalid_url">Invalid media link</string>
     <string name="error_private_or_invalid">Failed: Private account or invalid link</string>
+    <string name="error_tiktok_music_page">TikTok sound/music page links are not supported directly. Please copy the video link and choose \'Audio Only\' mode.</string>
+    <string name="notification_action_audio_only">Audio (M4A)</string>
+    <string name="notification_direct_reply_audio_hint">Paste link for audio only…</string>
 </resources>

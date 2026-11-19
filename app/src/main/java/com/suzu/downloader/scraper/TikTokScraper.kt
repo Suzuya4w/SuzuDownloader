@@ -25,6 +25,10 @@ class TikTokScraper(
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
+            if (url.contains("/music/", ignoreCase = true)) {
+                throw IOException("TIKTOK_MUSIC_PAGE")
+            }
+
             var result: Result<MediaItem>? = null
 
             // 1. Ekstraksi via API TikWM (mendukung video HD & slideshow foto tanpa watermark)
@@ -61,6 +65,10 @@ class TikTokScraper(
                 .build()
 
             client.newCall(pageRequest).execute().use { response ->
+                val finalUrl = response.request.url.toString()
+                if (finalUrl.contains("/music/", ignoreCase = true)) {
+                    throw IOException("TIKTOK_MUSIC_PAGE")
+                }
                 if (!response.isSuccessful) {
                     throw IOException("Gagal mengakses TikTok, HTTP kode: ${response.code}")
                 }

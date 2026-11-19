@@ -103,7 +103,11 @@ class DownloadWorker(
         if (extractionResult.isFailure) {
             val exception = extractionResult.exceptionOrNull()
             val errorMsg = exception?.message ?: "Gagal mengekstrak media"
-            showToast(localizedContext.getString(R.string.error_private_or_invalid))
+            if (errorMsg == "TIKTOK_MUSIC_PAGE") {
+                showToast(localizedContext.getString(R.string.error_tiktok_music_page))
+            } else {
+                showToast(localizedContext.getString(R.string.error_private_or_invalid))
+            }
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }

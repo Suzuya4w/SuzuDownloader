@@ -91,4 +91,13 @@ class TikTokScraperTest {
         assertTrue(item.isVideo)
         assertEquals("https://tikwm.com/video/media/play_sd.mp4", item.downloadUrls.first())
     }
+
+    @Test
+    fun extract_withDirectMusicUrl_failsWithMusicPageException() {
+        kotlinx.coroutines.runBlocking {
+            val result = scraper.extract("https://www.tiktok.com/music/original-sound-7142393838903102234")
+            assertTrue(result.isFailure)
+            assertEquals("TIKTOK_MUSIC_PAGE", result.exceptionOrNull()?.message)
+        }
+    }
 }
