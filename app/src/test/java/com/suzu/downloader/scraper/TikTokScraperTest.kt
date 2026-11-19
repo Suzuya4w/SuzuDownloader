@@ -93,11 +93,22 @@ class TikTokScraperTest {
     }
 
     @Test
-    fun extract_withDirectMusicUrl_failsWithMusicPageException() {
-        kotlinx.coroutines.runBlocking {
-            val result = scraper.extract("https://www.tiktok.com/music/original-sound-7142393838903102234")
-            assertTrue(result.isFailure)
-            assertEquals("TIKTOK_MUSIC_PAGE", result.exceptionOrNull()?.message)
-        }
+    fun parseSsstikHtml_withAudioLinks_extractsMp3Successfully() {
+        val sampleHtml = """
+            <div class="result_overlay">
+                <a href="https://tikcdn.io/ssstik/m/proxy.mp3" class="download_link music">Download MP3</a>
+                <a href="https://sf16.tiktokcdn-us.com/obj/ies-music-aiso/7142393882486033178.mp3" class="download_link music_direct">Download MP3 [2]</a>
+            </div>
+        """.trimIndent()
+
+        val result = scraper.parseSsstikHtml(sampleHtml, "https://www.tiktok.com/music/original-sound-7142393838903102234")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertFalse("Item musik harus isVideo=false", item.isVideo)
+        assertEquals("https://sf16.tiktokcdn-us.com/obj/ies-music-aiso/7142393882486033178.mp3", item.downloadUrls.first())
+        assertEquals("https://sf16.tiktokcdn-us.com/obj/ies-music-aiso/7142393882486033178.mp3", item.audioUrl)
+        assertTrue(item.title.endsWith(".mp3"))
+        assertTrue(item.title.contains("7142393838903102234"))
     }
 }

@@ -4,6 +4,7 @@ import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -21,12 +22,17 @@ class TikTokScraper(
 
     companion object {
         private val VIDEO_ID_PATTERN = Pattern.compile("(?:video|photo|v)/([0-9]+)")
+        private val MUSIC_ID_PATTERN = Pattern.compile("(?:music/[^/]+-|music/)([0-9]+)")
     }
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
+            // A. Jika link adalah link musik TikTok (/music/), gunakan SSSTik audio extractor langsung
             if (url.contains("/music/", ignoreCase = true)) {
-                throw IOException("TIKTOK_MUSIC_PAGE")
+                val ssstikMusic = extractViaSsstik(url)
+                if (ssstikMusic.isSuccess) {
+                    return@runCatching ssstikMusic.getOrThrow()
+                }
             }
 
             var result: Result<MediaItem>? = null
@@ -56,7 +62,13 @@ class TikTokScraper(
                 return@runCatching result!!.getOrThrow()
             }
 
-            // 2. Fallback: Ekstraksi langsung dari HTML TikTok jika API eksternal gagal
+            // 2. Fallback via SSSTik jika TikWM gagal
+            val ssstikFallback = extractViaSsstik(url)
+            if (ssstikFallback.isSuccess) {
+                return@runCatching ssstikFallback.getOrThrow()
+            }
+
+            // 3. Fallback: Ekstraksi langsung dari HTML TikTok jika kedua API eksternal gagal
             val pageRequest = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -67,7 +79,10 @@ class TikTokScraper(
             client.newCall(pageRequest).execute().use { response ->
                 val finalUrl = response.request.url.toString()
                 if (finalUrl.contains("/music/", ignoreCase = true)) {
-                    throw IOException("TIKTOK_MUSIC_PAGE")
+                    val ssstikMusic = extractViaSsstik(finalUrl)
+                    if (ssstikMusic.isSuccess) {
+                        return@runCatching ssstikMusic.getOrThrow()
+                    }
                 }
                 if (!response.isSuccessful) {
                     throw IOException("Gagal mengakses TikTok, HTTP kode: ${response.code}")
@@ -76,6 +91,114 @@ class TikTokScraper(
                 parseHtml(html, url).getOrThrow()
             }
         }
+    }
+
+    /**
+     * Mengekstrak media atau audio TikTok melalui backend parser SSSTik.
+     * Sangat handal untuk link audio/sound mandiri (/music/...).
+     */
+    fun extractViaSsstik(url: String): Result<MediaItem> {
+        return try {
+            val homeRequest = Request.Builder()
+                .url("https://ssstik.io/en")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .build()
+
+            val homeHtml = client.newCall(homeRequest).execute().use { resp ->
+                if (!resp.isSuccessful) return Result.failure(IOException("HTTP ${resp.code} saat mengakses SSSTik"))
+                resp.body?.string().orEmpty()
+            }
+
+            val ttPattern = Pattern.compile("""(?:s_tt\s*=\s*['"]|tt:\s*['"])([^'"]+)['"]""")
+            val matcher = ttPattern.matcher(homeHtml)
+            if (!matcher.find()) {
+                return Result.failure(IOException("Token SSSTik tidak ditemukan"))
+            }
+            val tt = matcher.group(1) ?: return Result.failure(IOException("Token null"))
+
+            val formBody = FormBody.Builder()
+                .add("id", url)
+                .add("locale", "en")
+                .add("tt", tt)
+                .build()
+
+            val postRequest = Request.Builder()
+                .url("https://ssstik.io/abc?url=dl")
+                .header("HX-Request", "true")
+                .header("HX-Current-URL", "https://ssstik.io/en")
+                .header("Origin", "https://ssstik.io")
+                .header("Referer", "https://ssstik.io/en")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .post(formBody)
+                .build()
+
+            val resultHtml = client.newCall(postRequest).execute().use { resp ->
+                if (!resp.isSuccessful) return Result.failure(IOException("HTTP ${resp.code} saat memproses SSSTik"))
+                resp.body?.string().orEmpty()
+            }
+
+            parseSsstikHtml(resultHtml, url)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mem-parsing potongan HTML hasil respons endpoint SSSTik.
+     */
+    fun parseSsstikHtml(html: String, originalUrl: String): Result<MediaItem> {
+        val doc = Jsoup.parse(html)
+        val soundId = extractMusicIdFromUrl(originalUrl)
+            ?: extractIdFromUrl(originalUrl)
+            ?: "${System.currentTimeMillis()}"
+
+        // 1. Cek apakah terdapat tautan unduhan audio MP3
+        val audioLinks = doc.select("a.music_direct, a.music, a[href*=.mp3], a[href*=tikcdn.io]")
+        var chosenAudioUrl: String? = null
+        for (el in audioLinks) {
+            val href = el.attr("href").trim()
+            if (href.isNotBlank()) {
+                if (href.contains("tiktokcdn", ignoreCase = true)) {
+                    chosenAudioUrl = href
+                    break
+                } else if (chosenAudioUrl == null) {
+                    chosenAudioUrl = href
+                }
+            }
+        }
+
+        if (!chosenAudioUrl.isNullOrBlank()) {
+            val title = "Suzu_TikTok_Audio_${soundId}.mp3"
+            return Result.success(
+                MediaItem(
+                    title = title,
+                    downloadUrls = listOf(chosenAudioUrl),
+                    isVideo = false,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = null,
+                    audioUrl = chosenAudioUrl,
+                )
+            )
+        }
+
+        // 2. Jika bukan musik, cari tautan video tanpa watermark
+        val videoLinks = doc.select("a.without_watermark, a.without_watermark_direct, a[href*=tikcdn]")
+        val videoUrl = videoLinks.firstOrNull()?.attr("href")?.trim()
+        if (!videoUrl.isNullOrBlank()) {
+            val title = "Suzu_TikTok_${soundId}.mp4"
+            return Result.success(
+                MediaItem(
+                    title = title,
+                    downloadUrls = listOf(videoUrl),
+                    isVideo = true,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = null,
+                    audioUrl = null,
+                )
+            )
+        }
+
+        return Result.failure(IOException("Gagal mengekstrak tautan media dari SSSTik"))
     }
 
     /**
@@ -171,6 +294,11 @@ class TikTokScraper(
 
     private fun extractIdFromUrl(url: String): String? {
         val matcher = VIDEO_ID_PATTERN.matcher(url)
+        return if (matcher.find()) matcher.group(1) else null
+    }
+
+    private fun extractMusicIdFromUrl(url: String): String? {
+        val matcher = MUSIC_ID_PATTERN.matcher(url)
         return if (matcher.find()) matcher.group(1) else null
     }
 }
