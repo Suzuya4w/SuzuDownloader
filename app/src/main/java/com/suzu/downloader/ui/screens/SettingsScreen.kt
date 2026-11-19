@@ -1,8 +1,5 @@
 package com.suzu.downloader.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,7 +88,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
-    onSelectCustomFolder: (Uri) -> Unit = {},
+    onRequestSelectFolder: () -> Unit = {},
     onResetCustomFolder: () -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
     onLanguageSelected: (AppLanguage) -> Unit = {},
@@ -105,14 +102,6 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
     var showClearHistoryDialog by remember { mutableStateOf(value = false) }
-
-    val openDocumentTreeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            onSelectCustomFolder(uri)
-        }
-    }
 
     Scaffold(
         modifier = modifier,
@@ -249,7 +238,7 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { openDocumentTreeLauncher.launch(null) }) {
+                            IconButton(onClick = onRequestSelectFolder) {
                                 Icon(
                                     imageVector = Icons.Outlined.FolderOpen,
                                     contentDescription = stringResource(R.string.action_select_folder),
@@ -259,7 +248,7 @@ fun SettingsScreen(
                         }
                     },
                     modifier = Modifier.clickable {
-                        openDocumentTreeLauncher.launch(null)
+                        onRequestSelectFolder()
                     },
                 )
             }

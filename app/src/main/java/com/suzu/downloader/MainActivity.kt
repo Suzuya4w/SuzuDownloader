@@ -4,9 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.app.LocaleManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,8 +17,10 @@ import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -139,6 +144,18 @@ fun MainApp(
         homeViewModel.syncHistoryWithStorage()
     }
 
+    val openFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, takeFlags)
+            } catch (_: Exception) {}
+            settingsViewModel.setCustomDownloadFolder(uri.toString())
+        }
+    }
+
     LaunchedEffect(Unit) {
         val hasMissingPermission = permissionsToRequest.any { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
@@ -230,8 +247,15 @@ fun MainApp(
             setLocale(currentLocale)
             setLayoutDirection(currentLocale)
         }
-        context.createConfigurationContext(config)
+        val configContext = context.createConfigurationContext(config)
+        object : ContextWrapper(context) {
+            override fun getResources(): Resources = configContext.resources
+            override fun getAssets(): AssetManager = configContext.assets
+        }
     }
+
+    val activityResultRegistryOwner = LocalActivityResultRegistryOwner.current
+        ?: (context as? ActivityResultRegistryOwner)
 
     val isDark = when (settingsUiState.themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -239,10 +263,17 @@ fun MainApp(
         AppThemeMode.DARK -> true
     }
 
-    CompositionLocalProvider(
-        LocalConfiguration provides localizedConfiguration,
-        LocalContext provides localizedContext,
-    ) {
+    val localProviders = remember(localizedConfiguration, localizedContext, activityResultRegistryOwner) {
+        buildList {
+            add(LocalConfiguration provides localizedConfiguration)
+            add(LocalContext provides localizedContext)
+            if (activityResultRegistryOwner != null) {
+                add(LocalActivityResultRegistryOwner provides activityResultRegistryOwner)
+            }
+        }.toTypedArray()
+    }
+
+    CompositionLocalProvider(*localProviders) {
         SuzuDownloaderTheme(darkTheme = isDark) {
             val backgroundColor = MaterialTheme.colorScheme.background
             val view = LocalView.current
@@ -360,12 +391,8 @@ fun MainApp(
                                     onNavigateBack = { currentScreen = Screen.HOME },
                                     onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                                     onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
-                                    onSelectCustomFolder = { treeUri ->
-                                        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                        try {
-                                            context.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
-                                        } catch (_: Exception) {}
-                                        settingsViewModel.setCustomDownloadFolder(treeUri.toString())
+                                    onRequestSelectFolder = {
+                                        openFolderLauncher.launch(null)
                                     },
                                     onResetCustomFolder = {
                                         settingsUiState.customDownloadFolderUri?.let { oldUriStr ->
