@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +49,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
@@ -59,22 +61,32 @@ fun AppThemeMode.getLabel(): String = when (this) {
     AppThemeMode.DARK -> stringResource(R.string.theme_dark)
 }
 
+@Composable
+fun AppLanguage.getLabel(): String = when (this) {
+    AppLanguage.SYSTEM -> stringResource(R.string.language_system)
+    AppLanguage.ENGLISH -> stringResource(R.string.language_en)
+    AppLanguage.INDONESIAN -> stringResource(R.string.language_id)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     standbyNotificationEnabled: Boolean = true,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
+    currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     isCheckingUpdate: Boolean = false,
     updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
+    onLanguageSelected: (AppLanguage) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
     onOpenUpdateUrl: (String) -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
+    var showLanguageDialog by remember { mutableStateOf(value = false) }
 
     Scaffold(
         modifier = modifier,
@@ -212,6 +224,26 @@ fun SettingsScreen(
                     },
                 )
             }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.language_title))
+                    },
+                    supportingContent = {
+                        Text(currentLanguage.getLabel())
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showLanguageDialog = true
+                    },
+                )
+            }
 
             // Section 4: About & In-App Updates (Roadmap Fitur C)
             item {
@@ -318,6 +350,48 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    // Dialog Pemilihan Bahasa (Language Dialog)
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(stringResource(R.string.language_title)) },
+            text = {
+                Column {
+                    AppLanguage.entries.forEach { lang ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onLanguageSelected(lang)
+                                    showLanguageDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            RadioButton(
+                                selected = (currentLanguage == lang),
+                                onClick = {
+                                    onLanguageSelected(lang)
+                                    showLanguageDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = lang.getLabel(),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

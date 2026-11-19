@@ -1,12 +1,15 @@
 package com.suzu.downloader
 
 import android.Manifest
+import android.app.LocaleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -23,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -30,6 +35,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.ui.screens.HomeScreen
@@ -149,51 +155,99 @@ fun MainApp(
         }
     }
 
+    // Sinkronkan preferensi bahasa ke Android 13+ (Per-App Language) jika didukung OS
+    LaunchedEffect(settingsUiState.appLanguage) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
+            if (localeManager != null) {
+                val targetLocales = if (settingsUiState.appLanguage == AppLanguage.SYSTEM) {
+                    LocaleList.getEmptyLocaleList()
+                } else {
+                    LocaleList.forLanguageTags(settingsUiState.appLanguage.code)
+                }
+                if (localeManager.applicationLocales != targetLocales) {
+                    localeManager.applicationLocales = targetLocales
+                }
+            }
+        }
+    }
+
+    val currentLocale = remember(settingsUiState.appLanguage) {
+        when (settingsUiState.appLanguage) {
+            AppLanguage.SYSTEM -> java.util.Locale.getDefault()
+            AppLanguage.ENGLISH -> java.util.Locale.forLanguageTag("en")
+            AppLanguage.INDONESIAN -> java.util.Locale.forLanguageTag("id")
+        }
+    }
+
+    val currentConfig = LocalConfiguration.current
+    val localizedConfiguration = remember(currentConfig, currentLocale) {
+        Configuration(currentConfig).apply {
+            setLocale(currentLocale)
+            setLayoutDirection(currentLocale)
+        }
+    }
+
+    val localizedContext = remember(context, currentLocale) {
+        val config = Configuration(context.resources.configuration).apply {
+            setLocale(currentLocale)
+            setLayoutDirection(currentLocale)
+        }
+        context.createConfigurationContext(config)
+    }
+
     val isDark = when (settingsUiState.themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
 
-    SuzuDownloaderTheme(darkTheme = isDark) {
-        when (currentScreen) {
-            Screen.HOME -> {
-                val activeDownloads by homeViewModel.activeDownloads.collectAsState()
-                HomeScreen(
-                    uiState = homeUiState,
-                    activeDownloads = activeDownloads,
-                    onNavigateToSettings = { currentScreen = Screen.SETTINGS },
-                    onDownloadUrl = homeViewModel::downloadUrl,
-                    onCancelDownload = homeViewModel::cancelDownload,
-                    onHistoryItemClick = homeViewModel::onHistoryItemClick,
-                )
-            }
-
-            Screen.SETTINGS -> {
-                BackHandler {
-                    currentScreen = Screen.HOME
+    CompositionLocalProvider(
+        LocalConfiguration provides localizedConfiguration,
+        LocalContext provides localizedContext,
+    ) {
+        SuzuDownloaderTheme(darkTheme = isDark) {
+            when (currentScreen) {
+                Screen.HOME -> {
+                    val activeDownloads by homeViewModel.activeDownloads.collectAsState()
+                    HomeScreen(
+                        uiState = homeUiState,
+                        activeDownloads = activeDownloads,
+                        onNavigateToSettings = { currentScreen = Screen.SETTINGS },
+                        onDownloadUrl = homeViewModel::downloadUrl,
+                        onCancelDownload = homeViewModel::cancelDownload,
+                        onHistoryItemClick = homeViewModel::onHistoryItemClick,
+                    )
                 }
 
-                SettingsScreen(
-                    standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
-                    currentTheme = settingsUiState.themeMode,
-                    isCheckingUpdate = settingsUiState.isCheckingUpdate,
-                    updateInfo = settingsUiState.updateInfo,
-                    onNavigateBack = { currentScreen = Screen.HOME },
-                    onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
-                    onThemeSelected = settingsViewModel::setThemeMode,
-                    onCheckForUpdates = settingsViewModel::checkForUpdates,
-                    onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
-                    onOpenUpdateUrl = { url ->
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Membuka link pembaruan: $url", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
+                Screen.SETTINGS -> {
+                    BackHandler {
+                        currentScreen = Screen.HOME
+                    }
+
+                    SettingsScreen(
+                        standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                        currentTheme = settingsUiState.themeMode,
+                        currentLanguage = settingsUiState.appLanguage,
+                        isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                        updateInfo = settingsUiState.updateInfo,
+                        onNavigateBack = { currentScreen = Screen.HOME },
+                        onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                        onThemeSelected = settingsViewModel::setThemeMode,
+                        onLanguageSelected = settingsViewModel::setAppLanguage,
+                        onCheckForUpdates = settingsViewModel::checkForUpdates,
+                        onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                        onOpenUpdateUrl = { url ->
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Membuka link pembaruan: $url", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                }
             }
         }
     }

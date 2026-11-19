@@ -43,6 +43,10 @@
     <string name="theme_system">Default Sistem</string>
     <string name="theme_light">Terang</string>
     <string name="theme_dark">Gelap</string>
+    <string name="language_title">Bahasa</string>
+    <string name="language_system">Default Sistem</string>
+    <string name="language_en">English</string>
+    <string name="language_id">Bahasa Indonesia</string>
     <string name="section_data">Manajemen Data</string>
     <string name="clear_history">Hapus Semua Riwayat</string>
     <string name="clear_history_desc">Hapus semua catatan unduhan dari database</string>

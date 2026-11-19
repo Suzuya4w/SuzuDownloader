@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.network.UpdateChecker
 import com.suzu.downloader.data.network.UpdateInfo
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val standbyNotificationEnabled: Boolean = true,
     val isCheckingUpdate: Boolean = false,
     val updateInfo: UpdateInfo? = null,
@@ -44,12 +46,14 @@ class SettingsViewModel(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
+        preferencesRepository.appLanguage,
         preferencesRepository.standbyNotificationEnabled,
         _isCheckingUpdate,
         _updateInfo,
-    ) { theme, standby, isChecking, update ->
+    ) { theme, language, standby, isChecking, update ->
         SettingsUiState(
             themeMode = theme,
+            appLanguage = language,
             standbyNotificationEnabled = standby,
             isCheckingUpdate = isChecking,
             updateInfo = update,
@@ -66,6 +70,12 @@ class SettingsViewModel(
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
             preferencesRepository.setThemeMode(mode)
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            preferencesRepository.setAppLanguage(language)
         }
     }
 

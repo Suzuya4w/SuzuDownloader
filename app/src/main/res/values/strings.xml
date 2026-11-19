@@ -44,6 +44,10 @@
     <string name="theme_system">System Default</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="language_title">Language</string>
+    <string name="language_system">System Default</string>
+    <string name="language_en">English</string>
+    <string name="language_id">Bahasa Indonesia</string>
     <string name="section_data">Data Management</string>
     <string name="clear_history">Clear All History</string>
     <string name="clear_history_desc">Delete all download records from the database</string>
