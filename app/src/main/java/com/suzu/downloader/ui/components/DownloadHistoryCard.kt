@@ -50,6 +50,8 @@ fun DownloadHistoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -141,11 +143,7 @@ fun DownloadHistoryCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 val timeFormatted = DateFormatter.formatTime(item.timestamp)
-                val timeSpan = DateUtils.getRelativeTimeSpanString(
-                    item.timestamp,
-                    System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS,
-                ).toString()
+                val timeSpan = DateFormatter.formatRelativeTime(context, item.timestamp)
                 Text(
                     text = "$timeFormatted • $timeSpan",
                     style = MaterialTheme.typography.labelSmall,

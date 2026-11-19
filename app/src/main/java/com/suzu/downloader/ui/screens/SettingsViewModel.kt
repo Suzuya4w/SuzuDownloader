@@ -1,12 +1,14 @@
 package com.suzu.downloader.ui.screens
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.BuildConfig
+import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
@@ -34,6 +36,7 @@ data class SettingsUiState(
 
 sealed interface SettingsUiEvent {
     data class ShowToast(val message: String) : SettingsUiEvent
+    data class ShowToastRes(@StringRes val resId: Int, val formatArgs: List<Any> = emptyList()) : SettingsUiEvent
 }
 
 class SettingsViewModel(
@@ -96,7 +99,7 @@ class SettingsViewModel(
     fun clearAllHistory() {
         viewModelScope.launch {
             downloadRepository.clearAll()
-            _uiEvent.emit(SettingsUiEvent.ShowToast("Semua riwayat berhasil dibersihkan"))
+            _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.history_cleared))
         }
     }
 
@@ -110,10 +113,20 @@ class SettingsViewModel(
                 if (info.hasUpdate) {
                     _updateInfo.value = info
                 } else {
-                    _uiEvent.emit(SettingsUiEvent.ShowToast("Suzu Downloader sudah versi terbaru (${BuildConfig.VERSION_NAME})"))
+                    _uiEvent.emit(
+                        SettingsUiEvent.ShowToastRes(
+                            R.string.update_already_latest,
+                            listOf(BuildConfig.VERSION_NAME),
+                        )
+                    )
                 }
             }.onFailure { err ->
-                _uiEvent.emit(SettingsUiEvent.ShowToast("Gagal memeriksa pembaruan: ${err.localizedMessage ?: "Tidak dapat terhubung"}"))
+                _uiEvent.emit(
+                    SettingsUiEvent.ShowToastRes(
+                        R.string.update_check_failed,
+                        listOf(err.localizedMessage ?: ""),
+                    )
+                )
             }
         }
     }

@@ -11,6 +11,7 @@ import coil.decode.VideoFrameDecoder
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.ui.util.LocaleHelper
 
 val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "suzu_preferences")
 
@@ -24,6 +25,12 @@ class SuzuApplication : Application(), ImageLoaderFactory {
 
     lateinit var userPreferencesRepository: UserPreferencesRepository
         private set
+
+    override fun attachBaseContext(base: Context) {
+        val appLanguage = UserPreferencesRepository.getAppLanguageSync(base)
+        val context = LocaleHelper.applyLocale(base, appLanguage)
+        super.attachBaseContext(context)
+    }
 
     override fun onCreate() {
         super.onCreate()

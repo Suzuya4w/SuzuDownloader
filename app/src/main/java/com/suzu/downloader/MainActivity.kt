@@ -47,6 +47,7 @@ import com.suzu.downloader.ui.screens.SettingsScreen
 import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.service.StandbyService
 import java.io.File
 
@@ -59,8 +60,20 @@ class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
-        val context = updateBaseContextLocale(newBase, appLanguage)
+        val context = LocaleHelper.applyLocale(newBase, appLanguage)
         super.attachBaseContext(context)
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        if (overrideConfiguration != null) {
+            val appLanguage = UserPreferencesRepository.getAppLanguageSync(this)
+            if (appLanguage != AppLanguage.SYSTEM) {
+                val locale = LocaleHelper.getLocale(appLanguage)
+                overrideConfiguration.setLocale(locale)
+                overrideConfiguration.setLayoutDirection(locale)
+            }
+        }
+        super.applyOverrideConfiguration(overrideConfiguration)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,22 +83,6 @@ class MainActivity : ComponentActivity() {
             MainApp()
         }
     }
-}
-
-private fun updateBaseContextLocale(context: Context, appLanguage: AppLanguage): Context {
-    if (appLanguage == AppLanguage.SYSTEM) {
-        return context
-    }
-    val locale = when (appLanguage) {
-        AppLanguage.ENGLISH -> java.util.Locale.forLanguageTag("en")
-        AppLanguage.INDONESIAN -> java.util.Locale.forLanguageTag("id")
-        AppLanguage.SYSTEM -> java.util.Locale.getDefault()
-    }
-    java.util.Locale.setDefault(locale)
-    val config = Configuration(context.resources.configuration)
-    config.setLocale(locale)
-    config.setLayoutDirection(locale)
-    return context.createConfigurationContext(config)
 }
 
 @Composable
@@ -167,6 +164,14 @@ fun MainApp(
                 is SettingsUiEvent.ShowToast -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
                 }
+                is SettingsUiEvent.ShowToastRes -> {
+                    val msg = if (event.formatArgs.isEmpty()) {
+                        context.getString(event.resId)
+                    } else {
+                        context.getString(event.resId, *event.formatArgs.toTypedArray())
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -181,11 +186,7 @@ fun MainApp(
     }
 
     val currentLocale = remember(settingsUiState.appLanguage) {
-        when (settingsUiState.appLanguage) {
-            AppLanguage.SYSTEM -> java.util.Locale.getDefault()
-            AppLanguage.ENGLISH -> java.util.Locale.forLanguageTag("en")
-            AppLanguage.INDONESIAN -> java.util.Locale.forLanguageTag("id")
-        }
+        LocaleHelper.getLocale(settingsUiState.appLanguage)
     }
 
     val currentConfig = LocalConfiguration.current
@@ -243,6 +244,8 @@ fun MainApp(
                         onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                         onThemeSelected = settingsViewModel::setThemeMode,
                         onLanguageSelected = { lang ->
+                            // 1. Simpan segera secara sinkron sebelum proses recreate
+                            UserPreferencesRepository.saveAppLanguageSync(context, lang)
                             settingsViewModel.setAppLanguage(lang)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val localeManager = context.getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
@@ -263,7 +266,11 @@ fun MainApp(
                                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(intent)
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Membuka link pembaruan: $url", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.opening_update_url, url),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                     )
@@ -299,9 +306,17 @@ private fun openMediaItem(context: Context, item: DownloadHistoryItem) {
             }
             context.startActivity(intent)
         } catch (e: Exception) {
-            Toast.makeText(context, "Membuka: ${item.fileName}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.opening_file, item.fileName),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     } else {
-        Toast.makeText(context, "Membuka: ${item.fileName}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            context,
+            context.getString(R.string.opening_file, item.fileName),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }

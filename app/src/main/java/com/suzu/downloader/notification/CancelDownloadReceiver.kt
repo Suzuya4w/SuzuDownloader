@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import com.suzu.downloader.R
 import com.suzu.downloader.worker.DownloadWorkManager
 import java.util.UUID
 
@@ -35,6 +36,6 @@ class CancelDownloadReceiver : BroadcastReceiver() {
             NotificationManagerCompat.from(context).cancel(notificationId)
         }
 
-        Toast.makeText(context, "Unduhan dibatalkan", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.download_cancelled), Toast.LENGTH_SHORT).show()
     }
 }

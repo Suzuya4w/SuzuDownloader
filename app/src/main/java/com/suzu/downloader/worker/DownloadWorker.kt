@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
@@ -52,7 +53,7 @@ class DownloadWorker(
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank()) {
-            showToast("Gagal: URL tidak boleh kosong")
+            showToast(applicationContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
         }
@@ -60,15 +61,21 @@ class DownloadWorker(
         // 1. Evaluasi jenis platform
         val platform = PlatformDetector.detectPlatform(targetUrl)
         if (platform == SupportedPlatform.UNKNOWN) {
-            showToast("Gagal: Tautan tidak valid")
+            showToast(applicationContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
+        }
+
+        val extractingTitle = if (isAudioOnly) {
+            applicationContext.getString(R.string.status_extracting_audio)
+        } else {
+            applicationContext.getString(R.string.status_extracting_media)
         }
 
         DownloadNotificationManager.showActiveNotification(
             context = applicationContext,
             notificationId = activeNotificationId,
-            title = if (isAudioOnly) "Mengekstrak audio…" else "Mengekstrak informasi media…",
+            title = extractingTitle,
             progress = 5,
             isIndeterminate = true,
             cancelWorkId = id.toString(),
@@ -76,8 +83,8 @@ class DownloadWorker(
         setProgress(
             workDataOf(
                 KEY_PROGRESS to 5,
-                KEY_STATUS to "Mengekstrak informasi media...",
-                KEY_TITLE to if (isAudioOnly) "Mengekstrak audio..." else "Mengekstrak informasi...",
+                KEY_STATUS to extractingTitle,
+                KEY_TITLE to extractingTitle,
             )
         )
 
@@ -94,14 +101,14 @@ class DownloadWorker(
         if (extractionResult.isFailure) {
             val exception = extractionResult.exceptionOrNull()
             val errorMsg = exception?.message ?: "Gagal mengekstrak media"
-            showToast("Gagal: Akun Private atau Tautan Tidak Valid")
+            showToast(applicationContext.getString(R.string.error_private_or_invalid))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to errorMsg))
         }
 
         val rawMediaItem = extractionResult.getOrThrow()
         if (rawMediaItem.downloadUrls.isEmpty()) {
-            showToast("Gagal: Tidak ditemukan tautan unduhan media")
+            showToast(applicationContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
@@ -155,7 +162,7 @@ class DownloadWorker(
             setProgress(
                 workDataOf(
                     KEY_PROGRESS to 10,
-                    KEY_STATUS to "Memulai pengunduhan file...",
+                    KEY_STATUS to applicationContext.getString(R.string.status_starting_download),
                     KEY_TITLE to displayName,
                 )
             )
@@ -182,7 +189,7 @@ class DownloadWorker(
                             setProgressAsync(
                                 workDataOf(
                                     KEY_PROGRESS to percent,
-                                    KEY_STATUS to "Mengunduh: $percent%",
+                                    KEY_STATUS to applicationContext.getString(R.string.status_downloading_percent, percent),
                                     KEY_TITLE to displayName,
                                 )
                             )
@@ -243,7 +250,7 @@ class DownloadWorker(
                 DownloadNotificationManager.showActiveNotification(
                     context = applicationContext,
                     notificationId = activeNotificationId,
-                    title = "Mengekstrak audio…",
+                    title = applicationContext.getString(R.string.status_extracting_audio),
                     progress = 92,
                     isIndeterminate = true,
                     cancelWorkId = id.toString(),
@@ -251,7 +258,7 @@ class DownloadWorker(
                 setProgress(
                     workDataOf(
                         KEY_PROGRESS to 92,
-                        KEY_STATUS to "Mengekstrak track audio...",
+                        KEY_STATUS to applicationContext.getString(R.string.status_extracting_audio),
                         KEY_TITLE to displayName,
                     )
                 )
@@ -288,7 +295,7 @@ class DownloadWorker(
             setProgress(
                 workDataOf(
                     KEY_PROGRESS to 95,
-                    KEY_STATUS to "Menyimpan ke media...",
+                    KEY_STATUS to applicationContext.getString(R.string.status_saving_media),
                     KEY_TITLE to finalDisplayName,
                 )
             )
@@ -302,7 +309,7 @@ class DownloadWorker(
             if (mediaStoreUri == null) {
                 fileToSave.delete()
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                showToast("Gagal menyimpan file ke penyimpanan publik")
+                showToast(applicationContext.getString(R.string.notification_download_complete))
                 return Result.failure(workDataOf(KEY_ERROR to "Gagal menulis ke MediaStore"))
             }
 
@@ -336,8 +343,9 @@ class DownloadWorker(
             storagePath = targetFolder,
         )
 
-        setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to "Unduhan selesai"))
-        showToast("Unduhan selesai: Tersimpan di $targetFolder")
+        val completeMsg = applicationContext.getString(R.string.status_download_completed)
+        setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to completeMsg))
+        showToast(completeMsg + ": " + applicationContext.getString(R.string.notification_saved_to, targetFolder))
 
         return Result.success(
             workDataOf(

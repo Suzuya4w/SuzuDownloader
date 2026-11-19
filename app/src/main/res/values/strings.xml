@@ -85,4 +85,32 @@
     <string name="download_apk">Download APK</string>
     <string name="close">Close</string>
     <string name="category_audio">Audio</string>
+    <string name="storage_location_audio">Audio: Music/SuzuDownloader</string>
+    <string name="platform_direct">Direct</string>
+
+    <!-- Dynamic Status & Feedback -->
+    <string name="update_already_latest">Suzu Downloader is up to date (%s)</string>
+    <string name="update_check_failed">Failed to check for updates: %s</string>
+    <string name="opening_file">Opening: %s</string>
+    <string name="opening_update_url">Opening update link: %s</string>
+    <string name="download_cancelled">Download cancelled</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="item_count_label">%d item</string>
+    <string name="time_just_now">Just now</string>
+    <string name="time_minutes_ago">%d min ago</string>
+    <string name="time_hours_ago">%d hr ago</string>
+    <string name="time_days_ago">%d days ago</string>
+
+    <!-- Worker & Progress Status -->
+    <string name="status_queued">Queued…</string>
+    <string name="status_processing">Processing…</string>
+    <string name="status_extracting_media">Extracting media info…</string>
+    <string name="status_extracting_audio">Extracting audio track…</string>
+    <string name="status_starting_download">Starting file download…</string>
+    <string name="status_downloading_percent">Downloading: %d%%</string>
+    <string name="status_saving_media">Saving to media library…</string>
+    <string name="status_download_completed">Download completed</string>
+    <string name="error_invalid_url">Invalid media link</string>
+    <string name="error_private_or_invalid">Failed: Private account or invalid link</string>
 </resources>

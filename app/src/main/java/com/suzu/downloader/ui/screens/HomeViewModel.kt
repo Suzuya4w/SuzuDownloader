@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
@@ -52,10 +53,14 @@ class HomeViewModel(
                     it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
                 }.map { info ->
                     val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
-                        ?: "Mengunduh media..."
+                        ?: (application?.getString(R.string.status_extracting_media) ?: "Mengunduh media...")
                     val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
                     val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
-                        ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) "Dalam antrean..." else "Memproses..."
+                        ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
+                            application?.getString(R.string.status_queued) ?: "Dalam antrean…"
+                        } else {
+                            application?.getString(R.string.status_processing) ?: "Memproses…"
+                        }
                     ActiveDownloadTask(
                         id = info.id.toString(),
                         title = title,

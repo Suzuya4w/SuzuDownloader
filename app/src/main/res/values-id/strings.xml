@@ -85,4 +85,32 @@
     <string name="download_apk">Unduh APK</string>
     <string name="close">Tutup</string>
     <string name="category_audio">Audio</string>
+    <string name="storage_location_audio">Audio: Music/SuzuDownloader</string>
+    <string name="platform_direct">Direct</string>
+
+    <!-- Dynamic Status & Feedback -->
+    <string name="update_already_latest">Suzu Downloader sudah versi terbaru (%s)</string>
+    <string name="update_check_failed">Gagal memeriksa pembaruan: %s</string>
+    <string name="opening_file">Membuka: %s</string>
+    <string name="opening_update_url">Membuka tautan pembaruan: %s</string>
+    <string name="download_cancelled">Unduhan dibatalkan</string>
+    <string name="date_today">Hari Ini</string>
+    <string name="date_yesterday">Kemarin</string>
+    <string name="item_count_label">%d item</string>
+    <string name="time_just_now">Baru saja</string>
+    <string name="time_minutes_ago">%d menit lalu</string>
+    <string name="time_hours_ago">%d jam lalu</string>
+    <string name="time_days_ago">%d hari lalu</string>
+
+    <!-- Worker & Progress Status -->
+    <string name="status_queued">Dalam antrean…</string>
+    <string name="status_processing">Memproses…</string>
+    <string name="status_extracting_media">Mengekstrak informasi media…</string>
+    <string name="status_extracting_audio">Mengekstrak track audio…</string>
+    <string name="status_starting_download">Memulai pengunduhan file…</string>
+    <string name="status_downloading_percent">Mengunduh: %d%%</string>
+    <string name="status_saving_media">Menyimpan ke media…</string>
+    <string name="status_download_completed">Unduhan selesai</string>
+    <string name="error_invalid_url">Tautan media tidak valid</string>
+    <string name="error_private_or_invalid">Gagal: Akun private atau tautan tidak valid</string>
 </resources>

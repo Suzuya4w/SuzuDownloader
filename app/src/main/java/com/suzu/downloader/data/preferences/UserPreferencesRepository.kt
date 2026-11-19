@@ -35,7 +35,7 @@ class UserPreferencesRepository(
         fun saveAppLanguageSync(context: Context, language: AppLanguage) {
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                prefs.edit().putString(KEY_APP_LANG, language.code).apply()
+                prefs.edit().putString(KEY_APP_LANG, language.code).commit()
             } catch (_: Exception) {}
         }
     }

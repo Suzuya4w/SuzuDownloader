@@ -174,7 +174,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "• Audio: Music/SuzuDownloader",
+                                text = "• " + stringResource(R.string.storage_location_audio),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,

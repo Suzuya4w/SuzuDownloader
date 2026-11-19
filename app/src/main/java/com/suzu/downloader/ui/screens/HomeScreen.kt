@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -184,7 +185,7 @@ fun HomeScreen(
                 SupportedPlatform.FACEBOOK to "Facebook",
                 SupportedPlatform.TIKTOK to "TikTok",
                 SupportedPlatform.X to "X",
-                SupportedPlatform.DIRECT_LINK to "Direct",
+                SupportedPlatform.DIRECT_LINK to stringResource(R.string.platform_direct),
             )
 
             LazyRow(
@@ -286,9 +287,10 @@ fun HomeScreen(
                                 }
                             }
                         } else {
-                            val groupedHistory = remember(filteredHistory) {
+                            val context = LocalContext.current
+                            val groupedHistory = remember(filteredHistory, context) {
                                 filteredHistory.groupBy { item ->
-                                    DateFormatter.getDateGroupHeader(item.timestamp)
+                                    DateFormatter.getDateGroupHeader(item.timestamp, context)
                                 }
                             }
 
