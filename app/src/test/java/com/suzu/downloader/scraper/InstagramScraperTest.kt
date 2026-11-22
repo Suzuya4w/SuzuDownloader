@@ -83,4 +83,94 @@ class InstagramScraperTest {
         assertEquals("https://instagram.com/photos/photo_b.jpg", item.downloadUrls[1])
         assertTrue(item.isCarousel)
     }
+
+    @Test
+    fun parseInstagramApiResponse_itemsFormat_withVideo_extractsSuccessfully() {
+        val json = """
+            {
+                "items": [
+                    {
+                        "pk": "12345678",
+                        "media_type": 2,
+                        "video_versions": [
+                            {"url": "https://instagram.faal.net/video_1080p.mp4", "width": 1080, "height": 1920},
+                            {"url": "https://instagram.faal.net/video_720p.mp4", "width": 720, "height": 1280}
+                        ],
+                        "image_versions2": {
+                            "candidates": [
+                                {"url": "https://instagram.faal.net/thumb.jpg", "width": 1080, "height": 1920}
+                            ]
+                        }
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val item = scraper.parseInstagramApiResponse(json, "reel_private_1")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isVideo)
+        assertEquals("https://instagram.faal.net/video_1080p.mp4", item.downloadUrls.first())
+        assertEquals("https://instagram.faal.net/thumb.jpg", item.thumbnailUri)
+        assertFalse(item.isCarousel)
+    }
+
+    @Test
+    fun parseInstagramApiResponse_itemsFormat_withCarousel_extractsAllSlides() {
+        val json = """
+            {
+                "items": [
+                    {
+                        "pk": "98765",
+                        "media_type": 8,
+                        "carousel_media": [
+                            {
+                                "image_versions2": {
+                                    "candidates": [{"url": "https://instagram.faal.net/slide_1.jpg"}]
+                                }
+                            },
+                            {
+                                "video_versions": [{"url": "https://instagram.faal.net/slide_2.mp4"}],
+                                "image_versions2": {
+                                    "candidates": [{"url": "https://instagram.faal.net/slide_2_thumb.jpg"}]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val item = scraper.parseInstagramApiResponse(json, "carousel_private")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isCarousel)
+        assertEquals(2, item.downloadUrls.size)
+        assertEquals("https://instagram.faal.net/slide_1.jpg", item.downloadUrls[0])
+        assertEquals("https://instagram.faal.net/slide_2.mp4", item.downloadUrls[1])
+    }
+
+    @Test
+    fun parseInstagramApiResponse_graphqlFormat_extractsCorrectly() {
+        val json = """
+            {
+                "graphql": {
+                    "shortcode_media": {
+                        "is_video": true,
+                        "video_url": "https://instagram.faal.net/graphql_video.mp4",
+                        "display_url": "https://instagram.faal.net/graphql_poster.jpg"
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val item = scraper.parseInstagramApiResponse(json, "graphql_shortcode")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isVideo)
+        assertEquals("https://instagram.faal.net/graphql_video.mp4", item.downloadUrls.first())
+    }
 }

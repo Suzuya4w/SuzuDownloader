@@ -16,9 +16,11 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.network.UpdateChecker
 import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,6 +42,7 @@ data class SettingsUiState(
     val stagingCacheBytes: Long = 0L,
     val customDownloadFolderUri: String? = null,
     val customDownloadFolderLabel: String? = null,
+    val isInstagramLoggedIn: Boolean = false,
 )
 
 sealed interface SettingsUiEvent {
@@ -49,6 +53,7 @@ sealed interface SettingsUiEvent {
 class SettingsViewModel(
     private val preferencesRepository: UserPreferencesRepository,
     private val downloadRepository: DownloadRepository,
+    private val cookieStorageRepository: CookieStorageRepository? = null,
     private val updateChecker: UpdateChecker = UpdateChecker(),
     private val application: Application? = null,
 ) : ViewModel() {
@@ -71,6 +76,9 @@ class SettingsViewModel(
         UserPreferencesRepository.getCustomDownloadFolderUriSync(application)
     } else null
 
+    private val instagramCookieFlow: Flow<String?> =
+        cookieStorageRepository?.instagramCookieFlow ?: flowOf(null)
+
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
         preferencesRepository.appLanguage,
@@ -80,8 +88,10 @@ class SettingsViewModel(
         _isCheckingUpdate,
         _updateInfo,
         _stagingCacheBytes,
+        instagramCookieFlow,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
+        val igCookie = args[8] as? String
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -92,6 +102,7 @@ class SettingsViewModel(
             isCheckingUpdate = args[5] as Boolean,
             updateInfo = args[6] as? UpdateInfo,
             stagingCacheBytes = args[7] as Long,
+            isInstagramLoggedIn = !igCookie.isNullOrBlank(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -100,6 +111,7 @@ class SettingsViewModel(
             appLanguage = initialLanguage,
             customDownloadFolderUri = initialFolderUri,
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(initialFolderUri),
+            isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
         ),
     )
 
@@ -228,6 +240,55 @@ class SettingsViewModel(
         _updateInfo.value = null
     }
 
+    fun onCookiesReceived(platform: String, cookieHeader: String) {
+        viewModelScope.launch {
+            cookieStorageRepository?.saveCookie(platform, cookieHeader)
+            val paramCount = cookieHeader.split(";").size
+            _uiEvent.emit(
+                SettingsUiEvent.ShowToastRes(
+                    R.string.cookies_import_success,
+                    listOf(platform, paramCount),
+                )
+            )
+        }
+    }
+
+    fun importCookiesFromContent(content: String, platform: String = CookieStorageRepository.PLATFORM_INSTAGRAM) {
+        viewModelScope.launch {
+            val filterDomain = if (platform.equals("Instagram", ignoreCase = true)) "instagram.com" else null
+            val parsed = CookieStorageRepository.parseNetscapeCookies(content, filterDomain)
+            if (parsed.isNotBlank() && (parsed.contains("sessionid=") || parsed.contains("ds_user_id="))) {
+                cookieStorageRepository?.saveCookie(platform, parsed)
+                val paramCount = parsed.split(";").size
+                _uiEvent.emit(
+                    SettingsUiEvent.ShowToastRes(
+                        R.string.cookies_import_success,
+                        listOf(platform, paramCount),
+                    )
+                )
+            } else {
+                _uiEvent.emit(
+                    SettingsUiEvent.ShowToastRes(
+                        R.string.cookies_import_failed,
+                        listOf(platform),
+                    )
+                )
+            }
+        }
+    }
+
+    fun logoutInstagram() {
+        viewModelScope.launch {
+            cookieStorageRepository?.clearCookie(CookieStorageRepository.PLATFORM_INSTAGRAM)
+            _uiEvent.emit(
+                SettingsUiEvent.ShowToastRes(
+                    R.string.cookies_session_cleared,
+                    listOf(CookieStorageRepository.PLATFORM_INSTAGRAM),
+                )
+            )
+        }
+    }
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -235,6 +296,7 @@ class SettingsViewModel(
                 SettingsViewModel(
                     preferencesRepository = application.userPreferencesRepository,
                     downloadRepository = application.downloadRepository,
+                    cookieStorageRepository = application.cookieStorageRepository,
                     application = application,
                 )
             }

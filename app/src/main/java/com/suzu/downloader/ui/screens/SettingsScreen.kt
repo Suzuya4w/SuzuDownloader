@@ -19,12 +19,14 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -99,6 +101,10 @@ fun SettingsScreen(
     onClearStagingCache: () -> Unit = {},
     onScanAndRestoreDownloads: () -> Unit = {},
     onClearAllHistory: () -> Unit = {},
+    isInstagramLoggedIn: Boolean = false,
+    onInstagramLoginClick: () -> Unit = {},
+    onImportCookiesClick: () -> Unit = {},
+    onInstagramLogoutClick: () -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
@@ -341,6 +347,59 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showLanguageDialog = true
+                    },
+                )
+            }
+
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section: Akun & Sesi Privat (Cookies)
+            item {
+                SectionHeader(title = stringResource(R.string.section_accounts))
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.account_instagram))
+                    },
+                    supportingContent = {
+                        val status = if (isInstagramLoggedIn) {
+                            stringResource(R.string.account_instagram_connected)
+                        } else {
+                            stringResource(R.string.account_instagram_not_connected)
+                        }
+                        Text(status)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = if (isInstagramLoggedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingContent = {
+                        if (isInstagramLoggedIn) {
+                            TextButton(
+                                onClick = onInstagramLogoutClick,
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) {
+                                Text(stringResource(R.string.action_logout))
+                            }
+                        } else {
+                            Row {
+                                FilledTonalButton(
+                                    onClick = onInstagramLoginClick,
+                                    modifier = Modifier.padding(end = 4.dp),
+                                ) {
+                                    Text(stringResource(R.string.action_login_web))
+                                }
+                                TextButton(
+                                    onClick = onImportCookiesClick,
+                                ) {
+                                    Text(stringResource(R.string.action_import_cookies))
+                                }
+                            }
+                        }
                     },
                 )
             }

@@ -159,6 +159,33 @@ fun MainApp(
         }
     }
 
+    val instagramLoginLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val cookies = result.data?.getStringExtra(com.suzu.downloader.ui.auth.LoginActivity.EXTRA_COOKIES)
+            val platform = result.data?.getStringExtra(com.suzu.downloader.ui.auth.LoginActivity.EXTRA_PLATFORM) ?: "Instagram"
+            if (!cookies.isNullOrBlank()) {
+                settingsViewModel.onCookiesReceived(platform, cookies)
+            }
+        }
+    }
+
+    val importCookiesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val content = stream.bufferedReader().readText()
+                    settingsViewModel.importCookiesFromContent(content, "Instagram")
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Gagal membaca file: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var pendingDeleteIsMultiple by remember { mutableStateOf(false) }
 
@@ -432,6 +459,16 @@ fun MainApp(
                             onClearStagingCache = settingsViewModel::clearStagingCache,
                             onScanAndRestoreDownloads = settingsViewModel::scanAndRestoreDownloads,
                             onClearAllHistory = settingsViewModel::clearAllHistory,
+                            isInstagramLoggedIn = settingsUiState.isInstagramLoggedIn,
+                            onInstagramLoginClick = {
+                                instagramLoginLauncher.launch(
+                                    com.suzu.downloader.ui.auth.LoginActivity.createIntent(context, "Instagram")
+                                )
+                            },
+                            onImportCookiesClick = {
+                                importCookiesLauncher.launch(arrayOf("text/plain", "*/*"))
+                            },
+                            onInstagramLogoutClick = settingsViewModel::logoutInstagram,
                             onOpenUpdateUrl = { url ->
                                 try {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))

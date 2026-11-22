@@ -214,4 +214,18 @@
     <string name="download_format_label">Unduh Sebagai:</string>
     <string name="download_format_hint_video">Mengunduh video lengkap beserta suara</string>
     <string name="download_format_hint_audio">Ekstrak lagu/suara langsung tanpa mengunduh video</string>
+
+    <!-- Akun & Cookies -->
+    <string name="section_accounts">Akun &amp; Sesi Privat (Cookies)</string>
+    <string name="account_instagram">Sesi Akun Instagram</string>
+    <string name="account_instagram_connected">Tersambung (Sesi aktif untuk unduh postingan/reels privat)</string>
+    <string name="account_instagram_not_connected">Belum tersambung (Hanya bisa unduh postingan publik)</string>
+    <string name="action_login_web">Masuk via Web</string>
+    <string name="action_import_cookies">Impor cookies.txt</string>
+    <string name="action_logout">Keluar</string>
+    <string name="login_instagram_title">Masuk ke Instagram</string>
+    <string name="login_privacy_note">SuzuDownloader hanya membaca session cookie lokal di perangkat untuk mengunduh media dari akun privat yang Anda ikuti. Kata sandi tidak pernah disimpan atau dikirim ke pihak ketiga.</string>
+    <string name="cookies_import_success">Cookies %1$s berhasil diimpor (%2$d parameter)</string>
+    <string name="cookies_import_failed">Format cookies.txt tidak valid atau tidak memuat sesi %s</string>
+    <string name="cookies_session_cleared">Sesi %s telah dihapus</string>
 </resources>

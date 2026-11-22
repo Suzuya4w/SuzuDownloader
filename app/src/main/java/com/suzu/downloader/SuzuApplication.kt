@@ -2,6 +2,8 @@ package com.suzu.downloader
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import android.webkit.WebView
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
@@ -12,6 +14,7 @@ import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.network.NewPipeDownloader
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.ui.util.LocaleHelper
 import org.schabi.newpipe.extractor.NewPipe
@@ -29,6 +32,9 @@ class SuzuApplication : Application(), ImageLoaderFactory {
     lateinit var userPreferencesRepository: UserPreferencesRepository
         private set
 
+    lateinit var cookieStorageRepository: CookieStorageRepository
+        private set
+
     override fun attachBaseContext(base: Context) {
         val appLanguage = UserPreferencesRepository.getAppLanguageSync(base)
         val context = LocaleHelper.applyLocale(base, appLanguage)
@@ -37,15 +43,37 @@ class SuzuApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Rule: Multi-process WebView isolation untuk proses :auth
+        if (isAuthProcess()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WebView.setDataDirectorySuffix("auth")
+            }
+            // Hindari inisialisasi Room DB, NewPipe, dsb. pada proses :auth demi menjaga RAM 0 KB saat selesai
+            return
+        }
+
         database = AppDatabase.getInstance(this)
         downloadRepository = DownloadRepository(database.downloadHistoryDao())
         userPreferencesRepository = UserPreferencesRepository(preferencesDataStore, this)
+        cookieStorageRepository = CookieStorageRepository.getInstance(this)
 
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {
             NewPipe.init(NewPipeDownloader(NetworkClientProvider.defaultClient))
         } catch (_: Exception) {
         }
+    }
+
+    private fun isAuthProcess(): Boolean {
+        val procName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            val pid = android.os.Process.myPid()
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
+        }
+        return procName?.endsWith(":auth") == true
     }
 
     override fun newImageLoader(): ImageLoader {

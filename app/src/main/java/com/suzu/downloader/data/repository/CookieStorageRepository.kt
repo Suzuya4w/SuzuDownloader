@@ -1,0 +1,117 @@
+package com.suzu.downloader.data.repository
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Penyimpanan dan pengelola session cookies lokal per platform (Instagram, dll.).
+ * Mendukung pembacaan sinkron untuk scraper thread serta parsing file format Netscape (cookies.txt).
+ */
+class CookieStorageRepository(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _instagramCookieFlow = MutableStateFlow(getCookie(PLATFORM_INSTAGRAM))
+    val instagramCookieFlow: StateFlow<String?> = _instagramCookieFlow.asStateFlow()
+
+    fun getCookie(platform: String): String? {
+        return prefs.getString(getKey(platform), null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveCookie(platform: String, cookieHeader: String) {
+        val clean = cookieHeader.trim()
+        prefs.edit().putString(getKey(platform), clean).apply()
+        if (platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true)) {
+            _instagramCookieFlow.value = clean
+        }
+    }
+
+    fun clearCookie(platform: String) {
+        prefs.edit().remove(getKey(platform)).apply()
+        if (platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true)) {
+            _instagramCookieFlow.value = null
+        }
+    }
+
+    fun hasCookie(platform: String): Boolean {
+        return !getCookie(platform).isNullOrBlank()
+    }
+
+    private fun getKey(platform: String): String = "cookie_${platform.lowercase().trim()}"
+
+    companion object {
+        const val PREFS_NAME = "suzu_auth_cookies"
+        const val PLATFORM_INSTAGRAM = "Instagram"
+        const val PLATFORM_YOUTUBE = "YouTube"
+        const val PLATFORM_REDDIT = "Reddit"
+
+        @Volatile
+        private var INSTANCE: CookieStorageRepository? = null
+
+        fun getInstance(context: Context): CookieStorageRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: CookieStorageRepository(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
+        fun getSavedCookie(platform: String): String? {
+            return INSTANCE?.getCookie(platform)
+        }
+
+        /**
+         * Parsing file cookies.txt format Netscape/Mozilla standar.
+         * Mendukung baris komentar (#), #HttpOnly_, dan format tab-separated.
+         */
+        fun parseNetscapeCookies(fileContent: String, filterDomain: String? = null): String {
+            val cookies = mutableMapOf<String, String>()
+            val lines = fileContent.lineSequence()
+
+            for (rawLine in lines) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+
+                // Komentar atau prefix HttpOnly
+                val cleanLine = if (line.startsWith("#HttpOnly_")) {
+                    line.removePrefix("#HttpOnly_")
+                } else if (line.startsWith("#")) {
+                    continue
+                } else {
+                    line
+                }
+
+                // Format Netscape memiliki 7 kolom: domain, includeSub, path, secure, expiry, name, value
+                val parts = cleanLine.split(Regex("\\t+")).map { it.trim() }
+                if (parts.size >= 7) {
+                    val domain = parts[0].lowercase()
+                    val name = parts[5]
+                    val value = parts[6]
+
+                    val domainMatches = filterDomain == null ||
+                            domain == filterDomain.lowercase() ||
+                            domain.endsWith(".${filterDomain.lowercase()}") ||
+                            domain.contains(filterDomain.lowercase())
+
+                    if (domainMatches && name.isNotBlank() && value.isNotBlank()) {
+                        cookies[name] = value
+                    }
+                }
+            }
+
+            return cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+
+        /**
+         * Mengambil nilai parameter tertentu dari raw cookie string header.
+         */
+        fun extractCookieValue(cookieHeader: String?, key: String): String? {
+            if (cookieHeader.isNullOrBlank()) return null
+            val pattern = Regex("(?:^|;\\s*)${Regex.escape(key)}=([^;]*)")
+            val match = pattern.find(cookieHeader)
+            return match?.groupValues?.getOrNull(1)?.trim()
+        }
+    }
+}

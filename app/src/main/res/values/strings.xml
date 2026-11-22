@@ -214,4 +214,18 @@
     <string name="download_format_label">Download As:</string>
     <string name="download_format_hint_video">Download complete video with audio</string>
     <string name="download_format_hint_audio">Extract music/audio directly without downloading video</string>
+
+    <!-- Accounts & Cookies -->
+    <string name="section_accounts">Accounts &amp; Private Sessions (Cookies)</string>
+    <string name="account_instagram">Instagram Session</string>
+    <string name="account_instagram_connected">Connected (Active session for private posts/reels)</string>
+    <string name="account_instagram_not_connected">Not connected (Public media only)</string>
+    <string name="action_login_web">Login via Web</string>
+    <string name="action_import_cookies">Import cookies.txt</string>
+    <string name="action_logout">Log Out</string>
+    <string name="login_instagram_title">Instagram Login</string>
+    <string name="login_privacy_note">SuzuDownloader only saves session cookies locally on your device to fetch private media from accounts you follow. Your credentials and passwords are never collected or stored.</string>
+    <string name="cookies_import_success">%1$s cookies imported successfully (%2$d parameters)</string>
+    <string name="cookies_import_failed">Invalid cookies.txt file or no %s session found</string>
+    <string name="cookies_session_cleared">%s session cleared</string>
 </resources>
