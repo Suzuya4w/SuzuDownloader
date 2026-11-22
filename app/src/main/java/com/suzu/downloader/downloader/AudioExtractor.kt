@@ -95,4 +95,110 @@ object AudioExtractor {
             } catch (_: Exception) {}
         }
     }
+
+    /**
+     * Menggabungkan file video murni (DASH/video-only) dan file audio murni (M4A/AAC)
+     * menjadi satu file MP4 utuh secara native dan lossless menggunakan MediaMuxer Android.
+     */
+    fun muxVideoAndAudio(sourceVideo: File, sourceAudio: File, outputFile: File): Result<File> {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+
+        return try {
+            videoExtractor.setDataSource(sourceVideo.absolutePath)
+            audioExtractor.setDataSource(sourceAudio.absolutePath)
+
+            var videoTrackIdx = -1
+            var audioTrackIdx = -1
+            var videoFormat: MediaFormat? = null
+            var audioFormat: MediaFormat? = null
+
+            for (i in 0 until videoExtractor.trackCount) {
+                val format = videoExtractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    videoTrackIdx = i
+                    videoFormat = format
+                    break
+                }
+            }
+
+            for (i in 0 until audioExtractor.trackCount) {
+                val format = audioExtractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    audioFormat = format
+                    break
+                }
+            }
+
+            if (videoTrackIdx == -1 || videoFormat == null) {
+                return Result.failure(IOException("Track video tidak ditemukan."))
+            }
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val muxerVideoTrack = muxer.addTrack(videoFormat)
+            val muxerAudioTrack = if (audioTrackIdx != -1 && audioFormat != null) {
+                muxer.addTrack(audioFormat)
+            } else -1
+
+            muxer.start()
+
+            // 1. Copy Video Samples
+            videoExtractor.selectTrack(videoTrackIdx)
+            val maxVideoBufferSize = try {
+                if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxOf(256 * 1024, videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                } else 1024 * 1024
+            } catch (_: Exception) {
+                1024 * 1024
+            }
+            val videoBuffer = ByteBuffer.allocate(maxVideoBufferSize)
+            val bufferInfo = MediaCodec.BufferInfo()
+
+            while (true) {
+                bufferInfo.offset = 0
+                bufferInfo.size = videoExtractor.readSampleData(videoBuffer, 0)
+                if (bufferInfo.size < 0) break
+                bufferInfo.presentationTimeUs = videoExtractor.sampleTime
+                bufferInfo.flags = videoExtractor.sampleFlags
+                muxer.writeSampleData(muxerVideoTrack, videoBuffer, bufferInfo)
+                videoExtractor.advance()
+            }
+
+            // 2. Copy Audio Samples (jika ada)
+            if (muxerAudioTrack != -1 && audioTrackIdx != -1 && audioFormat != null) {
+                audioExtractor.selectTrack(audioTrackIdx)
+                val maxAudioBufferSize = try {
+                    if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxOf(64 * 1024, audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                    } else 256 * 1024
+                } catch (_: Exception) {
+                    256 * 1024
+                }
+                val audioBuffer = ByteBuffer.allocate(maxAudioBufferSize)
+                while (true) {
+                    bufferInfo.offset = 0
+                    bufferInfo.size = audioExtractor.readSampleData(audioBuffer, 0)
+                    if (bufferInfo.size < 0) break
+                    bufferInfo.presentationTimeUs = audioExtractor.sampleTime
+                    bufferInfo.flags = audioExtractor.sampleFlags
+                    muxer.writeSampleData(muxerAudioTrack, audioBuffer, bufferInfo)
+                    audioExtractor.advance()
+                }
+            }
+
+            muxer.stop()
+            Result.success(outputFile)
+        } catch (e: Exception) {
+            outputFile.delete()
+            Result.failure(e)
+        } finally {
+            try { muxer?.release() } catch (_: Exception) {}
+            try { videoExtractor.release() } catch (_: Exception) {}
+            try { audioExtractor.release() } catch (_: Exception) {}
+        }
+    }
 }

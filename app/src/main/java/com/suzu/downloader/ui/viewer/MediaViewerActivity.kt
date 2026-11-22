@@ -100,13 +100,32 @@ class MediaViewerActivity : ComponentActivity() {
         // Ambil slide saudara jika berasal dari postingan carousel yang sama.
         // HANYA kelompokkan file yang sejenis (gambar dengan gambar, atau video dengan video).
         // File audio TIDAK BOLEH dicampur ke dalam carousel slide gambar/video!
-        if (!isClickedAudio && !sourceUrl.isNullOrBlank()) {
+        if (!isClickedAudio) {
             lifecycleScope.launch {
                 val siblings = withContext(Dispatchers.IO) {
                     try {
-                        AppDatabase.getInstance(applicationContext)
-                            .downloadHistoryDao()
-                            .getCompletedBySourceUrl(sourceUrl)
+                        val dao = AppDatabase.getInstance(applicationContext).downloadHistoryDao()
+                        val fromUrl = if (!sourceUrl.isNullOrBlank()) {
+                            dao.getCompletedBySourceUrl(sourceUrl)
+                        } else emptyList()
+
+                        if (fromUrl.size > 1) {
+                            fromUrl
+                        } else {
+                            // Cek pola nama file carousel jika sourceUrl null (misal pasca reinstall)
+                            val nameWithoutExt = fileName.substringBeforeLast('.')
+                            val carouselRegex = Regex("""^(.*)_(?:slide_)?\d+$""", RegexOption.IGNORE_CASE)
+                            val match = carouselRegex.find(nameWithoutExt)
+                            if (match != null) {
+                                val basePrefix = match.groupValues[1]
+                                dao.getAllHistoryList().filter { entity ->
+                                    entity.status == "COMPLETED" &&
+                                    entity.fileName.substringBeforeLast('.').startsWith(basePrefix, ignoreCase = true)
+                                }
+                            } else {
+                                fromUrl
+                            }
+                        }
                     } catch (_: Exception) {
                         emptyList()
                     }
@@ -122,7 +141,11 @@ class MediaViewerActivity : ComponentActivity() {
                         // Gambar: bukan video dan bukan file audio
                         !entity.isVideo && !isEntityAudio
                     }
-                }
+                }.sortedWith(compareBy { entity ->
+                    val nameWithoutExt = entity.fileName.substringBeforeLast('.')
+                    val regex = Regex("""\d+$""")
+                    regex.find(nameWithoutExt)?.value?.toIntOrNull() ?: 0
+                })
 
                 if (matchingSiblings.size > 1) {
                     val slideList = matchingSiblings.map { entity ->
@@ -138,7 +161,9 @@ class MediaViewerActivity : ComponentActivity() {
                             fileSize = entity.totalBytes,
                         )
                     }
-                    val foundIndex = slideList.indexOfFirst { it.id == itemId }.coerceAtLeast(0)
+                    val foundIndex = slideList.indexOfFirst {
+                        it.id == itemId || it.fileName.equals(fileName, ignoreCase = true)
+                    }.coerceAtLeast(0)
                     slidesState = slideList
                     initialIndexState = foundIndex
                 }

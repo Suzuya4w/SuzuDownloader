@@ -51,6 +51,8 @@ data class ActiveDownloadTask(
     val targetUrl: String? = null,
     val isAudioOnly: Boolean = false,
     val platform: String? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
 )
 
 class HomeViewModel(
@@ -58,6 +60,8 @@ class HomeViewModel(
     private val application: Application? = null,
     private val preferencesRepository: UserPreferencesRepository? = null,
 ) : ViewModel() {
+
+    private val isSyncing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         syncHistoryWithStorage()
@@ -122,6 +126,8 @@ class HomeViewModel(
                 val targetUrl = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_URL)
                 val isAudioOnly = info.progress.getBoolean(com.suzu.downloader.worker.DownloadWorker.KEY_AUDIO_ONLY, false)
                 val platform = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_PLATFORM)
+                val downloadedBytes = info.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_DOWNLOADED_BYTES, 0L)
+                val totalBytes = info.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_TOTAL_BYTES, 0L)
 
                 ActiveDownloadTask(
                     id = info.id.toString(),
@@ -134,6 +140,8 @@ class HomeViewModel(
                     targetUrl = targetUrl,
                     isAudioOnly = isAudioOnly,
                     platform = platform,
+                    downloadedBytes = downloadedBytes,
+                    totalBytes = totalBytes,
                 )
             }
 
@@ -155,6 +163,8 @@ class HomeViewModel(
                     targetUrl = entity.sourceUrl,
                     isAudioOnly = entity.isAudioOnly,
                     platform = entity.platform,
+                    downloadedBytes = entity.downloadedBytes,
+                    totalBytes = entity.totalBytes,
                 )
             }
 
@@ -273,30 +283,91 @@ class HomeViewModel(
 
     /**
      * Penyelarasan Dua Arah (Two-Way Sync):
-     * 1. Auto-Prune: Membersihkan riwayat yang file fisiknya telah dihapus dari luar (Google Foto/ZArchiver)
-     * 2. Auto-Restore: Memulihkan entri jika pengguna pernah mengunduh file sebelumnya (misal pasca reinstall)
+     * 1. Auto-Deduplicate: Membersihkan entri duplikat yang mungkin terjadi pasca install ulang
+     * 2. Auto-Prune: Membersihkan riwayat yang file fisiknya telah dihapus dari luar (Google Foto/ZArchiver)
+     * 3. Auto-Restore: Memulihkan entri jika pengguna pernah mengunduh file sebelumnya (hanya saat first install atau manual scan)
      */
-    fun syncHistoryWithStorage() {
+    fun syncHistoryWithStorage(forceRestore: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             if (application == null) return@launch
-            val mediaStoreManager = MediaStoreManager(application)
-
-            // 1. Auto-Prune (Bersihkan riwayat yatim/hantu hanya untuk status COMPLETED)
-            val currentList = downloadRepository.getAllHistoryList()
-            for (item in currentList) {
-                if (item.status == "COMPLETED" && !mediaStoreManager.checkMediaExists(item.mediaUri)) {
-                    downloadRepository.deleteById(item.id)
-                } else if (item.sourceUrl != null && !item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
-                    downloadRepository.insert(item.copy(sourceUrl = null))
-                }
+            if (!isSyncing.compareAndSet(false, true)) {
+                // Hindari eksekusi ganda jika sync sedang berlangsung
+                return@launch
             }
+            try {
+                val mediaStoreManager = MediaStoreManager(application)
 
-            // 2. Auto-Restore (Pulihkan file lama di folder SuzuDownloader jika ada)
-            val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
-            for (file in existingOnDisk) {
-                if (!downloadRepository.existsByFileName(file.fileName)) {
-                    downloadRepository.insert(file)
+                // 1. Auto-Deduplicate (Hapus duplikasi file dengan nama/URI identik di database)
+                val currentList = downloadRepository.getAllHistoryList()
+                val groupedByFile = currentList.groupBy { it.fileName.lowercase().trim() }
+                val validList = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
+                val seenFileNames = mutableSetOf<String>()
+
+                for ((normKey, items) in groupedByFile) {
+                    seenFileNames.add(normKey)
+                    if (items.size == 1) {
+                        validList.add(items.first())
+                    } else {
+                        // Jika ada duplikat: Prioritaskan entri yang memiliki sourceUrl valid!
+                        val bestItem = items.maxByOrNull {
+                            var score = 0
+                            if (!it.sourceUrl.isNullOrBlank()) score += 10
+                            if (it.totalBytes > 0) score += 2
+                            score
+                        } ?: items.first()
+
+                        for (duplicate in items) {
+                            if (duplicate.id != bestItem.id) {
+                                downloadRepository.deleteById(duplicate.id)
+                            }
+                        }
+                        validList.add(bestItem)
+                    }
                 }
+
+                // 2. Auto-Prune (Bersihkan riwayat yatim/hantu hanya untuk status COMPLETED jika file fisik hilang)
+                for (item in validList) {
+                    if (item.status == "COMPLETED" && !mediaStoreManager.checkMediaExists(item.mediaUri)) {
+                        downloadRepository.deleteById(item.id)
+                        seenFileNames.remove(item.fileName.lowercase().trim())
+                    } else if (item.sourceUrl.isNullOrBlank()) {
+                        val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                        if (restoredUrl != null) {
+                            downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
+                        }
+                    } else if (!item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
+                        val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                        downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
+                    }
+                }
+
+                // 3. Auto-Restore: HANYA dilakukan pada instalasi baru (database kosong) atau saat dipicu manual
+                val shouldRestore = forceRestore || !UserPreferencesRepository.hasCompletedInitialScanSync(application)
+                if (shouldRestore) {
+                    val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
+                    var restoredCount = 0
+                    for (file in existingOnDisk) {
+                        val norm = file.fileName.lowercase().trim()
+                        if (!seenFileNames.contains(norm) && !downloadRepository.existsByFileName(file.fileName)) {
+                            val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
+                            val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
+                            seenFileNames.add(norm)
+                            downloadRepository.insert(fileToInsert)
+                            restoredCount++
+                        }
+                    }
+                    UserPreferencesRepository.setInitialScanDoneSync(application, true)
+                    if (forceRestore) {
+                        val msg = if (restoredCount > 0) {
+                            "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
+                        } else {
+                            "Penyimpanan sinkron (tidak ada unduhan baru yang ditemukan)"
+                        }
+                        _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                    }
+                }
+            } finally {
+                isSyncing.set(false)
             }
         }
     }
@@ -307,11 +378,56 @@ class HomeViewModel(
     private val _isExtracting = MutableStateFlow(false)
     val isExtracting: StateFlow<Boolean> = _isExtracting.asStateFlow()
 
+    private var sizeProbeJob: kotlinx.coroutines.Job? = null
+
+    private fun resolveFormatSizes(mediaItem: MediaItem) {
+        sizeProbeJob?.cancel()
+        sizeProbeJob = viewModelScope.launch(Dispatchers.IO) {
+            val updatedOptions = mediaItem.formatOptions.toMutableList()
+            val probedCache = mutableMapOf<String, Long>()
+
+            for (i in updatedOptions.indices) {
+                val opt = updatedOptions[i]
+                if (opt.fileSizeEstimate != null && opt.fileSizeEstimate > 0L) {
+                    continue
+                }
+
+                val size = if (probedCache.containsKey(opt.downloadUrl)) {
+                    probedCache[opt.downloadUrl]
+                } else {
+                    val probed = com.suzu.downloader.downloader.DownloadFormatUtils.probeRemoteFileSize(opt.downloadUrl)
+                    if (probed != null && probed > 0L) {
+                        probedCache[opt.downloadUrl] = probed
+                    }
+                    probed
+                }
+
+                if (size != null && size > 0L) {
+                    val isExtractedAudio = !opt.isVideo && (opt.ext in listOf("m4a", "mp3") || opt.id.contains("audio", ignoreCase = true)) &&
+                            (opt.downloadUrl == mediaItem.downloadUrls.firstOrNull() || opt.downloadUrl == mediaItem.sourceUrl)
+                    val finalSize = if (isExtractedAudio) {
+                        (size * 0.12).toLong().coerceAtLeast(300_000L)
+                    } else {
+                        size
+                    }
+
+                    updatedOptions[i] = opt.copy(fileSizeEstimate = finalSize)
+                    val currentPreview = _previewMediaItem.value
+                    if (currentPreview != null && currentPreview.title == mediaItem.title) {
+                        _previewMediaItem.value = currentPreview.copy(formatOptions = updatedOptions.toList())
+                    }
+                }
+            }
+        }
+    }
+
     fun dismissPreview() {
+        sizeProbeJob?.cancel()
         _previewMediaItem.value = null
     }
 
     fun confirmFormatDownload(mediaItem: MediaItem, option: MediaFormatOption) {
+        sizeProbeJob?.cancel()
         _previewMediaItem.value = null
         if (application == null) return
         if (option.id == "tiktok_all_photos" || option.id == "instagram_all_photos") {
@@ -348,7 +464,8 @@ class HomeViewModel(
                 isAudioOnly = isAudio,
                 customTitle = title,
                 directMediaUrl = option.downloadUrl,
-                thumbnailUri = if (!isAudio) option.downloadUrl else mediaItem.thumbnailUri,
+                thumbnailUri = mediaItem.thumbnailUri,
+                audioUrl = if (!isAudio) mediaItem.audioUrl else null,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
@@ -408,6 +525,7 @@ class HomeViewModel(
                     // Jika ada beberapa opsi format/resolusi, atau merupakan carousel, tampilkan picker
                     if (mediaItem.formatOptions.size > 1 || mediaItem.isCarousel) {
                         _previewMediaItem.value = mediaItem
+                        resolveFormatSizes(mediaItem)
                         return@launch
                     }
                 }
@@ -441,10 +559,10 @@ class HomeViewModel(
         }
     }
 
-    fun deleteHistory(id: Long, deletePhysicalFile: Boolean = false, mediaUri: String? = null) {
+    fun deleteHistory(id: Long, deletePhysicalFile: Boolean = false, mediaUri: String? = null, fileName: String? = null) {
         viewModelScope.launch {
-            if (deletePhysicalFile && application != null && !mediaUri.isNullOrBlank()) {
-                val deleted = MediaStoreManager(application).deletePhysicalMedia(mediaUri)
+            if (deletePhysicalFile && application != null) {
+                val deleted = MediaStoreManager(application).deletePhysicalMedia(mediaUri, fileName)
                 downloadRepository.deleteById(id)
                 val msg = if (deleted) "File dan riwayat berhasil dihapus" else "Riwayat dihapus (file fisik sudah tidak ada)"
                 _uiEvent.emit(HomeUiEvent.ShowToast(msg))
@@ -459,8 +577,8 @@ class HomeViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val mediaStoreManager = application?.let { MediaStoreManager(it) }
             for (item in items) {
-                if (deletePhysicalFiles && mediaStoreManager != null && !item.mediaUri.isNullOrBlank()) {
-                    mediaStoreManager.deletePhysicalMedia(item.mediaUri)
+                if (deletePhysicalFiles && mediaStoreManager != null) {
+                    mediaStoreManager.deletePhysicalMedia(item.mediaUri, item.fileName)
                 }
                 downloadRepository.deleteById(item.id)
             }

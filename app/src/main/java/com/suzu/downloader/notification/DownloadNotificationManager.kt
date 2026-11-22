@@ -180,6 +180,7 @@ object DownloadNotificationManager {
         isIndeterminate: Boolean,
         cancelWorkId: String? = null,
         speed: String? = null,
+        sizeText: String? = null,
     ) {
         createNotificationChannels(context)
         val localizedContext = LocaleHelper.getLocalizedContext(context)
@@ -195,8 +196,14 @@ object DownloadNotificationManager {
 
         val contentText = when {
             isIndeterminate -> localizedContext.getString(R.string.processing_download)
-            !speed.isNullOrBlank() -> "${localizedContext.getString(R.string.notification_downloading)} $progress% • $speed"
-            else -> "${localizedContext.getString(R.string.notification_downloading)} $progress%"
+            !sizeText.isNullOrBlank() && !speed.isNullOrBlank() ->
+                "${localizedContext.getString(R.string.notification_downloading)} $progress% • $sizeText • $speed"
+            !sizeText.isNullOrBlank() ->
+                "${localizedContext.getString(R.string.notification_downloading)} $progress% • $sizeText"
+            !speed.isNullOrBlank() ->
+                "${localizedContext.getString(R.string.notification_downloading)} $progress% • $speed"
+            else ->
+                "${localizedContext.getString(R.string.notification_downloading)} $progress%"
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_ID)

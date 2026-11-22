@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
+import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.screens.ActiveDownloadTask
 
 @Composable
@@ -80,8 +81,21 @@ fun ActiveDownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+
+                    val sizeText = when {
+                        task.totalBytes > 0L -> "${DownloadFormatUtils.formatBytes(task.downloadedBytes)} / ${DownloadFormatUtils.formatBytes(task.totalBytes)}"
+                        task.downloadedBytes > 0L -> DownloadFormatUtils.formatBytes(task.downloadedBytes)
+                        else -> null
+                    }
+
+                    val statusText = when {
+                        task.isPaused -> if (sizeText != null) "${task.status} • $sizeText" else task.status
+                        sizeText != null -> "${stringResource(R.string.notification_downloading)} $sizeText"
+                        else -> task.status
+                    }
+
                     Text(
-                        text = task.status,
+                        text = statusText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

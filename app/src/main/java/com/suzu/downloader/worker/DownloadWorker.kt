@@ -54,6 +54,7 @@ class DownloadWorker(
         const val KEY_DIRECT_URL = "key_direct_url"
         const val KEY_CUSTOM_TITLE = "key_custom_title"
         const val KEY_THUMBNAIL_URL = "key_thumbnail_url"
+        const val KEY_AUDIO_URL = "key_audio_url"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -65,6 +66,7 @@ class DownloadWorker(
         val directMediaUrl = inputData.getString(KEY_DIRECT_URL)?.trim()
         val customTitle = inputData.getString(KEY_CUSTOM_TITLE)?.trim()
         val inputThumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.trim()
+        val inputAudioUrl = inputData.getString(KEY_AUDIO_URL)?.trim()
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -123,6 +125,7 @@ class DownloadWorker(
                 isVideo = !isAudioOnly,
                 sourcePlatform = platform.displayName,
                 thumbnailUri = inputThumbnailUrl,
+                audioUrl = inputAudioUrl,
                 sourceUrl = targetUrl,
             )
         } else {
@@ -134,6 +137,8 @@ class DownloadWorker(
                 val errorMsg = exception?.message ?: "Gagal mengekstrak media"
                 if (errorMsg == "TIKTOK_MUSIC_PAGE") {
                     showToast(localizedContext.getString(R.string.error_tiktok_music_page))
+                } else if (platform == SupportedPlatform.YOUTUBE && errorMsg.isNotBlank()) {
+                    showToast(errorMsg)
                 } else {
                     showToast(localizedContext.getString(R.string.error_private_or_invalid))
                 }
@@ -223,6 +228,7 @@ class DownloadWorker(
                             val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
                             lastProgressPercent = percent
                             val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                            val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
                             val statusMsg = if (speedText.isNotBlank()) {
                                 localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
                             } else {
@@ -237,6 +243,7 @@ class DownloadWorker(
                                 isIndeterminate = false,
                                 cancelWorkId = id.toString(),
                                 speed = speedText,
+                                sizeText = sizeText,
                             )
                             setProgressAsync(
                                 workDataOf(
@@ -367,6 +374,109 @@ class DownloadWorker(
                     finalDisplayName = audioName
                     finalIsVideo = false
                 } else {
+                    tempAudioFile.delete()
+                }
+            }
+
+            // Jika konten berupa Video DASH/video-only yang memerlukan audio terpisah (seperti YouTube 1080p/720p)
+            if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank()) {
+                val audioUrlToMux = mediaItem.audioUrl!!
+                val audioTempName = "suzu_audio_${System.currentTimeMillis()}.m4a"
+                val tempAudioFile = mediaStoreManager.createStagingTempFile(audioTempName)
+                val audioStatus = localizedContext.getString(R.string.status_downloading_audio)
+                try {
+                    DownloadNotificationManager.showActiveNotification(
+                        context = applicationContext,
+                        notificationId = activeNotificationId,
+                        title = audioStatus,
+                        progress = 92,
+                        isIndeterminate = false,
+                        cancelWorkId = id.toString(),
+                    )
+                    setProgress(
+                        workDataOf(
+                            KEY_PROGRESS to 92,
+                            KEY_STATUS to audioStatus,
+                            KEY_TITLE to displayName,
+                            KEY_URL to targetUrl,
+                            KEY_AUDIO_ONLY to isAudioOnly,
+                            KEY_PLATFORM to platform.displayName,
+                        )
+                    )
+                    downloadEngine.download(
+                        url = audioUrlToMux,
+                        destinationFile = tempAudioFile,
+                        onProgress = { aBytes, aTotal, aSpeed ->
+                            if (aTotal > 0) {
+                                val aPercent = ((aBytes * 100) / aTotal).toInt().coerceIn(0, 100)
+                                val aSpeedText = DownloadFormatUtils.formatSpeed(aSpeed)
+                                val scaledPercent = 92 + (aPercent * 4 / 100)
+                                val aSizeText = "${DownloadFormatUtils.formatBytes(aBytes)} / ${DownloadFormatUtils.formatBytes(aTotal)}"
+                                DownloadNotificationManager.showActiveNotification(
+                                    context = applicationContext,
+                                    notificationId = activeNotificationId,
+                                    title = displayName,
+                                    progress = scaledPercent,
+                                    isIndeterminate = false,
+                                    cancelWorkId = id.toString(),
+                                    speed = aSpeedText,
+                                    sizeText = aSizeText,
+                                )
+                                setProgressAsync(
+                                    workDataOf(
+                                        KEY_PROGRESS to scaledPercent,
+                                        KEY_STATUS to "$audioStatus ($aSizeText)",
+                                        KEY_TITLE to displayName,
+                                        KEY_SPEED to aSpeedText,
+                                        KEY_URL to targetUrl,
+                                        KEY_AUDIO_ONLY to isAudioOnly,
+                                        KEY_PLATFORM to platform.displayName,
+                                        KEY_DOWNLOADED_BYTES to aBytes,
+                                        KEY_TOTAL_BYTES to aTotal,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                    if (tempAudioFile.exists() && tempAudioFile.length() > 0) {
+                        val muxStatus = localizedContext.getString(R.string.status_combining_media)
+                        DownloadNotificationManager.showActiveNotification(
+                            context = applicationContext,
+                            notificationId = activeNotificationId,
+                            title = muxStatus,
+                            progress = 97,
+                            isIndeterminate = true,
+                            cancelWorkId = id.toString(),
+                        )
+                        setProgress(
+                            workDataOf(
+                                KEY_PROGRESS to 97,
+                                KEY_STATUS to muxStatus,
+                                KEY_TITLE to displayName,
+                                KEY_URL to targetUrl,
+                                KEY_AUDIO_ONLY to isAudioOnly,
+                                KEY_PLATFORM to platform.displayName,
+                            )
+                        )
+                        val muxedTempName = "suzu_muxed_${System.currentTimeMillis()}.mp4"
+                        val tempMuxedFile = mediaStoreManager.createStagingTempFile(muxedTempName)
+                        val muxResult = com.suzu.downloader.downloader.AudioExtractor.muxVideoAndAudio(
+                            sourceVideo = fileToSave,
+                            sourceAudio = tempAudioFile,
+                            outputFile = tempMuxedFile,
+                        )
+                        if (muxResult.isSuccess) {
+                            fileToSave.delete()
+                            tempAudioFile.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                            MultiThreadDownloadEngine.cleanupResumeMeta(tempAudioFile)
+                            fileToSave = tempMuxedFile
+                        } else {
+                            tempAudioFile.delete()
+                            tempMuxedFile.delete()
+                        }
+                    }
+                } catch (_: Exception) {
                     tempAudioFile.delete()
                 }
             }

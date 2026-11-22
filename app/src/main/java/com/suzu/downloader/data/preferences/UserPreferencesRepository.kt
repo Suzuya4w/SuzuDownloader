@@ -39,6 +39,23 @@ class UserPreferencesRepository(
         private const val KEY_APP_LANG = "app_language"
         private const val KEY_DOWNLOAD_ONLY_WIFI = "download_only_wifi"
         private const val KEY_CUSTOM_DOWNLOAD_FOLDER = "custom_download_folder_uri"
+        private const val KEY_INITIAL_STORAGE_SCAN_DONE = "initial_storage_scan_done"
+
+        fun hasCompletedInitialScanSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_INITIAL_STORAGE_SCAN_DONE, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun setInitialScanDoneSync(context: Context, done: Boolean = true) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_INITIAL_STORAGE_SCAN_DONE, done).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getAppLanguageSync(context: Context): AppLanguage {
             return try {

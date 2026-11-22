@@ -392,6 +392,8 @@ class TikTokScraper(
         }
 
         val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
+        val hdSize = data.optLong("hd_size").takeIf { it > 0L }
+        val sdSize = data.optLong("size").takeIf { it > 0L }
 
         val formatOptions = mutableListOf<MediaFormatOption>()
         if (hdplay != null) {
@@ -402,6 +404,7 @@ class TikTokScraper(
                     downloadUrl = hdplay,
                     isVideo = true,
                     qualityLabel = "HD",
+                    fileSizeEstimate = hdSize,
                 )
             )
         }
@@ -413,6 +416,7 @@ class TikTokScraper(
                     downloadUrl = play,
                     isVideo = true,
                     qualityLabel = "SD",
+                    fileSizeEstimate = sdSize,
                 )
             )
         }

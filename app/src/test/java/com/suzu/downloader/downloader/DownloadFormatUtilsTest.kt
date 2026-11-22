@@ -1,7 +1,9 @@
 package com.suzu.downloader.downloader
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class DownloadFormatUtilsTest {
 
@@ -81,5 +83,56 @@ class DownloadFormatUtilsTest {
         assertEquals("00:45", DownloadFormatUtils.formatDuration(45_000L))
         assertEquals("03:15", DownloadFormatUtils.formatDuration(195_000L))
         assertEquals("01:05:20", DownloadFormatUtils.formatDuration(3_920_000L))
+    }
+
+    @Test
+    fun resolveUrlFromFileName_reconstructsAllSupportedPlatforms() {
+        // YouTube
+        assertEquals(
+            "https://www.youtube.com/watch?v=GLRFl26Q92s",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_YT_Bad_Omens_GLRFl26Q92s.mp4")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=GLRFl26Q92s",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_YT_Bad_Omens_GLRFl26Q92s (1).mp4")
+        )
+
+        // Facebook
+        assertEquals(
+            "https://www.facebook.com/share/v/1DHYBaPVgK/",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_FB_15K_views___868_reactions_______1795227917438.mp4")
+        )
+        assertEquals(
+            "https://www.facebook.com/share/v/1DHYBaPVgK/",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_FB_Funny_Video_1DHYBaPVgK.mp4")
+        )
+        assertEquals(
+            "https://www.facebook.com/watch/?v=1089228389478426",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_FB_Funny_Video_1089228389478426.mp4")
+        )
+
+        // TikTok
+        assertEquals(
+            "https://www.tiktok.com/@video/video/743928192381293",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_TikTok_Photo_743928192381293_1.jpg")
+        )
+
+        // Instagram
+        assertEquals(
+            "https://www.instagram.com/p/C8xyz123abc/",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Instagram_C8xyz123abc_1795227917438.mp4")
+        )
+
+        // X / Twitter
+        assertEquals(
+            "https://x.com/i/status/179505174981829102",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_X_179505174981829102_1795227917438.mp4")
+        )
+    }
+
+    @Test
+    fun probeRemoteFileSize_blankUrl_returnsNull() = runBlocking {
+        assertNull(DownloadFormatUtils.probeRemoteFileSize(""))
+        assertNull(DownloadFormatUtils.probeRemoteFileSize("   "))
     }
 }

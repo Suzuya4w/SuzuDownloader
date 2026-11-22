@@ -44,6 +44,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.downloader.DownloadFormatUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -223,11 +224,33 @@ private fun FormatOptionItem(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                val subtitleParts = mutableListOf<String>()
                 if (!option.qualityLabel.isNullOrBlank()) {
+                    subtitleParts.add(option.qualityLabel)
+                }
+                if (option.fileSizeEstimate != null && option.fileSizeEstimate > 0L) {
+                    subtitleParts.add(DownloadFormatUtils.formatBytes(option.fileSizeEstimate))
+                }
+                if (subtitleParts.isNotEmpty()) {
                     Text(
-                        text = option.qualityLabel,
+                        text = subtitleParts.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (option.fileSizeEstimate != null && option.fileSizeEstimate > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(end = 8.dp),
+                ) {
+                    Text(
+                        text = DownloadFormatUtils.formatBytes(option.fileSizeEstimate),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }

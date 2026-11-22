@@ -88,6 +88,9 @@
     <string name="clear_cache">Clear Temporary Cache</string>
     <string name="clear_cache_desc">Free up storage from incomplete staging downloads (%s)</string>
     <string name="cache_cleared">Temporary cache cleared (%s freed)</string>
+    <string name="restore_downloads">Scan &amp; Restore Downloads</string>
+    <string name="restore_downloads_desc">Scan device storage for SuzuDownloader files not listed in history</string>
+    <string name="scan">Scan</string>
 
     <!-- Notification Strings -->
     <string name="notification_channel_standby">Standby Notification</string>
@@ -140,6 +143,8 @@
     <string name="status_processing">Processing…</string>
     <string name="status_extracting_media">Extracting media info…</string>
     <string name="status_extracting_audio">Extracting audio track…</string>
+    <string name="status_downloading_audio">Downloading audio track…</string>
+    <string name="status_combining_media">Merging video &amp; audio…</string>
     <string name="status_starting_download">Starting file download…</string>
     <string name="status_downloading_percent">Downloading: %d%%</string>
     <string name="status_downloading_with_speed">Downloading: %1$d%% • %2$s</string>

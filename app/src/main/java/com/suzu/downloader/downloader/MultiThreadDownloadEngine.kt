@@ -35,7 +35,7 @@ class MultiThreadDownloadEngine(
         const val MIN_CHUNK_SIZE = 1024 * 1024 * 2L // Ambang minimal 2 MB per chunk
         const val MAX_DIRECT_THREADS = 4            // 4 paralel threads untuk direct link umum
         const val MAX_SOCIAL_THREADS = 1            // 1 thread (single stream) untuk CDN sosmed anti HTTP 429
-        const val BUFFER_SIZE = 8192
+        const val BUFFER_SIZE = 32768
         const val META_EXT = ".suzu_meta"
         private const val PROGRESS_THROTTLE_MS = 500L
 
@@ -173,10 +173,11 @@ class MultiThreadDownloadEngine(
      * Menentukan batas maksimum thread yang diizinkan untuk suatu URL berdasarkan Thread Budget Policy.
      */
     fun resolveThreadBudget(url: String): Int {
-        return if (PlatformDetector.isSocialCdn(url)) {
-            MAX_SOCIAL_THREADS
-        } else {
-            MAX_DIRECT_THREADS
+        val lower = url.lowercase()
+        return when {
+            lower.contains("googlevideo.com") -> MAX_DIRECT_THREADS // 4 threads untuk YouTube agar tidak terkena throttling ~91 KB/s dari CDN Google Video
+            PlatformDetector.isSocialCdn(url) -> MAX_SOCIAL_THREADS
+            else -> MAX_DIRECT_THREADS
         }
     }
 
@@ -206,6 +207,29 @@ class MultiThreadDownloadEngine(
             }
         } catch (_: Exception) {
             // Jika HEAD gagal (misal server menolak method HEAD), biarkan lanjut ke fallback
+        }
+
+        // Probe cadangan via HTTP Range bytes=0-0 jika HEAD tidak mengembalikan panjang konten / Accept-Ranges
+        if (contentLength <= 0 || !acceptRanges) {
+            try {
+                val probeRequest = Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-0")
+                    .build()
+                client.newCall(probeRequest).execute().use { response ->
+                    if (response.code == 206) {
+                        acceptRanges = true
+                        val contentRange = response.header("Content-Range")
+                        if (!contentRange.isNullOrBlank()) {
+                            val total = contentRange.substringAfterLast('/').toLongOrNull()
+                            if (total != null && total > 0) {
+                                contentLength = total
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
 
         // 2. Evaluasi kebijakan batas thread (Thread Budget Policy)

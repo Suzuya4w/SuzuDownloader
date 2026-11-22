@@ -28,8 +28,8 @@ class FacebookScraper(
         const val MOBILE_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro Build/UD1A.231105.004) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.113 Mobile Safari/537.36"
         const val CRAWLER_USER_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
-        private val FB_ID_PATTERN = Pattern.compile(
-            "(?:reel|videos|watch/?\\?v=|share/v/|share/r/)/([a-zA-Z0-9_-]+)",
+        val FB_ID_PATTERN = Pattern.compile(
+            "(?:reel/|reels/|videos/|share/v/|share/r/|watch/?\\?v=)([a-zA-Z0-9_-]+)",
             Pattern.CASE_INSENSITIVE
         )
 

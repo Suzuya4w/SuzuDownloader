@@ -9,9 +9,12 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.network.NewPipeDownloader
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.ui.util.LocaleHelper
+import org.schabi.newpipe.extractor.NewPipe
 
 val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "suzu_preferences")
 
@@ -37,6 +40,12 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         database = AppDatabase.getInstance(this)
         downloadRepository = DownloadRepository(database.downloadHistoryDao())
         userPreferencesRepository = UserPreferencesRepository(preferencesDataStore, this)
+
+        // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
+        try {
+            NewPipe.init(NewPipeDownloader(NetworkClientProvider.defaultClient))
+        } catch (_: Exception) {
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

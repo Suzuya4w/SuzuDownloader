@@ -45,6 +45,7 @@ object DownloadWorkManager {
         customTitle: String? = null,
         directMediaUrl: String? = null,
         thumbnailUri: String? = null,
+        audioUrl: String? = null,
     ): UUID {
         val isWifiOnly = UserPreferencesRepository.getDownloadOnlyWifiSync(context)
         val networkType = if (isWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
@@ -65,6 +66,9 @@ object DownloadWorkManager {
         }
         if (!thumbnailUri.isNullOrBlank()) {
             inputBuilder.putString(DownloadWorker.KEY_THUMBNAIL_URL, thumbnailUri)
+        }
+        if (!audioUrl.isNullOrBlank()) {
+            inputBuilder.putString(DownloadWorker.KEY_AUDIO_URL, audioUrl)
         }
 
         val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()

@@ -87,6 +87,9 @@
     <string name="clear_cache">Bersihkan Cache Sementara</string>
     <string name="clear_cache_desc">Bebaskan memori dari sisa berkas unduhan sementara (%s)</string>
     <string name="cache_cleared">Cache sementara berhasil dibersihkan (%s dibebaskan)</string>
+    <string name="restore_downloads">Pindai &amp; Pulihkan Unduhan</string>
+    <string name="restore_downloads_desc">Pindai memori perangkat untuk file SuzuDownloader yang belum tercatat di riwayat</string>
+    <string name="scan">Pindai</string>
 
     <!-- Notifikasi Strings -->
     <string name="notification_channel_standby">Notifikasi Siaga</string>
@@ -140,6 +143,8 @@
     <string name="status_processing">Memproses…</string>
     <string name="status_extracting_media">Mengekstrak informasi media…</string>
     <string name="status_extracting_audio">Mengekstrak track audio…</string>
+    <string name="status_downloading_audio">Mengunduh track audio…</string>
+    <string name="status_combining_media">Menggabungkan video &amp; audio…</string>
     <string name="status_starting_download">Memulai pengunduhan file…</string>
     <string name="status_downloading_percent">Mengunduh: %d%%</string>
     <string name="status_downloading_with_speed">Mengunduh: %1$d%% • %2$s</string>

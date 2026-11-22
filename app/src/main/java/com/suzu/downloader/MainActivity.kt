@@ -319,7 +319,7 @@ fun MainApp(
                     onRetryDownload = homeViewModel::retryDownload,
                     onHistoryItemClick = homeViewModel::onHistoryItemClick,
                     onDeleteItem = { item, deletePhysical ->
-                        homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri)
+                        homeViewModel.deleteHistory(item.id, deletePhysical, item.mediaUri, item.fileName)
                     },
                     onBulkDelete = { items, deletePhysical ->
                         homeViewModel.deleteMultipleHistory(items, deletePhysical)
@@ -398,6 +398,7 @@ fun MainApp(
                             onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
                             stagingCacheBytes = settingsUiState.stagingCacheBytes,
                             onClearStagingCache = settingsViewModel::clearStagingCache,
+                            onScanAndRestoreDownloads = settingsViewModel::scanAndRestoreDownloads,
                             onClearAllHistory = settingsViewModel::clearAllHistory,
                             onOpenUpdateUrl = { url ->
                                 try {

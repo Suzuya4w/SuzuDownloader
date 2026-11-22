@@ -97,6 +97,7 @@ fun SettingsScreen(
     onOpenUpdateUrl: (String) -> Unit = {},
     stagingCacheBytes: Long = 0L,
     onClearStagingCache: () -> Unit = {},
+    onScanAndRestoreDownloads: () -> Unit = {},
     onClearAllHistory: () -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
@@ -376,6 +377,33 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable(enabled = stagingCacheBytes > 0L) {
                         onClearStagingCache()
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.restore_downloads))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.restore_downloads_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        FilledTonalButton(
+                            onClick = onScanAndRestoreDownloads,
+                        ) {
+                            Text(stringResource(R.string.scan))
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        onScanAndRestoreDownloads()
                     },
                 )
             }

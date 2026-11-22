@@ -144,9 +144,9 @@ class MediaStoreManager(private val context: Context) {
         }
 
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "(${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'Suzu_%' OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?)"
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
         } else {
-            "(${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'Suzu_%' OR ${MediaStore.MediaColumns.DATA} LIKE ?)"
+            "${MediaStore.MediaColumns.DATA} LIKE ?"
         }
         val selectionArgs = arrayOf("%$folderName%")
 
@@ -165,7 +165,8 @@ class MediaStoreManager(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
                     val displayName = cursor.getString(nameCol) ?: continue
-                    if (!seenFileNames.add(displayName)) continue
+                    val normalizedKey = displayName.lowercase().trim()
+                    if (!seenFileNames.add(normalizedKey)) continue
 
                     val dateAdded = if (dateCol != -1) cursor.getLong(dateCol) * 1000L else System.currentTimeMillis()
                     val itemUri = ContentUris.withAppendedId(contentUri, mediaId)
@@ -192,6 +193,7 @@ class MediaStoreManager(private val context: Context) {
             fileName.contains("_TikTok_", ignoreCase = true) -> "TikTok"
             fileName.contains("_Instagram_", ignoreCase = true) || fileName.contains("_IG_", ignoreCase = true) -> "Instagram"
             fileName.contains("_X_", ignoreCase = true) || fileName.contains("Twitter", ignoreCase = true) -> "X"
+            fileName.contains("_YT_", ignoreCase = true) || fileName.contains("YouTube", ignoreCase = true) -> "YouTube"
             else -> "Direct"
         }
     }
@@ -213,7 +215,8 @@ class MediaStoreManager(private val context: Context) {
             for (file in files) {
                 if (file.isDirectory || file.length() == 0L) continue
                 val name = file.name
-                if (!seenFileNames.add(name)) continue
+                val normalizedKey = name.lowercase().trim()
+                if (!seenFileNames.add(normalizedKey)) continue
 
                 val lower = name.lowercase()
                 val isVideo = lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov")
@@ -261,22 +264,124 @@ class MediaStoreManager(private val context: Context) {
     }
 
     /**
-     * Menghapus file fisik media dari penyimpanan perangkat (MediaStore / publik).
+     * Menghapus file fisik media dari penyimpanan perangkat (MediaStore / publik / SAF).
+     * Melakukan penghapusan komprehensif pada URI MediaStore, berkas fisik langsung di folder SuzuDownloader,
+     * serta dokumen SAF jika menggunakan folder kustom.
      */
-    fun deletePhysicalMedia(mediaUriString: String?): Boolean {
-        if (mediaUriString.isNullOrBlank()) return false
-        return try {
-            val uri = Uri.parse(mediaUriString)
-            if (uri.scheme.equals("file", ignoreCase = true)) {
-                val file = File(uri.path.orEmpty())
-                if (file.exists()) file.delete() else true
-            } else {
-                val deletedRows = context.contentResolver.delete(uri, null, null)
-                deletedRows > 0
-            }
-        } catch (_: Exception) {
-            false
+    fun deletePhysicalMedia(mediaUriString: String?, fileName: String? = null): Boolean {
+        var anyDeleted = false
+
+        // 1. Tangani via mediaUriString jika tersedia
+        if (!mediaUriString.isNullOrBlank()) {
+            try {
+                val uri = Uri.parse(mediaUriString)
+                when {
+                    uri.scheme.equals("file", ignoreCase = true) -> {
+                        val file = File(uri.path.orEmpty())
+                        if (file.exists() && file.delete()) {
+                            anyDeleted = true
+                        }
+                    }
+                    DocumentsContract.isDocumentUri(context, uri) -> {
+                        if (DocumentsContract.deleteDocument(context.contentResolver, uri)) {
+                            anyDeleted = true
+                        }
+                    }
+                    else -> {
+                        // MediaStore URI: coba ambil path fisik riil dari DATA column
+                        try {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(MediaStore.MediaColumns.DATA),
+                                null,
+                                null,
+                                null
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                                    if (idx != -1) {
+                                        val rawPath = cursor.getString(idx)
+                                        if (!rawPath.isNullOrBlank()) {
+                                            val f = File(rawPath)
+                                            if (f.exists() && f.delete()) {
+                                                anyDeleted = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+
+                        // Hapus entri record dari ContentResolver
+                        val rows = context.contentResolver.delete(uri, null, null)
+                        if (rows > 0) {
+                            anyDeleted = true
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
         }
+
+        // 2. Tangani via fileName (bersihkan file fisik di direktori publik SuzuDownloader)
+        val targetName = fileName ?: mediaUriString?.substringAfterLast('/')?.substringBefore('?')
+        if (!targetName.isNullOrBlank()) {
+            val publicDirs = listOf(
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
+            )
+            for (dir in publicDirs) {
+                try {
+                    val candidate = File(dir, targetName)
+                    if (candidate.exists() && candidate.delete()) {
+                        anyDeleted = true
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // Hapus setiap entri yang tersisa di MediaStore berdasarkan DISPLAY_NAME
+            val collections = mutableListOf(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                collections.add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+            }
+            collections.add(MediaStore.Files.getContentUri("external"))
+
+            for (collection in collections) {
+                try {
+                    context.contentResolver.query(
+                        collection,
+                        arrayOf(MediaStore.MediaColumns._ID),
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(targetName),
+                        null
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                        val ids = mutableListOf<Long>()
+                        while (cursor.moveToNext()) {
+                            ids.add(cursor.getLong(idCol))
+                        }
+                        for (id in ids) {
+                            val rowUri = ContentUris.withAppendedId(collection, id)
+                            if (context.contentResolver.delete(rowUri, null, null) > 0) {
+                                anyDeleted = true
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // Bersihkan staging cache jika ada
+            cleanupStagingFile(targetName)
+        }
+
+        // Jika file sudah tidak eksis sama sekali, operasi berhasil
+        val stillExists = checkMediaExists(mediaUriString)
+        return anyDeleted || !stillExists
     }
 
     private enum class StorageCategory {

@@ -156,6 +156,30 @@ class SettingsViewModel(
         }
     }
 
+    fun scanAndRestoreDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (application == null) return@launch
+            val mediaStoreManager = MediaStoreManager(application)
+            val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
+            var restoredCount = 0
+            for (file in existingOnDisk) {
+                if (!downloadRepository.existsByFileName(file.fileName)) {
+                    val restoredUrl = DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
+                    val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
+                    downloadRepository.insert(fileToInsert)
+                    restoredCount++
+                }
+            }
+            UserPreferencesRepository.setInitialScanDoneSync(application, true)
+            val msg = if (restoredCount > 0) {
+                "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
+            } else {
+                "Penyimpanan sinkron (tidak ada file unduhan baru yang ditemukan)"
+            }
+            _uiEvent.emit(SettingsUiEvent.ShowToast(msg))
+        }
+    }
+
     fun setCustomDownloadFolder(uriString: String?) {
         viewModelScope.launch {
             preferencesRepository.setCustomDownloadFolderUri(uriString)

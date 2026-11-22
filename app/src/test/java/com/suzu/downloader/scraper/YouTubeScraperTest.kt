@@ -41,6 +41,29 @@ class YouTubeScraperTest {
     }
 
     @Test
+    fun testRealYouTubeExtraction() {
+        try {
+            org.schabi.newpipe.extractor.NewPipe.init(
+                com.suzu.downloader.data.network.NewPipeDownloader()
+            )
+            val info = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            println("EXTRACTED TITLE: " + info.name)
+            println("VIDEO STREAMS COUNT: " + info.videoStreams?.size)
+            println("VIDEO ONLY STREAMS COUNT: " + info.videoOnlyStreams?.size)
+            println("AUDIO STREAMS COUNT: " + info.audioStreams?.size)
+            info.videoOnlyStreams?.take(3)?.forEach {
+                println("VIDEO ONLY: " + it.resolution + " / " + it.format?.name + " -> " + it.content?.take(50))
+            }
+            info.audioStreams?.take(3)?.forEach {
+                println("AUDIO: " + it.averageBitrate + " / " + it.format?.name + " -> " + it.content?.take(50))
+            }
+        } catch (e: Exception) {
+            println("EXTRACTION EXCEPTION: " + e.javaClass.name + " -> " + e.message)
+            e.printStackTrace()
+        }
+    }
+
+    @Test
     fun parseCobaltJson_withStreamAndAudio_createsMediaItemAndOptions() {
         val cobaltJson = """
             {

@@ -3,6 +3,7 @@ package com.suzu.downloader.scraper
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.network.NewPipeDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,12 +11,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.IOException
 import java.util.regex.Pattern
 
 /**
  * Scraper untuk mengekstraksi video dan audio dari YouTube (Video reguler & YouTube Shorts)
- * menggunakan extractor API publik yang ringan tanpa perlu mem-bundle binary yt-dlp.
+ * menggunakan NewPipeExtractor native on-device secara langsung tanpa perlu mem-bundle binary python/yt-dlp.
  */
 class YouTubeScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
@@ -44,6 +47,18 @@ class YouTubeScraper(
         }
     }
 
+    private fun ensureNewPipeInitialized() {
+        try {
+            if (NewPipe.getDownloader() == null) {
+                NewPipe.init(NewPipeDownloader(client))
+            }
+        } catch (_: Exception) {
+            try {
+                NewPipe.init(NewPipeDownloader(client))
+            } catch (_: Exception) {}
+        }
+    }
+
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
             val videoId = extractVideoId(url)
@@ -51,7 +66,16 @@ class YouTubeScraper(
 
             val canonicalUrl = "https://www.youtube.com/watch?v=$videoId"
 
-            // 1. Ambil judul & thumbnail asli via YouTube oEmbed
+            // 1. Prioritas Utama: Ekstraksi Native langsung di perangkat via NewPipeExtractor
+            try {
+                ensureNewPipeInitialized()
+                val nativeItem = extractViaNewPipe(canonicalUrl, videoId)
+                if (nativeItem != null) return@runCatching nativeItem
+            } catch (_: Exception) {
+                // Fallback ke metode API jika ada kendala
+            }
+
+            // Fallback: Ambil judul & thumbnail via YouTube oEmbed
             val (oEmbedTitle, oEmbedThumb) = fetchOEmbedInfo(canonicalUrl)
             val thumbnail = oEmbedThumb
                 ?: "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
@@ -64,26 +88,143 @@ class YouTubeScraper(
 
             val fileName = "Suzu_YT_${cleanTitlePrefix}_${videoId}.mp4"
 
-            // 2. Coba ekstraksi dari Cobalt instances
+            // 2. Fallback: Coba Cobalt instances
             for (instance in COBALT_INSTANCES) {
                 try {
                     val item = extractFromCobalt(instance, canonicalUrl, videoId, fileName, thumbnail)
                     if (item != null) return@runCatching item
-                } catch (_: Exception) {
-                }
+                } catch (_: Exception) {}
             }
 
-            // 3. Fallback: Coba ekstraksi dari Invidious public instances
+            // 3. Fallback: Coba Invidious instances
             for (instance in INVIDIOUS_INSTANCES) {
                 try {
                     val item = extractFromInvidious(instance, videoId, fileName, thumbnail)
                     if (item != null) return@runCatching item
-                } catch (_: Exception) {
-                }
+                } catch (_: Exception) {}
             }
 
-            throw IOException("Gagal mengekstrak video YouTube dari seluruh instance API. Silakan periksa koneksi internet atau coba beberapa saat lagi.")
+            throw IOException("Gagal mengekstrak video YouTube. Pastikan video bersifat publik dan koneksi internet stabil.")
         }
+    }
+
+    fun extractViaNewPipe(canonicalUrl: String, videoId: String): MediaItem? {
+        val streamInfo = StreamInfo.getInfo(canonicalUrl)
+        val title = streamInfo.name.orEmpty().ifBlank { "YouTube_$videoId" }
+        val cleanTitlePrefix = title
+            .replace(Regex("[^a-zA-Z0-9_.-]"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "YouTube_$videoId" }
+
+        val thumbUrl = streamInfo.thumbnails?.firstOrNull()?.url
+            ?: "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
+
+        val formatOptions = mutableListOf<MediaFormatOption>()
+
+        // 1. Audio Streams (M4A / Opus)
+        val audioStreams = streamInfo.audioStreams.orEmpty()
+        var bestAudioUrl: String? = null
+        var bestM4aUrl: String? = null
+
+        for (aStream in audioStreams) {
+            val aUrl = aStream.content
+            if (aUrl.isNullOrBlank()) continue
+            val formatName = aStream.format?.getName() ?: "m4a"
+            val bitrate = if (aStream.averageBitrate > 0) "${aStream.averageBitrate}kbps" else "Audio"
+
+            if (bestM4aUrl == null && (formatName.equals("m4a", ignoreCase = true) || formatName.contains("mp4", ignoreCase = true))) {
+                bestM4aUrl = aUrl
+            }
+            if (bestAudioUrl == null) {
+                bestAudioUrl = aUrl
+            }
+
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "yt_native_audio_${bitrate}_$formatName",
+                    label = "Audio ($bitrate $formatName)",
+                    downloadUrl = aUrl,
+                    isVideo = false,
+                    qualityLabel = bitrate,
+                    ext = if (formatName.contains("m4a", ignoreCase = true)) "m4a" else "mp3",
+                )
+            )
+        }
+
+        val primaryAudioUrl = bestM4aUrl ?: bestAudioUrl
+
+        // 2. Progressive Video Streams (jika tersedia, video + audio menyatu)
+        val videoStreams = streamInfo.videoStreams.orEmpty()
+        var bestVideoUrl: String? = null
+
+        for (vStream in videoStreams) {
+            val streamUrl = vStream.content
+            if (streamUrl.isNullOrBlank()) continue
+            val quality = vStream.resolution ?: "Video"
+            val formatName = vStream.format?.getName() ?: "mp4"
+
+            if (bestVideoUrl == null) {
+                bestVideoUrl = streamUrl
+            }
+
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "yt_native_${quality}_$formatName",
+                    label = "$quality (MP4)",
+                    downloadUrl = streamUrl,
+                    isVideo = true,
+                    qualityLabel = quality,
+                    ext = formatName,
+                )
+            )
+        }
+
+        // 3. Video-Only Streams (DASH) - MP4 (H.264)
+        // YouTube modern memisahkan aliran video & audio, sehingga videoOnlyStreams adalah sumber utama 1080p, 720p, 480p, 360p
+        val videoOnlyStreams = streamInfo.videoOnlyStreams.orEmpty()
+        for (voStream in videoOnlyStreams) {
+            val streamUrl = voStream.content
+            if (streamUrl.isNullOrBlank()) continue
+            val formatName = voStream.format?.getName() ?: ""
+            val isMp4 = formatName.contains("mp4", ignoreCase = true) || formatName.contains("mpeg", ignoreCase = true)
+            if (!isMp4) continue
+
+            val quality = voStream.resolution ?: "Video"
+            if (bestVideoUrl == null) {
+                bestVideoUrl = streamUrl
+            }
+
+            if (formatOptions.none { it.qualityLabel == quality && it.isVideo }) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "yt_native_vo_${quality}_mp4",
+                        label = "$quality (MP4)",
+                        downloadUrl = streamUrl,
+                        isVideo = true,
+                        qualityLabel = quality,
+                        ext = "mp4",
+                    )
+                )
+            }
+        }
+
+        if (bestVideoUrl == null && primaryAudioUrl == null) return null
+
+        val primaryUrl = bestVideoUrl ?: primaryAudioUrl!!
+        val isVideo = bestVideoUrl != null
+        val ext = if (isVideo) "mp4" else "m4a"
+        val fileName = "Suzu_YT_${cleanTitlePrefix}_$videoId.$ext"
+
+        return MediaItem(
+            title = fileName,
+            downloadUrls = listOf(primaryUrl),
+            isVideo = isVideo,
+            sourcePlatform = "YouTube",
+            thumbnailUri = thumbUrl,
+            audioUrl = primaryAudioUrl,
+            formatOptions = formatOptions,
+        )
     }
 
     private fun fetchOEmbedInfo(url: String): Pair<String?, String?> {
@@ -231,6 +372,7 @@ class YouTubeScraper(
             val streamUrl = stream.optString("url")
             val container = stream.optString("container")
             val quality = stream.optString("qualityLabel")
+            val clen = stream.optString("clen").toLongOrNull() ?: stream.optLong("contentLength").takeIf { it > 0L }
             if (streamUrl.isNotBlank() && (container.equals("mp4", ignoreCase = true) || streamUrl.contains(".mp4"))) {
                 if (bestVideoUrl == null) {
                     bestVideoUrl = streamUrl
@@ -242,6 +384,7 @@ class YouTubeScraper(
                         downloadUrl = streamUrl,
                         isVideo = true,
                         qualityLabel = quality,
+                        fileSizeEstimate = clen,
                     )
                 )
             }

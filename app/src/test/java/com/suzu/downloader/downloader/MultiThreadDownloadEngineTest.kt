@@ -23,6 +23,14 @@ class MultiThreadDownloadEngineTest {
     }
 
     @Test
+    fun resolveThreadBudget_youtubeCdn_returnsMaxDirectThreads() {
+        val youtubeUrl = "https://rr1---sn-4g5ednss.googlevideo.com/videoplayback?expire=123"
+        val budget = engine.resolveThreadBudget(youtubeUrl)
+        assertEquals(MultiThreadDownloadEngine.MAX_DIRECT_THREADS, budget)
+        assertEquals(4, budget)
+    }
+
+    @Test
     fun resolveThreadBudget_directHosting_returnsMaxDirectThreads() {
         val directUrl = "https://example.com/downloads/file.zip"
         val budget = engine.resolveThreadBudget(directUrl)

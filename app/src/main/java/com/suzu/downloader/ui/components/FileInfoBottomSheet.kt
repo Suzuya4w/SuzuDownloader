@@ -328,10 +328,14 @@ fun FileInfoBottomSheet(
                         )
                     }
 
-                    val isHttpUrl = !sourceUrl.isNullOrBlank() &&
-                            (sourceUrl.startsWith("http://", ignoreCase = true) || sourceUrl.startsWith("https://", ignoreCase = true))
+                    val effectiveSourceUrl = if (!sourceUrl.isNullOrBlank() &&
+                            (sourceUrl.startsWith("http://", ignoreCase = true) || sourceUrl.startsWith("https://", ignoreCase = true))) {
+                        sourceUrl
+                    } else {
+                        DownloadFormatUtils.resolveUrlFromFileName(fileName)
+                    }
 
-                    if (isHttpUrl) {
+                    if (!effectiveSourceUrl.isNullOrBlank()) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = stringResource(R.string.file_info_source_url),
@@ -340,7 +344,7 @@ fun FileInfoBottomSheet(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = sourceUrl.orEmpty(),
+                                text = effectiveSourceUrl,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
@@ -354,7 +358,7 @@ fun FileInfoBottomSheet(
                                 OutlinedButton(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Source URL", sourceUrl))
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Source URL", effectiveSourceUrl))
                                         Toast.makeText(
                                             context,
                                             context.getString(R.string.copied_to_clipboard),
@@ -378,7 +382,7 @@ fun FileInfoBottomSheet(
                                 OutlinedButton(
                                     onClick = {
                                         try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(sourceUrl))
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(effectiveSourceUrl))
                                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                             context.startActivity(intent)
                                         } catch (_: Exception) {
