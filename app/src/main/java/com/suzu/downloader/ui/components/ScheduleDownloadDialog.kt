@@ -1,5 +1,6 @@
 package com.suzu.downloader.ui.components
 
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Wifi
@@ -132,31 +134,62 @@ fun ScheduleDownloadDialog(
         timeFormatter.format(Date(selectedTimestamp))
     }
     val customTimeFormatted = remember(selectedTimestamp) {
-        hourMinuteFormatter.format(Date(selectedTimestamp))
+        val nowCal = Calendar.getInstance()
+        val targetCal = Calendar.getInstance().apply { timeInMillis = selectedTimestamp }
+        val isToday = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR) &&
+                nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+        nowCal.add(Calendar.DAY_OF_YEAR, 1)
+        val isTomorrow = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR) &&
+                nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+
+        val timeStr = hourMinuteFormatter.format(Date(selectedTimestamp))
+        when {
+            isToday -> timeStr
+            isTomorrow -> "$timeStr (+1h)"
+            else -> SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(selectedTimestamp))
+        }
     }
 
-    fun showCustomTimePicker() {
+    fun showCustomDateTimePicker() {
         val initialCal = Calendar.getInstance().apply { timeInMillis = selectedTimestamp }
         val is24Hour = DateFormat.is24HourFormat(context)
-        TimePickerDialog(
+
+        // 1. Munculkan DatePickerDialog (bebas pilih tanggal hari ini, esok, minggu depan, dll.)
+        val datePickerDialog = DatePickerDialog(
             context,
-            { _, hourOfDay, minute ->
-                val targetCal = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    set(Calendar.MINUTE, minute)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                    if (timeInMillis <= System.currentTimeMillis()) {
-                        add(Calendar.DAY_OF_YEAR, 1)
-                    }
-                }
-                selectedTimestamp = targetCal.timeInMillis
-                selectedPreset = SchedulePreset.CUSTOM
+            { _, year, month, dayOfMonth ->
+                // 2. Begitu tanggal dipilih, langsung buka TimePickerDialog untuk menentukan jam & menit
+                val timePickerDialog = TimePickerDialog(
+                    context,
+                    { _, hourOfDay, minute ->
+                        val targetCal = Calendar.getInstance().apply {
+                            set(Calendar.YEAR, year)
+                            set(Calendar.MONTH, month)
+                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                            set(Calendar.HOUR_OF_DAY, hourOfDay)
+                            set(Calendar.MINUTE, minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        if (targetCal.timeInMillis <= System.currentTimeMillis()) {
+                            targetCal.timeInMillis = System.currentTimeMillis() + 60 * 1000L
+                        }
+                        selectedTimestamp = targetCal.timeInMillis
+                        selectedPreset = SchedulePreset.CUSTOM
+                    },
+                    initialCal.get(Calendar.HOUR_OF_DAY),
+                    initialCal.get(Calendar.MINUTE),
+                    is24Hour,
+                )
+                timePickerDialog.show()
             },
-            initialCal.get(Calendar.HOUR_OF_DAY),
-            initialCal.get(Calendar.MINUTE),
-            is24Hour,
-        ).show()
+            initialCal.get(Calendar.YEAR),
+            initialCal.get(Calendar.MONTH),
+            initialCal.get(Calendar.DAY_OF_MONTH),
+        )
+        // Batasi tanggal minimal adalah hari ini agar tidak memilih masa lalu
+        datePickerDialog.datePicker.minDate = System.currentTimeMillis() - 1000L
+        datePickerDialog.show()
     }
 
     // Dialog Konfirmasi Khusus Baterai jika pengguna langsung menekan Konfirmasi tanpa mengecualikan baterai
@@ -284,7 +317,7 @@ fun ScheduleDownloadDialog(
                     )
                     FilterChip(
                         selected = selectedPreset == SchedulePreset.CUSTOM,
-                        onClick = { showCustomTimePicker() },
+                        onClick = { showCustomDateTimePicker() },
                         label = {
                             Text(
                                 if (selectedPreset == SchedulePreset.CUSTOM) {
@@ -296,7 +329,7 @@ fun ScheduleDownloadDialog(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Alarm,
+                                imageVector = Icons.Default.CalendarToday,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -306,9 +339,9 @@ fun ScheduleDownloadDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Kartu Ringkasan Target Waktu (Interaktif: bisa ditekan untuk langsung atur jam)
+                // Kartu Ringkasan Target Waktu (Interaktif: bisa ditekan untuk langsung atur tanggal & jam)
                 Surface(
-                    onClick = { showCustomTimePicker() },
+                    onClick = { showCustomDateTimePicker() },
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                     modifier = Modifier.fillMaxWidth(),

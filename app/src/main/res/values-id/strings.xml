@@ -271,9 +271,10 @@
     <string name="schedule_preset_2am">02:00 Dini Hari</string>
     <string name="schedule_preset_1h">+1 Jam ke Depan</string>
     <string name="schedule_preset_3h">+3 Jam ke Depan</string>
-    <string name="schedule_preset_custom">Pilih Jam…</string>
+    <string name="schedule_preset_custom">Pilih Tanggal &amp; Jam…</string>
     <string name="schedule_preset_custom_val">Kustom: %s</string>
     <string name="schedule_change_time">Ubah</string>
+    <string name="schedule_empty_url_warning">Tempel tautan media terlebih dahulu sebelum menjadwalkan unduhan</string>
     <string name="schedule_network_label">Syarat Jaringan</string>
     <string name="schedule_network_any">Semua Jaringan</string>
     <string name="schedule_network_wifi">Hanya Wi-Fi</string>

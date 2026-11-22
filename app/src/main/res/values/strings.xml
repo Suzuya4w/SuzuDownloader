@@ -278,9 +278,10 @@
     <string name="schedule_preset_2am">02:00 AM</string>
     <string name="schedule_preset_1h">+1 Hour</string>
     <string name="schedule_preset_3h">+3 Hours</string>
-    <string name="schedule_preset_custom">Custom Time…</string>
+    <string name="schedule_preset_custom">Pick Date &amp; Time…</string>
     <string name="schedule_preset_custom_val">Custom: %s</string>
     <string name="schedule_change_time">Change</string>
+    <string name="schedule_empty_url_warning">Please paste or enter a media link first before scheduling download</string>
     <string name="schedule_network_label">Network Requirement</string>
     <string name="schedule_network_any">Any Network</string>
     <string name="schedule_network_wifi">Wi-Fi Only</string>

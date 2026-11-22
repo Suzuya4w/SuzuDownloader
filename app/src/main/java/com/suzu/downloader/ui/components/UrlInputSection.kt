@@ -97,7 +97,7 @@ fun UrlInputSection(
             val targetUrls = if (validUrls.isNotEmpty()) validUrls else listOf(urlText.trim())
             onScheduleClick?.invoke(targetUrls, isAudioOnly)
         } else {
-            Toast.makeText(context, context.getString(R.string.search_hint), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.schedule_empty_url_warning), Toast.LENGTH_SHORT).show()
         }
     }
 
