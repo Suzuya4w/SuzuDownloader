@@ -87,6 +87,36 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_redditUrls_returnsReddit() {
+        val urls = listOf(
+            "https://www.reddit.com/r/funny/comments/1abcde/funny_video/",
+            "https://reddit.com/r/Android/s/uniqueShareCode",
+            "https://redd.it/1abcde",
+            "https://m.reddit.com/r/memes/comments/xyz123/",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai REDDIT: $url", SupportedPlatform.REDDIT, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_pinterestUrls_returnsPinterest() {
+        val urls = listOf(
+            "https://www.pinterest.com/pin/123456789012345678/",
+            "https://pinterest.com/pin/987654321/",
+            "https://pin.it/abc1234",
+            "https://www.pinterest.co.uk/pin/123456789/",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai PINTEREST: $url", SupportedPlatform.PINTEREST, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_directLinks_returnsDirectLink() {
         val urls = listOf(
             "https://example.com/files/installer.apk",
@@ -126,6 +156,9 @@ class PlatformDetectorTest {
             "https://video.twimg.com/ext_tw_video/1789/pu/vid/avc1/720x1280/abc.mp4",
             "https://rr1---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
             "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+            "https://v.redd.it/abcdefg/DASH_720.mp4",
+            "https://i.redd.it/abcdefg.jpg",
+            "https://i.pinimg.com/originals/ab/cd/ef/abcdef.jpg",
         )
 
         socialCdnUrls.forEach { url ->

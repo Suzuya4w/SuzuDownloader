@@ -11,6 +11,8 @@ enum class SupportedPlatform(val displayName: String) {
     TIKTOK("TikTok"),
     X("X"),
     YOUTUBE("YouTube"),
+    REDDIT("Reddit"),
+    PINTEREST("Pinterest"),
     DIRECT_LINK("Direct"),
     UNKNOWN("Other");
 

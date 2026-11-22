@@ -123,12 +123,16 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [x] `CookieInterceptor`: Penanganan session cookies via `InMemoryCookieJar`.
   - [x] Timeout dinamis (15-30 detik) dan mekanisme retry otomatis dengan exponential backoff (`RetryInterceptor`).
 - [x] **4.3. URL Router / Platform Detector (`scraper/PlatformDetector.kt`)**
-  - [x] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, TikTok, X, serta `DIRECT_LINK`.
+  - [x] Fungsi `detectPlatform(url: String): SupportedPlatform` dengan Regex untuk Instagram, Facebook, TikTok, X, YouTube, Reddit, Pinterest, serta `DIRECT_LINK`.
 - [x] **4.4. Scraper Strategy Interface & Implementasi (`scraper/`)**
   - [x] Interface `MediaScraper`: `suspend fun extract(url: String): Result<MediaItem>`
   - [x] `InstagramScraper`: Ekstraksi Reel / Post / Carousel via Jsoup & anonymous endpoint.
+  - [x] `FacebookScraper`: Ekstraksi Reel / Video publik via HTML parser & graph fallback.
   - [x] `TikTokScraper`: Ekstraksi video tanpa watermark via API & Jsoup HTML fallback.
   - [x] `XScraper`: Ekstraksi video / foto dari post status X/Twitter via Syndication API & OpenGraph fallback.
+  - [x] `YouTubeScraper`: Ekstraksi video/audio via NewPipeExtractor native + Cobalt/Invidious fallback.
+  - [x] `RedditScraper`: Ekstraksi video DASH (audio dinamis), galeri multi-foto, & gambar i.redd.it dengan follow-redirect (/s/) dan User-Agent khusus.
+  - [x] `PinterestScraper`: Ekstraksi foto resolusi penuh (originals) dan video MP4 progresif via __PWS_DATA__ JSON & follow-redirect (pin.it).
   - [x] `DirectLinkScraper`: Ekstraksi nama file dan tipe media untuk unduhan langsung.
   - [x] `ScraperFactory`: Router instansiasi scraper berdasarkan platform terdeteksi.
 - [x] **4.5. Universal Multi-Threaded Segmented Engine (`downloader/MultiThreadDownloadEngine.kt`)**

@@ -104,9 +104,9 @@ Aplikasi memiliki dua mesin pengunduh utama: **Scraper Engine** (untuk konten me
 
 1. **Input Diterima:** URL masuk dari Notifikasi Pintas (Direct Reply), Share Intent, atau Input Manual.
 2. **URL Router (`PlatformDetector`):** Memeriksa URL menggunakan *Regex*:
-   - Jika domain berasal dari **Instagram, TikTok, atau X**: Diarahkan ke **Scraper Engine**.
+   - Jika domain berasal dari **Instagram, Facebook, TikTok, X, YouTube, Reddit, atau Pinterest**: Diarahkan ke **Scraper Engine**.
    - Jika berupa tautan file langsung (`.mp4`, `.zip`, `.pdf`, `.apk`, Google Drive direct, server umum, dll): Langsung diarahkan ke **Multi-Threaded Segmented Engine**.
-3. **Scraper Interface (Sosmed):** Kelas spesifik (`InstagramScraper`, `TikTokScraper`, `XScraper`) mengekstrak URL *raw media* menggunakan `Jsoup` atau endpoint anonim/publik.
+3. **Scraper Interface (Sosmed):** Kelas spesifik (`InstagramScraper`, `FacebookScraper`, `TikTokScraper`, `XScraper`, `YouTubeScraper`, `RedditScraper`, `PinterestScraper`) mengekstrak URL *raw media* menggunakan `Jsoup`, API endpoint, atau parser internal.
 4. **Output Model:** Menghasilkan objek data seragam (`MediaItem`).
 
 ### 8.2. Struktur Model Data (`MediaItem.kt`)

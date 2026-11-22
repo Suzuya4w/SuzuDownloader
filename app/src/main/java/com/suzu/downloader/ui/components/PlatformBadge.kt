@@ -50,6 +50,16 @@ fun PlatformBadge(
             Color.White,
             "YouTube",
         )
+        SupportedPlatform.REDDIT -> Triple(
+            Color(0xFFFF4500),
+            Color.White,
+            "Reddit",
+        )
+        SupportedPlatform.PINTEREST -> Triple(
+            Color(0xFFE60023),
+            Color.White,
+            "Pinterest",
+        )
         SupportedPlatform.DIRECT_LINK -> Triple(
             Color(0xFF2563EB),
             Color.White,

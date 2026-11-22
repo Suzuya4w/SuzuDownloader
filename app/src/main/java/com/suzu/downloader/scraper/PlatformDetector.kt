@@ -34,6 +34,16 @@ object PlatformDetector {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val REDDIT_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:reddit\\.com|redd\\.it)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val PINTEREST_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:pinterest\\.[a-zA-Z.]+|pin\\.it)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val GENERIC_HTTP_URL = Pattern.compile(
         "^https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+.*$",
         Pattern.CASE_INSENSITIVE
@@ -55,12 +65,14 @@ object PlatformDetector {
             TIKTOK_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.TIKTOK
             X_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.X
             YOUTUBE_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.YOUTUBE
+            REDDIT_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.REDDIT
+            PINTEREST_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.PINTEREST
             else -> SupportedPlatform.DIRECT_LINK
         }
     }
 
     /**
-     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X, YouTube).
+     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X, YouTube, Reddit, Pinterest).
      */
     fun isSocialMedia(url: String): Boolean {
         val platform = detectPlatform(url)
@@ -68,12 +80,14 @@ object PlatformDetector {
                platform == SupportedPlatform.FACEBOOK ||
                platform == SupportedPlatform.TIKTOK ||
                platform == SupportedPlatform.X ||
-               platform == SupportedPlatform.YOUTUBE
+               platform == SupportedPlatform.YOUTUBE ||
+               platform == SupportedPlatform.REDDIT ||
+               platform == SupportedPlatform.PINTEREST
     }
 
     /**
      * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial
-     * (Instagram, TikTok, X, YouTube) yang wajib dibatasi 1–2 thread guna mematuhi
+     * (Instagram, TikTok, X, YouTube, Reddit, Pinterest) yang wajib dibatasi 1–2 thread guna mematuhi
      * Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
      */
     fun isSocialCdn(url: String): Boolean {
@@ -86,6 +100,9 @@ object PlatformDetector {
                lower.contains("twimg.com") ||
                lower.contains("video.twimg.com") ||
                lower.contains("googlevideo.com") ||
-               lower.contains("ytimg.com")
+               lower.contains("ytimg.com") ||
+               lower.contains("redd.it") ||
+               lower.contains("redditmedia.com") ||
+               lower.contains("pinimg.com")
     }
 }

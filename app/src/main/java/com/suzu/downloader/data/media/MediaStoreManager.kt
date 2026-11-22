@@ -212,6 +212,8 @@ class MediaStoreManager(private val context: Context) {
             fileName.contains("_Instagram_", ignoreCase = true) || fileName.contains("_IG_", ignoreCase = true) -> "Instagram"
             fileName.contains("_X_", ignoreCase = true) || fileName.contains("Twitter", ignoreCase = true) -> "X"
             fileName.contains("_YT_", ignoreCase = true) || fileName.contains("YouTube", ignoreCase = true) -> "YouTube"
+            fileName.contains("_Reddit_", ignoreCase = true) -> "Reddit"
+            fileName.contains("_Pinterest_", ignoreCase = true) -> "Pinterest"
             else -> "Direct"
         }
     }
