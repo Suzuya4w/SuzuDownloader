@@ -40,4 +40,6 @@ data class DownloadHistoryEntity(
     val audioUrl: String? = null,
     @ColumnInfo(defaultValue = "NULL")
     val parentTaskId: Long? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val preferredQuality: String? = null,
 )

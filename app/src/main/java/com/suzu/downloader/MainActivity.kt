@@ -397,6 +397,7 @@ fun MainApp(
                 val homeViewMode by homeViewModel.viewMode.collectAsState()
                 val homeSortMode by homeViewModel.sortMode.collectAsState()
                 val previewMediaItem by homeViewModel.previewMediaItem.collectAsState()
+                val unifiedPreviewState by homeViewModel.unifiedPreviewState.collectAsState()
                 val isExtracting by homeViewModel.isExtracting.collectAsState()
 
                 HomeScreen(
@@ -414,6 +415,13 @@ fun MainApp(
                     onDownloadAllCarousel = { media ->
                         homeViewModel.confirmDownloadAllCarousel(media)
                     },
+                    unifiedPreviewState = unifiedPreviewState,
+                    onDismissUnifiedPreview = homeViewModel::dismissUnifiedPreview,
+                    onConfirmUnifiedDownload = homeViewModel::confirmUnifiedDownloadNow,
+                    onConfirmUnifiedSchedule = homeViewModel::confirmUnifiedSchedule,
+                    onTogglePreviewSelect = homeViewModel::togglePreviewItemSelection,
+                    onSelectPreviewFormat = homeViewModel::selectPreviewItemFormat,
+                    onPreparePreview = homeViewModel::preparePreview,
                     onToggleViewMode = homeViewModel::toggleViewMode,
                     onSortModeChange = homeViewModel::setSortMode,
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },

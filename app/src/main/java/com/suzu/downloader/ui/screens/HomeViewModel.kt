@@ -15,17 +15,26 @@ import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
+import com.suzu.downloader.data.model.PreviewItemState
+import com.suzu.downloader.data.model.UnifiedPreviewSheetState
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.util.UrlExtractor
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.worker.DownloadWorkManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -38,9 +47,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 sealed interface HomeUiEvent {
     data class ShowToast(val message: String) : HomeUiEvent
@@ -468,10 +474,325 @@ class HomeViewModel(
     private val _previewMediaItem = MutableStateFlow<MediaItem?>(null)
     val previewMediaItem: StateFlow<MediaItem?> = _previewMediaItem.asStateFlow()
 
+    private val _unifiedPreviewState = MutableStateFlow<UnifiedPreviewSheetState?>(null)
+    val unifiedPreviewState: StateFlow<UnifiedPreviewSheetState?> = _unifiedPreviewState.asStateFlow()
+
     private val _isExtracting = MutableStateFlow(false)
     val isExtracting: StateFlow<Boolean> = _isExtracting.asStateFlow()
 
     private var sizeProbeJob: kotlinx.coroutines.Job? = null
+    private var unifiedProbeJob: kotlinx.coroutines.Job? = null
+
+    fun preparePreview(urls: List<String>, isAudioOnly: Boolean = false, isScheduleMode: Boolean = false) {
+        val validUrls = urls.map { it.trim() }.filter { it.isNotBlank() }
+        if (validUrls.isEmpty()) return
+
+        unifiedProbeJob?.cancel()
+        _isExtracting.value = true
+
+        viewModelScope.launch {
+            val deferredItems = validUrls.map { targetUrl ->
+                async(Dispatchers.IO) {
+                    val platform = PlatformDetector.detectPlatform(targetUrl)
+                    try {
+                        val scraper = ScraperFactory.getScraper(platform)
+                        val extractionResult = scraper.extract(targetUrl)
+                        if (extractionResult.isSuccess) {
+                            val rawMediaItem = extractionResult.getOrThrow()
+                            val mediaItem = rawMediaItem.copy(sourceUrl = targetUrl)
+
+                            val options = if (mediaItem.formatOptions.isNotEmpty()) {
+                                mediaItem.formatOptions
+                            } else {
+                                val isVid = mediaItem.isVideo
+                                val ext = if (isVid) "mp4" else "bin"
+                                val directUrl = mediaItem.downloadUrls.firstOrNull() ?: targetUrl
+                                val opts = mutableListOf<MediaFormatOption>()
+                                opts.add(
+                                    MediaFormatOption(
+                                        id = "default_media",
+                                        label = if (isVid) "Video (Kualitas Asli)" else "Berkas Unduhan",
+                                        downloadUrl = directUrl,
+                                        isVideo = isVid,
+                                        ext = ext,
+                                    )
+                                )
+                                if (isVid) {
+                                    opts.add(
+                                        MediaFormatOption(
+                                            id = "default_audio",
+                                            label = "Audio Saja (MP3)",
+                                            downloadUrl = mediaItem.audioUrl ?: directUrl,
+                                            isVideo = false,
+                                            ext = "mp3",
+                                        )
+                                    )
+                                }
+                                opts
+                            }
+
+                            val selectedOption = if (isAudioOnly) {
+                                options.firstOrNull { !it.isVideo } ?: options.firstOrNull()
+                            } else {
+                                options.firstOrNull { it.isVideo } ?: options.firstOrNull()
+                            }
+
+                            PreviewItemState(
+                                sourceUrl = targetUrl,
+                                platform = platform,
+                                title = mediaItem.title,
+                                thumbnailUri = mediaItem.thumbnailUri,
+                                isVideo = mediaItem.isVideo,
+                                isCarousel = mediaItem.isCarousel,
+                                carouselCount = mediaItem.downloadUrls.size,
+                                formatOptions = options,
+                                selectedFormat = selectedOption,
+                                isAudioOnly = isAudioOnly || (selectedOption?.isVideo == false),
+                                mediaItem = mediaItem,
+                            )
+                        } else {
+                            val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
+                            val fallbackOptions = listOf(
+                                MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
+                                MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
+                            )
+                            val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
+                            PreviewItemState(
+                                sourceUrl = targetUrl,
+                                platform = platform,
+                                title = fallbackTitle,
+                                thumbnailUri = null,
+                                isVideo = !isAudioOnly,
+                                formatOptions = fallbackOptions,
+                                selectedFormat = sel,
+                                isAudioOnly = isAudioOnly,
+                                errorMessage = extractionResult.exceptionOrNull()?.message,
+                            )
+                        }
+                    } catch (e: Exception) {
+                        val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
+                        val fallbackOptions = listOf(
+                            MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
+                            MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
+                        )
+                        val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
+                        PreviewItemState(
+                            sourceUrl = targetUrl,
+                            platform = platform,
+                            title = fallbackTitle,
+                            thumbnailUri = null,
+                            isVideo = !isAudioOnly,
+                            formatOptions = fallbackOptions,
+                            selectedFormat = sel,
+                            isAudioOnly = isAudioOnly,
+                            errorMessage = e.message,
+                        )
+                    }
+                }
+            }
+
+            val extractedItems = deferredItems.awaitAll()
+            _isExtracting.value = false
+            _unifiedPreviewState.value = UnifiedPreviewSheetState(
+                items = extractedItems,
+                isScheduleMode = isScheduleMode,
+            )
+
+            probeSizesForUnifiedPreview(extractedItems)
+        }
+    }
+
+    private fun probeSizesForUnifiedPreview(items: List<PreviewItemState>) {
+        unifiedProbeJob?.cancel()
+        unifiedProbeJob = viewModelScope.launch(Dispatchers.IO) {
+            val probedCache = mutableMapOf<String, Long>()
+            val updatedItems = items.toMutableList()
+
+            for (itemIndex in updatedItems.indices) {
+                val item = updatedItems[itemIndex]
+                val updatedOptions = item.formatOptions.toMutableList()
+                var optionsChanged = false
+
+                for (optIndex in updatedOptions.indices) {
+                    val opt = updatedOptions[optIndex]
+                    if (opt.fileSizeEstimate != null && opt.fileSizeEstimate > 0L) continue
+
+                    val size = if (probedCache.containsKey(opt.downloadUrl)) {
+                        probedCache[opt.downloadUrl]
+                    } else {
+                        val probed = DownloadFormatUtils.probeRemoteFileSize(opt.downloadUrl)
+                        if (probed != null && probed > 0L) {
+                            probedCache[opt.downloadUrl] = probed
+                        }
+                        probed
+                    }
+
+                    if (size != null && size > 0L) {
+                        val isExtractedAudio = !opt.isVideo && (opt.ext in listOf("m4a", "mp3") || opt.id.contains("audio", ignoreCase = true))
+                        val finalSize = if (isExtractedAudio) (size * 0.12).toLong().coerceAtLeast(300_000L) else size
+                        updatedOptions[optIndex] = opt.copy(fileSizeEstimate = finalSize)
+                        optionsChanged = true
+                    }
+                }
+
+                if (optionsChanged) {
+                    val currentSelected = item.selectedFormat
+                    val newSelected = updatedOptions.firstOrNull { it.id == currentSelected?.id } ?: currentSelected
+                    updatedItems[itemIndex] = item.copy(
+                        formatOptions = updatedOptions,
+                        selectedFormat = newSelected,
+                    )
+
+                    val currentState = _unifiedPreviewState.value
+                    if (currentState != null) {
+                        _unifiedPreviewState.value = currentState.copy(items = updatedItems.toList())
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissUnifiedPreview() {
+        unifiedProbeJob?.cancel()
+        _unifiedPreviewState.value = null
+    }
+
+    fun togglePreviewItemSelection(itemId: String) {
+        val current = _unifiedPreviewState.value ?: return
+        val updated = current.items.map {
+            if (it.id == itemId) it.copy(isSelected = !it.isSelected) else it
+        }
+        _unifiedPreviewState.value = current.copy(items = updated)
+    }
+
+    fun selectPreviewItemFormat(itemId: String, format: MediaFormatOption) {
+        val current = _unifiedPreviewState.value ?: return
+        val isAudio = format.ext in listOf("mp3", "m4a", "ogg") || !format.isVideo
+        val updated = current.items.map {
+            if (it.id == itemId) {
+                it.copy(
+                    selectedFormat = format,
+                    isAudioOnly = isAudio,
+                    isVideo = !isAudio,
+                )
+            } else it
+        }
+        _unifiedPreviewState.value = current.copy(items = updated)
+    }
+
+    fun confirmUnifiedDownloadNow() {
+        val current = _unifiedPreviewState.value ?: return
+        dismissUnifiedPreview()
+        val app = application ?: return
+
+        val selectedItems = current.items.filter { it.isSelected }
+        if (selectedItems.isEmpty()) return
+
+        viewModelScope.launch {
+            for (item in selectedItems) {
+                val mediaItem = item.mediaItem
+                val opt = item.selectedFormat
+                val isAudio = item.isAudioOnly || (opt?.isVideo == false)
+
+                if (mediaItem != null && (opt?.id == "tiktok_all_photos" || opt?.id == "instagram_all_photos")) {
+                    QueueOrchestrator.enqueueCarousel(app, mediaItem)
+                    continue
+                }
+
+                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".mp3" else ".mp4"
+                val resolvedTitle = when {
+                    opt?.id == "tiktok_dynamic_video" -> {
+                        val base = item.title.substringBeforeLast('.')
+                        "${base}_dynamic$ext"
+                    }
+                    opt?.id?.startsWith("tiktok_photo_") == true -> {
+                        val idx = opt.id.substringAfter("tiktok_photo_")
+                        val base = item.title.substringBeforeLast('.')
+                        "${base}_slide_$idx$ext"
+                    }
+                    item.title.contains('.') -> {
+                        item.title.substringBeforeLast('.') + ext
+                    }
+                    else -> "${item.title}$ext"
+                }
+
+                QueueOrchestrator.enqueue(
+                    context = app,
+                    url = item.sourceUrl,
+                    isAudioOnly = isAudio,
+                    customTitle = resolvedTitle,
+                    directMediaUrl = opt?.downloadUrl,
+                    thumbnailUri = item.thumbnailUri,
+                    audioUrl = mediaItem?.audioUrl,
+                    preferredQuality = opt?.qualityLabel ?: opt?.label,
+                )
+            }
+
+            val locContext = LocaleHelper.getLocalizedContext(app)
+            val msg = if (selectedItems.size > 1) {
+                locContext.getString(R.string.batch_download_enqueued, selectedItems.size)
+            } else {
+                locContext.getString(R.string.status_starting_download)
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+        }
+    }
+
+    fun confirmUnifiedSchedule(targetTimestamp: Long, networkRequirement: String) {
+        val current = _unifiedPreviewState.value ?: return
+        dismissUnifiedPreview()
+        val app = application ?: return
+
+        val selectedItems = current.items.filter { it.isSelected }
+        if (selectedItems.isEmpty()) return
+
+        viewModelScope.launch {
+            for (item in selectedItems) {
+                val mediaItem = item.mediaItem
+                val opt = item.selectedFormat
+                val isAudio = item.isAudioOnly || (opt?.isVideo == false)
+
+                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".mp3" else ".mp4"
+                val resolvedTitle = when {
+                    opt?.id == "tiktok_dynamic_video" -> {
+                        val base = item.title.substringBeforeLast('.')
+                        "${base}_dynamic$ext"
+                    }
+                    opt?.id?.startsWith("tiktok_photo_") == true -> {
+                        val idx = opt.id.substringAfter("tiktok_photo_")
+                        val base = item.title.substringBeforeLast('.')
+                        "${base}_slide_$idx$ext"
+                    }
+                    item.title.contains('.') -> {
+                        item.title.substringBeforeLast('.') + ext
+                    }
+                    else -> "${item.title}$ext"
+                }
+
+                QueueOrchestrator.enqueue(
+                    context = app,
+                    url = item.sourceUrl,
+                    isAudioOnly = isAudio,
+                    customTitle = resolvedTitle,
+                    directMediaUrl = opt?.downloadUrl,
+                    thumbnailUri = item.thumbnailUri,
+                    audioUrl = mediaItem?.audioUrl,
+                    scheduledTime = targetTimestamp,
+                    networkRequirement = networkRequirement,
+                    preferredQuality = opt?.qualityLabel ?: opt?.label,
+                )
+            }
+
+            val locContext = LocaleHelper.getLocalizedContext(app)
+            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(targetTimestamp))
+            val netStr = if (networkRequirement == "WIFI_ONLY") {
+                locContext.getString(R.string.schedule_network_wifi)
+            } else {
+                locContext.getString(R.string.schedule_network_any)
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.schedule_success_toast, timeStr, netStr)))
+        }
+    }
 
     private fun resolveFormatSizes(mediaItem: MediaItem) {
         sizeProbeJob?.cancel()

@@ -303,6 +303,16 @@
     <string name="queue_summary_waiting">%d item menunggu di antrean</string>
     <string name="queue_summary_running">%1$d mengunduh • %2$d antre</string>
 
+    <!-- Unified Download Preview -->
+    <string name="unified_preview_title">Pratinjau Unduhan</string>
+    <string name="unified_preview_title_count">Pratinjau Unduhan (%1$d Berkas)</string>
+    <string name="unified_preview_summary">%1$d dari %2$d berkas dipilih • Total: %3$s</string>
+    <string name="unified_preview_action_schedule">Lanjut Jadwalkan</string>
+    <string name="unified_preview_action_download">Unduh Sekarang</string>
+    <string name="unified_preview_carousel_badge">Album (%1$d item)</string>
+    <string name="unified_preview_format_fallback">Kualitas Asli / Otomatis</string>
+    <string name="unified_preview_offline_hint">Pratinjau belum tersedia (diekstrak otomatis saat jadwal tiba)</string>
+
     <!-- Feature 5 & 6: Media Viewer, Smart Clipboard, Quick Settings & Storage Management -->
     <string name="group_by_platform_title">Kelompokkan Folder per Platform</string>
     <string name="group_by_platform_desc">Simpan file ke subfolder berdasarkan nama platform (misal: Movies/SuzuDownloader/Instagram)</string>

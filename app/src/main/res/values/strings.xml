@@ -303,6 +303,16 @@
     <string name="queue_summary_waiting">%d items waiting in queue</string>
     <string name="queue_summary_running">%1$d downloading • %2$d queued</string>
 
+    <!-- Unified Download Preview -->
+    <string name="unified_preview_title">Download Preview</string>
+    <string name="unified_preview_title_count">Download Preview (%1$d Files)</string>
+    <string name="unified_preview_summary">%1$d of %2$d files selected • Total: %3$s</string>
+    <string name="unified_preview_action_schedule">Proceed to Schedule</string>
+    <string name="unified_preview_action_download">Download Now</string>
+    <string name="unified_preview_carousel_badge">Album (%1$d items)</string>
+    <string name="unified_preview_format_fallback">Default Quality</string>
+    <string name="unified_preview_offline_hint">Preview unavailable (will be extracted at execution time)</string>
+
     <!-- Feature 5 & 6: Media Viewer, Smart Clipboard, Quick Settings & Storage Management -->
     <string name="group_by_platform_title">Group Downloads by Platform</string>
     <string name="group_by_platform_desc">Organize downloads into subfolders by platform (e.g., Movies/SuzuDownloader/Instagram)</string>

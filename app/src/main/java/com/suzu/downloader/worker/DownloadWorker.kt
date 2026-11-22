@@ -60,6 +60,7 @@ class DownloadWorker(
         const val KEY_CUSTOM_TITLE = "key_custom_title"
         const val KEY_THUMBNAIL_URL = "key_thumbnail_url"
         const val KEY_AUDIO_URL = "key_audio_url"
+        const val KEY_PREFERRED_QUALITY = "key_preferred_quality"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -100,6 +101,7 @@ class DownloadWorker(
         val customTitle = inputData.getString(KEY_CUSTOM_TITLE)?.trim()
         val inputThumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.trim()
         val inputAudioUrl = inputData.getString(KEY_AUDIO_URL)?.trim()
+        val preferredQuality = inputData.getString(KEY_PREFERRED_QUALITY)?.trim()
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -191,22 +193,48 @@ class DownloadWorker(
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
-        // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
-        val processedMediaItem = if (isAudioOnly && !rawMediaItem.audioUrl.isNullOrBlank()) {
-            val audioTitle = if (rawMediaItem.title.contains('.')) {
-                rawMediaItem.title.substringBeforeLast('.') + ".mp3"
+        val qualityAdjustedMediaItem = if (!preferredQuality.isNullOrBlank() && rawMediaItem.formatOptions.isNotEmpty()) {
+            val matchedOption = rawMediaItem.formatOptions.firstOrNull {
+                it.id.equals(preferredQuality, ignoreCase = true) ||
+                it.qualityLabel.equals(preferredQuality, ignoreCase = true) ||
+                it.label.contains(preferredQuality, ignoreCase = true)
+            }
+            if (matchedOption != null) {
+                val isAudio = matchedOption.ext in listOf("mp3", "m4a", "ogg") || !matchedOption.isVideo
+                val ext = if (matchedOption.ext.isNotBlank()) ".${matchedOption.ext}" else if (isAudio) ".mp3" else ".mp4"
+                val resolvedTitle = if (rawMediaItem.title.contains('.')) {
+                    rawMediaItem.title.substringBeforeLast('.') + ext
+                } else {
+                    "${rawMediaItem.title}$ext"
+                }
+                rawMediaItem.copy(
+                    title = customTitle ?: resolvedTitle,
+                    downloadUrls = listOf(matchedOption.downloadUrl),
+                    isVideo = !isAudio,
+                )
             } else {
-                "${rawMediaItem.title}.mp3"
+                rawMediaItem
+            }
+        } else {
+            rawMediaItem
+        }
+
+        // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
+        val processedMediaItem = if (isAudioOnly && !qualityAdjustedMediaItem.audioUrl.isNullOrBlank()) {
+            val audioTitle = if (qualityAdjustedMediaItem.title.contains('.')) {
+                qualityAdjustedMediaItem.title.substringBeforeLast('.') + ".mp3"
+            } else {
+                "${qualityAdjustedMediaItem.title}.mp3"
             }
             com.suzu.downloader.data.model.MediaItem(
                 title = audioTitle,
-                downloadUrls = listOf(rawMediaItem.audioUrl),
+                downloadUrls = listOf(qualityAdjustedMediaItem.audioUrl),
                 isVideo = false,
-                sourcePlatform = rawMediaItem.sourcePlatform,
-                thumbnailUri = rawMediaItem.thumbnailUri,
+                sourcePlatform = qualityAdjustedMediaItem.sourcePlatform,
+                thumbnailUri = qualityAdjustedMediaItem.thumbnailUri,
             )
         } else {
-            rawMediaItem
+            qualityAdjustedMediaItem
         }
 
         // Aturan Carousel Multi-Item: Jika URL berisi lebih dari 1 item dan directMediaUrl belum diset,

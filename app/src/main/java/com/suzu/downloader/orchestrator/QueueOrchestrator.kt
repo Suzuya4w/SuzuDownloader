@@ -61,6 +61,7 @@ object QueueOrchestrator {
         audioUrl: String? = null,
         scheduledTime: Long? = null,
         networkRequirement: String = "ANY",
+        preferredQuality: String? = null,
     ): Long {
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
@@ -87,6 +88,7 @@ object QueueOrchestrator {
             directMediaUrl = directMediaUrl,
             customTitle = customTitle,
             audioUrl = audioUrl,
+            preferredQuality = preferredQuality,
         )
 
         val insertedId = dao.insert(entity)
@@ -110,6 +112,7 @@ object QueueOrchestrator {
         isAudioOnly: Boolean = false,
         scheduledTime: Long? = null,
         networkRequirement: String = "ANY",
+        preferredQuality: String? = null,
     ): List<Long> {
         if (urls.isEmpty()) return emptyList()
 
@@ -139,6 +142,7 @@ object QueueOrchestrator {
                 isAudioOnly = isAudioOnly,
                 scheduledTime = if (isScheduled) scheduledTime else null,
                 networkRequirement = networkRequirement,
+                preferredQuality = preferredQuality,
             )
 
             insertedIds.add(dao.insert(entity))
@@ -373,6 +377,9 @@ object QueueOrchestrator {
             }
             if (!task.audioUrl.isNullOrBlank()) {
                 inputBuilder.putString(DownloadWorker.KEY_AUDIO_URL, task.audioUrl)
+            }
+            if (!task.preferredQuality.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_PREFERRED_QUALITY, task.preferredQuality)
             }
 
             val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()

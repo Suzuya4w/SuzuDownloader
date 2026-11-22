@@ -93,6 +93,7 @@ import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.MediaTypeCategory
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.data.model.UnifiedPreviewSheetState
 import com.suzu.downloader.data.model.getFileSizeBytes
 import com.suzu.downloader.data.model.mediaTypeCategory
 import com.suzu.downloader.data.preferences.HistorySortMode
@@ -106,6 +107,7 @@ import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
+import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
@@ -144,6 +146,13 @@ fun HomeScreen(
     onDownloadAllCarousel: (MediaItem) -> Unit = {},
     onDownloadBatch: (List<String>, Boolean) -> Unit = { _, _ -> },
     onScheduleDownload: (List<String>, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
+    unifiedPreviewState: UnifiedPreviewSheetState? = null,
+    onDismissUnifiedPreview: () -> Unit = {},
+    onConfirmUnifiedDownload: () -> Unit = {},
+    onConfirmUnifiedSchedule: (Long, String) -> Unit = { _, _ -> },
+    onTogglePreviewSelect: (String) -> Unit = {},
+    onSelectPreviewFormat: (String, MediaFormatOption) -> Unit = { _, _ -> },
+    onPreparePreview: (List<String>, Boolean, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -157,6 +166,8 @@ fun HomeScreen(
     var urlText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
+
+    var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
     var batchUrlsToDownload by remember { mutableStateOf<List<String>?>(null) }
     var isBatchAudioOnly by remember { mutableStateOf(false) }
@@ -363,16 +374,14 @@ fun HomeScreen(
                     urlText = urlText,
                     onUrlChange = { urlText = it },
                     onDownloadClick = { url, isAudioOnly ->
-                        onDownloadUrl(url, isAudioOnly)
-                        urlText = ""
+                        val urls = com.suzu.downloader.util.UrlExtractor.extractUrls(url).ifEmpty { listOf(url) }
+                        onPreparePreview(urls, isAudioOnly, false)
                     },
                     onBatchDownloadClick = { urls, isAudioOnly ->
-                        batchUrlsToDownload = urls
-                        isBatchAudioOnly = isAudioOnly
+                        onPreparePreview(urls, isAudioOnly, false)
                     },
                     onScheduleClick = { urls, isAudioOnly ->
-                        urlsToSchedule = urls
-                        isScheduleAudioOnly = isAudioOnly
+                        onPreparePreview(urls, isAudioOnly, true)
                     },
                 )
 
@@ -1094,6 +1103,34 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (unifiedPreviewState != null) {
+        UnifiedPreviewBottomSheet(
+            state = unifiedPreviewState,
+            onDismissRequest = onDismissUnifiedPreview,
+            onDownloadNowClick = {
+                onConfirmUnifiedDownload()
+                urlText = ""
+            },
+            onScheduleClick = {
+                isShowingScheduleDialog = true
+            },
+            onToggleSelect = onTogglePreviewSelect,
+            onSelectFormat = onSelectPreviewFormat,
+        )
+    }
+
+    if (isShowingScheduleDialog && unifiedPreviewState != null) {
+        ScheduleDownloadDialog(
+            itemCount = unifiedPreviewState.selectedCount,
+            onDismiss = { isShowingScheduleDialog = false },
+            onConfirmSchedule = { timestamp, netReq ->
+                onConfirmUnifiedSchedule(timestamp, netReq)
+                isShowingScheduleDialog = false
+                urlText = ""
+            },
+        )
     }
 
     if (previewMediaItem != null) {
