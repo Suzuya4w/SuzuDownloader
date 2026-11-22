@@ -120,8 +120,8 @@
     <string name="link_not_found">No valid media link found</string>
 
     <!-- New Roadmap Features (A, B, C) -->
-    <string name="download_mode_video">Video (MP4)</string>
-    <string name="download_mode_audio">Audio Only (M4A)</string>
+    <string name="download_mode_video">Video</string>
+    <string name="download_mode_audio">Audio</string>
     <string name="active_downloads">Active Downloads</string>
     <string name="section_about">About &amp; Updates</string>
     <string name="app_version">App Version</string>
@@ -246,6 +246,12 @@
     <string name="speed_limiter_title">Speed Limiter (Bandwidth)</string>
     <string name="speed_limiter_desc">Limit overall download speed to save bandwidth and reduce latency</string>
     <string name="speed_unlimited">Unlimited (Maximum Speed)</string>
+    <string name="speed_custom">Custom...</string>
+    <string name="speed_custom_label">Speed Limit</string>
+    <string name="speed_custom_hint">e.g. 2.5</string>
+    <string name="speed_unit_label">Unit:</string>
+    <string name="speed_unit_kb">KB/s</string>
+    <string name="speed_unit_mb">MB/s</string>
     <string name="network_settings_saved">Network settings updated</string>
     <string name="action_save">Save</string>
 
@@ -316,6 +322,8 @@
     <string name="player_volume">Volume: %d%%</string>
     <string name="player_seek_forward">+10s</string>
     <string name="player_seek_backward">-10s</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_exit_fullscreen">Exit Fullscreen</string>
     <string name="player_channel_name">Media Playback</string>
     <string name="player_channel_desc">Background media playback service notifications</string>
 </resources>

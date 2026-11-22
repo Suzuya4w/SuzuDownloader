@@ -2,6 +2,8 @@ package com.suzu.downloader.ui.viewer
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import androidx.annotation.StringRes
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -66,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -82,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -89,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +110,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -211,6 +219,27 @@ fun VideoPlayerSlide(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val activity = context as? Activity
+    var isLandscapeVideo by remember { mutableStateOf(false) }
+
+    fun toggleFullscreenOrientation() {
+        if (activity != null) {
+            activity.requestedOrientation = if (isLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -227,6 +256,29 @@ fun VideoPlayerSlide(
     var doubleTapSeekForward by remember { mutableStateOf(false) }
     var doubleTapSeekBackward by remember { mutableStateOf(false) }
     var dragStartX by remember { mutableFloatStateOf(0f) }
+
+    var videoScale by remember { mutableFloatStateOf(1f) }
+    var videoOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val videoTransformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val newScale = (videoScale * zoomChange).coerceIn(1f, 4f)
+        videoScale = newScale
+        videoOffset = if (newScale > 1.05f) {
+            val maxOffsetX = 800f * (newScale - 1f)
+            val maxOffsetY = 800f * (newScale - 1f)
+            Offset(
+                x = (videoOffset.x + panChange.x).coerceIn(-maxOffsetX, maxOffsetX),
+                y = (videoOffset.y + panChange.y).coerceIn(-maxOffsetY, maxOffsetY),
+            )
+        } else {
+            Offset.Zero
+        }
+    }
+
+    LaunchedEffect(slide.mediaUri) {
+        videoScale = 1f
+        videoOffset = Offset.Zero
+    }
 
     LaunchedEffect(brightnessOverlay) {
         if (brightnessOverlay != null) {
@@ -277,6 +329,11 @@ fun VideoPlayerSlide(
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 }
             }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    isLandscapeVideo = videoSize.width > videoSize.height
+                }
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
@@ -303,11 +360,20 @@ fun VideoPlayerSlide(
     }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = videoScale,
+                    scaleY = videoScale,
+                    translationX = videoOffset.x,
+                    translationY = videoOffset.y,
+                ),
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
@@ -325,31 +391,40 @@ fun VideoPlayerSlide(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(isInPiP) {
+                .transformable(
+                    state = videoTransformState,
+                    canPan = { videoScale > 1.05f },
+                )
+                .pointerInput(isInPiP, videoScale) {
                     if (isInPiP) return@pointerInput
                     detectTapGestures(
                         onTap = {
                             isControlsVisible = !isControlsVisible
                         },
                         onDoubleTap = { offset ->
-                            val isLeft = offset.x < size.width / 2
-                            if (isLeft) {
-                                val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                                doubleTapSeekBackward = true
+                            if (videoScale > 1.05f) {
+                                videoScale = 1f
+                                videoOffset = Offset.Zero
                             } else {
-                                val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-                                val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                                doubleTapSeekForward = true
+                                val isLeft = offset.x < size.width / 2
+                                if (isLeft) {
+                                    val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(newPos)
+                                    currentPositionMs = newPos
+                                    doubleTapSeekBackward = true
+                                } else {
+                                    val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
+                                    val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
+                                    exoPlayer.seekTo(newPos)
+                                    currentPositionMs = newPos
+                                    doubleTapSeekForward = true
+                                }
                             }
                         }
                     )
                 }
-                .pointerInput(isInPiP) {
-                    if (isInPiP) return@pointerInput
+                .pointerInput(isInPiP, videoScale) {
+                    if (isInPiP || videoScale > 1.05f) return@pointerInput
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
                             dragStartX = offset.x
@@ -533,11 +608,24 @@ fun VideoPlayerSlide(
                                 VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
                                 VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
                             }
+                            videoScale = 1f
+                            videoOffset = Offset.Zero
                         }) {
                             Icon(
                                 imageVector = Icons.Outlined.AspectRatio,
                                 contentDescription = stringResource(aspectRatioMode.labelRes),
                                 tint = if (aspectRatioMode != VideoAspectRatio.FIT) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
+
+                        // Fullscreen / Rotate Screen Toggle
+                        IconButton(onClick = { toggleFullscreenOrientation() }) {
+                            Icon(
+                                imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = stringResource(
+                                    if (isLandscape) R.string.player_exit_fullscreen else R.string.player_fullscreen
+                                ),
+                                tint = if (isLandscapeVideo || isLandscape) MaterialTheme.colorScheme.primary else Color.White,
                             )
                         }
 
@@ -580,6 +668,29 @@ fun VideoPlayerSlide(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = stringResource(R.string.action_open_external),
                                 tint = Color.White,
+                            )
+                        }
+                    }
+
+                    // Zoom indicator badge
+                    if (videoScale > 1.05f) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 58.dp)
+                                .clickable {
+                                    videoScale = 1f
+                                    videoOffset = Offset.Zero
+                                }
+                        ) {
+                            Text(
+                                text = "Zoom: ${String.format(Locale.US, "%.1f", videoScale)}x (Ketuk untuk reset)",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -669,12 +780,30 @@ fun VideoPlayerSlide(
                                 fontWeight = FontWeight.Medium,
                             )
 
-                            Text(
-                                text = DownloadFormatUtils.formatDuration(durationMs),
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = DownloadFormatUtils.formatDuration(durationMs),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                IconButton(
+                                    onClick = { toggleFullscreenOrientation() },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        contentDescription = stringResource(
+                                            if (isLandscape) R.string.player_exit_fullscreen else R.string.player_fullscreen
+                                        ),
+                                        tint = if (isLandscapeVideo || isLandscape) MaterialTheme.colorScheme.primary else Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
 
                         Slider(

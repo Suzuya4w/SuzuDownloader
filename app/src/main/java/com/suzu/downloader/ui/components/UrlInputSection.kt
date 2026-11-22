@@ -25,7 +25,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -176,23 +176,7 @@ fun UrlInputSection(
                 ),
             )
 
-            if (onScheduleClick != null) {
-                Spacer(modifier = Modifier.width(6.dp))
-                FilledTonalIconButton(
-                    onClick = { triggerSchedule() },
-                    enabled = urlText.isNotBlank(),
-                    modifier = Modifier.size(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Schedule,
-                        contentDescription = stringResource(R.string.action_schedule),
-                        tint = if (urlText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             FilledIconButton(
                 onClick = { triggerDownload() },
@@ -245,70 +229,110 @@ fun UrlInputSection(
             }
         }
 
-        // Mode Selector: Video vs Audio
-        Column(
+        // Mode Selector (Video vs Audio) & Action Jadwalkan
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Text(
-                text = stringResource(R.string.download_format_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = !isAudioOnly,
-                    onClick = {
-                        focusManager.clearFocus()
-                        isAudioOnly = false
-                    },
-                    label = { Text(stringResource(R.string.download_mode_video)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
+            Column {
+                Text(
+                    text = stringResource(R.string.download_format_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                FilterChip(
-                    selected = isAudioOnly,
-                    onClick = {
-                        focusManager.clearFocus()
-                        isAudioOnly = true
-                    },
-                    label = { Text(stringResource(R.string.download_mode_audio)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Audiotrack,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !isAudioOnly,
+                        onClick = {
+                            focusManager.clearFocus()
+                            isAudioOnly = false
+                        },
+                        label = { Text(stringResource(R.string.download_mode_video)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                    FilterChip(
+                        selected = isAudioOnly,
+                        onClick = {
+                            focusManager.clearFocus()
+                            isAudioOnly = true
+                        },
+                        label = { Text(stringResource(R.string.download_mode_audio)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Audiotrack,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = if (isAudioOnly) {
-                    stringResource(R.string.download_format_hint_audio)
-                } else {
-                    stringResource(R.string.download_format_hint_video)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isAudioOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                fontSize = 11.sp,
-            )
+            if (onScheduleClick != null) {
+                AssistChip(
+                    onClick = { triggerSchedule() },
+                    enabled = urlText.isNotBlank(),
+                    label = {
+                        Text(
+                            text = stringResource(R.string.action_schedule),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                        disabledLeadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                    ),
+                    border = AssistChipDefaults.assistChipBorder(
+                        enabled = urlText.isNotBlank(),
+                        borderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                    ),
+                )
+            }
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = if (isAudioOnly) {
+                stringResource(R.string.download_format_hint_audio)
+            } else {
+                stringResource(R.string.download_format_hint_video)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isAudioOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
     }
 }
 
@@ -320,6 +344,7 @@ private fun UrlInputSectionEmptyPreview() {
             urlText = "",
             onUrlChange = {},
             onDownloadClick = { _, _ -> },
+            onScheduleClick = { _, _ -> },
         )
     }
 }
@@ -332,6 +357,7 @@ private fun UrlInputSectionFilledPreview() {
             urlText = "https://www.instagram.com/reel/C8xyz123/",
             onUrlChange = {},
             onDownloadClick = { _, _ -> },
+            onScheduleClick = { _, _ -> },
         )
     }
 }

@@ -120,8 +120,8 @@
     <string name="link_not_found">Tautan media tidak ditemukan</string>
 
     <!-- Fitur Baru Roadmap (A, B, C) -->
-    <string name="download_mode_video">Video (MP4)</string>
-    <string name="download_mode_audio">Audio Saja (M4A)</string>
+    <string name="download_mode_video">Video</string>
+    <string name="download_mode_audio">Audio</string>
     <string name="active_downloads">Sedang Mengunduh</string>
     <string name="section_about">Tentang &amp; Pembaruan</string>
     <string name="app_version">Versi Aplikasi</string>
@@ -246,6 +246,12 @@
     <string name="speed_limiter_title">Speed Limiter (Batas Kecepatan Unduh)</string>
     <string name="speed_limiter_desc">Batasi kecepatan unduhan agar kuota hemat dan ping game/streaming stabil</string>
     <string name="speed_unlimited">Tanpa Batas (Kecepatan Maksimal)</string>
+    <string name="speed_custom">Custom...</string>
+    <string name="speed_custom_label">Batas Kecepatan</string>
+    <string name="speed_custom_hint">Misal: 2.5</string>
+    <string name="speed_unit_label">Satuan:</string>
+    <string name="speed_unit_kb">KB/s</string>
+    <string name="speed_unit_mb">MB/s</string>
     <string name="network_settings_saved">Pengaturan jaringan berhasil disimpan</string>
     <string name="action_save">Simpan</string>
 
@@ -316,6 +322,8 @@
     <string name="player_volume">Volume: %d%%</string>
     <string name="player_seek_forward">+10 dtk</string>
     <string name="player_seek_backward">-10 dtk</string>
+    <string name="player_fullscreen">Layar Penuh (Miring)</string>
+    <string name="player_exit_fullscreen">Keluar Layar Penuh</string>
     <string name="player_channel_name">Pemutaran Media</string>
     <string name="player_channel_desc">Notifikasi kontrol pemutaran media latar belakang</string>
 </resources>

@@ -5,9 +5,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -70,7 +77,7 @@ class LoginActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val platform = intent.getStringExtra(EXTRA_PLATFORM) ?: "Instagram"
-        val loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL) ?: "https://www.instagram.com/accounts/login/"
+        val loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL) ?: "https://www.instagram.com/"
 
         setContent {
             SuzuDownloaderTheme {
@@ -101,9 +108,8 @@ class LoginActivity : ComponentActivity() {
     }
 
     /**
-     * Menghapus semua cookies di WebView Chromium secara asinkron,
-     * melakukan flush ke disk, lalu mematikan proses :auth di dalam callback.
-     * Mencegah race condition penghapusan cookie SQLite Chromium.
+     * Menghapus semua cookies di WebView Chromium setelah ekstraksi session,
+     * melakukan flush ke disk, lalu menutup aktivitas login.
      */
     private fun cleanAndExit() {
         try {
@@ -111,11 +117,9 @@ class LoginActivity : ComponentActivity() {
             cookieManager.removeAllCookies {
                 cookieManager.flush()
                 finish()
-                android.os.Process.killProcess(android.os.Process.myPid())
             }
         } catch (_: Exception) {
             finish()
-            android.os.Process.killProcess(android.os.Process.myPid())
         }
     }
 
@@ -127,7 +131,7 @@ class LoginActivity : ComponentActivity() {
         fun createIntent(context: Context, platform: String = "Instagram", loginUrl: String? = null): Intent {
             return Intent(context, LoginActivity::class.java).apply {
                 putExtra(EXTRA_PLATFORM, platform)
-                putExtra(EXTRA_LOGIN_URL, loginUrl ?: "https://www.instagram.com/accounts/login/")
+                putExtra(EXTRA_LOGIN_URL, loginUrl ?: "https://www.instagram.com/")
             }
         }
     }
@@ -144,6 +148,9 @@ private fun LoginScreen(
 ) {
     var progress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
+    var hasError by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
     BackHandler {
         onDismiss()
@@ -174,6 +181,13 @@ private fun LoginScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { webViewInstance?.reload() }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Muat Ulang",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Outlined.Security,
                         contentDescription = null,
@@ -223,6 +237,28 @@ private fun LoginScreen(
                 }
             }
 
+            if (hasError) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = errorMessage ?: "Gagal memuat halaman. Periksa koneksi internet Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { webViewInstance?.reload() }) {
+                            Text("Coba Lagi", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
             // Webview Container
             AndroidView(
                 modifier = Modifier
@@ -230,12 +266,24 @@ private fun LoginScreen(
                     .weight(1f),
                 factory = { context ->
                     WebView(context).apply {
+                        webViewInstance = this
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setBackgroundColor(android.graphics.Color.WHITE)
+
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
                             useWideViewPort = true
                             loadWithOverviewMode = true
-                            userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
+                            setSupportMultipleWindows(false)
+                            javaScriptCanOpenWindowsAutomatically = false
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            // Gunakan UA bawaan sistem, cukup hapus penanda '; wv' agar tidak dianggap WebView lawas / embedded browser
+                            userAgentString = userAgentString.replace("; wv", "")
                         }
 
                         val cookieManager = CookieManager.getInstance()
@@ -250,26 +298,53 @@ private fun LoginScreen(
                         }
 
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val url = request?.url?.toString() ?: return false
+                                if (url.startsWith("intent://") || url.startsWith("instagram://") || url.startsWith("market://")) {
+                                    return true
+                                }
+                                return false
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
+                                isLoading = true
+                                hasError = false
+                                errorMessage = null
                                 checkSessionCookies(url)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                isLoading = false
                                 checkSessionCookies(url)
+                            }
+
+                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    isLoading = false
+                                    hasError = true
+                                    errorMessage = error?.description?.toString() ?: "Gagal memuat halaman"
+                                }
+                            }
+
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                handler?.proceed()
                             }
 
                             private fun checkSessionCookies(currentUrl: String?) {
                                 val targetUrl = currentUrl ?: "https://www.instagram.com/"
-                                val cookies = cookieManager.getCookie(targetUrl) ?: ""
+                                val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
+                                val targetCookies = cookieManager.getCookie(targetUrl) ?: ""
+                                val combinedCookies = "$mainCookies; $targetCookies"
                                 if (platform.equals("Instagram", ignoreCase = true)) {
-                                    if (cookies.contains("sessionid=") && (cookies.contains("ds_user_id=") || cookies.contains("csrftoken="))) {
-                                        onLoginSuccess(cookies)
+                                    if (combinedCookies.contains("sessionid=") && (combinedCookies.contains("ds_user_id=") || combinedCookies.contains("csrftoken="))) {
+                                        onLoginSuccess(combinedCookies)
                                     }
                                 } else {
-                                    if (cookies.isNotBlank()) {
-                                        onLoginSuccess(cookies)
+                                    if (combinedCookies.isNotBlank()) {
+                                        onLoginSuccess(combinedCookies)
                                     }
                                 }
                             }

@@ -1,6 +1,7 @@
 package com.suzu.downloader.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,12 +40,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -76,6 +79,7 @@ import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.downloader.BandwidthLimiter
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import java.util.Locale
 
 @Composable
 fun AppThemeMode.getLabel(): String = when (this) {
@@ -511,12 +515,42 @@ fun SettingsScreen(
                         Text(stringResource(R.string.account_instagram))
                     },
                     supportingContent = {
-                        val status = if (isInstagramLoggedIn) {
-                            stringResource(R.string.account_instagram_connected)
-                        } else {
-                            stringResource(R.string.account_instagram_not_connected)
+                        Column(modifier = Modifier.padding(top = 4.dp)) {
+                            val status = if (isInstagramLoggedIn) {
+                                stringResource(R.string.account_instagram_connected)
+                            } else {
+                                stringResource(R.string.account_instagram_not_connected)
+                            }
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (isInstagramLoggedIn) {
+                                TextButton(
+                                    onClick = onInstagramLogoutClick,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                ) {
+                                    Text(stringResource(R.string.action_logout))
+                                }
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onInstagramLoginClick,
+                                    ) {
+                                        Text(stringResource(R.string.action_login_web))
+                                    }
+                                    OutlinedButton(
+                                        onClick = onImportCookiesClick,
+                                    ) {
+                                        Text(stringResource(R.string.action_import_cookies))
+                                    }
+                                }
+                            }
                         }
-                        Text(status)
                     },
                     leadingContent = {
                         Icon(
@@ -524,30 +558,6 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = if (isInstagramLoggedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    },
-                    trailingContent = {
-                        if (isInstagramLoggedIn) {
-                            TextButton(
-                                onClick = onInstagramLogoutClick,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            ) {
-                                Text(stringResource(R.string.action_logout))
-                            }
-                        } else {
-                            Row {
-                                FilledTonalButton(
-                                    onClick = onInstagramLoginClick,
-                                    modifier = Modifier.padding(end = 4.dp),
-                                ) {
-                                    Text(stringResource(R.string.action_login_web))
-                                }
-                                TextButton(
-                                    onClick = onImportCookiesClick,
-                                ) {
-                                    Text(stringResource(R.string.action_import_cookies))
-                                }
-                            }
-                        }
                     },
                 )
             }
@@ -1082,7 +1092,31 @@ fun SettingsScreen(
             BandwidthLimiter.LIMIT_5_MB to "5 MB/s",
             BandwidthLimiter.LIMIT_10_MB to "10 MB/s",
         )
+        val initialIsPreset = speedPresets.any { it.first == networkConfig.speedLimitBytesPerSec }
+        var isCustomMode by remember { mutableStateOf(!initialIsPreset && networkConfig.speedLimitBytesPerSec > 0L) }
         var selectedSpeed by remember { mutableStateOf(networkConfig.speedLimitBytesPerSec) }
+
+        var customInputValue by remember {
+            mutableStateOf(
+                if (!initialIsPreset && networkConfig.speedLimitBytesPerSec > 0L) {
+                    val bytes = networkConfig.speedLimitBytesPerSec
+                    if (bytes % (1024L * 1024L) == 0L) {
+                        (bytes / (1024L * 1024L)).toString()
+                    } else if (bytes >= 1024L * 1024L) {
+                        String.format(Locale.US, "%.1f", bytes / (1024.0 * 1024.0))
+                    } else {
+                        (bytes / 1024L).toString()
+                    }
+                } else ""
+            )
+        }
+        var customUnitMb by remember {
+            mutableStateOf(
+                if (!initialIsPreset && networkConfig.speedLimitBytesPerSec > 0L) {
+                    networkConfig.speedLimitBytesPerSec >= 1024L * 1024L
+                } else true
+            )
+        }
 
         AlertDialog(
             onDismissRequest = { showSpeedLimitDialog = false },
@@ -1100,23 +1134,111 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selectedSpeed = bytes }
+                                .clickable {
+                                    isCustomMode = false
+                                    selectedSpeed = bytes
+                                }
                                 .padding(vertical = 4.dp),
                         ) {
                             RadioButton(
-                                selected = selectedSpeed == bytes,
-                                onClick = { selectedSpeed = bytes },
+                                selected = !isCustomMode && selectedSpeed == bytes,
+                                onClick = {
+                                    isCustomMode = false
+                                    selectedSpeed = bytes
+                                },
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(text = label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+
+                    // Opsi Kustom
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isCustomMode = true }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        RadioButton(
+                            selected = isCustomMode,
+                            onClick = { isCustomMode = true },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = stringResource(R.string.speed_custom), style = MaterialTheme.typography.bodyMedium)
+                    }
+
+                    if (isCustomMode) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 32.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = customInputValue,
+                                onValueChange = { input ->
+                                    customInputValue = input.filter { it.isDigit() || it == '.' }
+                                },
+                                label = { Text(stringResource(R.string.speed_custom_label)) },
+                                placeholder = { Text(stringResource(R.string.speed_custom_hint)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                trailingIcon = {
+                                    Text(
+                                        text = if (customUnitMb) "MB/s" else "KB/s",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(end = 12.dp),
+                                    )
+                                },
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.speed_unit_label),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FilterChip(
+                                    selected = !customUnitMb,
+                                    onClick = { customUnitMb = false },
+                                    label = { Text(stringResource(R.string.speed_unit_kb)) },
+                                )
+                                FilterChip(
+                                    selected = customUnitMb,
+                                    onClick = { customUnitMb = true },
+                                    label = { Text(stringResource(R.string.speed_unit_mb)) },
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
+                val isCustomValid = if (isCustomMode) {
+                    val num = customInputValue.toDoubleOrNull()
+                    num != null && num > 0.0
+                } else true
+
                 TextButton(
+                    enabled = isCustomValid,
                     onClick = {
-                        onSpeedLimitSelected(selectedSpeed)
+                        val finalSpeedBytes = if (isCustomMode) {
+                            val num = customInputValue.toDoubleOrNull() ?: 0.0
+                            val multiplier = if (customUnitMb) 1024L * 1024L else 1024L
+                            (num * multiplier).toLong().coerceAtLeast(1024L)
+                        } else {
+                            selectedSpeed
+                        }
+                        onSpeedLimitSelected(finalSpeedBytes)
                         showSpeedLimitDialog = false
                     }
                 ) {
