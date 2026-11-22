@@ -145,6 +145,7 @@ fun HomeScreen(
     onDeleteItem: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
     onBulkDelete: (List<DownloadHistoryItem>, Boolean) -> Unit = { _, _ -> },
     onShareItem: (DownloadHistoryItem) -> Unit = {},
+    onOpenExternal: (DownloadHistoryItem) -> Unit = {},
     previewMediaItem: MediaItem? = null,
     isExtracting: Boolean = false,
     onDismissPreview: () -> Unit = {},
@@ -1225,6 +1226,10 @@ fun HomeScreen(
             },
             onDelete = {
                 singleItemToDelete = item
+                spotlightHistoryItem = null
+            },
+            onOpenExternal = {
+                onOpenExternal(item)
                 spotlightHistoryItem = null
             },
         )

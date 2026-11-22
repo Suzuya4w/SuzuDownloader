@@ -278,6 +278,7 @@
     <string name="threads_option_16_desc">For high-performance devices (UFS 3+) with gigabit Wi-Fi or 5G. Noticeably higher battery and CPU usage.</string>
     <string name="spotlight_active_title">Active Download Focus</string>
     <string name="spotlight_media_title">Media Focus</string>
+    <string name="spotlight_action_play">Play Video / Media</string>
     <string name="action_priority_boost">Prioritize to Position #1</string>
     <string name="action_open_in_browser">Open in Browser</string>
     <string name="action_multi_select">Multi-Select Mode</string>

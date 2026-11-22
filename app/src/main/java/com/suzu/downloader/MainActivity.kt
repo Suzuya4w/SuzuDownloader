@@ -445,6 +445,9 @@ fun MainApp(
                     onShareItem = { item ->
                         shareMediaItem(context, item)
                     },
+                    onOpenExternal = { item ->
+                        openInExternalApp(context, item)
+                    },
                 )
 
                 AnimatedVisibility(

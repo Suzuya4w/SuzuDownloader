@@ -6,13 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,11 +54,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +78,8 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.screens.ActiveDownloadTask
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Dialog Spotlight Focus & Context Menu ala TikTok / iOS Peek & Pop
@@ -93,9 +95,61 @@ fun SpotlightActiveDownloadDialog(
     onSetPosition: ((ActiveDownloadTask, Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val backdropAlpha = remember { Animatable(0f) }
+    val cardScale = remember { Animatable(0.80f) }
+    val cardAlpha = remember { Animatable(0f) }
+    val menuOffset = remember { Animatable(50f) }
+    val menuAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            backdropAlpha.animateTo(0.72f, tween(durationMillis = 220, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            cardAlpha.animateTo(1f, tween(durationMillis = 160, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            cardScale.animateTo(
+                1f,
+                spring(
+                    dampingRatio = 0.72f,
+                    stiffness = 380f,
+                ),
+            )
+        }
+        launch {
+            delay(35)
+            menuAlpha.animateTo(1f, tween(durationMillis = 180, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            delay(35)
+            menuOffset.animateTo(
+                0f,
+                spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 360f,
+                ),
+            )
+        }
+    }
+
+    fun dismissWithAnim(action: (() -> Unit)? = null) {
+        coroutineScope.launch {
+            launch { backdropAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            launch { cardScale.animateTo(0.88f, tween(durationMillis = 120)) }
+            launch { cardAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            launch { menuOffset.animateTo(25f, tween(durationMillis = 120)) }
+            launch { menuAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            delay(120)
+            action?.invoke()
+            onDismiss()
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismissWithAnim() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -104,11 +158,11 @@ fun SpotlightActiveDownloadDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
+                .background(Color.Black.copy(alpha = backdropAlpha.value))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss,
+                    onClick = { dismissWithAnim() },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -119,7 +173,7 @@ fun SpotlightActiveDownloadDialog(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}, // cegah dismiss saat menyentuh card
+                        onClick = {},
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -127,7 +181,13 @@ fun SpotlightActiveDownloadDialog(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.padding(bottom = 12.dp),
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .graphicsLayer {
+                            scaleX = cardScale.value
+                            scaleY = cardScale.value
+                            alpha = cardAlpha.value
+                        },
                 ) {
                     Text(
                         text = "✦ " + stringResource(R.string.spotlight_active_title),
@@ -147,33 +207,54 @@ fun SpotlightActiveDownloadDialog(
                     elevation = CardDefaults.cardElevation(defaultElevation = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            scaleX = cardScale.value
+                            scaleY = cardScale.value
+                            alpha = cardAlpha.value
+                        }
                         .border(
                             width = 1.5.dp,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
                             shape = RoundedCornerShape(20.dp),
                         ),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val icon = when {
-                                task.isPaused -> Icons.Default.PauseCircle
-                                task.isScheduled -> Icons.Default.Schedule
-                                task.isQueued -> Icons.Default.HourglassTop
-                                else -> Icons.Default.Downloading
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .background(
+                                        color = when {
+                                            task.isPaused -> MaterialTheme.colorScheme.tertiaryContainer
+                                            task.isScheduled -> MaterialTheme.colorScheme.secondaryContainer
+                                            task.isQueued -> MaterialTheme.colorScheme.surfaceVariant
+                                            else -> MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        task.isPaused -> Icons.Default.PauseCircle
+                                        task.isScheduled -> Icons.Default.Schedule
+                                        task.isQueued -> Icons.Default.HourglassTop
+                                        else -> Icons.Default.Downloading
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        task.isPaused -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        task.isScheduled -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        task.isQueued -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.size(26.dp),
+                                )
                             }
-                            val iconTint = when {
-                                task.isPaused -> MaterialTheme.colorScheme.tertiary
-                                task.isScheduled -> MaterialTheme.colorScheme.tertiary
-                                task.isQueued -> MaterialTheme.colorScheme.outline
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(28.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = task.title,
@@ -181,32 +262,41 @@ fun SpotlightActiveDownloadDialog(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = task.status,
+                                    text = if (task.isQueued && task.totalQueued > 0) {
+                                        stringResource(R.string.queue_position_format, task.queuePosition, task.totalQueued)
+                                    } else {
+                                        task.status
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
 
-                        if (!task.isPaused && !task.isQueued && !task.isScheduled) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            if (task.progress in 0..100) {
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Progress Section
+                        Column {
+                            if (task.isIndeterminate) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
                                 LinearProgressIndicator(
                                     progress = { task.progress / 100f },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(8.dp)
                                         .clip(RoundedCornerShape(4.dp)),
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
@@ -241,7 +331,12 @@ fun SpotlightActiveDownloadDialog(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = menuOffset.value
+                            alpha = menuAlpha.value
+                        },
                 ) {
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
                         // Opsi 1: Prioritas Utama (#1) jika dalam antrean
@@ -249,24 +344,21 @@ fun SpotlightActiveDownloadDialog(
                             SpotlightMenuItem(
                                 icon = Icons.Default.Bolt,
                                 label = stringResource(R.string.action_priority_boost),
-                                tint = MaterialTheme.colorScheme.primary,
                                 onClick = {
-                                    onSetPosition(task, 1)
-                                    onDismiss()
+                                    dismissWithAnim { onSetPosition(task, 1) }
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
 
-                        // Opsi 2: Jeda / Lanjutkan
+                        // Opsi 2: Lanjutkan / Jeda
                         if (task.isPaused) {
                             SpotlightMenuItem(
                                 icon = Icons.Default.PlayArrow,
                                 label = stringResource(R.string.action_resume),
                                 tint = MaterialTheme.colorScheme.primary,
                                 onClick = {
-                                    onResume(task)
-                                    onDismiss()
+                                    dismissWithAnim { onResume(task) }
                                 },
                             )
                         } else if (!task.isQueued && !task.isScheduled) {
@@ -275,8 +367,7 @@ fun SpotlightActiveDownloadDialog(
                                 label = stringResource(R.string.action_pause),
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 onClick = {
-                                    onPause(task)
-                                    onDismiss()
+                                    dismissWithAnim { onPause(task) }
                                 },
                             )
                         }
@@ -292,7 +383,7 @@ fun SpotlightActiveDownloadDialog(
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("URL", sourceUrl))
                                     Toast.makeText(context, context.getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
-                                    onDismiss()
+                                    dismissWithAnim()
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -310,7 +401,7 @@ fun SpotlightActiveDownloadDialog(
                                     } catch (_: Exception) {
                                         Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
                                     }
-                                    onDismiss()
+                                    dismissWithAnim()
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -322,8 +413,7 @@ fun SpotlightActiveDownloadDialog(
                             label = stringResource(R.string.cancel),
                             tint = MaterialTheme.colorScheme.error,
                             onClick = {
-                                onCancel(task)
-                                onDismiss()
+                                dismissWithAnim { onCancel(task) }
                             },
                         )
                     }
@@ -346,11 +436,64 @@ fun SpotlightHistoryItemDialog(
     onInfo: () -> Unit,
     onMultiSelect: () -> Unit,
     onDelete: () -> Unit,
+    onOpenExternal: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val backdropAlpha = remember { Animatable(0f) }
+    val cardScale = remember { Animatable(0.80f) }
+    val cardAlpha = remember { Animatable(0f) }
+    val menuOffset = remember { Animatable(50f) }
+    val menuAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            backdropAlpha.animateTo(0.72f, tween(durationMillis = 220, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            cardAlpha.animateTo(1f, tween(durationMillis = 160, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            cardScale.animateTo(
+                1f,
+                spring(
+                    dampingRatio = 0.72f,
+                    stiffness = 380f,
+                ),
+            )
+        }
+        launch {
+            delay(35)
+            menuAlpha.animateTo(1f, tween(durationMillis = 180, easing = LinearOutSlowInEasing))
+        }
+        launch {
+            delay(35)
+            menuOffset.animateTo(
+                0f,
+                spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 360f,
+                ),
+            )
+        }
+    }
+
+    fun dismissWithAnim(action: (() -> Unit)? = null) {
+        coroutineScope.launch {
+            launch { backdropAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            launch { cardScale.animateTo(0.88f, tween(durationMillis = 120)) }
+            launch { cardAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            launch { menuOffset.animateTo(25f, tween(durationMillis = 120)) }
+            launch { menuAlpha.animateTo(0f, tween(durationMillis = 120)) }
+            delay(120)
+            action?.invoke()
+            onDismiss()
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismissWithAnim() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -359,11 +502,11 @@ fun SpotlightHistoryItemDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
+                .background(Color.Black.copy(alpha = backdropAlpha.value))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss,
+                    onClick = { dismissWithAnim() },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -382,7 +525,13 @@ fun SpotlightHistoryItemDialog(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.padding(bottom = 12.dp),
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .graphicsLayer {
+                            scaleX = cardScale.value
+                            scaleY = cardScale.value
+                            alpha = cardAlpha.value
+                        },
                 ) {
                     Text(
                         text = "✦ " + stringResource(R.string.spotlight_media_title),
@@ -402,6 +551,11 @@ fun SpotlightHistoryItemDialog(
                     elevation = CardDefaults.cardElevation(defaultElevation = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            scaleX = cardScale.value
+                            scaleY = cardScale.value
+                            alpha = cardAlpha.value
+                        }
                         .border(
                             width = 1.5.dp,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
@@ -452,20 +606,19 @@ fun SpotlightHistoryItemDialog(
                             }
                         }
 
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        // File Info Summary
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(
                                 text = item.fileName,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            val sizeText = if (item.totalBytes > 0) DownloadFormatUtils.formatBytes(item.totalBytes) else ""
-                            val platformName = item.platform.displayName
-                            val subtitle = listOf(platformName, sizeText).filter { it.isNotBlank() }.joinToString(" • ")
                             Text(
-                                text = subtitle,
+                                text = item.platform.displayName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -475,51 +628,65 @@ fun SpotlightHistoryItemDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Context Menu Card (Floating Actions)
+                // Context Menu Card (Floating Actions ala TikTok)
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = menuOffset.value
+                            alpha = menuAlpha.value
+                        },
                 ) {
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        // 1. Putar / Buka
+                        // 1. Putar Video / Media (Pemutar Internal SuzuDownloader)
                         SpotlightMenuItem(
                             icon = Icons.Default.PlayCircle,
-                            label = stringResource(R.string.action_open_external),
+                            label = stringResource(R.string.spotlight_action_play),
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = {
-                                onPlay()
-                                onDismiss()
+                                dismissWithAnim { onPlay() }
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
-                        // 2. Bagikan
+                        // 2. Buka di Aplikasi Lain (External App jika didukung)
+                        if (onOpenExternal != null) {
+                            SpotlightMenuItem(
+                                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                label = stringResource(R.string.action_open_external),
+                                onClick = {
+                                    dismissWithAnim { onOpenExternal() }
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+
+                        // 3. Bagikan
                         SpotlightMenuItem(
                             icon = Icons.Default.Share,
                             label = stringResource(R.string.action_share),
                             onClick = {
-                                onShare()
-                                onDismiss()
+                                dismissWithAnim { onShare() }
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
-                        // 3. Detail File Info
+                        // 4. Detail File Info
                         SpotlightMenuItem(
                             icon = Icons.Outlined.Info,
                             label = stringResource(R.string.action_file_info),
                             onClick = {
-                                onInfo()
-                                onDismiss()
+                                dismissWithAnim { onInfo() }
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
-                        // 4. Salin Tautan Sumber (jika ada)
+                        // 5. Salin Tautan & Buka di Browser jika tautan tersedia
                         val sourceUrl = item.sourceUrl?.takeIf { it.isNotBlank() }
                         if (sourceUrl != null) {
                             SpotlightMenuItem(
@@ -529,7 +696,7 @@ fun SpotlightHistoryItemDialog(
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("URL", sourceUrl))
                                     Toast.makeText(context, context.getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
-                                    onDismiss()
+                                    dismissWithAnim()
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -546,31 +713,29 @@ fun SpotlightHistoryItemDialog(
                                     } catch (_: Exception) {
                                         Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
                                     }
-                                    onDismiss()
+                                    dismissWithAnim()
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
 
-                        // 5. Mode Pilih Banyak
+                        // 6. Mode Pilih Banyak
                         SpotlightMenuItem(
                             icon = Icons.Default.Checklist,
                             label = stringResource(R.string.action_multi_select),
                             onClick = {
-                                onMultiSelect()
-                                onDismiss()
+                                dismissWithAnim { onMultiSelect() }
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
-                        // 6. Hapus File
+                        // 7. Hapus File
                         SpotlightMenuItem(
                             icon = Icons.Default.Delete,
                             label = stringResource(R.string.delete_history_item),
                             tint = MaterialTheme.colorScheme.error,
                             onClick = {
-                                onDelete()
-                                onDismiss()
+                                dismissWithAnim { onDelete() }
                             },
                         )
                     }

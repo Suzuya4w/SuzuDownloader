@@ -278,6 +278,7 @@
     <string name="threads_option_16_desc">Khusus HP performa tinggi (UFS 3+) dengan Wi-Fi gigabit atau 5G. Konsumsi baterai dan CPU meningkat.</string>
     <string name="spotlight_active_title">Fokus Unduhan Aktif</string>
     <string name="spotlight_media_title">Fokus Media</string>
+    <string name="spotlight_action_play">Putar Video / Media</string>
     <string name="action_priority_boost">Jadikan Prioritas Utama (#1)</string>
     <string name="action_open_in_browser">Buka di Browser</string>
     <string name="action_multi_select">Mode Pilih Banyak</string>
