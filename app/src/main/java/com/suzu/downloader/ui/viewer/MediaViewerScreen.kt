@@ -75,6 +75,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.suzu.downloader.service.PlaybackService
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -123,6 +126,7 @@ fun MediaViewerScreen(
     onOpenExternal: (MediaSlide) -> Unit,
     onShare: (MediaSlide) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSourceUrl: ((String) -> Unit)? = null,
 ) {
     if (slides.isEmpty()) {
         Box(
@@ -156,6 +160,11 @@ fun MediaViewerScreen(
     val mimeType = DownloadFormatUtils.resolveMimeType(currentSlide.fileName, currentSlide.isVideo)
     val isAudio = !currentSlide.isVideo && mimeType.startsWith("audio")
     var showFileInfo by remember { mutableStateOf(false) }
+    var forcePauseVideo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        forcePauseVideo = false
+    }
 
     Box(
         modifier = modifier
@@ -168,16 +177,30 @@ fun MediaViewerScreen(
                 isInPiP = isInPiP,
                 onBackPressed = onBackPressed,
                 onPipRequested = onPipRequested,
-                onOpenExternal = { onOpenExternal(currentSlide) },
-                onShare = { onShare(currentSlide) },
+                onOpenExternal = {
+                    forcePauseVideo = true
+                    onOpenExternal(currentSlide)
+                },
+                onShare = {
+                    forcePauseVideo = true
+                    onShare(currentSlide)
+                },
                 onInfoRequested = { showFileInfo = true },
+                forcePause = forcePauseVideo,
+                onPlayRequested = { forcePauseVideo = false },
             )
         } else if (isAudio) {
             AudioPlayerSlide(
                 slide = currentSlide,
                 onBackPressed = onBackPressed,
-                onOpenExternal = { onOpenExternal(currentSlide) },
-                onShare = { onShare(currentSlide) },
+                onOpenExternal = {
+                    PlaybackService.activePlayer?.pause()
+                    onOpenExternal(currentSlide)
+                },
+                onShare = {
+                    PlaybackService.activePlayer?.pause()
+                    onShare(currentSlide)
+                },
                 onInfoRequested = { showFileInfo = true },
             )
         } else {
@@ -196,6 +219,13 @@ fun MediaViewerScreen(
             FileInfoBottomSheet(
                 slide = currentSlide,
                 onDismiss = { showFileInfo = false },
+                onOpenUrl = { url ->
+                    forcePauseVideo = true
+                    if (isAudio) {
+                        PlaybackService.activePlayer?.pause()
+                    }
+                    onOpenSourceUrl?.invoke(url)
+                },
             )
         }
     }
@@ -216,6 +246,8 @@ fun VideoPlayerSlide(
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onInfoRequested: () -> Unit = {},
+    forcePause: Boolean = false,
+    onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -319,7 +351,14 @@ fun VideoPlayerSlide(
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    LaunchedEffect(forcePause) {
+        if (forcePause) {
+            exoPlayer.pause()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -336,7 +375,17 @@ fun VideoPlayerSlide(
             }
         }
         exoPlayer.addListener(listener)
+
+        val observer = LifecycleEventObserver { _, event ->
+            val isActivityInPiP = (context as? Activity)?.isInPictureInPictureMode == true || isInPiP
+            if (event == Lifecycle.Event.ON_STOP && !isActivityInPiP) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -724,6 +773,7 @@ fun VideoPlayerSlide(
                                 if (exoPlayer.isPlaying) {
                                     exoPlayer.pause()
                                 } else {
+                                    onPlayRequested()
                                     exoPlayer.play()
                                 }
                             },

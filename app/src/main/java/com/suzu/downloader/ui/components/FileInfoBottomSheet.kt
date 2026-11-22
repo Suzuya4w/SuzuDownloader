@@ -91,6 +91,7 @@ fun FileInfoBottomSheet(
     item: DownloadHistoryItem,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = item.fileName,
@@ -103,6 +104,7 @@ fun FileInfoBottomSheet(
         thumbnailUri = item.thumbnailUri,
         onDismiss = onDismiss,
         sheetState = sheetState,
+        onOpenUrl = onOpenUrl,
     )
 }
 
@@ -112,6 +114,7 @@ fun FileInfoBottomSheet(
     slide: MediaSlide,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = slide.fileName,
@@ -124,6 +127,7 @@ fun FileInfoBottomSheet(
         thumbnailUri = slide.thumbnailUri,
         onDismiss = onDismiss,
         sheetState = sheetState,
+        onOpenUrl = onOpenUrl,
     )
 }
 
@@ -140,6 +144,7 @@ fun FileInfoBottomSheet(
     thumbnailUri: String? = null,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var fileInfo by remember(fileName, mediaUri) { mutableStateOf<MediaFileInfo?>(null) }
@@ -381,16 +386,20 @@ fun FileInfoBottomSheet(
 
                                 OutlinedButton(
                                     onClick = {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(effectiveSourceUrl))
-                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.error_invalid_url),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                        if (onOpenUrl != null) {
+                                            onOpenUrl(effectiveSourceUrl)
+                                        } else {
+                                            try {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(effectiveSourceUrl))
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                context.startActivity(intent)
+                                            } catch (_: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.error_invalid_url),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     },
                                     modifier = Modifier.weight(1f),

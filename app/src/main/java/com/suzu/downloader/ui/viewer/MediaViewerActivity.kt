@@ -33,6 +33,7 @@ class MediaViewerActivity : ComponentActivity() {
     private var isInPiPMode by mutableStateOf(false)
     private var isVideoSlide by mutableStateOf(false)
     private var isNavigatingAway = false
+    private var wasInPiP = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
 
@@ -180,6 +181,7 @@ class MediaViewerActivity : ComponentActivity() {
                     onPipRequested = { enterPiP() },
                     onOpenExternal = { slide -> openInExternalApp(slide) },
                     onShare = { slide -> shareMedia(slide) },
+                    onOpenSourceUrl = { url -> openSourceUrl(url) },
                 )
             }
         }
@@ -188,6 +190,7 @@ class MediaViewerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isNavigatingAway = false
+        wasInPiP = false
     }
 
     override fun onUserLeaveHint() {
@@ -203,6 +206,39 @@ class MediaViewerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPiPMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            wasInPiP = true
+        } else {
+            // Jika keluar dari PiP dan activity tidak di-resume (misal di-dismiss / ditutup jendelanya oleh user)
+            if (lifecycle.currentState <= androidx.lifecycle.Lifecycle.State.CREATED) {
+                wasInPiP = false
+                finish()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Jika sebelumnya ada di PiP dan sekarang berhenti (user menutup/menghapus jendela PiP)
+        if (wasInPiP && !isInPiPMode) {
+            wasInPiP = false
+            finish()
+        }
+    }
+
+    private fun openSourceUrl(url: String) {
+        if (url.isBlank()) return
+        try {
+            isNavigatingAway = true
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            isNavigatingAway = false
+            val locContext = LocaleHelper.getLocalizedContext(this)
+            Toast.makeText(this, locContext.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun enterPiP() {
