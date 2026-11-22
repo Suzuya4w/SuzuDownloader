@@ -286,6 +286,13 @@
     <string name="schedule_network_wifi">Wi-Fi Only</string>
     <string name="schedule_network_wifi_hint">Only starts when connected to Wi-Fi to save mobile data</string>
     <string name="schedule_network_any_hint">Runs on any available network (mobile data or Wi-Fi)</string>
+    <string name="schedule_battery_warning_title">Battery Optimization Active</string>
+    <string name="schedule_battery_warning_desc">Your phone may delay downloads when screen is off. Tap to set to "Unrestricted" for exact timing.</string>
+    <string name="schedule_battery_action_allow">Fix</string>
+    <string name="schedule_battery_dialog_title">Allow Background Running</string>
+    <string name="schedule_battery_dialog_desc">Your device currently restricts apps when locked/idle. To ensure your download at %1$s starts on time, please allow Suzu Downloader to run without battery restrictions.</string>
+    <string name="schedule_battery_dialog_confirm">Open Settings</string>
+    <string name="schedule_battery_dialog_skip">Proceed Anyway</string>
     <string name="schedule_action_confirm">Confirm Schedule</string>
     <string name="schedule_success_toast">Download scheduled for %1$s (%2$s)</string>
     <string name="status_scheduled_item">Scheduled: %1$s • %2$s</string>

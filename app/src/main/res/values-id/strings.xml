@@ -279,6 +279,13 @@
     <string name="schedule_network_wifi">Hanya Wi-Fi</string>
     <string name="schedule_network_wifi_hint">Hemat kuota seluler (hanya jalan saat terhubung Wi-Fi)</string>
     <string name="schedule_network_any_hint">Berjalan di semua jaringan (kuota seluler maupun Wi-Fi)</string>
+    <string name="schedule_battery_warning_title">Pengoptimalan Baterai Aktif</string>
+    <string name="schedule_battery_warning_desc">Sistem mungkin menunda unduhan saat layar mati. Ketuk untuk ubah ke "Tanpa Pembatasan" agar jam tepat.</string>
+    <string name="schedule_battery_action_allow">Atur</string>
+    <string name="schedule_battery_dialog_title">Izin Latar Belakang (Baterai)</string>
+    <string name="schedule_battery_dialog_desc">Ponsel Anda saat ini membatasi aplikasi saat layar mati/tidur. Untuk memastikan unduhan pada %1$s berjalan tepat waktu, disarankan mengatur baterai Suzu Downloader ke "Tanpa Pembatasan" (No restrictions).</string>
+    <string name="schedule_battery_dialog_confirm">Buka Setelan</string>
+    <string name="schedule_battery_dialog_skip">Lanjutkan Saja</string>
     <string name="schedule_action_confirm">Konfirmasi Jadwal</string>
     <string name="schedule_success_toast">Unduhan dijadwalkan pada %1$s (%2$s)</string>
     <string name="status_scheduled_item">Terjadwal: %1$s • %2$s</string>

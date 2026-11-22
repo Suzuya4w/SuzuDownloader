@@ -2,6 +2,7 @@ package com.suzu.downloader.ui.components
 
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Wifi
@@ -28,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +45,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.suzu.downloader.R
+import com.suzu.downloader.util.BatteryOptimizationHelper
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -64,6 +71,25 @@ fun ScheduleDownloadDialog(
     onConfirmSchedule: (targetTimestamp: Long, networkRequirement: String) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Cek status penghemat baterai sistem (Doze mode) secara dinamis
+    var isBatteryOptimized by remember {
+        mutableStateOf(BatteryOptimizationHelper.isBatteryOptimized(context))
+    }
+    var showBatteryConfirmDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isBatteryOptimized = BatteryOptimizationHelper.isBatteryOptimized(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Menghitung preset waktu
     fun calculatePresetTimestamp(preset: SchedulePreset): Long {
@@ -131,6 +157,57 @@ fun ScheduleDownloadDialog(
             initialCal.get(Calendar.MINUTE),
             is24Hour,
         ).show()
+    }
+
+    // Dialog Konfirmasi Khusus Baterai jika pengguna langsung menekan Konfirmasi tanpa mengecualikan baterai
+    if (showBatteryConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatteryConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.BatteryAlert,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(32.dp),
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.schedule_battery_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.schedule_battery_dialog_desc, formattedTargetTime),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatteryConfirmDialog = false
+                        BatteryOptimizationHelper.requestIgnoreBatteryOptimization(context)
+                        onConfirmSchedule(selectedTimestamp, networkRequirement)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(stringResource(R.string.schedule_battery_dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBatteryConfirmDialog = false
+                        onConfirmSchedule(selectedTimestamp, networkRequirement)
+                    },
+                ) {
+                    Text(stringResource(R.string.schedule_battery_dialog_skip))
+                }
+            },
+        )
     }
 
     AlertDialog(
@@ -342,12 +419,64 @@ fun ScheduleDownloadDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                     fontSize = 11.sp,
                 )
+
+                // Kartu Peringatan Pengoptimalan Baterai Sistem (Tampil hanya jika aplikasi dibatasi oleh sistem)
+                if (isBatteryOptimized) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        onClick = { BatteryOptimizationHelper.requestIgnoreBatteryOptimization(context) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BatteryAlert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.schedule_battery_warning_title),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    text = stringResource(R.string.schedule_battery_warning_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.schedule_battery_action_allow),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirmSchedule(selectedTimestamp, networkRequirement)
+                    if (isBatteryOptimized) {
+                        showBatteryConfirmDialog = true
+                    } else {
+                        onConfirmSchedule(selectedTimestamp, networkRequirement)
+                    }
                 },
                 shape = RoundedCornerShape(12.dp),
             ) {
