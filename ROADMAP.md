@@ -44,7 +44,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
     - `android.permission.INTERNET`
     - `android.permission.ACCESS_NETWORK_STATE`
     - `android.permission.POST_NOTIFICATIONS` (Android 13+)
-    - `android.permission.READ_MEDIA_IMAGES` & `READ_MEDIA_VIDEO` (Android 13+)
+    - `android.permission.READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, & `READ_MEDIA_AUDIO` (Android 13+)
     - `android.permission.WRITE_EXTERNAL_STORAGE` (maxSdkVersion=28)
   - [x] Daftarkan `<intent-filter>` untuk menerima tautan dari Share Sheet:
     ```xml

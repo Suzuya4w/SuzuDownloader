@@ -1,6 +1,7 @@
 package com.suzu.downloader.downloader
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -10,11 +11,296 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 /**
- * Komponen native Android untuk mengekstraksi track audio dari video (MP4/MKV)
- * menjadi file audio (.m4a / .ogg) secara lossless tanpa re-encoding dan tanpa library eksternal.
+ * Komponen native Android untuk mengekstraksi track audio dan menggabungkan video DASH + audio.
+ * Dilengkapi dengan transkoder ringan native (MediaCodec) dan proteksi fallback untuk menangani
+ * format non-AAC (seperti Opus / Vorbis dari stream WebM YouTube DASH) ke AAC standar MP4 tanpa library eksternal (0 KB overhead).
  */
 object AudioExtractor {
 
+    /**
+     * Memeriksa apakah MIME audio didukung secara langsung oleh MediaMuxer container MPEG-4 native Android.
+     */
+    fun isSupportedMp4AudioMime(mime: String?): Boolean {
+        if (mime.isNullOrBlank()) return false
+        val lower = mime.lowercase()
+        return lower == MediaFormat.MIMETYPE_AUDIO_AAC ||
+                lower == "audio/aac" ||
+                lower == MediaFormat.MIMETYPE_AUDIO_AMR_NB ||
+                lower == MediaFormat.MIMETYPE_AUDIO_AMR_WB
+    }
+
+    /**
+     * Membaca informasi track audio dari file media secara cepat tanpa membuka stream video.
+     */
+    fun getAudioTrackInfo(file: File): Pair<Int, MediaFormat?> {
+        val ext = MediaExtractor()
+        return try {
+            ext.setDataSource(file.absolutePath)
+            var trackIdx = -1
+            var trackFormat: MediaFormat? = null
+            for (i in 0 until ext.trackCount) {
+                val format = ext.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    trackIdx = i
+                    trackFormat = format
+                    break
+                }
+            }
+            trackIdx to trackFormat
+        } catch (_: Exception) {
+            -1 to null
+        } finally {
+            try { ext.release() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Melakukan transkoding track audio non-AAC (misalnya Opus atau Vorbis dari stream WebM YouTube)
+     * menjadi AAC (M4A) murni menggunakan MediaCodec decoder + encoder native Android.
+     * Tidak membutuhkan library eksternal (0 KB overhead).
+     */
+    fun transcodeAudioToAac(sourceAudio: File, outputAacFile: File): Result<File> {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
+        return try {
+            extractor.setDataSource(sourceAudio.absolutePath)
+            var audioTrackIdx = -1
+            var inputFormat: MediaFormat? = null
+            var inputMime = ""
+
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    inputFormat = format
+                    inputMime = mime
+                    break
+                }
+            }
+
+            if (audioTrackIdx == -1 || inputFormat == null) {
+                return Result.failure(IOException("Track audio tidak ditemukan untuk ditranskode."))
+            }
+
+            extractor.selectTrack(audioTrackIdx)
+
+            val inputSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else 48000
+            val inputChannelCount = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else 2
+
+            // Opus di Android MediaCodec selalu didekode ke 48 kHz PCM
+            val targetSampleRate = if (inputMime.contains("opus", ignoreCase = true)) {
+                48000
+            } else if (inputSampleRate > 0) {
+                inputSampleRate
+            } else {
+                44100
+            }
+            val targetChannels = inputChannelCount.coerceIn(1, 2)
+
+            // 1. Inisialisasi Decoder sesuai format sumber (Opus, Vorbis, dll)
+            decoder = MediaCodec.createDecoderByType(inputMime)
+            decoder.configure(inputFormat, null, null, 0)
+            decoder.start()
+
+            // 2. Inisialisasi Encoder AAC (audio/mp4a-latm) standar Android
+            val aacFormat = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC,
+                targetSampleRate,
+                targetChannels
+            ).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+            }
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            encoder.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+
+            // 3. Inisialisasi Muxer MPEG-4
+            muxer = MediaMuxer(outputAacFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var muxerTrackIndex = -1
+
+            val timeoutUs = 2500L
+            val bufferInfo = MediaCodec.BufferInfo()
+            var extractorSawEos = false
+            var decoderSawEos = false
+            var encoderSawEos = false
+            var idleCount = 0
+            val maxIdleIterations = 4000 // Watchdog ~10 detik jika tidak ada aktivitas
+
+            fun drainEncoder(): Boolean {
+                val enc = encoder ?: return false
+                val mux = muxer ?: return false
+                var didWork = false
+                while (true) {
+                    val encoderStatus = enc.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    if (encoderStatus >= 0) {
+                        didWork = true
+                        val encodedBuffer = enc.getOutputBuffer(encoderStatus)
+                        if (encodedBuffer != null) {
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                bufferInfo.size = 0
+                            }
+                            if (bufferInfo.size > 0 && muxerStarted) {
+                                encodedBuffer.position(bufferInfo.offset)
+                                encodedBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                mux.writeSampleData(muxerTrackIndex, encodedBuffer, bufferInfo)
+                            }
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                encoderSawEos = true
+                            }
+                        }
+                        enc.releaseOutputBuffer(encoderStatus, false)
+                    } else if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        didWork = true
+                        if (!muxerStarted) {
+                            val newFormat = enc.outputFormat
+                            muxerTrackIndex = mux.addTrack(newFormat)
+                            mux.start()
+                            muxerStarted = true
+                        }
+                    } else {
+                        break
+                    }
+                }
+                return didWork
+            }
+
+            while (!encoderSawEos && idleCount < maxIdleIterations) {
+                var activity = false
+
+                // A. Baca sampel dari Extractor dan masukkan ke Decoder
+                if (!extractorSawEos) {
+                    val inIdx = decoder.dequeueInputBuffer(timeoutUs)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(
+                                    inIdx, 0, 0, 0L,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                extractorSawEos = true
+                            } else {
+                                decoder.queueInputBuffer(
+                                    inIdx, 0, sampleSize,
+                                    extractor.sampleTime, extractor.sampleFlags
+                                )
+                                extractor.advance()
+                            }
+                            activity = true
+                        }
+                    }
+                }
+
+                // B. Ambil PCM hasil decoding dari Decoder dan masukkan ke Encoder
+                if (!decoderSawEos) {
+                    val decStatus = decoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    if (decStatus >= 0) {
+                        activity = true
+                        val decodedBuf = decoder.getOutputBuffer(decStatus)
+                        val isEos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+
+                        if (bufferInfo.size > 0 && decodedBuf != null) {
+                            var bytesLeft = bufferInfo.size
+                            decodedBuf.position(bufferInfo.offset)
+                            decodedBuf.limit(bufferInfo.offset + bufferInfo.size)
+
+                            while (bytesLeft > 0) {
+                                val encInIdx = encoder.dequeueInputBuffer(timeoutUs)
+                                if (encInIdx >= 0) {
+                                    val encInBuf = encoder.getInputBuffer(encInIdx)
+                                    if (encInBuf != null) {
+                                        encInBuf.clear()
+                                        val toCopy = minOf(bytesLeft, encInBuf.remaining())
+                                        val oldLimit = decodedBuf.limit()
+                                        decodedBuf.limit(decodedBuf.position() + toCopy)
+                                        encInBuf.put(decodedBuf)
+                                        decodedBuf.limit(oldLimit)
+
+                                        bytesLeft -= toCopy
+                                        val flags = if (bytesLeft == 0 && isEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
+                                        encoder.queueInputBuffer(
+                                            encInIdx, 0, toCopy, bufferInfo.presentationTimeUs, flags
+                                        )
+                                    }
+                                } else {
+                                    drainEncoder()
+                                }
+                            }
+                        } else if (isEos) {
+                            var eosQueued = false
+                            while (!eosQueued) {
+                                val encInIdx = encoder.dequeueInputBuffer(timeoutUs)
+                                if (encInIdx >= 0) {
+                                    encoder.queueInputBuffer(
+                                        encInIdx, 0, 0, bufferInfo.presentationTimeUs,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                    )
+                                    eosQueued = true
+                                } else {
+                                    drainEncoder()
+                                }
+                            }
+                        }
+
+                        decoder.releaseOutputBuffer(decStatus, false)
+                        if (isEos) {
+                            decoderSawEos = true
+                        }
+                    } else if (decStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        activity = true
+                    }
+                }
+
+                // C. Draining Encoder ke Muxer
+                if (drainEncoder()) {
+                    activity = true
+                }
+
+                if (activity) {
+                    idleCount = 0
+                } else {
+                    idleCount++
+                }
+            }
+
+            if (muxerStarted) {
+                try {
+                    muxer.stop()
+                } catch (_: Exception) {}
+            }
+            Result.success(outputAacFile)
+        } catch (e: Exception) {
+            outputAacFile.delete()
+            Result.failure(e)
+        } finally {
+            try { encoder?.stop() } catch (_: Exception) {}
+            try { encoder?.release() } catch (_: Exception) {}
+            try { decoder?.stop() } catch (_: Exception) {}
+            try { decoder?.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Mengekstraksi track audio dari video (MP4/MKV) menjadi file audio (.m4a / .ogg).
+     * Jika format audio bukan AAC (misal Opus) dan output diarahkan ke .m4a,
+     * otomatis menggunakan transkoder ringan native untuk kompatibilitas penuh.
+     */
     fun extractAudio(sourceVideo: File, outputAudio: File): Result<File> {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -38,6 +324,20 @@ object AudioExtractor {
 
             if (audioTrackIndex == -1 || audioFormat == null) {
                 return Result.failure(IOException("Tidak ditemukan track audio dalam file video."))
+            }
+
+            // Jika codec audio bukan format yang didukung container MP4/M4A native
+            if (!isSupportedMp4AudioMime(audioMime)) {
+                if (audioMime.equals("audio/opus", ignoreCase = true) &&
+                    outputAudio.name.endsWith(".ogg", ignoreCase = true) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ) {
+                    // Gunakan container OGG langsung di Android 10+
+                } else {
+                    // Transkode ke AAC (.m4a) native secara otomatis
+                    extractor.release()
+                    return transcodeAudioToAac(sourceVideo, outputAudio)
+                }
             }
 
             extractor.selectTrack(audioTrackIndex)
@@ -97,22 +397,21 @@ object AudioExtractor {
     }
 
     /**
-     * Menggabungkan file video murni (DASH/video-only) dan file audio murni (M4A/AAC)
-     * menjadi satu file MP4 utuh secara native dan lossless menggunakan MediaMuxer Android.
+     * Menggabungkan file video murni (DASH/video-only) dan file audio murni (M4A/AAC/Opus/WebM)
+     * menjadi satu file MP4 utuh secara native menggunakan MediaMuxer Android.
+     * Dilengkapi dengan transkoder ringan dan proteksi fallback jika audio berupa Opus/Vorbis.
      */
     fun muxVideoAndAudio(sourceVideo: File, sourceAudio: File, outputFile: File): Result<File> {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
+        var tempTranscodedAudio: File? = null
 
         return try {
             videoExtractor.setDataSource(sourceVideo.absolutePath)
-            audioExtractor.setDataSource(sourceAudio.absolutePath)
 
             var videoTrackIdx = -1
-            var audioTrackIdx = -1
             var videoFormat: MediaFormat? = null
-            var audioFormat: MediaFormat? = null
 
             for (i in 0 until videoExtractor.trackCount) {
                 val format = videoExtractor.getTrackFormat(i)
@@ -124,29 +423,70 @@ object AudioExtractor {
                 }
             }
 
-            for (i in 0 until audioExtractor.trackCount) {
-                val format = audioExtractor.getTrackFormat(i)
-                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
-                    audioTrackIdx = i
-                    audioFormat = format
-                    break
-                }
-            }
-
             if (videoTrackIdx == -1 || videoFormat == null) {
                 return Result.failure(IOException("Track video tidak ditemukan."))
             }
 
+            // Periksa track audio awal
+            val (initialAudioTrackIdx, initialAudioFormat) = getAudioTrackInfo(sourceAudio)
+            var effectiveAudioFile: File? = if (initialAudioTrackIdx != -1) sourceAudio else null
+
+            if (effectiveAudioFile != null && initialAudioFormat != null) {
+                val audioMime = initialAudioFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (!isSupportedMp4AudioMime(audioMime)) {
+                    // Transkode audio (Opus/Vorbis -> AAC) agar kompatibel dengan MediaMuxer MP4
+                    val tempAac = File(
+                        sourceAudio.parentFile ?: outputFile.parentFile,
+                        "suzu_transcoded_${System.currentTimeMillis()}.m4a"
+                    )
+                    val transcodeRes = transcodeAudioToAac(sourceAudio, tempAac)
+                    if (transcodeRes.isSuccess && tempAac.exists() && tempAac.length() > 0) {
+                        tempTranscodedAudio = tempAac
+                        effectiveAudioFile = tempAac
+                    } else {
+                        // Proteksi Fallback: jika transkoding gagal, jangan crash - abaikan audio agar video tetap ter-mux
+                        tempAac.delete()
+                        effectiveAudioFile = null
+                    }
+                }
+            }
+
+            var audioTrackIdx = -1
+            var audioFormat: MediaFormat? = null
+            if (effectiveAudioFile != null) {
+                try {
+                    audioExtractor.setDataSource(effectiveAudioFile.absolutePath)
+                    for (i in 0 until audioExtractor.trackCount) {
+                        val format = audioExtractor.getTrackFormat(i)
+                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("audio/")) {
+                            audioTrackIdx = i
+                            audioFormat = format
+                            break
+                        }
+                    }
+                } catch (_: Exception) {
+                    audioTrackIdx = -1
+                    audioFormat = null
+                }
+            }
+
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val muxerVideoTrack = muxer.addTrack(videoFormat)
-            val muxerAudioTrack = if (audioTrackIdx != -1 && audioFormat != null) {
-                muxer.addTrack(audioFormat)
-            } else -1
+            var muxerAudioTrack = -1
+
+            if (audioTrackIdx != -1 && audioFormat != null) {
+                try {
+                    muxerAudioTrack = muxer.addTrack(audioFormat)
+                } catch (_: Exception) {
+                    // Proteksi Fallback ekstra jika muxer menolak format audio
+                    muxerAudioTrack = -1
+                }
+            }
 
             muxer.start()
 
-            // 1. Copy Video Samples
+            // 1. Salin Sampel Video
             videoExtractor.selectTrack(videoTrackIdx)
             val maxVideoBufferSize = try {
                 if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
@@ -168,7 +508,7 @@ object AudioExtractor {
                 videoExtractor.advance()
             }
 
-            // 2. Copy Audio Samples (jika ada)
+            // 2. Salin Sampel Audio (jika ada dan didukung)
             if (muxerAudioTrack != -1 && audioTrackIdx != -1 && audioFormat != null) {
                 audioExtractor.selectTrack(audioTrackIdx)
                 val maxAudioBufferSize = try {
@@ -196,6 +536,7 @@ object AudioExtractor {
             outputFile.delete()
             Result.failure(e)
         } finally {
+            tempTranscodedAudio?.delete()
             try { muxer?.release() } catch (_: Exception) {}
             try { videoExtractor.release() } catch (_: Exception) {}
             try { audioExtractor.release() } catch (_: Exception) {}

@@ -122,8 +122,8 @@ class YouTubeScraper(
 
         val formatOptions = mutableListOf<MediaFormatOption>()
 
-        // 1. Audio Streams (M4A / Opus)
-        val audioStreams = streamInfo.audioStreams.orEmpty()
+        // 1. Audio Streams (M4A / Opus) - Urutkan bitrate tertinggi untuk kualitas maksimal
+        val audioStreams = streamInfo.audioStreams.orEmpty().sortedByDescending { it.averageBitrate }
         var bestAudioUrl: String? = null
         var bestM4aUrl: String? = null
 
@@ -132,8 +132,11 @@ class YouTubeScraper(
             if (aUrl.isNullOrBlank()) continue
             val formatName = aStream.format?.getName() ?: "m4a"
             val bitrate = if (aStream.averageBitrate > 0) "${aStream.averageBitrate}kbps" else "Audio"
+            val isM4a = formatName.equals("m4a", ignoreCase = true) ||
+                    formatName.contains("mp4", ignoreCase = true) ||
+                    formatName.contains("aac", ignoreCase = true)
 
-            if (bestM4aUrl == null && (formatName.equals("m4a", ignoreCase = true) || formatName.contains("mp4", ignoreCase = true))) {
+            if (bestM4aUrl == null && isM4a) {
                 bestM4aUrl = aUrl
             }
             if (bestAudioUrl == null) {

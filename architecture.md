@@ -64,7 +64,7 @@ Daftar izin yang wajib ditambahkan ke dalam `AndroidManifest.xml`:
 
 * `android.permission.INTERNET`
 * `android.permission.POST_NOTIFICATIONS` (Wajib Android 13+)
-* `android.permission.READ_MEDIA_VIDEO` & `READ_MEDIA_IMAGES` (Wajib Android 13+)
+* `android.permission.READ_MEDIA_VIDEO`, `READ_MEDIA_IMAGES` & `READ_MEDIA_AUDIO` (Wajib Android 13+)
 * `android.permission.WRITE_EXTERNAL_STORAGE` (Untuk Android 9 kebawah)
 
 ## ⚠️ 6. Edge Cases & Error Handling (Skenario Gagal)

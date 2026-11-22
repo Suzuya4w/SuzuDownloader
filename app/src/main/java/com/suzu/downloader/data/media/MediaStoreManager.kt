@@ -239,10 +239,12 @@ class MediaStoreManager(private val context: Context) {
                 val lower = name.lowercase()
                 val isVideo = lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov")
                 val isImage = lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".gif")
+                val isAudio = lower.endsWith(".m4a") || lower.endsWith(".mp3") || lower.endsWith(".aac") || lower.endsWith(".wav") || lower.endsWith(".ogg")
 
                 val collection = when {
                     isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     isImage -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    isAudio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                     else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
                 }
 
