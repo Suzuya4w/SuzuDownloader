@@ -113,6 +113,7 @@ class DownloadWorker(
         val repository = DownloadRepository(database.downloadHistoryDao())
         val mediaStoreManager = MediaStoreManager(applicationContext)
         val downloadEngine = MultiThreadDownloadEngine()
+        val hlsEngine = com.suzu.downloader.downloader.HlsDownloadEngine(cacheDir = applicationContext.cacheDir)
 
         // 2. Dapatkan MediaItem (langsung dari directMediaUrl jika tersedia, atau ekstrak via Scraper)
         val rawMediaItem = if (!directMediaUrl.isNullOrBlank()) {
@@ -218,49 +219,95 @@ class DownloadWorker(
             val tempFile = mediaStoreManager.createStagingTempFile(displayName)
             var lastProgressPercent = 10
 
+            val isHls = directUrl.contains(".m3u8", ignoreCase = true)
             try {
-                // Jalankan Universal Multi-Threaded Engine dengan kalkulasi Speed & Resume Checkpoint
-                downloadEngine.download(
-                    url = directUrl,
-                    destinationFile = tempFile,
-                    onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
-                        if (totalBytes > 0) {
-                            val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
-                            lastProgressPercent = percent
-                            val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
-                            val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
-                            val statusMsg = if (speedText.isNotBlank()) {
-                                localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
-                            } else {
-                                localizedContext.getString(R.string.status_downloading_percent, percent)
-                            }
+                if (isHls) {
+                    val hlsRes = hlsEngine.download(
+                        url = directUrl,
+                        destinationFile = tempFile,
+                        onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
+                            if (totalBytes > 0) {
+                                val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
+                                lastProgressPercent = percent
+                                val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                                val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
+                                val statusMsg = if (speedText.isNotBlank()) {
+                                    localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
+                                } else {
+                                    localizedContext.getString(R.string.status_downloading_percent, percent)
+                                }
 
-                            DownloadNotificationManager.showActiveNotification(
-                                context = applicationContext,
-                                notificationId = activeNotificationId,
-                                title = displayName,
-                                progress = percent,
-                                isIndeterminate = false,
-                                cancelWorkId = id.toString(),
-                                speed = speedText,
-                                sizeText = sizeText,
-                            )
-                            setProgressAsync(
-                                workDataOf(
-                                    KEY_PROGRESS to percent,
-                                    KEY_STATUS to statusMsg,
-                                    KEY_TITLE to displayName,
-                                    KEY_SPEED to speedText,
-                                    KEY_URL to targetUrl,
-                                    KEY_AUDIO_ONLY to isAudioOnly,
-                                    KEY_PLATFORM to platform.displayName,
-                                    KEY_DOWNLOADED_BYTES to bytesRead,
-                                    KEY_TOTAL_BYTES to totalBytes,
+                                DownloadNotificationManager.showActiveNotification(
+                                    context = applicationContext,
+                                    notificationId = activeNotificationId,
+                                    title = displayName,
+                                    progress = percent,
+                                    isIndeterminate = false,
+                                    cancelWorkId = id.toString(),
+                                    speed = speedText,
+                                    sizeText = sizeText,
                                 )
-                            )
-                        }
-                    },
-                )
+                                setProgressAsync(
+                                    workDataOf(
+                                        KEY_PROGRESS to percent,
+                                        KEY_STATUS to statusMsg,
+                                        KEY_TITLE to displayName,
+                                        KEY_SPEED to speedText,
+                                        KEY_URL to targetUrl,
+                                        KEY_AUDIO_ONLY to isAudioOnly,
+                                        KEY_PLATFORM to platform.displayName,
+                                        KEY_DOWNLOADED_BYTES to bytesRead,
+                                        KEY_TOTAL_BYTES to totalBytes,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                    hlsRes.getOrThrow()
+                } else {
+                    // Jalankan Universal Multi-Threaded Engine dengan kalkulasi Speed & Resume Checkpoint
+                    downloadEngine.download(
+                        url = directUrl,
+                        destinationFile = tempFile,
+                        onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
+                            if (totalBytes > 0) {
+                                val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
+                                lastProgressPercent = percent
+                                val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                                val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
+                                val statusMsg = if (speedText.isNotBlank()) {
+                                    localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
+                                } else {
+                                    localizedContext.getString(R.string.status_downloading_percent, percent)
+                                }
+
+                                DownloadNotificationManager.showActiveNotification(
+                                    context = applicationContext,
+                                    notificationId = activeNotificationId,
+                                    title = displayName,
+                                    progress = percent,
+                                    isIndeterminate = false,
+                                    cancelWorkId = id.toString(),
+                                    speed = speedText,
+                                    sizeText = sizeText,
+                                )
+                                setProgressAsync(
+                                    workDataOf(
+                                        KEY_PROGRESS to percent,
+                                        KEY_STATUS to statusMsg,
+                                        KEY_TITLE to displayName,
+                                        KEY_SPEED to speedText,
+                                        KEY_URL to targetUrl,
+                                        KEY_AUDIO_ONLY to isAudioOnly,
+                                        KEY_PLATFORM to platform.displayName,
+                                        KEY_DOWNLOADED_BYTES to bytesRead,
+                                        KEY_TOTAL_BYTES to totalBytes,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                }
             } catch (e: IOException) {
                 // Jeda unduhan tanpa menghapus file temp agar dapat di-resume saat koneksi internet aktif kembali
                 val pausedLabel = localizedContext.getString(R.string.status_paused)

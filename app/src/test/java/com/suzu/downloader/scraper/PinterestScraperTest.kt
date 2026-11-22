@@ -86,7 +86,7 @@ class PinterestScraperTest {
     }
 
     @Test
-    fun parsePwsDataJson_hlsOnlyVideo_throwsInformativeException() {
+    fun parsePwsDataJson_hlsVideo_extractsHlsStream() {
         val mockJson = JSONObject("""
         {
             "props": {
@@ -108,12 +108,14 @@ class PinterestScraperTest {
         }
         """.trimIndent())
 
-        try {
-            scraper.parsePwsDataJson(mockJson, "11223", "https://pinterest.com/pin/11223/")
-            fail("Harus melempar IOException dengan pesan informatif mengenai stream HLS")
-        } catch (e: IOException) {
-            assertTrue(e.message?.contains("HLS") == true)
-        }
+        val item = scraper.parsePwsDataJson(mockJson, "11223", "https://pinterest.com/pin/11223/")
+        assertNotNull(item)
+        item!!
+
+        assertEquals("Suzu_Pinterest_HLS_Only_Video_11223.mp4", item.title)
+        assertTrue(item.isVideo)
+        assertEquals("Pinterest", item.sourcePlatform)
+        assertEquals("https://v.pinimg.com/videos/mc/hls/123.m3u8", item.downloadUrls.first())
     }
 
     @Test

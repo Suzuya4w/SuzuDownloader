@@ -145,7 +145,15 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [x] Fallback otomatis ke single-thread streaming jika server tidak mendukung Range.
   - [x] Persistent Resume Checkpoints (`.suzu_meta`) & pemulihan unduhan terputus (mirip FDM) tanpa mengulang dari 0%.
   - [x] Pemantauan kecepatan unduhan (Download Speed & ETA) real-time dengan pembaruan progress ter-throttle.
-- [x] **4.6. Unit Testing Scraper & Downloader Engine (`test/.../`)**
+- [x] **4.6. Native HLS Stream Downloader & Remuxer Engine (`downloader/HlsDownloadEngine.kt`)**
+  - [x] Parsing Master & Media Playlist HLS (.m3u8) sesuai spesifikasi RFC 8216.
+  - [x] Deteksi trek audio terpisah (`#EXT-X-MEDIA:TYPE=AUDIO`) dan muxing otomatis via `AudioExtractor`.
+  - [x] Dukungan fMP4 (`#EXT-X-MAP` / `init.mp4`) untuk segmen `.m4s`.
+  - [x] Kontinuitas timestamp monotonik saat remuxing ke MP4 via `MediaMuxer`.
+  - [x] Dekripsi `AES-128` (`#EXT-X-KEY`) dengan fallback IV 128-bit big-endian sequence number.
+  - [x] Resolusi URL relatif & rentang biner (`#EXT-X-BYTERANGE`).
+  - [x] Unduhan segmen paralel terbatas (`Semaphore(5)`) dan pembersihan otomatis folder staging.
+- [x] **4.7. Unit Testing Scraper & Downloader Engine (`test/.../`)**
   - [x] Pengujian Regex deteksi domain sosmed vs direct link (`PlatformDetectorTest`).
   - [x] Pengujian pembagian range chunk byte, kelipatan, gapless, dan kalkulasi offset (`MultiThreadDownloadEngineTest`).
   - [x] Pengujian ekstraksi nama file dan resolusi scraper factory (`DirectLinkScraperTest`).

@@ -26,7 +26,8 @@ class DirectLinkScraper(
             "mp4", "mkv", "webm", "mov", "avi", "3gp", "flv", "m4v",
             "mp3", "wav", "m4a", "aac", "ogg", "flac",
             "jpg", "jpeg", "png", "webp", "gif", "svg",
-            "pdf", "zip", "rar", "7z", "tar", "gz", "apk", "exe", "iso", "bin"
+            "pdf", "zip", "rar", "7z", "tar", "gz", "apk", "exe", "iso", "bin",
+            "m3u8"
         )
     }
 
@@ -41,13 +42,17 @@ class DirectLinkScraper(
             val cleanFileName = rawFileName.substringBefore('?')
             val extension = cleanFileName.substringAfterLast('.', "").lowercase()
 
-            val hasDirectExtension = KNOWN_EXTENSIONS.contains(extension)
+            val isHls = extension == "m3u8" || trimmed.contains(".m3u8", ignoreCase = true)
+            val hasDirectExtension = KNOWN_EXTENSIONS.contains(extension) || isHls
 
-            // Jika URL adalah tautan direct ke file yang jelas ekstensinya
+            // Jika URL adalah tautan direct ke file yang jelas ekstensinya atau stream HLS
             if (hasDirectExtension) {
-                val isVideo = extension in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v")
+                val isVideo = isHls || extension in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v")
+                val finalName = if (isHls) {
+                    cleanFileName.substringBeforeLast('.') + ".mp4"
+                } else cleanFileName
                 return@runCatching MediaItem(
-                    title = cleanFileName,
+                    title = finalName,
                     downloadUrls = listOf(trimmed),
                     isVideo = isVideo,
                     sourcePlatform = "DirectLink",

@@ -134,7 +134,7 @@ class PinterestScraper(
             .ifBlank { "Pinterest_$pinId" }
 
         // Jika terdapat video di OpenGraph
-        if (!ogVideo.isNullOrBlank() && (ogVideo.contains(".mp4", ignoreCase = true) || !ogVideo.contains(".m3u8", ignoreCase = true))) {
+        if (!ogVideo.isNullOrBlank()) {
             return MediaItem(
                 title = "Suzu_Pinterest_${cleanTitle}_$pinId.mp4",
                 downloadUrls = listOf(ogVideo),
@@ -244,12 +244,29 @@ class PinterestScraper(
                     )
                 )
             } else {
-                // Ada objek video, tetapi hanya stream HLS (.m3u8) tanpa MP4 progresif
-                val hasHls = videoList.has("V_HLSV4") || videoList.has("V_HLSV3") ||
-                        videoList.toString().contains(".m3u8", ignoreCase = true)
-                if (hasHls) {
-                    throw IOException(
-                        "Video Pinterest ini menggunakan streaming HLS (.m3u8) tanpa aliran MP4 langsung. Dukungan penuh HLS akan hadir pada pembaruan berikutnya."
+                // Ada objek video HLS (.m3u8)
+                val hlsCandidate = videoList.optJSONObject("V_HLSV4")?.optString("url")
+                    ?: videoList.optJSONObject("V_HLSV3")?.optString("url")
+                    ?: findHlsUrlInJson(videoList)
+
+                if (!hlsCandidate.isNullOrBlank()) {
+                    return MediaItem(
+                        title = "Suzu_Pinterest_${cleanTitle}_$pinId.mp4",
+                        downloadUrls = listOf(hlsCandidate),
+                        isVideo = true,
+                        sourcePlatform = "Pinterest",
+                        thumbnailUri = thumbUrl,
+                        sourceUrl = originalUrl,
+                        formatOptions = listOf(
+                            MediaFormatOption(
+                                id = "pinterest_video_hls",
+                                label = "Video HLS Stream (MP4)",
+                                downloadUrl = hlsCandidate,
+                                isVideo = true,
+                                qualityLabel = "HLS",
+                                ext = "mp4",
+                            )
+                        )
                     )
                 }
             }
@@ -275,6 +292,19 @@ class PinterestScraper(
             }
         }
 
+        return null
+    }
+
+    private fun findHlsUrlInJson(obj: JSONObject): String? {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val child = obj.optJSONObject(key)
+            val url = child?.optString("url")
+            if (!url.isNullOrBlank() && url.contains(".m3u8", ignoreCase = true)) {
+                return url
+            }
+        }
         return null
     }
 
