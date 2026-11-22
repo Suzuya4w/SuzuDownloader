@@ -141,6 +141,8 @@ object DownloadFormatUtils {
             if (lastSegment.length in 5..30 && !lastSegment.equals("Video", ignoreCase = true)) {
                 return if (lastSegment.all { it.isDigit() }) {
                     "https://www.facebook.com/watch/?v=$lastSegment"
+                } else if (cleanName.contains("Reel", ignoreCase = true)) {
+                    "https://www.facebook.com/share/r/$lastSegment/"
                 } else {
                     "https://www.facebook.com/share/v/$lastSegment/"
                 }

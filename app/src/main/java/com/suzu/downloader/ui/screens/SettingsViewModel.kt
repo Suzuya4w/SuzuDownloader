@@ -151,6 +151,9 @@ class SettingsViewModel(
 
     fun clearAllHistory() {
         viewModelScope.launch {
+            if (application != null) {
+                UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+            }
             downloadRepository.clearAll()
             _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.history_cleared))
         }
@@ -171,6 +174,7 @@ class SettingsViewModel(
                 }
             }
             UserPreferencesRepository.setInitialScanDoneSync(application, true)
+            UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
             val msg = if (restoredCount > 0) {
                 "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
             } else {

@@ -550,6 +550,7 @@ class DownloadWorker(
                 totalBytes = fileSizeBytes,
             )
             repository.insert(historyEntity)
+            UserPreferencesRepository.setHistoryExplicitlyClearedSync(applicationContext, false)
         }
 
         // Hapus notifikasi proses aktif setelah selesai

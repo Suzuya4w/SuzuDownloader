@@ -341,8 +341,13 @@ class HomeViewModel(
                     }
                 }
 
-                // 3. Auto-Restore: HANYA dilakukan pada instalasi baru (database kosong) atau saat dipicu manual
-                val shouldRestore = forceRestore || !UserPreferencesRepository.hasCompletedInitialScanSync(application)
+                // 3. Auto-Restore: Dilakukan jika:
+                //    - Pengguna meminta manual (forceRestore = true)
+                //    - ATAU database masih kosong pasca install/reinstall (dan belum pernah dibersihkan sengaja)
+                //    - ATAU belum pernah melakukan initial scan
+                val isDbEmpty = validList.isEmpty()
+                val isExplicitlyCleared = UserPreferencesRepository.isHistoryExplicitlyClearedSync(application)
+                val shouldRestore = forceRestore || (!UserPreferencesRepository.hasCompletedInitialScanSync(application) && !isExplicitlyCleared) || (isDbEmpty && !isExplicitlyCleared)
                 if (shouldRestore) {
                     val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
                     var restoredCount = 0
@@ -357,6 +362,7 @@ class HomeViewModel(
                         }
                     }
                     UserPreferencesRepository.setInitialScanDoneSync(application, true)
+                    UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
                     if (forceRestore) {
                         val msg = if (restoredCount > 0) {
                             "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
@@ -570,6 +576,9 @@ class HomeViewModel(
                 downloadRepository.deleteById(id)
                 _uiEvent.emit(HomeUiEvent.ShowToast("Riwayat berhasil dihapus"))
             }
+            if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
+                UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+            }
         }
     }
 
@@ -589,11 +598,17 @@ class HomeViewModel(
                 "$count riwayat berhasil dihapus"
             }
             _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+            if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
+                UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+            }
         }
     }
 
     fun clearAllHistory() {
         viewModelScope.launch {
+            if (application != null) {
+                UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+            }
             downloadRepository.clearAll()
             _uiEvent.emit(HomeUiEvent.ShowToast("Semua riwayat berhasil dibersihkan"))
         }

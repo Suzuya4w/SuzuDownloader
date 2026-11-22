@@ -40,6 +40,23 @@ class UserPreferencesRepository(
         private const val KEY_DOWNLOAD_ONLY_WIFI = "download_only_wifi"
         private const val KEY_CUSTOM_DOWNLOAD_FOLDER = "custom_download_folder_uri"
         private const val KEY_INITIAL_STORAGE_SCAN_DONE = "initial_storage_scan_done"
+        private const val KEY_HISTORY_CLEARED = "history_explicitly_cleared"
+
+        fun isHistoryExplicitlyClearedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_HISTORY_CLEARED, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun setHistoryExplicitlyClearedSync(context: Context, cleared: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_HISTORY_CLEARED, cleared).apply()
+            } catch (_: Exception) {}
+        }
 
         fun hasCompletedInitialScanSync(context: Context): Boolean {
             return try {
