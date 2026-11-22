@@ -13,9 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -48,10 +50,11 @@ fun ActiveDownloadCard(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (task.isPaused) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            } else {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+            containerColor = when {
+                task.isPaused -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                task.isScheduled -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
+                task.isQueued -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
             },
         ),
     ) {
@@ -64,10 +67,23 @@ fun ActiveDownloadCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val icon = when {
+                    task.isPaused -> Icons.Default.PauseCircle
+                    task.isScheduled -> Icons.Default.Schedule
+                    task.isQueued -> Icons.Default.HourglassTop
+                    else -> Icons.Default.Downloading
+                }
+                val iconTint = when {
+                    task.isPaused -> MaterialTheme.colorScheme.tertiary
+                    task.isScheduled -> MaterialTheme.colorScheme.tertiary
+                    task.isQueued -> MaterialTheme.colorScheme.outline
+                    else -> MaterialTheme.colorScheme.primary
+                }
+
                 Icon(
-                    imageVector = if (task.isPaused) Icons.Default.PauseCircle else Icons.Default.Downloading,
+                    imageVector = icon,
                     contentDescription = null,
-                    tint = if (task.isPaused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    tint = iconTint,
                     modifier = Modifier.size(24.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -89,6 +105,8 @@ fun ActiveDownloadCard(
                     }
 
                     val statusText = when {
+                        task.isScheduled -> task.status
+                        task.isQueued -> task.status
                         task.isPaused -> if (sizeText != null) "${task.status} • $sizeText" else task.status
                         sizeText != null -> "${stringResource(R.string.notification_downloading)} $sizeText"
                         else -> task.status
@@ -113,7 +131,19 @@ fun ActiveDownloadCard(
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
-                } else {
+                } else if (task.isScheduled) {
+                    IconButton(
+                        onClick = { onResume(task) },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = stringResource(R.string.action_start_now),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                } else if (!task.isQueued) {
                     IconButton(
                         onClick = { onPause(task) },
                         modifier = Modifier.size(32.dp),
@@ -142,33 +172,35 @@ fun ActiveDownloadCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (!task.isScheduled) {
+                Spacer(modifier = Modifier.height(8.dp))
 
-            if (task.isIndeterminate) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp),
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                if (task.isIndeterminate || task.isQueued) {
                     LinearProgressIndicator(
-                        progress = { task.progress / 100f },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(6.dp),
-                        color = if (task.isPaused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
                     )
-                    Text(
-                        text = if (!task.speed.isNullOrBlank()) "${task.progress}% • ${task.speed}" else "${task.progress}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (task.isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { task.progress / 100f },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp),
+                            color = if (task.isPaused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = if (!task.speed.isNullOrBlank()) "${task.progress}% • ${task.speed}" else "${task.progress}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (task.isPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }

@@ -22,6 +22,8 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
+import com.suzu.downloader.util.UrlExtractor
+import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.worker.DownloadWorkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,6 +38,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed interface HomeUiEvent {
     data class ShowToast(val message: String) : HomeUiEvent
@@ -52,6 +57,9 @@ data class ActiveDownloadTask(
     val speed: String? = null,
     val isIndeterminate: Boolean = progress <= 5,
     val isPaused: Boolean = false,
+    val isQueued: Boolean = false,
+    val isScheduled: Boolean = false,
+    val scheduledTime: Long? = null,
     val targetUrl: String? = null,
     val isAudioOnly: Boolean = false,
     val platform: String? = null,
@@ -111,68 +119,120 @@ class HomeViewModel(
     val activeDownloads: StateFlow<List<ActiveDownloadTask>> = if (application != null) {
         combine(
             DownloadWorkManager.getDownloadTasksFlow(application),
-            downloadRepository.getPausedDownloads(),
-        ) { workInfos, pausedEntities ->
+            downloadRepository.getActiveQueueFlow(),
+        ) { workInfos, queueEntities ->
             val locContext = LocaleHelper.getLocalizedContext(application)
-            val activeList = workInfos.filter {
-                it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED
-            }.map { info ->
-                val title = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
-                    ?: locContext.getString(R.string.status_extracting_media)
-                val progress = info.progress.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 0)
-                val speed = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_SPEED)
-                val status = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
-                    ?: if (info.state == androidx.work.WorkInfo.State.ENQUEUED) {
-                        locContext.getString(R.string.status_queued)
-                    } else {
-                        locContext.getString(R.string.status_processing)
+            val timeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+            queueEntities.map { entity ->
+                when (entity.status) {
+                    "RUNNING" -> {
+                        val matchingInfo = workInfos.firstOrNull { it.id.toString() == entity.workId }
+                        val title = matchingInfo?.progress?.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
+                            ?: entity.customTitle
+                            ?: entity.fileName
+                        val progress = matchingInfo?.progress?.getInt(com.suzu.downloader.worker.DownloadWorker.KEY_PROGRESS, 10) ?: 10
+                        val speed = matchingInfo?.progress?.getString(com.suzu.downloader.worker.DownloadWorker.KEY_SPEED)
+                        val status = matchingInfo?.progress?.getString(com.suzu.downloader.worker.DownloadWorker.KEY_STATUS)
+                            ?: locContext.getString(R.string.status_processing)
+                        val downloadedBytes = matchingInfo?.progress?.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_DOWNLOADED_BYTES, entity.downloadedBytes) ?: entity.downloadedBytes
+                        val totalBytes = matchingInfo?.progress?.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_TOTAL_BYTES, entity.totalBytes) ?: entity.totalBytes
+
+                        ActiveDownloadTask(
+                            id = entity.id.toString(),
+                            title = title,
+                            progress = progress,
+                            status = status,
+                            speed = speed,
+                            isIndeterminate = progress <= 5,
+                            isPaused = false,
+                            isQueued = false,
+                            isScheduled = false,
+                            targetUrl = entity.sourceUrl,
+                            isAudioOnly = entity.isAudioOnly,
+                            platform = entity.platform,
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = totalBytes,
+                        )
                     }
-                val targetUrl = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_URL)
-                val isAudioOnly = info.progress.getBoolean(com.suzu.downloader.worker.DownloadWorker.KEY_AUDIO_ONLY, false)
-                val platform = info.progress.getString(com.suzu.downloader.worker.DownloadWorker.KEY_PLATFORM)
-                val downloadedBytes = info.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_DOWNLOADED_BYTES, 0L)
-                val totalBytes = info.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_TOTAL_BYTES, 0L)
+                    "QUEUED" -> {
+                        ActiveDownloadTask(
+                            id = entity.id.toString(),
+                            title = entity.customTitle ?: entity.fileName,
+                            progress = 0,
+                            status = locContext.getString(R.string.status_in_queue),
+                            speed = null,
+                            isIndeterminate = true,
+                            isPaused = false,
+                            isQueued = true,
+                            isScheduled = false,
+                            targetUrl = entity.sourceUrl,
+                            isAudioOnly = entity.isAudioOnly,
+                            platform = entity.platform,
+                        )
+                    }
+                    "SCHEDULED" -> {
+                        val timeStr = if (entity.scheduledTime != null) timeFormatter.format(Date(entity.scheduledTime)) else "--:--"
+                        val netStr = if (entity.networkRequirement == "WIFI_ONLY") {
+                            locContext.getString(R.string.schedule_network_wifi)
+                        } else {
+                            locContext.getString(R.string.schedule_network_any)
+                        }
+                        val statusText = locContext.getString(R.string.status_scheduled_item, timeStr, netStr)
 
-                ActiveDownloadTask(
-                    id = info.id.toString(),
-                    title = title,
-                    progress = progress,
-                    status = status,
-                    speed = speed,
-                    isIndeterminate = progress <= 5,
-                    isPaused = false,
-                    targetUrl = targetUrl,
-                    isAudioOnly = isAudioOnly,
-                    platform = platform,
-                    downloadedBytes = downloadedBytes,
-                    totalBytes = totalBytes,
-                )
+                        ActiveDownloadTask(
+                            id = entity.id.toString(),
+                            title = entity.customTitle ?: entity.fileName,
+                            progress = 0,
+                            status = statusText,
+                            speed = null,
+                            isIndeterminate = false,
+                            isPaused = false,
+                            isQueued = false,
+                            isScheduled = true,
+                            scheduledTime = entity.scheduledTime,
+                            targetUrl = entity.sourceUrl,
+                            isAudioOnly = entity.isAudioOnly,
+                            platform = entity.platform,
+                        )
+                    }
+                    "PAUSED" -> {
+                        val progress = if (entity.totalBytes > 0) {
+                            ((entity.downloadedBytes * 100) / entity.totalBytes).toInt().coerceIn(0, 99)
+                        } else entity.downloadedBytes.toInt().coerceIn(0, 99)
+                        val pausedLabel = locContext.getString(R.string.status_paused)
+                        val status = if (progress > 0) "$pausedLabel ($progress%)" else pausedLabel
+
+                        ActiveDownloadTask(
+                            id = entity.id.toString(),
+                            title = entity.customTitle ?: entity.fileName,
+                            progress = progress,
+                            status = status,
+                            speed = null,
+                            isIndeterminate = false,
+                            isPaused = true,
+                            isQueued = false,
+                            isScheduled = false,
+                            targetUrl = entity.sourceUrl,
+                            isAudioOnly = entity.isAudioOnly,
+                            platform = entity.platform,
+                            downloadedBytes = entity.downloadedBytes,
+                            totalBytes = entity.totalBytes,
+                        )
+                    }
+                    else -> {
+                        ActiveDownloadTask(
+                            id = entity.id.toString(),
+                            title = entity.fileName,
+                            progress = 0,
+                            status = entity.status,
+                            targetUrl = entity.sourceUrl,
+                            isAudioOnly = entity.isAudioOnly,
+                            platform = entity.platform,
+                        )
+                    }
+                }
             }
-
-            val pausedList = pausedEntities.map { entity ->
-                val progress = if (entity.totalBytes > 0) {
-                    ((entity.downloadedBytes * 100) / entity.totalBytes).toInt().coerceIn(0, 99)
-                } else entity.downloadedBytes.toInt().coerceIn(0, 99)
-                val pausedLabel = locContext.getString(R.string.status_paused)
-                val status = if (progress > 0) "$pausedLabel ($progress%)" else pausedLabel
-
-                ActiveDownloadTask(
-                    id = entity.id.toString(),
-                    title = entity.fileName,
-                    progress = progress,
-                    status = status,
-                    speed = null,
-                    isIndeterminate = false,
-                    isPaused = true,
-                    targetUrl = entity.sourceUrl,
-                    isAudioOnly = entity.isAudioOnly,
-                    platform = entity.platform,
-                    downloadedBytes = entity.downloadedBytes,
-                    totalBytes = entity.totalBytes,
-                )
-            }
-
-            activeList + pausedList
         }
         .stateIn(
             scope = viewModelScope,
@@ -180,64 +240,39 @@ class HomeViewModel(
             initialValue = emptyList(),
         )
     } else {
-        kotlinx.coroutines.flow.MutableStateFlow(emptyList())
+        MutableStateFlow(emptyList())
     }
 
     fun pauseDownload(task: ActiveDownloadTask) {
         if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
         viewModelScope.launch {
-            DownloadWorkManager.markAsPaused(task.id)
-            try {
-                DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(task.id))
-            } catch (_: Exception) {}
-
-            val entity = com.suzu.downloader.data.local.entity.DownloadHistoryEntity(
-                fileName = task.title,
-                platform = task.platform ?: com.suzu.downloader.data.model.SupportedPlatform.UNKNOWN.displayName,
-                thumbnailUri = null,
-                mediaUri = "",
-                isVideo = !task.isAudioOnly,
-                timestamp = System.currentTimeMillis(),
-                status = "PAUSED",
-                sourceUrl = task.targetUrl,
-                isAudioOnly = task.isAudioOnly,
-                downloadedBytes = task.progress.toLong(),
-                totalBytes = 100L,
-            )
-            downloadRepository.insert(entity)
+            QueueOrchestrator.pauseTask(application, idLong)
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_paused)))
         }
     }
 
     fun resumeDownload(task: ActiveDownloadTask) {
-        if (application == null || task.targetUrl.isNullOrBlank()) return
+        if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
         viewModelScope.launch {
-            val idLong = task.id.toLongOrNull()
-            if (idLong != null) {
-                downloadRepository.deleteById(idLong)
-            }
-            DownloadWorkManager.enqueue(application, task.targetUrl, task.isAudioOnly)
+            QueueOrchestrator.resumeTask(application, idLong)
             val locContext = LocaleHelper.getLocalizedContext(application)
-            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_resumed)))
+            val msg = if (task.isScheduled) {
+                locContext.getString(R.string.status_starting_download)
+            } else {
+                locContext.getString(R.string.download_resumed)
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
         }
     }
 
     fun cancelActiveTask(task: ActiveDownloadTask) {
         if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
         viewModelScope.launch {
-            if (task.isPaused) {
-                val idLong = task.id.toLongOrNull()
-                if (idLong != null) {
-                    downloadRepository.deleteById(idLong)
-                }
-                val mediaStoreManager = MediaStoreManager(application)
-                mediaStoreManager.cleanupStagingFile(task.title)
-            } else {
-                try {
-                    DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(task.id))
-                } catch (_: Exception) {}
-            }
+            QueueOrchestrator.cancelTask(application, idLong)
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_cancelled)))
         }
@@ -248,13 +283,12 @@ class HomeViewModel(
         if (matchingTask != null) {
             cancelActiveTask(matchingTask)
         } else if (application != null) {
-            try {
-                DownloadWorkManager.cancelDownload(application, java.util.UUID.fromString(workId))
+            val idLong = workId.toLongOrNull()
+            if (idLong != null) {
                 viewModelScope.launch {
-                    val locContext = LocaleHelper.getLocalizedContext(application)
-                    _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.download_cancelled)))
+                    QueueOrchestrator.cancelTask(application, idLong)
                 }
-            } catch (_: Exception) {}
+            }
         }
     }
 
@@ -262,9 +296,43 @@ class HomeViewModel(
         if (application == null || item.sourceUrl.isNullOrBlank()) return
         viewModelScope.launch {
             downloadRepository.deleteById(item.id)
-            DownloadWorkManager.enqueue(application, item.sourceUrl, item.isAudioOnly)
+            QueueOrchestrator.enqueue(application, item.sourceUrl, item.isAudioOnly)
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.retrying_download)))
+        }
+    }
+
+    fun downloadBatchUrls(urls: List<String>, isAudioOnly: Boolean = false) {
+        if (application == null || urls.isEmpty()) return
+        viewModelScope.launch {
+            QueueOrchestrator.enqueueBatch(
+                context = application,
+                urls = urls,
+                isAudioOnly = isAudioOnly,
+            )
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.batch_download_enqueued, urls.size)))
+        }
+    }
+
+    fun scheduleDownload(urls: List<String>, targetTimestamp: Long, networkRequirement: String, isAudioOnly: Boolean = false) {
+        if (application == null || urls.isEmpty()) return
+        viewModelScope.launch {
+            QueueOrchestrator.enqueueBatch(
+                context = application,
+                urls = urls,
+                isAudioOnly = isAudioOnly,
+                scheduledTime = targetTimestamp,
+                networkRequirement = networkRequirement,
+            )
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(targetTimestamp))
+            val netStr = if (networkRequirement == "WIFI_ONLY") {
+                locContext.getString(R.string.schedule_network_wifi)
+            } else {
+                locContext.getString(R.string.schedule_network_any)
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.schedule_success_toast, timeStr, netStr)))
         }
     }
 
@@ -468,7 +536,7 @@ class HomeViewModel(
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: option.downloadUrl
 
-            DownloadWorkManager.enqueue(
+            QueueOrchestrator.enqueue(
                 context = application,
                 url = originalUrl,
                 isAudioOnly = isAudio,
@@ -486,18 +554,12 @@ class HomeViewModel(
         _previewMediaItem.value = null
         if (application == null) return
         viewModelScope.launch {
-            val originalUrl = mediaItem.sourceUrl?.takeIf {
-                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-            } ?: mediaItem.downloadUrls.firstOrNull() ?: mediaItem.title
-
-            DownloadWorkManager.enqueue(
+            QueueOrchestrator.enqueueCarousel(
                 context = application,
-                url = originalUrl,
-                isAudioOnly = false,
-                thumbnailUri = mediaItem.thumbnailUri,
+                mediaItem = mediaItem,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
-            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.batch_download_enqueued, mediaItem.downloadUrls.size)))
         }
     }
 
@@ -510,28 +572,37 @@ class HomeViewModel(
             return
         }
 
+        val extracted = UrlExtractor.extractUrls(trimmed)
+        if (extracted.size > 1) {
+            downloadBatchUrls(extracted, isAudioOnly)
+            return
+        }
+
+        val targetUrl = extracted.firstOrNull() ?: trimmed
+
         viewModelScope.launch {
             if (application == null) {
-                _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $trimmed"))
+                _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $targetUrl"))
                 return@launch
             }
 
             // Jika mode Audio Saja langsung aktif, bypass picker resolusi video
             if (isAudioOnly) {
-                DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = true)
-                _uiEvent.emit(HomeUiEvent.ShowToast("Memulai unduhan audio di latar belakang..."))
+                QueueOrchestrator.enqueue(application, targetUrl, isAudioOnly = true)
+                val locContext = LocaleHelper.getLocalizedContext(application)
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_extracting_audio)))
                 return@launch
             }
 
             _isExtracting.value = true
             try {
-                val scraper = ScraperFactory.getScraperForUrl(trimmed)
-                val extractionResult = withContext(Dispatchers.IO) { scraper.extract(trimmed) }
+                val scraper = ScraperFactory.getScraperForUrl(targetUrl)
+                val extractionResult = withContext(Dispatchers.IO) { scraper.extract(targetUrl) }
                 _isExtracting.value = false
 
                 if (extractionResult.isSuccess) {
                     val rawMediaItem = extractionResult.getOrThrow()
-                    val mediaItem = rawMediaItem.copy(sourceUrl = trimmed)
+                    val mediaItem = rawMediaItem.copy(sourceUrl = targetUrl)
                     // Jika ada beberapa opsi format/resolusi, atau merupakan carousel, tampilkan picker
                     if (mediaItem.formatOptions.size > 1 || mediaItem.isCarousel) {
                         _previewMediaItem.value = mediaItem
@@ -543,9 +614,10 @@ class HomeViewModel(
                 _isExtracting.value = false
             }
 
-            // Smart Fallback: Langsung unduh kualitas terbaik jika hanya 1 opsi atau tidak perlu interaksi
-            DownloadWorkManager.enqueue(application, trimmed, isAudioOnly = false)
-            _uiEvent.emit(HomeUiEvent.ShowToast("Memulai pengunduhan di latar belakang..."))
+            // Smart Fallback: Langsung daftarkan ke QueueOrchestrator
+            QueueOrchestrator.enqueue(application, targetUrl, isAudioOnly = false)
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.processing_download)))
         }
     }
 

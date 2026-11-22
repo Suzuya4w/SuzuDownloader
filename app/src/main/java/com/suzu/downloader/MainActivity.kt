@@ -372,6 +372,8 @@ fun MainApp(
                     onSortModeChange = homeViewModel::setSortMode,
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
                     onDownloadUrl = homeViewModel::downloadUrl,
+                    onDownloadBatch = homeViewModel::downloadBatchUrls,
+                    onScheduleDownload = homeViewModel::scheduleDownload,
                     onPauseDownload = homeViewModel::pauseDownload,
                     onResumeDownload = homeViewModel::resumeDownload,
                     onCancelDownload = homeViewModel::cancelActiveTask,
@@ -412,6 +414,7 @@ fun MainApp(
                             modifier = Modifier.fillMaxSize(),
                             standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
                             downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
+                            maxConcurrentDownloads = settingsUiState.maxConcurrentDownloads,
                             currentTheme = settingsUiState.themeMode,
                             currentLanguage = settingsUiState.appLanguage,
                             customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
@@ -421,6 +424,7 @@ fun MainApp(
                             onNavigateBack = { currentScreen = Screen.HOME },
                             onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                             onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
+                            onMaxConcurrentSelected = settingsViewModel::setMaxConcurrentDownloads,
                             onRequestSelectFolder = {
                                 openFolderLauncher.launch(null)
                             },

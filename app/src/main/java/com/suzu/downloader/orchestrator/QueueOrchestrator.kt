@@ -1,0 +1,351 @@
+package com.suzu.downloader.orchestrator
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.data.model.MediaItem
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.worker.DownloadWorker
+import com.suzu.downloader.worker.ScheduleTriggerWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Single source of truth orchestrator yang mengelola antrean pengunduhan (QUEUED -> RUNNING).
+ * Menjamin maksimal N tugas (Max Concurrent) yang berjalan serentak ke WorkManager.
+ * Menghindari ExistingWorkPolicy.APPEND untuk mencegah rantai macet (head-of-line blocking).
+ */
+object QueueOrchestrator {
+
+    private val mutex = Mutex()
+    private val orchestratorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Meminta orchestrator memeriksa antrean di latar belakang dan mendispatch tugas jika slot tersedia.
+     */
+    fun dispatchNext(context: Context) {
+        val appContext = context.applicationContext
+        orchestratorScope.launch {
+            checkAndDispatch(appContext)
+        }
+    }
+
+    /**
+     * Memasukkan tugas unduhan tunggal ke antrean Room Database.
+     * Menggunakan Just-in-Time Scraping: menyimpan URL asli jika directMediaUrl belum ada.
+     */
+    suspend fun enqueue(
+        context: Context,
+        url: String,
+        isAudioOnly: Boolean = false,
+        customTitle: String? = null,
+        directMediaUrl: String? = null,
+        thumbnailUri: String? = null,
+        audioUrl: String? = null,
+        scheduledTime: Long? = null,
+        networkRequirement: String = "ANY",
+    ): Long {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val platform = PlatformDetector.detectPlatform(url).displayName
+
+        val isScheduled = scheduledTime != null && scheduledTime > System.currentTimeMillis()
+        val initialStatus = if (isScheduled) "SCHEDULED" else "QUEUED"
+
+        val title = customTitle?.takeIf { it.isNotBlank() }
+            ?: (url.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download")
+
+        val entity = DownloadHistoryEntity(
+            fileName = title,
+            platform = platform,
+            thumbnailUri = thumbnailUri,
+            mediaUri = "",
+            isVideo = !isAudioOnly,
+            timestamp = System.currentTimeMillis(),
+            status = initialStatus,
+            sourceUrl = url.trim(),
+            isAudioOnly = isAudioOnly,
+            scheduledTime = if (isScheduled) scheduledTime else null,
+            networkRequirement = networkRequirement,
+            directMediaUrl = directMediaUrl,
+            customTitle = customTitle,
+            audioUrl = audioUrl,
+        )
+
+        val insertedId = dao.insert(entity)
+
+        if (isScheduled) {
+            scheduledTime?.let { scheduleTrigger(context, it) }
+        } else {
+            dispatchNext(context)
+        }
+
+        return insertedId
+    }
+
+    /**
+     * Memasukkan sekumpulan URL sekaligus (Batch Download) ke antrean Room Database.
+     * Tidak melakukan scraping di awal (mencegah lonjakan HTTP 429 dan URL CDN hangus).
+     */
+    suspend fun enqueueBatch(
+        context: Context,
+        urls: List<String>,
+        isAudioOnly: Boolean = false,
+        scheduledTime: Long? = null,
+        networkRequirement: String = "ANY",
+    ): List<Long> {
+        if (urls.isEmpty()) return emptyList()
+
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val isScheduled = scheduledTime != null && scheduledTime > System.currentTimeMillis()
+        val initialStatus = if (isScheduled) "SCHEDULED" else "QUEUED"
+        val insertedIds = mutableListOf<Long>()
+
+        for ((index, url) in urls.withIndex()) {
+            val trimmedUrl = url.trim()
+            if (trimmedUrl.isBlank()) continue
+
+            val platform = PlatformDetector.detectPlatform(trimmedUrl).displayName
+            val title = trimmedUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
+                ?: "Download_${System.currentTimeMillis()}_${index + 1}"
+
+            val entity = DownloadHistoryEntity(
+                fileName = title,
+                platform = platform,
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = !isAudioOnly,
+                timestamp = System.currentTimeMillis() + index, // jaminan urutan antrean stabil
+                status = initialStatus,
+                sourceUrl = trimmedUrl,
+                isAudioOnly = isAudioOnly,
+                scheduledTime = if (isScheduled) scheduledTime else null,
+                networkRequirement = networkRequirement,
+            )
+
+            insertedIds.add(dao.insert(entity))
+        }
+
+        if (isScheduled) {
+            scheduledTime?.let { scheduleTrigger(context, it) }
+        } else {
+            dispatchNext(context)
+        }
+
+        return insertedIds
+    }
+
+    /**
+     * Memecah unduhan carousel multi-item menjadi entri anak individual di Room.
+     * Memastikan setiap item foto/video tetap tunduk pada batas maksimal koneksi simultan.
+     */
+    suspend fun enqueueCarousel(
+        context: Context,
+        mediaItem: MediaItem,
+    ): List<Long> {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val insertedIds = mutableListOf<Long>()
+
+        val baseTitle = mediaItem.title.substringBeforeLast('.')
+        val ext = mediaItem.title.substringAfterLast('.', if (mediaItem.isVideo) "mp4" else "jpg")
+
+        for ((index, directUrl) in mediaItem.downloadUrls.withIndex()) {
+            val slideTitle = "${baseTitle}_${index + 1}.$ext"
+            val entity = DownloadHistoryEntity(
+                fileName = slideTitle,
+                platform = mediaItem.sourcePlatform,
+                thumbnailUri = mediaItem.thumbnailUri,
+                mediaUri = "",
+                isVideo = mediaItem.isVideo,
+                timestamp = System.currentTimeMillis() + index,
+                status = "QUEUED",
+                sourceUrl = mediaItem.sourceUrl ?: directUrl,
+                isAudioOnly = false,
+                directMediaUrl = directUrl,
+                customTitle = slideTitle,
+            )
+            insertedIds.add(dao.insert(entity))
+        }
+
+        dispatchNext(context)
+        return insertedIds
+    }
+
+    /**
+     * Mengatur trigger WorkManager untuk penjadwalan unduhan.
+     */
+    fun scheduleTrigger(context: Context, targetTimestamp: Long) {
+        val delayMs = (targetTimestamp - System.currentTimeMillis()).coerceAtLeast(0L)
+        val workRequest = OneTimeWorkRequestBuilder<ScheduleTriggerWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .addTag("schedule_trigger")
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "schedule_trigger_$targetTimestamp",
+            ExistingWorkPolicy.REPLACE,
+            workRequest,
+        )
+    }
+
+    /**
+     * Membatalkan tugas unduhan aktif atau terjadwal.
+     */
+    suspend fun cancelTask(context: Context, taskId: Long) {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val task = dao.getById(taskId) ?: return
+
+        if (!task.workId.isNullOrBlank()) {
+            try {
+                WorkManager.getInstance(context).cancelWorkById(UUID.fromString(task.workId))
+            } catch (_: Exception) {}
+        }
+
+        dao.deleteById(taskId)
+        dispatchNext(context)
+    }
+
+    /**
+     * Menjeda tugas unduhan aktif.
+     */
+    suspend fun pauseTask(context: Context, taskId: Long) {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val task = dao.getById(taskId) ?: return
+
+        if (!task.workId.isNullOrBlank()) {
+            com.suzu.downloader.worker.DownloadWorkManager.markAsPaused(task.workId)
+            try {
+                WorkManager.getInstance(context).cancelWorkById(UUID.fromString(task.workId))
+            } catch (_: Exception) {}
+        }
+
+        dao.updateStatus(taskId, "PAUSED")
+        dispatchNext(context)
+    }
+
+    /**
+     * Melanjutkan tugas unduhan yang dijeda.
+     */
+    suspend fun resumeTask(context: Context, taskId: Long) {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        dao.updateStatus(taskId, "QUEUED")
+        dispatchNext(context)
+    }
+
+    /**
+     * Memeriksa kondisi antrean dan mendispatch tugas QUEUED sesuai slot kosong.
+     * Menggunakan Mutex untuk mencegah perebutan race condition antar-thread.
+     */
+    suspend fun checkAndDispatch(context: Context) = mutex.withLock {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val workManager = WorkManager.getInstance(context)
+
+        val maxConcurrent = UserPreferencesRepository.getMaxConcurrentDownloadsSync(context).coerceAtLeast(1)
+
+        // 1. Rekonsiliasi status RUNNING di Room dengan WorkManager sesungguhnya
+        val runningEntities = dao.getTasksByStatus("RUNNING")
+        for (entity in runningEntities) {
+            val workIdStr = entity.workId
+            if (workIdStr.isNullOrBlank()) {
+                dao.updateStatus(entity.id, "QUEUED")
+                continue
+            }
+            try {
+                val workInfo = workManager.getWorkInfoById(UUID.fromString(workIdStr)).get()
+                if (workInfo == null || workInfo.state.isFinished) {
+                    when (workInfo?.state) {
+                        WorkInfo.State.SUCCEEDED -> dao.updateStatus(entity.id, "COMPLETED")
+                        WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> dao.updateStatus(entity.id, "FAILED")
+                        else -> dao.updateStatus(entity.id, "QUEUED")
+                    }
+                }
+            } catch (_: Exception) {
+                // Biarkan jika gagal query sementara
+            }
+        }
+
+        // 2. Hitung jumlah tugas yang benar-benar RUNNING
+        val currentRunningCount = dao.countByStatus("RUNNING")
+        val availableSlots = maxConcurrent - currentRunningCount
+        if (availableSlots <= 0) {
+            return@withLock
+        }
+
+        // 3. Ambil tugas QUEUED terlama sebanyak selisih slot kosong
+        val queuedTasks = dao.getOldestQueuedTasks(limit = availableSlots)
+        val isWifiOnlyGlobal = UserPreferencesRepository.getDownloadOnlyWifiSync(context)
+
+        for (task in queuedTasks) {
+            val workId = UUID.randomUUID()
+
+            // Update status ke RUNNING di Room dalam single source of truth
+            dao.updateRunning(task.id, workId.toString())
+
+            // Tentukan constraint jaringan
+            val requiresWifi = task.networkRequirement == "WIFI_ONLY" || isWifiOnlyGlobal
+            val networkType = if (requiresWifi) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(networkType)
+                .build()
+
+            val inputBuilder = androidx.work.Data.Builder()
+                .putLong(DownloadWorker.KEY_TASK_ID, task.id)
+                .putString(DownloadWorker.KEY_URL, task.sourceUrl.orEmpty())
+                .putBoolean(DownloadWorker.KEY_AUDIO_ONLY, task.isAudioOnly)
+
+            if (task.fileName.isNotBlank() && task.fileName != "Download") {
+                inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, task.fileName)
+            }
+            if (!task.customTitle.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, task.customTitle)
+            }
+            if (!task.directMediaUrl.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_DIRECT_URL, task.directMediaUrl)
+            }
+            if (!task.thumbnailUri.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_THUMBNAIL_URL, task.thumbnailUri)
+            }
+            if (!task.audioUrl.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_AUDIO_URL, task.audioUrl)
+            }
+
+            val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setId(workId)
+                .setConstraints(constraints)
+                .setInputData(inputBuilder.build())
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    15,
+                    TimeUnit.SECONDS,
+                )
+                .addTag(DownloadWorker.TAG_DOWNLOAD)
+                .addTag("task_${task.id}")
+                .addTag("url_${task.sourceUrl.hashCode()}")
+                .build()
+
+            workManager.enqueue(workRequest)
+        }
+    }
+}

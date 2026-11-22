@@ -1,10 +1,13 @@
 package com.suzu.downloader.worker
 
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.suzu.downloader.R
@@ -17,6 +20,7 @@ import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.MultiThreadDownloadEngine
 import com.suzu.downloader.notification.DownloadNotificationManager
+import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
@@ -40,6 +44,7 @@ class DownloadWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
+        const val KEY_TASK_ID = "key_task_id"
         const val KEY_URL = "key_target_url"
         const val KEY_AUDIO_ONLY = "key_audio_only"
         const val KEY_TITLE = "key_media_title"
@@ -59,8 +64,36 @@ class DownloadWorker(
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun getForegroundInfo(): ForegroundInfo {
         val localizedContext = LocaleHelper.getLocalizedContext(applicationContext)
+        val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
+        val title = inputData.getString(KEY_CUSTOM_TITLE)
+            ?: inputData.getString(KEY_TITLE)
+            ?: localizedContext.getString(R.string.status_starting_download)
+
+        val notification = DownloadNotificationManager.buildActiveNotification(
+            context = applicationContext,
+            notificationId = activeNotificationId,
+            title = title,
+            progress = 5,
+            isIndeterminate = true,
+            cancelWorkId = id.toString(),
+        )
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(activeNotificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(activeNotificationId, notification)
+        }
+    }
+
+    override suspend fun doWork(): Result {
+        try {
+            setForeground(getForegroundInfo())
+        } catch (_: Exception) {}
+
+        val localizedContext = LocaleHelper.getLocalizedContext(applicationContext)
+        val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
         val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
         val directMediaUrl = inputData.getString(KEY_DIRECT_URL)?.trim()
@@ -145,7 +178,7 @@ class DownloadWorker(
                 }
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
-                recordFailure(repository, fallbackTitle, platform.displayName, targetUrl, errorMsg, isAudioOnly)
+                recordFailure(repository, fallbackTitle, platform.displayName, targetUrl, errorMsg, isAudioOnly, taskId = taskId)
                 return Result.failure(workDataOf(KEY_ERROR to errorMsg))
             }
 
@@ -154,12 +187,12 @@ class DownloadWorker(
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, targetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo)
+            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, targetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo, taskId = taskId)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
         // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
-        val mediaItem = if (isAudioOnly && !rawMediaItem.audioUrl.isNullOrBlank()) {
+        val processedMediaItem = if (isAudioOnly && !rawMediaItem.audioUrl.isNullOrBlank()) {
             val audioTitle = if (rawMediaItem.title.contains('.')) {
                 rawMediaItem.title.substringBeforeLast('.') + ".mp3"
             } else {
@@ -174,6 +207,42 @@ class DownloadWorker(
             )
         } else {
             rawMediaItem
+        }
+
+        // Aturan Carousel Multi-Item: Jika URL berisi lebih dari 1 item dan directMediaUrl belum diset,
+        // unduh item pertama dan daftarkan sisa item ke Room sebagai tugas QUEUED agar tetap mematuhi batas konkurensi.
+        val mediaItem = if (processedMediaItem.downloadUrls.size > 1 && directMediaUrl.isNullOrBlank()) {
+            val baseTitle = processedMediaItem.title.substringBeforeLast('.')
+            val ext = processedMediaItem.title.substringAfterLast('.', if (processedMediaItem.isVideo) "mp4" else "jpg")
+
+            for (i in 1 until processedMediaItem.downloadUrls.size) {
+                val slideUrl = processedMediaItem.downloadUrls[i]
+                val slideTitle = "${baseTitle}_${i + 1}.$ext"
+                val childEntity = DownloadHistoryEntity(
+                    fileName = slideTitle,
+                    platform = platform.displayName,
+                    thumbnailUri = processedMediaItem.thumbnailUri,
+                    mediaUri = "",
+                    isVideo = processedMediaItem.isVideo,
+                    timestamp = System.currentTimeMillis() + i,
+                    status = "QUEUED",
+                    sourceUrl = targetUrl,
+                    isAudioOnly = isAudioOnly,
+                    directMediaUrl = slideUrl,
+                    customTitle = slideTitle,
+                    parentTaskId = if (taskId > 0L) taskId else null,
+                )
+                repository.insert(childEntity)
+            }
+            QueueOrchestrator.dispatchNext(applicationContext)
+
+            val firstTitle = "${baseTitle}_1.$ext"
+            processedMediaItem.copy(
+                title = firstTitle,
+                downloadUrls = listOf(processedMediaItem.downloadUrls.first()),
+            )
+        } else {
+            processedMediaItem
         }
 
         var lastSavedUri: String? = null
@@ -343,13 +412,14 @@ class DownloadWorker(
                     MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 }
+                QueueOrchestrator.dispatchNext(applicationContext)
                 throw e
             } catch (e: Exception) {
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = e.localizedMessage ?: "Download error"
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
                 showToast("Gagal mengunduh: $msg")
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -361,7 +431,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "File hasil unduhan tidak valid atau korup ($size B)"
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
                 showToast("Gagal: $msg")
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -381,7 +451,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "Konten yang diunduh berupa halaman web HTML, bukan media."
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo)
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
                 showToast("Gagal: $msg")
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -561,7 +631,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "Gagal menyimpan file ke penyimpanan perangkat"
-                recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo)
+                recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId)
                 showToast(msg)
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -584,6 +654,7 @@ class DownloadWorker(
 
             // 5. Simpan catatan ke Room Database
             val historyEntity = DownloadHistoryEntity(
+                id = if (taskId > 0L) taskId else 0L,
                 fileName = finalDisplayName,
                 platform = mediaItem.sourcePlatform,
                 thumbnailUri = resolvedThumbnailUri,
@@ -602,6 +673,9 @@ class DownloadWorker(
 
         // Hapus notifikasi proses aktif setelah selesai
         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+
+        // Picu QueueOrchestrator untuk mendispatch antrean berikutnya
+        QueueOrchestrator.dispatchNext(applicationContext)
 
         val targetFolder = MediaStoreManager.resolveRelativeSubDir(lastDisplayName, lastIsVideo)
 
@@ -637,23 +711,42 @@ class DownloadWorker(
         isAudioOnly: Boolean,
         thumbnailUri: String? = null,
         isVideo: Boolean = true,
+        taskId: Long = -1L,
     ) {
         try {
-            repository.deletePausedOrFailed(fileName, targetUrl)
-            val failedEntity = DownloadHistoryEntity(
-                fileName = fileName,
-                platform = platformName,
-                thumbnailUri = thumbnailUri,
-                mediaUri = "",
-                isVideo = isVideo,
-                timestamp = System.currentTimeMillis(),
-                status = "FAILED",
-                sourceUrl = targetUrl,
-                errorMessage = errorMsg,
-                isAudioOnly = isAudioOnly,
-            )
-            repository.insert(failedEntity)
+            if (taskId > 0L) {
+                val failedEntity = DownloadHistoryEntity(
+                    id = taskId,
+                    fileName = fileName,
+                    platform = platformName,
+                    thumbnailUri = thumbnailUri,
+                    mediaUri = "",
+                    isVideo = isVideo,
+                    timestamp = System.currentTimeMillis(),
+                    status = "FAILED",
+                    sourceUrl = targetUrl,
+                    errorMessage = errorMsg,
+                    isAudioOnly = isAudioOnly,
+                )
+                repository.insert(failedEntity)
+            } else {
+                repository.deletePausedOrFailed(fileName, targetUrl)
+                val failedEntity = DownloadHistoryEntity(
+                    fileName = fileName,
+                    platform = platformName,
+                    thumbnailUri = thumbnailUri,
+                    mediaUri = "",
+                    isVideo = isVideo,
+                    timestamp = System.currentTimeMillis(),
+                    status = "FAILED",
+                    sourceUrl = targetUrl,
+                    errorMessage = errorMsg,
+                    isAudioOnly = isAudioOnly,
+                )
+                repository.insert(failedEntity)
+            }
         } catch (_: Exception) {}
+        QueueOrchestrator.dispatchNext(applicationContext)
     }
 
     private fun showToast(message: String) {

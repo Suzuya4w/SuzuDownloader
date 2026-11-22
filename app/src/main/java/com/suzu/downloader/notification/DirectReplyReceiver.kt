@@ -7,13 +7,17 @@ import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.suzu.downloader.R
+import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.ui.util.LocaleHelper
-import com.suzu.downloader.worker.DownloadWorkManager
-import java.util.regex.Pattern
+import com.suzu.downloader.util.UrlExtractor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * BroadcastReceiver untuk menangani input Direct Reply dari Notifikasi Induk (Standby).
- * Pengguna dapat menempelkan tautan langsung dari panel notifikasi Android.
+ * Pengguna dapat menempelkan satu atau kumpulan banyak tautan (Batch) langsung dari panel notifikasi Android.
  */
 class DirectReplyReceiver : BroadcastReceiver() {
 
@@ -21,11 +25,6 @@ class DirectReplyReceiver : BroadcastReceiver() {
         const val ACTION_DOWNLOAD_VIDEO = "com.suzu.downloader.notification.ACTION_DOWNLOAD_VIDEO"
         const val ACTION_DOWNLOAD_AUDIO = "com.suzu.downloader.notification.ACTION_DOWNLOAD_AUDIO"
         const val EXTRA_AUDIO_ONLY = "extra_audio_only"
-
-        private val URL_PATTERN = Pattern.compile(
-            "https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+[^\\s]*",
-            Pattern.CASE_INSENSITIVE
-        )
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -37,20 +36,33 @@ class DirectReplyReceiver : BroadcastReceiver() {
         val isAudioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false) ||
                 intent.action == ACTION_DOWNLOAD_AUDIO
 
-        if (trimmed.isNotBlank()) {
-            val matcher = URL_PATTERN.matcher(trimmed)
-            val extractedUrl = if (matcher.find()) matcher.group(0) else trimmed
+        val extractedUrls = UrlExtractor.extractUrls(trimmed)
 
+        if (extractedUrls.isNotEmpty()) {
             val localizedContext = LocaleHelper.getLocalizedContext(context)
+            val pendingResult = goAsync()
 
-            // Picu background download
-            DownloadWorkManager.enqueue(context, extractedUrl, isAudioOnly = isAudioOnly)
-            val toastMsg = if (isAudioOnly) {
-                localizedContext.getString(R.string.status_extracting_audio)
-            } else {
-                localizedContext.getString(R.string.processing_download)
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    QueueOrchestrator.enqueueBatch(
+                        context = context,
+                        urls = extractedUrls,
+                        isAudioOnly = isAudioOnly,
+                    )
+                    withContext(Dispatchers.Main) {
+                        val toastMsg = if (extractedUrls.size > 1) {
+                            localizedContext.getString(R.string.batch_download_enqueued, extractedUrls.size)
+                        } else if (isAudioOnly) {
+                            localizedContext.getString(R.string.status_extracting_audio)
+                        } else {
+                            localizedContext.getString(R.string.processing_download)
+                        }
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
             }
-            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
         } else {
             val localizedContext = LocaleHelper.getLocalizedContext(context)
             Toast.makeText(context, localizedContext.getString(R.string.link_not_found), Toast.LENGTH_SHORT).show()

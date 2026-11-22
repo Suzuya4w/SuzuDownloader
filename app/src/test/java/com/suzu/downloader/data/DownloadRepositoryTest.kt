@@ -60,6 +60,87 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return countBefore - items.size
     }
 
+    override fun getActiveQueueFlow(): Flow<List<DownloadHistoryEntity>> {
+        return MutableStateFlow(items.filter { it.status in listOf("QUEUED", "RUNNING", "SCHEDULED", "PAUSED") }.sortedBy { it.timestamp })
+    }
+
+    override suspend fun getActiveQueueList(): List<DownloadHistoryEntity> {
+        return items.filter { it.status in listOf("QUEUED", "RUNNING", "SCHEDULED", "PAUSED") }.sortedBy { it.timestamp }
+    }
+
+    override suspend fun getTasksByStatus(status: String): List<DownloadHistoryEntity> {
+        return items.filter { it.status == status }.sortedBy { it.timestamp }
+    }
+
+    override suspend fun countByStatus(status: String): Int {
+        return items.count { it.status == status }
+    }
+
+    override suspend fun getOldestQueuedTasks(limit: Int): List<DownloadHistoryEntity> {
+        return items.filter { it.status == "QUEUED" }.sortedBy { it.timestamp }.take(limit)
+    }
+
+    override suspend fun getScheduledTasksDue(now: Long): List<DownloadHistoryEntity> {
+        return items.filter { it.status == "SCHEDULED" && it.scheduledTime != null && it.scheduledTime!! <= now }.sortedBy { it.timestamp }
+    }
+
+    override suspend fun activateScheduledTasks(now: Long): Int {
+        var count = 0
+        items.forEachIndexed { index, entity ->
+            if (entity.status == "SCHEDULED" && entity.scheduledTime != null && entity.scheduledTime!! <= now) {
+                items[index] = entity.copy(status = "QUEUED")
+                count++
+            }
+        }
+        flow.value = items.sortedByDescending { it.timestamp }
+        return count
+    }
+
+    override suspend fun updateStatus(id: Long, status: String): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(status = status)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
+    override suspend fun updateRunning(id: Long, workId: String): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(status = "RUNNING", workId = workId)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
+    override suspend fun updateProgress(id: Long, downloadedBytes: Long, totalBytes: Long): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(downloadedBytes = downloadedBytes, totalBytes = totalBytes)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
+    override suspend fun getById(id: Long): DownloadHistoryEntity? {
+        return items.find { it.id == id }
+    }
+
+    override suspend fun getByWorkId(workId: String): DownloadHistoryEntity? {
+        return items.find { it.workId == workId }
+    }
+
+    override suspend fun clearCompletedHistory(): Int {
+        val before = items.size
+        items.removeAll { it.status in listOf("COMPLETED", "FAILED") }
+        flow.value = items.sortedByDescending { it.timestamp }
+        return before - items.size
+    }
+
     override suspend fun clearAll(): Int {
         val count = items.size
         items.clear()

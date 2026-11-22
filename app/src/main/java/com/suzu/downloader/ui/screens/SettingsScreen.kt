@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -93,6 +94,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     standbyNotificationEnabled: Boolean = true,
     downloadOnlyWifi: Boolean = false,
+    maxConcurrentDownloads: Int = 2,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     customDownloadFolderUri: String? = null,
@@ -102,6 +104,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
+    onMaxConcurrentSelected: (Int) -> Unit = {},
     onRequestSelectFolder: () -> Unit = {},
     onResetCustomFolder: () -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
@@ -127,6 +130,7 @@ fun SettingsScreen(
     var showDohDialog by remember { mutableStateOf(false) }
     var showProxyDialog by remember { mutableStateOf(false) }
     var showSpeedLimitDialog by remember { mutableStateOf(false) }
+    var showMaxConcurrentDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -209,6 +213,26 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         onDownloadOnlyWifiToggle(!downloadOnlyWifi)
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.max_concurrent_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.max_concurrent_desc, maxConcurrentDownloads))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Layers,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showMaxConcurrentDialog = true
                     },
                 )
             }
@@ -1022,6 +1046,61 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSpeedLimitDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Dialog Batas Unduhan Simultan (Max Concurrent Downloads)
+    if (showMaxConcurrentDialog) {
+        val options = listOf(
+            1 to R.string.max_concurrent_option_1,
+            2 to R.string.max_concurrent_option_2,
+            3 to R.string.max_concurrent_option_3,
+            4 to R.string.max_concurrent_option_4,
+            5 to R.string.max_concurrent_option_5,
+        )
+        var selectedConcurrent by remember { mutableStateOf(maxConcurrentDownloads) }
+
+        AlertDialog(
+            onDismissRequest = { showMaxConcurrentDialog = false },
+            title = { Text(stringResource(R.string.max_concurrent_dialog_title)) },
+            text = {
+                Column {
+                    options.forEach { (count, stringRes) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedConcurrent = count }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = selectedConcurrent == count,
+                                onClick = { selectedConcurrent = count },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(stringRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onMaxConcurrentSelected(selectedConcurrent)
+                        showMaxConcurrentDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMaxConcurrentDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }

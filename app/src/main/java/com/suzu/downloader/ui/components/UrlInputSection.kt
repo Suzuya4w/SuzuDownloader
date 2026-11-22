@@ -17,10 +17,15 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suzu.downloader.R
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.util.UrlExtractor
 import kotlinx.coroutines.launch
 
 @Composable
@@ -55,6 +61,8 @@ fun UrlInputSection(
     urlText: String,
     onUrlChange: (String) -> Unit,
     onDownloadClick: (String, Boolean) -> Unit,
+    onBatchDownloadClick: ((List<String>, Boolean) -> Unit)? = null,
+    onScheduleClick: ((List<String>, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -63,6 +71,33 @@ fun UrlInputSection(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var isAudioOnly by remember { mutableStateOf(false) }
+
+    val validUrls = remember(urlText) {
+        UrlExtractor.extractUrls(urlText)
+    }
+
+    fun triggerDownload() {
+        if (urlText.isNotBlank()) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            if (validUrls.size > 1 && onBatchDownloadClick != null) {
+                onBatchDownloadClick(validUrls, isAudioOnly)
+            } else if (validUrls.isNotEmpty()) {
+                onDownloadClick(validUrls.first(), isAudioOnly)
+            } else {
+                onDownloadClick(urlText.trim(), isAudioOnly)
+            }
+        }
+    }
+
+    fun triggerSchedule() {
+        if (urlText.isNotBlank()) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            val targetUrls = if (validUrls.isNotEmpty()) validUrls else listOf(urlText.trim())
+            onScheduleClick?.invoke(targetUrls, isAudioOnly)
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -123,8 +158,9 @@ fun UrlInputSection(
                         }
                     }
                 },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
+                singleLine = false,
+                maxLines = 4,
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
@@ -136,33 +172,75 @@ fun UrlInputSection(
                     imeAction = ImeAction.Go,
                 ),
                 keyboardActions = KeyboardActions(
-                    onGo = {
-                        if (urlText.isNotBlank()) {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            onDownloadClick(urlText.trim(), isAudioOnly)
-                        }
-                    },
+                    onGo = { triggerDownload() },
                 ),
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            if (onScheduleClick != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                FilledTonalIconButton(
+                    onClick = { triggerSchedule() },
+                    enabled = urlText.isNotBlank(),
+                    modifier = Modifier.size(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = stringResource(R.string.action_schedule),
+                        tint = if (urlText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             FilledIconButton(
-                onClick = {
-                    if (urlText.isNotBlank()) {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                        onDownloadClick(urlText.trim(), isAudioOnly)
-                    }
-                },
+                onClick = { triggerDownload() },
                 enabled = urlText.isNotBlank(),
-                modifier = Modifier.size(52.dp),
-                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier.size(50.dp),
+                shape = RoundedCornerShape(25.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.Download,
                     contentDescription = stringResource(R.string.download),
+                )
+            }
+        }
+
+        // Indikator Pratinjau Tautan Terdeteksi (Batch Input)
+        if (validUrls.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AssistChip(
+                    onClick = {
+                        if (onBatchDownloadClick != null) {
+                            onBatchDownloadClick(validUrls, isAudioOnly)
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.batch_urls_detected, validUrls.size),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.DynamicFeed,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    shape = RoundedCornerShape(16.dp),
                 )
             }
         }

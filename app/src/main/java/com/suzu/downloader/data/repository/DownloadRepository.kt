@@ -11,9 +11,33 @@ class DownloadRepository(
 
     suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = dao.getAllHistoryList()
 
+    fun getActiveQueueFlow(): Flow<List<DownloadHistoryEntity>> = dao.getActiveQueueFlow()
+
+    suspend fun getActiveQueueList(): List<DownloadHistoryEntity> = dao.getActiveQueueList()
+
     fun getPausedDownloads(): Flow<List<DownloadHistoryEntity>> = dao.getPausedDownloads()
 
     suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity> = dao.getPausedDownloadsList()
+
+    suspend fun getTasksByStatus(status: String): List<DownloadHistoryEntity> = dao.getTasksByStatus(status)
+
+    suspend fun countByStatus(status: String): Int = dao.countByStatus(status)
+
+    suspend fun getOldestQueuedTasks(limit: Int): List<DownloadHistoryEntity> = dao.getOldestQueuedTasks(limit)
+
+    suspend fun getScheduledTasksDue(now: Long): List<DownloadHistoryEntity> = dao.getScheduledTasksDue(now)
+
+    suspend fun activateScheduledTasks(now: Long): Int = dao.activateScheduledTasks(now)
+
+    suspend fun updateStatus(id: Long, status: String): Int = dao.updateStatus(id, status)
+
+    suspend fun updateRunning(id: Long, workId: String): Int = dao.updateRunning(id, workId)
+
+    suspend fun updateProgress(id: Long, downloadedBytes: Long, totalBytes: Long): Int = dao.updateProgress(id, downloadedBytes, totalBytes)
+
+    suspend fun getById(id: Long): DownloadHistoryEntity? = dao.getById(id)
+
+    suspend fun getByWorkId(workId: String): DownloadHistoryEntity? = dao.getByWorkId(workId)
 
     suspend fun getCompletedBySourceUrl(sourceUrl: String): List<DownloadHistoryEntity> = dao.getCompletedBySourceUrl(sourceUrl)
 
@@ -24,6 +48,8 @@ class DownloadRepository(
     suspend fun insert(item: DownloadHistoryEntity): Long = dao.insert(item)
 
     suspend fun deleteById(id: Long): Int = dao.deleteById(id)
+
+    suspend fun clearCompletedHistory(): Int = dao.clearCompletedHistory()
 
     suspend fun clearAll(): Int = dao.clearAll()
 }

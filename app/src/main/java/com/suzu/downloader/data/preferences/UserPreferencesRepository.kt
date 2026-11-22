@@ -57,6 +57,24 @@ class UserPreferencesRepository(
         private const val KEY_PROXY_USERNAME = "proxy_username"
         private const val KEY_PROXY_PASSWORD = "proxy_password"
         private const val KEY_SPEED_LIMIT_BYTES = "speed_limit_bytes"
+        private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
+        const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
+
+        fun getMaxConcurrentDownloadsSync(context: Context): Int {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getInt(KEY_MAX_CONCURRENT_DOWNLOADS, DEFAULT_MAX_CONCURRENT_DOWNLOADS).coerceIn(1, 5)
+            } catch (_: Exception) {
+                DEFAULT_MAX_CONCURRENT_DOWNLOADS
+            }
+        }
+
+        fun saveMaxConcurrentDownloadsSync(context: Context, max: Int) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putInt(KEY_MAX_CONCURRENT_DOWNLOADS, max.coerceIn(1, 5)).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getNetworkConfigSync(context: Context): NetworkConfig {
             return try {
@@ -241,6 +259,7 @@ class UserPreferencesRepository(
         val PROXY_USERNAME = stringPreferencesKey("proxy_username")
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
         val SPEED_LIMIT_BYTES = longPreferencesKey("speed_limit_bytes")
+        val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -441,5 +460,26 @@ class UserPreferencesRepository(
             preferences[PreferencesKeys.SPEED_LIMIT_BYTES] = config.speedLimitBytesPerSec
         }
         NetworkClientProvider.applyConfig(config)
+    }
+
+    val maxConcurrentDownloads: Flow<Int> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.MAX_CONCURRENT_DOWNLOADS]
+                ?: (context?.let { getMaxConcurrentDownloadsSync(it) } ?: DEFAULT_MAX_CONCURRENT_DOWNLOADS)
+        }
+
+    suspend fun setMaxConcurrentDownloads(max: Int) {
+        val clamped = max.coerceIn(1, 5)
+        context?.let { saveMaxConcurrentDownloadsSync(it, clamped) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MAX_CONCURRENT_DOWNLOADS] = clamped
+        }
     }
 }

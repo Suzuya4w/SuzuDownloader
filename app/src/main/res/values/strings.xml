@@ -248,4 +248,39 @@
     <string name="speed_unlimited">Unlimited (Maximum Speed)</string>
     <string name="network_settings_saved">Network settings updated</string>
     <string name="action_save">Save</string>
+
+    <!-- Feature 4: Queue Orchestration, Batch URLs & Scheduled Download -->
+    <string name="section_queue_management">Queue &amp; Download Orchestrator</string>
+    <string name="max_concurrent_title">Max Concurrent Downloads</string>
+    <string name="max_concurrent_desc">Maximum number of downloads running simultaneously (%d)</string>
+    <string name="max_concurrent_dialog_title">Select Concurrency Limit</string>
+    <string name="max_concurrent_option_1">1 (Sequential / Save data)</string>
+    <string name="max_concurrent_option_2">2 (Recommended default)</string>
+    <string name="max_concurrent_option_3">3 (Balanced)</string>
+    <string name="max_concurrent_option_4">4 (Fast)</string>
+    <string name="max_concurrent_option_5">5 (Maximum)</string>
+    <string name="batch_urls_detected">%d links detected</string>
+    <string name="batch_download_title">Batch Download (%d Links)</string>
+    <string name="batch_download_desc">Found %d valid media links. Download all now or schedule for later?</string>
+    <string name="batch_download_now">Download All Now</string>
+    <string name="batch_download_schedule">Schedule Batch…</string>
+    <string name="batch_download_enqueued">%d downloads added to queue</string>
+    <string name="schedule_download_title">Schedule Download</string>
+    <string name="schedule_download_desc">Postpone downloads until off-peak hours or Wi-Fi is connected</string>
+    <string name="schedule_target_time">Target Execution Time</string>
+    <string name="schedule_preset_1am">01:00 AM (Night Quota)</string>
+    <string name="schedule_preset_2am">02:00 AM</string>
+    <string name="schedule_preset_1h">+1 Hour</string>
+    <string name="schedule_preset_3h">+3 Hours</string>
+    <string name="schedule_network_label">Network Requirement</string>
+    <string name="schedule_network_any">Any Network (Mobile &amp; Wi-Fi)</string>
+    <string name="schedule_network_wifi">Wi-Fi Only (Save Data)</string>
+    <string name="schedule_action_confirm">Confirm Schedule</string>
+    <string name="schedule_success_toast">Download scheduled for %1$s (%2$s)</string>
+    <string name="status_scheduled_item">Scheduled: %1$s • %2$s</string>
+    <string name="status_in_queue">Queued (Waiting for slot)</string>
+    <string name="action_start_now">Download Now</string>
+    <string name="action_schedule">Schedule</string>
+    <string name="queue_summary_waiting">%d items waiting in queue</string>
+    <string name="queue_summary_running">%1$d downloading • %2$d queued</string>
 </resources>

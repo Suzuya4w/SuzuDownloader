@@ -98,12 +98,14 @@ import com.suzu.downloader.data.model.mediaTypeCategory
 import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.ui.components.ActiveDownloadCard
+import com.suzu.downloader.ui.components.BatchDownloadDialog
 import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
+import com.suzu.downloader.ui.components.ScheduleDownloadDialog
 import com.suzu.downloader.ui.components.UrlInputSection
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
@@ -140,6 +142,8 @@ fun HomeScreen(
     onDismissPreview: () -> Unit = {},
     onFormatSelected: (MediaItem, MediaFormatOption) -> Unit = { _, _ -> },
     onDownloadAllCarousel: (MediaItem) -> Unit = {},
+    onDownloadBatch: (List<String>, Boolean) -> Unit = { _, _ -> },
+    onScheduleDownload: (List<String>, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -153,6 +157,11 @@ fun HomeScreen(
     var urlText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
+
+    var batchUrlsToDownload by remember { mutableStateOf<List<String>?>(null) }
+    var isBatchAudioOnly by remember { mutableStateOf(false) }
+    var urlsToSchedule by remember { mutableStateOf<List<String>?>(null) }
+    var isScheduleAudioOnly by remember { mutableStateOf(false) }
 
     var selectedFilterKey by rememberSaveable { mutableStateOf("ALL") }
     var groupMode by rememberSaveable { mutableStateOf(HistoryGroupMode.DATE) }
@@ -356,6 +365,14 @@ fun HomeScreen(
                     onDownloadClick = { url, isAudioOnly ->
                         onDownloadUrl(url, isAudioOnly)
                         urlText = ""
+                    },
+                    onBatchDownloadClick = { urls, isAudioOnly ->
+                        batchUrlsToDownload = urls
+                        isBatchAudioOnly = isAudioOnly
+                    },
+                    onScheduleClick = { urls, isAudioOnly ->
+                        urlsToSchedule = urls
+                        isScheduleAudioOnly = isAudioOnly
                     },
                 )
 
@@ -1092,6 +1109,36 @@ fun HomeScreen(
         FileInfoBottomSheet(
             item = item,
             onDismiss = { selectedItemForInfo = null },
+        )
+    }
+
+    if (batchUrlsToDownload != null) {
+        BatchDownloadDialog(
+            urls = batchUrlsToDownload!!,
+            initialIsAudioOnly = isBatchAudioOnly,
+            onDismiss = { batchUrlsToDownload = null },
+            onConfirmDownloadNow = { urls, isAudio ->
+                onDownloadBatch(urls, isAudio)
+                batchUrlsToDownload = null
+                urlText = ""
+            },
+            onScheduleClick = { urls, isAudio ->
+                urlsToSchedule = urls
+                isScheduleAudioOnly = isAudio
+                batchUrlsToDownload = null
+            },
+        )
+    }
+
+    if (urlsToSchedule != null) {
+        ScheduleDownloadDialog(
+            itemCount = urlsToSchedule!!.size,
+            onDismiss = { urlsToSchedule = null },
+            onConfirmSchedule = { timestamp, netReq ->
+                onScheduleDownload(urlsToSchedule!!, timestamp, netReq, isScheduleAudioOnly)
+                urlsToSchedule = null
+                urlText = ""
+            },
         )
     }
 }

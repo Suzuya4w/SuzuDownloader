@@ -7,14 +7,17 @@ import android.os.Bundle
 import android.widget.Toast
 import com.suzu.downloader.R
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.ui.util.LocaleHelper
-import com.suzu.downloader.worker.DownloadWorkManager
-import java.util.regex.Pattern
+import com.suzu.downloader.util.UrlExtractor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Activity tanpa antarmuka visual (The Invisible App) untuk menangani Share Intent OS Android.
- * Mengambil tautan dari Intent.EXTRA_TEXT, memicu DownloadWorker, memunculkan Toast,
- * dan langsung menutup dirinya sendiri (finish) tanpa menginterupsi pengguna.
+ * Mengambil tautan (tunggal maupun banyak link) dari Intent.EXTRA_TEXT,
+ * memicu antrean QueueOrchestrator, memunculkan Toast, dan langsung menutup dirinya sendiri (finish).
  */
 class ShareHandlerActivity : Activity() {
 
@@ -24,16 +27,8 @@ class ShareHandlerActivity : Activity() {
         super.attachBaseContext(context)
     }
 
-    companion object {
-        private val URL_PATTERN = Pattern.compile(
-            "https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+[^\\s]*",
-            Pattern.CASE_INSENSITIVE
-        )
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         handleShareIntent(intent)
         finish()
     }
@@ -50,12 +45,21 @@ class ShareHandlerActivity : Activity() {
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             if (sharedText.isNotBlank()) {
-                val matcher = URL_PATTERN.matcher(sharedText)
-                val targetUrl = if (matcher.find()) matcher.group(0) else sharedText
+                val urls = UrlExtractor.extractUrls(sharedText)
+                if (urls.isNotEmpty()) {
+                    val appContext = applicationContext
+                    CoroutineScope(Dispatchers.IO).launch {
+                        QueueOrchestrator.enqueueBatch(appContext, urls)
+                    }
 
-                DownloadWorkManager.enqueue(this, targetUrl)
-                Toast.makeText(this, getString(R.string.processing_download), Toast.LENGTH_SHORT).show()
-                return
+                    val msg = if (urls.size > 1) {
+                        getString(R.string.batch_download_enqueued, urls.size)
+                    } else {
+                        getString(R.string.processing_download)
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    return
+                }
             }
         }
 

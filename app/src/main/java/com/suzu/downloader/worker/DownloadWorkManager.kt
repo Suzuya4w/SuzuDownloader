@@ -1,26 +1,24 @@
 package com.suzu.downloader.worker
 
 import android.content.Context
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.workDataOf
-import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.orchestrator.QueueOrchestrator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
- * Helper orchestrator untuk mengantrekan pekerjaan pengunduhan ke WorkManager
- * dengan batasan jaringan dinamis (Wi-Fi Only / Connected) dan pelacakan jeda (Pause/Resume).
+ * Helper orchestrator untuk mengantrekan pekerjaan pengunduhan ke QueueOrchestrator
+ * dengan batasan konkurensi, Just-in-Time scraping, dan penjadwalan terpadu.
  */
 object DownloadWorkManager {
 
     private val pausedWorkIds = Collections.synchronizedSet(mutableSetOf<String>())
+    private val scope = CoroutineScope(Dispatchers.IO)
 
     fun markAsPaused(workId: String) {
         pausedWorkIds.add(workId)
@@ -35,8 +33,7 @@ object DownloadWorkManager {
     }
 
     /**
-     * Memasukkan pekerjaan pengunduhan ke antrean WorkManager.
-     * Mendukung opsi customTitle dan directMediaUrl jika resolusi/format spesifik telah dipilih pengguna.
+     * Memasukkan pekerjaan pengunduhan ke QueueOrchestrator (Room single source of truth).
      */
     fun enqueue(
         context: Context,
@@ -46,45 +43,24 @@ object DownloadWorkManager {
         directMediaUrl: String? = null,
         thumbnailUri: String? = null,
         audioUrl: String? = null,
+        scheduledTime: Long? = null,
+        networkRequirement: String = "ANY",
     ): UUID {
-        val isWifiOnly = UserPreferencesRepository.getDownloadOnlyWifiSync(context)
-        val networkType = if (isWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
-
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(networkType)
-            .build()
-
-        val inputBuilder = androidx.work.Data.Builder()
-            .putString(DownloadWorker.KEY_URL, url.trim())
-            .putBoolean(DownloadWorker.KEY_AUDIO_ONLY, isAudioOnly)
-
-        if (!customTitle.isNullOrBlank()) {
-            inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, customTitle)
-        }
-        if (!directMediaUrl.isNullOrBlank()) {
-            inputBuilder.putString(DownloadWorker.KEY_DIRECT_URL, directMediaUrl)
-        }
-        if (!thumbnailUri.isNullOrBlank()) {
-            inputBuilder.putString(DownloadWorker.KEY_THUMBNAIL_URL, thumbnailUri)
-        }
-        if (!audioUrl.isNullOrBlank()) {
-            inputBuilder.putString(DownloadWorker.KEY_AUDIO_URL, audioUrl)
-        }
-
-        val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setConstraints(constraints)
-            .setInputData(inputBuilder.build())
-            .setBackoffCriteria(
-                BackoffPolicy.EXPONENTIAL,
-                15,
-                TimeUnit.SECONDS,
+        val workId = UUID.randomUUID()
+        scope.launch {
+            QueueOrchestrator.enqueue(
+                context = context,
+                url = url,
+                isAudioOnly = isAudioOnly,
+                customTitle = customTitle,
+                directMediaUrl = directMediaUrl,
+                thumbnailUri = thumbnailUri,
+                audioUrl = audioUrl,
+                scheduledTime = scheduledTime,
+                networkRequirement = networkRequirement,
             )
-            .addTag(DownloadWorker.TAG_DOWNLOAD)
-            .addTag("url_${url.hashCode()}")
-            .build()
-
-        WorkManager.getInstance(context).enqueue(workRequest)
-        return workRequest.id
+        }
+        return workId
     }
 
     /**

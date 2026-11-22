@@ -9,11 +9,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DownloadHistoryDao {
-    @Query("SELECT * FROM download_history WHERE status != 'PAUSED' ORDER BY timestamp DESC")
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') ORDER BY timestamp DESC")
     fun getAllHistory(): Flow<List<DownloadHistoryEntity>>
 
-    @Query("SELECT * FROM download_history WHERE status != 'PAUSED'")
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') ORDER BY timestamp DESC")
     suspend fun getAllHistoryList(): List<DownloadHistoryEntity>
+
+    @Query("SELECT * FROM download_history WHERE status IN ('QUEUED', 'RUNNING', 'SCHEDULED', 'PAUSED') ORDER BY timestamp ASC, id ASC")
+    fun getActiveQueueFlow(): Flow<List<DownloadHistoryEntity>>
+
+    @Query("SELECT * FROM download_history WHERE status IN ('QUEUED', 'RUNNING', 'SCHEDULED', 'PAUSED') ORDER BY timestamp ASC, id ASC")
+    suspend fun getActiveQueueList(): List<DownloadHistoryEntity>
 
     @Query("SELECT * FROM download_history WHERE status = 'PAUSED' ORDER BY timestamp DESC")
     fun getPausedDownloads(): Flow<List<DownloadHistoryEntity>>
@@ -21,10 +27,40 @@ interface DownloadHistoryDao {
     @Query("SELECT * FROM download_history WHERE status = 'PAUSED'")
     suspend fun getPausedDownloadsList(): List<DownloadHistoryEntity>
 
+    @Query("SELECT * FROM download_history WHERE status = :status ORDER BY timestamp ASC, id ASC")
+    suspend fun getTasksByStatus(status: String): List<DownloadHistoryEntity>
+
+    @Query("SELECT COUNT(*) FROM download_history WHERE status = :status")
+    suspend fun countByStatus(status: String): Int
+
+    @Query("SELECT * FROM download_history WHERE status = 'QUEUED' ORDER BY timestamp ASC, id ASC LIMIT :limit")
+    suspend fun getOldestQueuedTasks(limit: Int): List<DownloadHistoryEntity>
+
+    @Query("SELECT * FROM download_history WHERE status = 'SCHEDULED' AND scheduledTime IS NOT NULL AND scheduledTime <= :now ORDER BY timestamp ASC, id ASC")
+    suspend fun getScheduledTasksDue(now: Long): List<DownloadHistoryEntity>
+
+    @Query("UPDATE download_history SET status = 'QUEUED' WHERE status = 'SCHEDULED' AND scheduledTime IS NOT NULL AND scheduledTime <= :now")
+    suspend fun activateScheduledTasks(now: Long): Int
+
+    @Query("UPDATE download_history SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String): Int
+
+    @Query("UPDATE download_history SET status = 'RUNNING', workId = :workId WHERE id = :id")
+    suspend fun updateRunning(id: Long, workId: String): Int
+
+    @Query("UPDATE download_history SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes WHERE id = :id")
+    suspend fun updateProgress(id: Long, downloadedBytes: Long, totalBytes: Long): Int
+
+    @Query("SELECT * FROM download_history WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DownloadHistoryEntity?
+
+    @Query("SELECT * FROM download_history WHERE workId = :workId LIMIT 1")
+    suspend fun getByWorkId(workId: String): DownloadHistoryEntity?
+
     @Query("SELECT * FROM download_history WHERE sourceUrl = :sourceUrl AND status = 'COMPLETED' ORDER BY id ASC")
     suspend fun getCompletedBySourceUrl(sourceUrl: String): List<DownloadHistoryEntity>
 
-    @Query("SELECT COUNT(*) FROM download_history WHERE fileName = :fileName")
+    @Query("SELECT COUNT(*) FROM download_history WHERE fileName = :fileName AND status = 'COMPLETED'")
     suspend fun countByFileName(fileName: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -33,8 +69,11 @@ interface DownloadHistoryDao {
     @Query("DELETE FROM download_history WHERE id = :id")
     suspend fun deleteById(id: Long): Int
 
-    @Query("DELETE FROM download_history WHERE (status = 'PAUSED' OR status = 'FAILED') AND (fileName = :fileName OR sourceUrl = :sourceUrl)")
+    @Query("DELETE FROM download_history WHERE (status = 'PAUSED' OR status = 'FAILED' OR status = 'QUEUED' OR status = 'SCHEDULED') AND (fileName = :fileName OR sourceUrl = :sourceUrl)")
     suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int
+
+    @Query("DELETE FROM download_history WHERE status IN ('COMPLETED', 'FAILED')")
+    suspend fun clearCompletedHistory(): Int
 
     @Query("DELETE FROM download_history")
     suspend fun clearAll(): Int

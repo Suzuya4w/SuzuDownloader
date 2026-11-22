@@ -26,4 +26,18 @@ data class DownloadHistoryEntity(
     val downloadedBytes: Long = 0L,
     @ColumnInfo(defaultValue = "0")
     val totalBytes: Long = 0L,
+    @ColumnInfo(defaultValue = "NULL")
+    val workId: String? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val scheduledTime: Long? = null,
+    @ColumnInfo(defaultValue = "ANY")
+    val networkRequirement: String = "ANY", // "ANY", "WIFI_ONLY"
+    @ColumnInfo(defaultValue = "NULL")
+    val directMediaUrl: String? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val customTitle: String? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val audioUrl: String? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val parentTaskId: Long? = null,
 )

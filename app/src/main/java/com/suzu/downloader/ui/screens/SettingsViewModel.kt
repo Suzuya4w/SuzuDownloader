@@ -46,6 +46,7 @@ data class SettingsUiState(
     val customDownloadFolderLabel: String? = null,
     val isInstagramLoggedIn: Boolean = false,
     val networkConfig: NetworkConfig = NetworkConfig(),
+    val maxConcurrentDownloads: Int = 2,
 )
 
 sealed interface SettingsUiEvent {
@@ -97,10 +98,12 @@ class SettingsViewModel(
         _stagingCacheBytes,
         instagramCookieFlow,
         preferencesRepository.networkConfig,
+        preferencesRepository.maxConcurrentDownloads,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
         val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
+        val maxConcurrent = args[10] as? Int ?: 2
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -113,6 +116,7 @@ class SettingsViewModel(
             stagingCacheBytes = args[7] as Long,
             isInstagramLoggedIn = !igCookie.isNullOrBlank(),
             networkConfig = netCfg,
+            maxConcurrentDownloads = maxConcurrent,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -123,11 +127,21 @@ class SettingsViewModel(
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(initialFolderUri),
             isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
             networkConfig = initialNetworkConfig,
+            maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
         ),
     )
 
     private val _uiEvent = MutableSharedFlow<SettingsUiEvent>()
     val uiEvent: SharedFlow<SettingsUiEvent> = _uiEvent.asSharedFlow()
+
+    fun setMaxConcurrentDownloads(limit: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setMaxConcurrentDownloads(limit)
+            if (application != null) {
+                com.suzu.downloader.orchestrator.QueueOrchestrator.dispatchNext(application)
+            }
+        }
+    }
 
     fun refreshCacheSize() {
         if (application != null) {

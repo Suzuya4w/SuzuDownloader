@@ -169,10 +169,10 @@ object DownloadNotificationManager {
     }
 
     /**
-     * Menampilkan Notifikasi Anak (ACTIVE) dengan progress bar dan tombol [ ⏹️ Batal ].
-     * Dikaitkan dengan GROUP_DOWNLOADS_KEY untuk Notification Grouping.
+     * Membangun Notifikasi Anak (ACTIVE) dengan progress bar dan tombol [ ⏹️ Batal ].
+     * Digunakan baik untuk pembaruan notifikasi biasa maupun untuk getForegroundInfo() di WorkManager.
      */
-    fun showActiveNotification(
+    fun buildActiveNotification(
         context: Context,
         notificationId: Int,
         title: String,
@@ -181,7 +181,7 @@ object DownloadNotificationManager {
         cancelWorkId: String? = null,
         speed: String? = null,
         sizeText: String? = null,
-    ) {
+    ): Notification {
         createNotificationChannels(context)
         val localizedContext = LocaleHelper.getLocalizedContext(context)
 
@@ -236,8 +236,36 @@ object DownloadNotificationManager {
             )
         }
 
+        return builder.build()
+    }
+
+    /**
+     * Menampilkan Notifikasi Anak (ACTIVE) dengan progress bar dan tombol [ ⏹️ Batal ].
+     * Dikaitkan dengan GROUP_DOWNLOADS_KEY untuk Notification Grouping.
+     */
+    fun showActiveNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        progress: Int,
+        isIndeterminate: Boolean,
+        cancelWorkId: String? = null,
+        speed: String? = null,
+        sizeText: String? = null,
+    ) {
+        val notification = buildActiveNotification(
+            context = context,
+            notificationId = notificationId,
+            title = title,
+            progress = progress,
+            isIndeterminate = isIndeterminate,
+            cancelWorkId = cancelWorkId,
+            speed = speed,
+            sizeText = sizeText,
+        )
+
         try {
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
             updateGroupSummary(context)
         } catch (_: SecurityException) {
         }
@@ -342,13 +370,34 @@ object DownloadNotificationManager {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        // Bundled summary: jika ada antrean atau unduhan aktif, tampilkan status ringkasan antrean
+        val summaryText = try {
+            val db = com.suzu.downloader.data.local.AppDatabase.getInstance(context)
+            val runningCount = db.openHelper.readableDatabase.compileStatement(
+                "SELECT COUNT(*) FROM download_history WHERE status = 'RUNNING'"
+            ).simpleQueryForLong().toInt()
+            val queuedCount = db.openHelper.readableDatabase.compileStatement(
+                "SELECT COUNT(*) FROM download_history WHERE status = 'QUEUED'"
+            ).simpleQueryForLong().toInt()
+
+            if (queuedCount > 0 && runningCount > 0) {
+                localizedContext.getString(R.string.queue_summary_running, runningCount, queuedCount)
+            } else if (queuedCount > 0) {
+                localizedContext.getString(R.string.queue_summary_waiting, queuedCount)
+            } else {
+                localizedContext.getString(R.string.recent_downloads)
+            }
+        } catch (_: Exception) {
+            localizedContext.getString(R.string.recent_downloads)
+        }
+
         val summaryNotification = NotificationCompat.Builder(context, CHANNEL_COMPLETED_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(localizedContext.getString(R.string.app_name))
-            .setContentText(localizedContext.getString(R.string.recent_downloads))
+            .setContentText(summaryText)
             .setStyle(
                 NotificationCompat.InboxStyle()
-                    .setSummaryText(localizedContext.getString(R.string.app_name))
+                    .setSummaryText(summaryText)
             )
             .setContentIntent(openAppPendingIntent)
             .setGroup(GROUP_DOWNLOADS_KEY)

@@ -16,6 +16,7 @@ class DownloadWorkManagerTest {
         assertEquals("key_speed", DownloadWorker.KEY_SPEED)
         assertEquals("key_media_uri", DownloadWorker.KEY_MEDIA_URI)
         assertEquals("key_error", DownloadWorker.KEY_ERROR)
+        assertEquals("key_task_id", DownloadWorker.KEY_TASK_ID)
         assertEquals("suzu_download_task", DownloadWorker.TAG_DOWNLOAD)
     }
 

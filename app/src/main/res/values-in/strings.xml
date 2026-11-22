@@ -248,4 +248,39 @@
     <string name="speed_unlimited">Tanpa Batas (Kecepatan Maksimal)</string>
     <string name="network_settings_saved">Pengaturan jaringan berhasil disimpan</string>
     <string name="action_save">Simpan</string>
+
+    <!-- Feature 4: Queue Orchestration, Batch URLs & Scheduled Download -->
+    <string name="section_queue_management">Manajemen Antrean &amp; Unduhan</string>
+    <string name="max_concurrent_title">Batas Unduhan Simultan</string>
+    <string name="max_concurrent_desc">Maksimal jumlah file yang diunduh bersamaan (%d)</string>
+    <string name="max_concurrent_dialog_title">Pilih Batas Unduhan Simultan</string>
+    <string name="max_concurrent_option_1">1 (Satu per satu / Hemat kuota)</string>
+    <string name="max_concurrent_option_2">2 (Direkomendasikan)</string>
+    <string name="max_concurrent_option_3">3 (Seimbang)</string>
+    <string name="max_concurrent_option_4">4 (Cepat)</string>
+    <string name="max_concurrent_option_5">5 (Maksimal)</string>
+    <string name="batch_urls_detected">%d tautan terdeteksi</string>
+    <string name="batch_download_title">Unduh Banyak Tautan (%d Tautan)</string>
+    <string name="batch_download_desc">Ditemukan %d tautan media valid. Unduh sekarang atau jadwalkan nanti?</string>
+    <string name="batch_download_now">Unduh Sekarang</string>
+    <string name="batch_download_schedule">Jadwalkan…</string>
+    <string name="batch_download_enqueued">%d unduhan berhasil dimasukkan ke antrean</string>
+    <string name="schedule_download_title">Penjadwalan Unduhan</string>
+    <string name="schedule_download_desc">Tunda pengunduhan sampai jam kuota malam atau tersambung ke Wi-Fi</string>
+    <string name="schedule_target_time">Waktu Eksekusi Target</string>
+    <string name="schedule_preset_1am">01:00 Dini Hari (Kuota Malam)</string>
+    <string name="schedule_preset_2am">02:00 Dini Hari</string>
+    <string name="schedule_preset_1h">+1 Jam ke Depan</string>
+    <string name="schedule_preset_3h">+3 Jam ke Depan</string>
+    <string name="schedule_network_label">Syarat Jaringan</string>
+    <string name="schedule_network_any">Bebas (Semua Jaringan)</string>
+    <string name="schedule_network_wifi">Hanya Wi-Fi (Hemat Kuota)</string>
+    <string name="schedule_action_confirm">Konfirmasi Jadwal</string>
+    <string name="schedule_success_toast">Unduhan dijadwalkan pada %1$s (%2$s)</string>
+    <string name="status_scheduled_item">Terjadwal: %1$s • %2$s</string>
+    <string name="status_in_queue">Antre (Menunggu Slot)</string>
+    <string name="action_start_now">Unduh Sekarang</string>
+    <string name="action_schedule">Jadwalkan</string>
+    <string name="queue_summary_waiting">%d item menunggu di antrean</string>
+    <string name="queue_summary_running">%1$d mengunduh • %2$d antre</string>
 </resources>
