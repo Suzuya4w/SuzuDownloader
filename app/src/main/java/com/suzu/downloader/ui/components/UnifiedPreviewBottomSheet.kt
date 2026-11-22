@@ -158,12 +158,35 @@ fun UnifiedPreviewBottomSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Baris Tombol Aksi: Jadwalkan vs Unduh Sekarang
+            // Sesuai standar UI/UX Material 3: Aksi sekunder di sebelah kiri, aksi utama/primer di sebelah kanan
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (state.isScheduleMode) {
-                    // Tombol Jadwalkan sebagai Aksi Utama (Highlighted)
+                    // Mode Jadwal: Tombol Aksi Sekunder (Unduh Langsung) di Kiri
+                    OutlinedButton(
+                        onClick = onDownloadNowClick,
+                        enabled = state.selectedCount > 0,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.unified_preview_action_download),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+
+                    // Mode Jadwal: Tombol Aksi Utama (Lanjut Jadwalkan) di Kanan (Highlighted)
                     Button(
                         onClick = onScheduleClick,
                         enabled = state.selectedCount > 0,
@@ -184,50 +207,8 @@ fun UnifiedPreviewBottomSheet(
                             maxLines = 1,
                         )
                     }
-
-                    OutlinedButton(
-                        onClick = onDownloadNowClick,
-                        enabled = state.selectedCount > 0,
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.unified_preview_action_download),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
                 } else {
-                    // Tombol Unduh Sekarang sebagai Aksi Utama (Highlighted)
-                    Button(
-                        onClick = onDownloadNowClick,
-                        enabled = state.selectedCount > 0,
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.unified_preview_action_download),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-
+                    // Mode Standar: Tombol Aksi Sekunder (Jadwalkan) di Kiri
                     OutlinedButton(
                         onClick = onScheduleClick,
                         enabled = state.selectedCount > 0,
@@ -245,6 +226,28 @@ fun UnifiedPreviewBottomSheet(
                         Text(
                             text = stringResource(R.string.action_schedule),
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+
+                    // Mode Standar: Tombol Aksi Utama (Unduh Sekarang) di Kanan (Highlighted)
+                    Button(
+                        onClick = onDownloadNowClick,
+                        enabled = state.selectedCount > 0,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.unified_preview_action_download),
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )
                     }

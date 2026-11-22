@@ -107,8 +107,11 @@ import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
+import com.suzu.downloader.ui.components.SpotlightHistoryItemDialog
 import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
 
@@ -134,6 +137,9 @@ fun HomeScreen(
     onPauseDownload: (ActiveDownloadTask) -> Unit = {},
     onResumeDownload: (ActiveDownloadTask) -> Unit = {},
     onCancelDownload: (ActiveDownloadTask) -> Unit = {},
+    onMoveQueueUp: (ActiveDownloadTask) -> Unit = {},
+    onMoveQueueDown: (ActiveDownloadTask) -> Unit = {},
+    onSetQueuePosition: (ActiveDownloadTask, Int) -> Unit = { _, _ -> },
     onRetryDownload: (DownloadHistoryItem) -> Unit = {},
     onHistoryItemClick: (DownloadHistoryItem) -> Unit = {},
     onDeleteItem: (DownloadHistoryItem, Boolean) -> Unit = { _, _ -> },
@@ -156,6 +162,7 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(gridState.isScrollInProgress) {
@@ -166,6 +173,7 @@ fun HomeScreen(
     var urlText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
+    var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -420,6 +428,9 @@ fun HomeScreen(
                                 onPause = onPauseDownload,
                                 onResume = onResumeDownload,
                                 onCancel = onCancelDownload,
+                                onMoveUp = onMoveQueueUp,
+                                onMoveDown = onMoveQueueDown,
+                                onSetPosition = onSetQueuePosition,
                             )
                         }
                     }
@@ -713,9 +724,12 @@ fun HomeScreen(
                                                 }
                                             },
                                             onLongClick = {
-                                                if (!isSelectionMode) {
-                                                    isSelectionMode = true
-                                                    selectedIds = setOf(item.id)
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (isSelectionMode) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                                } else {
+                                                    spotlightHistoryItem = item
                                                 }
                                             },
                                             onDeleteClick = {
@@ -745,9 +759,12 @@ fun HomeScreen(
                                                 }
                                             },
                                             onLongClick = {
-                                                if (!isSelectionMode) {
-                                                    isSelectionMode = true
-                                                    selectedIds = setOf(item.id)
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (isSelectionMode) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                                } else {
+                                                    spotlightHistoryItem = item
                                                 }
                                             },
                                             onDeleteClick = {
@@ -809,9 +826,12 @@ fun HomeScreen(
                                                     }
                                                 },
                                                 onLongClick = {
-                                                    if (!isSelectionMode) {
-                                                        isSelectionMode = true
-                                                        selectedIds = setOf(item.id)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (isSelectionMode) {
+                                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                        if (selectedIds.isEmpty()) isSelectionMode = false
+                                                    } else {
+                                                        spotlightHistoryItem = item
                                                     }
                                                 },
                                                 onDeleteClick = {
@@ -841,9 +861,12 @@ fun HomeScreen(
                                                     }
                                                 },
                                                 onLongClick = {
-                                                    if (!isSelectionMode) {
-                                                        isSelectionMode = true
-                                                        selectedIds = setOf(item.id)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (isSelectionMode) {
+                                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                        if (selectedIds.isEmpty()) isSelectionMode = false
+                                                    } else {
+                                                        spotlightHistoryItem = item
                                                     }
                                                 },
                                                 onDeleteClick = {
@@ -1175,6 +1198,34 @@ fun HomeScreen(
                 onScheduleDownload(urlsToSchedule!!, timestamp, netReq, isScheduleAudioOnly)
                 urlsToSchedule = null
                 urlText = ""
+            },
+        )
+    }
+
+    spotlightHistoryItem?.let { item ->
+        SpotlightHistoryItemDialog(
+            item = item,
+            onDismiss = { spotlightHistoryItem = null },
+            onPlay = {
+                onHistoryItemClick(item)
+                spotlightHistoryItem = null
+            },
+            onShare = {
+                onShareItem(item)
+                spotlightHistoryItem = null
+            },
+            onInfo = {
+                selectedItemForInfo = item
+                spotlightHistoryItem = null
+            },
+            onMultiSelect = {
+                isSelectionMode = true
+                selectedIds = setOf(item.id)
+                spotlightHistoryItem = null
+            },
+            onDelete = {
+                singleItemToDelete = item
+                spotlightHistoryItem = null
             },
         )
     }

@@ -147,6 +147,7 @@ class DownloadWorker(
         val database = AppDatabase.getInstance(applicationContext)
         val repository = DownloadRepository(database.downloadHistoryDao())
         val mediaStoreManager = MediaStoreManager(applicationContext)
+        val configuredThreads = com.suzu.downloader.data.preferences.UserPreferencesRepository.getDownloadThreadsSync(applicationContext)
         val downloadEngine = MultiThreadDownloadEngine()
         val hlsEngine = com.suzu.downloader.downloader.HlsDownloadEngine(cacheDir = applicationContext.cacheDir)
 
@@ -366,6 +367,7 @@ class DownloadWorker(
                     downloadEngine.download(
                         url = directUrl,
                         destinationFile = tempFile,
+                        maxDirectThreads = configuredThreads,
                         onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
                             if (totalBytes > 0) {
                                 val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
@@ -551,6 +553,7 @@ class DownloadWorker(
                     downloadEngine.download(
                         url = audioUrlToMux,
                         destinationFile = tempAudioFile,
+                        maxDirectThreads = configuredThreads,
                         onProgress = { aBytes, aTotal, aSpeed ->
                             if (aTotal > 0) {
                                 val aPercent = ((aBytes * 100) / aTotal).toInt().coerceIn(0, 100)

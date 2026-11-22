@@ -126,6 +126,16 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return 0
     }
 
+    override suspend fun updateTimestamp(id: Long, timestamp: Long): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(timestamp = timestamp)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
     override suspend fun getById(id: Long): DownloadHistoryEntity? {
         return items.find { it.id == id }
     }

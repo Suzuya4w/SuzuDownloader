@@ -93,6 +93,27 @@ class UserPreferencesRepository(
             } catch (_: Exception) {}
         }
 
+        private const val KEY_DOWNLOAD_THREADS = "download_threads"
+        const val DEFAULT_DOWNLOAD_THREADS = 4
+
+        fun getDownloadThreadsSync(context: Context): Int {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val threads = prefs.getInt(KEY_DOWNLOAD_THREADS, DEFAULT_DOWNLOAD_THREADS)
+                if (threads in listOf(1, 2, 4, 8, 16)) threads else DEFAULT_DOWNLOAD_THREADS
+            } catch (_: Exception) {
+                DEFAULT_DOWNLOAD_THREADS
+            }
+        }
+
+        fun saveDownloadThreadsSync(context: Context, threads: Int) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val valid = if (threads in listOf(1, 2, 4, 8, 16)) threads else DEFAULT_DOWNLOAD_THREADS
+                prefs.edit().putInt(KEY_DOWNLOAD_THREADS, valid).apply()
+            } catch (_: Exception) {}
+        }
+
         fun getNetworkConfigSync(context: Context): NetworkConfig {
             return try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -277,6 +298,7 @@ class UserPreferencesRepository(
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
         val SPEED_LIMIT_BYTES = longPreferencesKey("speed_limit_bytes")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+        val DOWNLOAD_THREADS = intPreferencesKey("download_threads")
         val GROUP_BY_PLATFORM = booleanPreferencesKey("group_by_platform")
     }
 
@@ -498,6 +520,28 @@ class UserPreferencesRepository(
         context?.let { saveMaxConcurrentDownloadsSync(it, clamped) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.MAX_CONCURRENT_DOWNLOADS] = clamped
+        }
+    }
+
+    val downloadThreads: Flow<Int> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            val value = preferences[PreferencesKeys.DOWNLOAD_THREADS]
+                ?: (context?.let { getDownloadThreadsSync(it) } ?: DEFAULT_DOWNLOAD_THREADS)
+            if (value in listOf(1, 2, 4, 8, 16)) value else DEFAULT_DOWNLOAD_THREADS
+        }
+
+    suspend fun setDownloadThreads(threads: Int) {
+        val valid = if (threads in listOf(1, 2, 4, 8, 16)) threads else DEFAULT_DOWNLOAD_THREADS
+        context?.let { saveDownloadThreadsSync(it, valid) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.DOWNLOAD_THREADS] = valid
         }
     }
 

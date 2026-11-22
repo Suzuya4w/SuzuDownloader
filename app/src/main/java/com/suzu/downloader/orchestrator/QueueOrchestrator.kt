@@ -399,4 +399,77 @@ object QueueOrchestrator {
             workManager.enqueue(workRequest)
         }
     }
+
+    /**
+     * Memindahkan posisi tugas QUEUED ke posisi target tertentu (0-indexed).
+     * Contoh: targetIndex = 0 (posisi 1), targetIndex = 1 (posisi 2), targetIndex = 2 (posisi 3).
+     */
+    suspend fun moveQueuedTaskToPosition(context: Context, taskId: Long, targetIndex: Int) {
+        val database = AppDatabase.getInstance(context)
+        reorderQueuedTasks(database.downloadHistoryDao(), taskId, targetIndex)
+    }
+
+    /**
+     * Menaikkan posisi tugas QUEUED satu tingkat ke atas (Move Up).
+     */
+    suspend fun moveQueuedTaskUp(context: Context, taskId: Long) {
+        val database = AppDatabase.getInstance(context)
+        moveQueuedTaskUpInternal(database.downloadHistoryDao(), taskId)
+    }
+
+    /**
+     * Menurunkan posisi tugas QUEUED satu tingkat ke bawah (Move Down).
+     */
+    suspend fun moveQueuedTaskDown(context: Context, taskId: Long) {
+        val database = AppDatabase.getInstance(context)
+        moveQueuedTaskDownInternal(database.downloadHistoryDao(), taskId)
+    }
+
+    internal suspend fun reorderQueuedTasks(dao: com.suzu.downloader.data.local.dao.DownloadHistoryDao, taskId: Long, targetIndex: Int) {
+        mutex.withLock {
+            val queuedList = dao.getTasksByStatus("QUEUED").toMutableList()
+            val currentIndex = queuedList.indexOfFirst { it.id == taskId }
+            if (currentIndex != -1 && targetIndex in queuedList.indices && currentIndex != targetIndex) {
+                val item = queuedList.removeAt(currentIndex)
+                queuedList.add(targetIndex, item)
+
+                val baseTime = queuedList.firstOrNull()?.timestamp ?: System.currentTimeMillis()
+                queuedList.forEachIndexed { idx, entity ->
+                    dao.updateTimestamp(entity.id, baseTime + (idx * 10L))
+                }
+            }
+        }
+    }
+
+    internal suspend fun moveQueuedTaskUpInternal(dao: com.suzu.downloader.data.local.dao.DownloadHistoryDao, taskId: Long) {
+        mutex.withLock {
+            val queuedList = dao.getTasksByStatus("QUEUED").toMutableList()
+            val currentIndex = queuedList.indexOfFirst { it.id == taskId }
+            if (currentIndex > 0) {
+                val item = queuedList.removeAt(currentIndex)
+                queuedList.add(currentIndex - 1, item)
+
+                val baseTime = queuedList.firstOrNull()?.timestamp ?: System.currentTimeMillis()
+                queuedList.forEachIndexed { idx, entity ->
+                    dao.updateTimestamp(entity.id, baseTime + (idx * 10L))
+                }
+            }
+        }
+    }
+
+    internal suspend fun moveQueuedTaskDownInternal(dao: com.suzu.downloader.data.local.dao.DownloadHistoryDao, taskId: Long) {
+        mutex.withLock {
+            val queuedList = dao.getTasksByStatus("QUEUED").toMutableList()
+            val currentIndex = queuedList.indexOfFirst { it.id == taskId }
+            if (currentIndex != -1 && currentIndex < queuedList.size - 1) {
+                val item = queuedList.removeAt(currentIndex)
+                queuedList.add(currentIndex + 1, item)
+
+                val baseTime = queuedList.firstOrNull()?.timestamp ?: System.currentTimeMillis()
+                queuedList.forEachIndexed { idx, entity ->
+                    dao.updateTimestamp(entity.id, baseTime + (idx * 10L))
+                }
+            }
+        }
+    }
 }

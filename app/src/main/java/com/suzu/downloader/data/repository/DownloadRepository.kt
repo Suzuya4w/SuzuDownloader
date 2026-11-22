@@ -35,6 +35,8 @@ class DownloadRepository(
 
     suspend fun updateProgress(id: Long, downloadedBytes: Long, totalBytes: Long): Int = dao.updateProgress(id, downloadedBytes, totalBytes)
 
+    suspend fun updateTimestamp(id: Long, timestamp: Long): Int = dao.updateTimestamp(id, timestamp)
+
     suspend fun getById(id: Long): DownloadHistoryEntity? = dao.getById(id)
 
     suspend fun getByWorkId(workId: String): DownloadHistoryEntity? = dao.getByWorkId(workId)

@@ -51,6 +51,9 @@ interface DownloadHistoryDao {
     @Query("UPDATE download_history SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes WHERE id = :id")
     suspend fun updateProgress(id: Long, downloadedBytes: Long, totalBytes: Long): Int
 
+    @Query("UPDATE download_history SET timestamp = :timestamp WHERE id = :id")
+    suspend fun updateTimestamp(id: Long, timestamp: Long): Int
+
     @Query("SELECT * FROM download_history WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): DownloadHistoryEntity?
 

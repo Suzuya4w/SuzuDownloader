@@ -71,6 +71,8 @@ data class ActiveDownloadTask(
     val platform: String? = null,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
+    val queuePosition: Int = 0,
+    val totalQueued: Int = 0,
 )
 
 class HomeViewModel(
@@ -139,6 +141,9 @@ class HomeViewModel(
             val locContext = LocaleHelper.getLocalizedContext(application)
             val timeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 
+            val queuedEntities = queueEntities.filter { it.status == "QUEUED" }
+            val totalQueued = queuedEntities.size
+
             queueEntities.map { entity ->
                 when (entity.status) {
                     "RUNNING" -> {
@@ -171,11 +176,17 @@ class HomeViewModel(
                         )
                     }
                     "QUEUED" -> {
+                        val position = queuedEntities.indexOfFirst { it.id == entity.id } + 1
+                        val statusText = if (totalQueued > 1 && position > 0) {
+                            locContext.getString(R.string.queue_position_format, position, totalQueued)
+                        } else {
+                            locContext.getString(R.string.status_in_queue)
+                        }
                         ActiveDownloadTask(
                             id = entity.id.toString(),
                             title = entity.customTitle ?: entity.fileName,
                             progress = 0,
-                            status = locContext.getString(R.string.status_in_queue),
+                            status = statusText,
                             speed = null,
                             isIndeterminate = true,
                             isPaused = false,
@@ -184,6 +195,8 @@ class HomeViewModel(
                             targetUrl = entity.sourceUrl,
                             isAudioOnly = entity.isAudioOnly,
                             platform = entity.platform,
+                            queuePosition = position,
+                            totalQueued = totalQueued,
                         )
                     }
                     "SCHEDULED" -> {
@@ -304,6 +317,30 @@ class HomeViewModel(
                     QueueOrchestrator.cancelTask(application, idLong)
                 }
             }
+        }
+    }
+
+    fun moveQueuedTaskUp(task: ActiveDownloadTask) {
+        if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
+        viewModelScope.launch {
+            QueueOrchestrator.moveQueuedTaskUp(application, idLong)
+        }
+    }
+
+    fun moveQueuedTaskDown(task: ActiveDownloadTask) {
+        if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
+        viewModelScope.launch {
+            QueueOrchestrator.moveQueuedTaskDown(application, idLong)
+        }
+    }
+
+    fun moveQueuedTaskToPosition(task: ActiveDownloadTask, targetPosition1Based: Int) {
+        if (application == null) return
+        val idLong = task.id.toLongOrNull() ?: return
+        viewModelScope.launch {
+            QueueOrchestrator.moveQueuedTaskToPosition(application, idLong, targetPosition1Based - 1)
         }
     }
 

@@ -151,4 +151,49 @@ class QueueOrchestratorTest {
         assertEquals(101L, batchToRun[0].id)
         assertEquals(102L, batchToRun[1].id)
     }
+
+    @Test
+    fun queueReordering_moveUpAndDown_updatesOrderCorrectly() = runBlocking {
+        // Seed 4 QUEUED tasks: IDs 10, 20, 30, 40
+        for (i in 1..4) {
+            val id = (i * 10).toLong()
+            dao.insert(
+                DownloadHistoryEntity(
+                    id = id,
+                    fileName = "task$id.mp4",
+                    platform = "Direct",
+                    thumbnailUri = null,
+                    mediaUri = "",
+                    isVideo = true,
+                    timestamp = 1000L + (i * 100L),
+                    status = "QUEUED",
+                )
+            )
+        }
+
+        // Initial order: [10, 20, 30, 40]
+        var queued = dao.getTasksByStatus("QUEUED")
+        assertEquals(listOf(10L, 20L, 30L, 40L), queued.map { it.id })
+
+        // 1. Move task 30 UP 1 position -> order should become [10, 30, 20, 40]
+        QueueOrchestrator.moveQueuedTaskUpInternal(dao, 30L)
+        queued = dao.getTasksByStatus("QUEUED")
+        assertEquals(listOf(10L, 30L, 20L, 40L), queued.map { it.id })
+
+        // 2. Move task 10 DOWN 1 position -> order should become [30, 10, 20, 40]
+        QueueOrchestrator.moveQueuedTaskDownInternal(dao, 10L)
+        queued = dao.getTasksByStatus("QUEUED")
+        assertEquals(listOf(30L, 10L, 20L, 40L), queued.map { it.id })
+
+        // 3. Move task 40 directly to position index 1 (nomor 2 dalam antrean) -> order should become [30, 40, 10, 20]
+        QueueOrchestrator.reorderQueuedTasks(dao, 40L, targetIndex = 1)
+        queued = dao.getTasksByStatus("QUEUED")
+        assertEquals(listOf(30L, 40L, 10L, 20L), queued.map { it.id })
+
+        // 4. Verify getOldestQueuedTasks picks top 2 in the newly ordered queue
+        val nextSlots = dao.getOldestQueuedTasks(2)
+        assertEquals(2, nextSlots.size)
+        assertEquals(30L, nextSlots[0].id)
+        assertEquals(40L, nextSlots[1].id)
+    }
 }

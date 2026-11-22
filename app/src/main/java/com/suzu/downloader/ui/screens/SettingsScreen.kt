@@ -1,6 +1,8 @@
 package com.suzu.downloader.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,6 +104,7 @@ fun SettingsScreen(
     standbyNotificationEnabled: Boolean = true,
     downloadOnlyWifi: Boolean = false,
     maxConcurrentDownloads: Int = 2,
+    downloadThreads: Int = 4,
     currentTheme: AppThemeMode = AppThemeMode.SYSTEM,
     currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     customDownloadFolderUri: String? = null,
@@ -112,6 +115,7 @@ fun SettingsScreen(
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
     onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
     onMaxConcurrentSelected: (Int) -> Unit = {},
+    onDownloadThreadsSelected: (Int) -> Unit = {},
     onRequestSelectFolder: () -> Unit = {},
     onResetCustomFolder: () -> Unit = {},
     onThemeSelected: (AppThemeMode) -> Unit = {},
@@ -142,6 +146,7 @@ fun SettingsScreen(
     var showProxyDialog by remember { mutableStateOf(false) }
     var showSpeedLimitDialog by remember { mutableStateOf(false) }
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
+    var showDownloadThreadsDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -244,6 +249,26 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showMaxConcurrentDialog = true
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.download_threads_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.download_threads_desc, downloadThreads))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showDownloadThreadsDialog = true
                     },
                 )
             }
@@ -1302,6 +1327,78 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showMaxConcurrentDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Dialog Pilihan Jumlah Koneksi Jalur Unduhan (Download Threads)
+    if (showDownloadThreadsDialog) {
+        val threadOptions = listOf(
+            Triple(1, R.string.threads_option_1_title, R.string.threads_option_1_desc),
+            Triple(4, R.string.threads_option_4_title, R.string.threads_option_4_desc),
+            Triple(8, R.string.threads_option_8_title, R.string.threads_option_8_desc),
+            Triple(16, R.string.threads_option_16_title, R.string.threads_option_16_desc),
+        )
+        var selectedThreads by remember { mutableStateOf(downloadThreads) }
+
+        AlertDialog(
+            onDismissRequest = { showDownloadThreadsDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.download_threads_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    threadOptions.forEach { (count, titleRes, descRes) ->
+                        val isSelected = selectedThreads == count
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedThreads = count }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { selectedThreads = count },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(titleRes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(descRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDownloadThreadsSelected(selectedThreads)
+                        showDownloadThreadsDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadThreadsDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }

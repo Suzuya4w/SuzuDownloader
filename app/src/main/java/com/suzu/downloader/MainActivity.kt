@@ -431,6 +431,9 @@ fun MainApp(
                     onPauseDownload = homeViewModel::pauseDownload,
                     onResumeDownload = homeViewModel::resumeDownload,
                     onCancelDownload = homeViewModel::cancelActiveTask,
+                    onMoveQueueUp = homeViewModel::moveQueuedTaskUp,
+                    onMoveQueueDown = homeViewModel::moveQueuedTaskDown,
+                    onSetQueuePosition = homeViewModel::moveQueuedTaskToPosition,
                     onRetryDownload = homeViewModel::retryDownload,
                     onHistoryItemClick = homeViewModel::onHistoryItemClick,
                     onDeleteItem = { item, deletePhysical ->
@@ -469,6 +472,7 @@ fun MainApp(
                             standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
                             downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
                             maxConcurrentDownloads = settingsUiState.maxConcurrentDownloads,
+                            downloadThreads = settingsUiState.downloadThreads,
                             currentTheme = settingsUiState.themeMode,
                             currentLanguage = settingsUiState.appLanguage,
                             customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
@@ -479,6 +483,7 @@ fun MainApp(
                             onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
                             onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
                             onMaxConcurrentSelected = settingsViewModel::setMaxConcurrentDownloads,
+                            onDownloadThreadsSelected = settingsViewModel::setDownloadThreads,
                             onRequestSelectFolder = {
                                 openFolderLauncher.launch(null)
                             },

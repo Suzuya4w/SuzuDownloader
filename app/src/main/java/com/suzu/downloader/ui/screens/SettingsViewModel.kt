@@ -47,6 +47,7 @@ data class SettingsUiState(
     val isInstagramLoggedIn: Boolean = false,
     val networkConfig: NetworkConfig = NetworkConfig(),
     val maxConcurrentDownloads: Int = 2,
+    val downloadThreads: Int = 4,
     val groupByPlatform: Boolean = false,
 )
 
@@ -101,12 +102,14 @@ class SettingsViewModel(
         preferencesRepository.networkConfig,
         preferencesRepository.maxConcurrentDownloads,
         preferencesRepository.groupByPlatform,
+        preferencesRepository.downloadThreads,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
         val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
         val maxConcurrent = args[10] as? Int ?: 2
         val groupByPlat = args[11] as? Boolean ?: false
+        val threads = args[12] as? Int ?: 4
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -121,6 +124,7 @@ class SettingsViewModel(
             networkConfig = netCfg,
             maxConcurrentDownloads = maxConcurrent,
             groupByPlatform = groupByPlat,
+            downloadThreads = threads,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -133,6 +137,7 @@ class SettingsViewModel(
             networkConfig = initialNetworkConfig,
             maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
             groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
+            downloadThreads = application?.let { UserPreferencesRepository.getDownloadThreadsSync(it) } ?: 4,
         ),
     )
 
@@ -145,6 +150,12 @@ class SettingsViewModel(
             if (application != null) {
                 com.suzu.downloader.orchestrator.QueueOrchestrator.dispatchNext(application)
             }
+        }
+    }
+
+    fun setDownloadThreads(threads: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setDownloadThreads(threads)
         }
     }
 

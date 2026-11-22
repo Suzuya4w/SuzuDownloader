@@ -172,12 +172,13 @@ class MultiThreadDownloadEngine(
     /**
      * Menentukan batas maksimum thread yang diizinkan untuk suatu URL berdasarkan Thread Budget Policy.
      */
-    fun resolveThreadBudget(url: String): Int {
+    fun resolveThreadBudget(url: String, maxDirectThreads: Int = MAX_DIRECT_THREADS): Int {
         val lower = url.lowercase()
+        val directThreads = maxDirectThreads.coerceIn(1, 16)
         return when {
-            lower.contains("googlevideo.com") -> MAX_DIRECT_THREADS // 4 threads untuk YouTube agar tidak terkena throttling ~91 KB/s dari CDN Google Video
+            lower.contains("googlevideo.com") -> directThreads // Thread paralel untuk YouTube agar tidak terkena throttling ~91 KB/s dari CDN Google Video
             PlatformDetector.isSocialCdn(url) -> MAX_SOCIAL_THREADS
-            else -> MAX_DIRECT_THREADS
+            else -> directThreads
         }
     }
 
@@ -188,6 +189,7 @@ class MultiThreadDownloadEngine(
     suspend fun download(
         url: String,
         destinationFile: File,
+        maxDirectThreads: Int = MAX_DIRECT_THREADS,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
@@ -233,7 +235,7 @@ class MultiThreadDownloadEngine(
         }
 
         // 2. Evaluasi kebijakan batas thread (Thread Budget Policy)
-        val threadBudget = resolveThreadBudget(url)
+        val threadBudget = resolveThreadBudget(url, maxDirectThreads)
         val chunks = if (acceptRanges && contentLength > 0) {
             calculateChunks(contentLength, threadBudget, MIN_CHUNK_SIZE)
         } else {

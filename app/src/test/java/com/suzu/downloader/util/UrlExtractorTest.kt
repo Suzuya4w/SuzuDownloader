@@ -55,6 +55,52 @@ class UrlExtractorTest {
     }
 
     @Test
+    fun extractUrls_gluedUrlsWithoutSpaces_splitsAndExtractsBoth() {
+        // Kasus persis seperti screenshot pengguna
+        val input = "https://www.facebook.com/share/r/1Fv66Qshza/https://www.facebook.com/share/r/1ETq46nbKm/"
+        val urls = UrlExtractor.extractUrls(input)
+        assertEquals(2, urls.size)
+        assertEquals("https://www.facebook.com/share/r/1Fv66Qshza/", urls[0])
+        assertEquals("https://www.facebook.com/share/r/1ETq46nbKm/", urls[1])
+    }
+
+    @Test
+    fun extractUrls_urlsWithoutProtocol_prependsHttps() {
+        val input = "Cek www.facebook.com/share/r/1Fv66Qshza/ dan youtu.be/dQw4w9WgXcQ serta ouo.io/12345"
+        val urls = UrlExtractor.extractUrls(input)
+        assertEquals(3, urls.size)
+        assertEquals("https://www.facebook.com/share/r/1Fv66Qshza/", urls[0])
+        assertEquals("https://youtu.be/dQw4w9WgXcQ", urls[1])
+        assertEquals("https://ouo.io/12345", urls[2])
+    }
+
+    @Test
+    fun extractUrls_streamingAndWebDomainsWithoutHttps_extractedCorrectly() {
+        val input = "streamtape.com/v/abcd123/video.mp4 dan doodstream.com/d/xyz890"
+        val urls = UrlExtractor.extractUrls(input)
+        assertEquals(2, urls.size)
+        assertEquals("https://streamtape.com/v/abcd123/video.mp4", urls[0])
+        assertEquals("https://doodstream.com/d/xyz890", urls[1])
+    }
+
+    @Test
+    fun extractUrls_gluedUrlWithWww_splitsCorrectly() {
+        val input = "https://example.com/item/123/www.instagram.com/reel/abc456"
+        val urls = UrlExtractor.extractUrls(input)
+        assertEquals(2, urls.size)
+        assertEquals("https://example.com/item/123/", urls[0])
+        assertEquals("https://www.instagram.com/reel/abc456", urls[1])
+    }
+
+    @Test
+    fun extractUrls_redirectQueryParameter_notSplit() {
+        val input = "https://example.com/login?redirect=https://example.com/dashboard"
+        val urls = UrlExtractor.extractUrls(input)
+        assertEquals(1, urls.size)
+        assertEquals("https://example.com/login?redirect=https://example.com/dashboard", urls[0])
+    }
+
+    @Test
     fun countUrls_returnsCorrectCount() {
         val input = "Link 1: https://a.com, Link 2: https://b.com"
         assertEquals(2, UrlExtractor.countUrls(input))
