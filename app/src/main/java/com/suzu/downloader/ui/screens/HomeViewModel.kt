@@ -397,11 +397,17 @@ class HomeViewModel(
                     }
                 }
 
-                // 2. Auto-Prune (Bersihkan riwayat yatim/hantu hanya untuk status COMPLETED jika file fisik hilang)
+                // 2. Auto-Prune (Bersihkan riwayat yatim jika file fisik hilang dan tidak ada URL sumber)
                 for (item in validList) {
-                    if (item.status == "COMPLETED" && !mediaStoreManager.checkMediaExists(item.mediaUri)) {
-                        downloadRepository.deleteById(item.id)
-                        seenFileNames.remove(item.fileName.lowercase().trim())
+                    val mediaExists = mediaStoreManager.checkMediaExists(item.mediaUri)
+                    if (item.status == "COMPLETED" && !mediaExists) {
+                        if (item.sourceUrl.isNullOrBlank()) {
+                            downloadRepository.deleteById(item.id)
+                            seenFileNames.remove(item.fileName.lowercase().trim())
+                        } else if (item.mediaUri.isNotBlank()) {
+                            // Kosongkan mediaUri agar UI menampilkan status / tombol Unduh Ulang
+                            downloadRepository.insert(item.copy(mediaUri = ""))
+                        }
                     } else if (item.sourceUrl.isNullOrBlank()) {
                         val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
                         if (restoredUrl != null) {
@@ -633,8 +639,14 @@ class HomeViewModel(
 
             if (exists) {
                 _uiEvent.emit(HomeUiEvent.OpenMedia(item))
+            } else if (!item.sourceUrl.isNullOrBlank()) {
+                // File fisik belum ada / dipulihkan dari cadangan -> unduh ulang!
+                val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+                val msg = locContext?.getString(R.string.retrying_download) ?: "Mengunduh ulang berkas..."
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                retryDownload(item)
             } else {
-                // Auto-Prune instan saat diklik jika file fisik sudah hilang
+                // Auto-Prune instan saat diklik jika file fisik sudah hilang dan tidak ada tautan sumber
                 downloadRepository.deleteById(item.id)
                 _uiEvent.emit(HomeUiEvent.ShowToast("File fisik tidak ditemukan di perangkat, riwayat telah dibersihkan."))
             }

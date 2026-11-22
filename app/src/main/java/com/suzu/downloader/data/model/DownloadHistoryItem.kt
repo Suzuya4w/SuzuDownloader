@@ -48,6 +48,9 @@ data class DownloadHistoryItem(
 ) {
     val relativeStoragePath: String
         get() = com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
+
+    val isMissingPhysicalFile: Boolean
+        get() = status == "COMPLETED" && mediaUri.isNullOrBlank()
 }
 
 val DownloadHistoryItem.mediaTypeCategory: MediaTypeCategory

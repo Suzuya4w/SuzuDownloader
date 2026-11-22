@@ -283,4 +283,39 @@
     <string name="action_schedule">Schedule</string>
     <string name="queue_summary_waiting">%d items waiting in queue</string>
     <string name="queue_summary_running">%1$d downloading • %2$d queued</string>
+
+    <!-- Feature 5 & 6: Media Viewer, Smart Clipboard, Quick Settings & Storage Management -->
+    <string name="group_by_platform_title">Group Downloads by Platform</string>
+    <string name="group_by_platform_desc">Organize downloads into subfolders by platform (e.g., Movies/SuzuDownloader/Instagram)</string>
+
+    <string name="smart_clipboard_title">Link Detected</string>
+    <string name="smart_clipboard_desc">A link from %s was detected on your clipboard. Would you like to download it now?</string>
+    <string name="smart_clipboard_download">Download Now</string>
+    <string name="smart_clipboard_ignore">Ignore</string>
+
+    <string name="tile_quick_download_label">Paste Download Link</string>
+    <string name="tile_no_link_found">No download link found on clipboard</string>
+    <string name="tile_downloading_batch">Enqueued %d links from clipboard</string>
+
+    <string name="backup_history_title">Backup History (JSON)</string>
+    <string name="backup_history_desc">Export your complete download history to a JSON file</string>
+    <string name="restore_history_title">Restore History (JSON)</string>
+    <string name="restore_history_desc">Import download history from a previously saved JSON backup file</string>
+    <string name="backup_success">Backed up %d items successfully</string>
+    <string name="backup_failed">Failed to export backup: %s</string>
+    <string name="restore_success">Restored %d items successfully</string>
+    <string name="restore_failed">Failed to restore history: invalid or corrupted file</string>
+    <string name="action_redownload">Re-download</string>
+
+    <string name="player_speed_title">Playback Speed</string>
+    <string name="player_aspect_title">Aspect Ratio</string>
+    <string name="player_aspect_fit">Fit</string>
+    <string name="player_aspect_stretch">Stretch</string>
+    <string name="player_aspect_zoom">Zoom (Crop)</string>
+    <string name="player_brightness">Brightness: %d%%</string>
+    <string name="player_volume">Volume: %d%%</string>
+    <string name="player_seek_forward">+10s</string>
+    <string name="player_seek_backward">-10s</string>
+    <string name="player_channel_name">Media Playback</string>
+    <string name="player_channel_desc">Background media playback service notifications</string>
 </resources>

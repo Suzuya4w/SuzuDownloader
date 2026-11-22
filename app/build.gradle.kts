@@ -83,4 +83,9 @@ dependencies {
 
     // YouTube Extractor (NewPipeExtractor)
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+
+    // Jetpack Media3 (ExoPlayer, UI, MediaSession)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.session)
 }

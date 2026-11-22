@@ -14,7 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Dns
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
@@ -123,6 +126,10 @@ fun SettingsScreen(
     networkConfig: NetworkConfig = NetworkConfig(),
     onUpdateNetworkConfig: (NetworkConfig) -> Unit = {},
     onSpeedLimitSelected: (Long) -> Unit = {},
+    groupByPlatform: Boolean = false,
+    onGroupByPlatformToggle: (Boolean) -> Unit = {},
+    onBackupHistory: () -> Unit = {},
+    onRestoreHistory: () -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
@@ -377,6 +384,32 @@ fun SettingsScreen(
             item {
                 ListItem(
                     headlineContent = {
+                        Text(stringResource(R.string.group_by_platform_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.group_by_platform_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.CreateNewFolder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = groupByPlatform,
+                            onCheckedChange = onGroupByPlatformToggle,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        onGroupByPlatformToggle(!groupByPlatform)
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
                         Text(stringResource(R.string.storage_location))
                     },
                     supportingContent = {
@@ -579,6 +612,52 @@ fun SettingsScreen(
                     modifier = Modifier.clickable {
                         onScanAndRestoreDownloads()
                     },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.backup_history_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.backup_history_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Backup,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        FilledTonalButton(onClick = onBackupHistory) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                    },
+                    modifier = Modifier.clickable { onBackupHistory() },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.restore_history_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.restore_history_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Restore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        FilledTonalButton(onClick = onRestoreHistory) {
+                            Text(stringResource(R.string.scan))
+                        }
+                    },
+                    modifier = Modifier.clickable { onRestoreHistory() },
                 )
             }
             item {

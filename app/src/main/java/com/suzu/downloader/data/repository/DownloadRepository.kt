@@ -52,4 +52,6 @@ class DownloadRepository(
     suspend fun clearCompletedHistory(): Int = dao.clearCompletedHistory()
 
     suspend fun clearAll(): Int = dao.clearAll()
+
+    fun getDao(): DownloadHistoryDao = dao
 }

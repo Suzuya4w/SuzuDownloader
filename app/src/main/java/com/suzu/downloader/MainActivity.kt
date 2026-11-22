@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
@@ -102,6 +103,39 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.applyOverrideConfiguration(overrideConfiguration)
+    }
+
+    private var lastCheckedClipboardText: String? = null
+    private val _clipboardDetectedUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val clipboardDetectedUrl: kotlinx.coroutines.flow.StateFlow<String?> = _clipboardDetectedUrl
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            checkClipboardForUrl()
+        }
+    }
+
+    private fun checkClipboardForUrl() {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+            if (!clipboard.hasPrimaryClip()) return
+            val clipData = clipboard.primaryClip ?: return
+            if (clipData.itemCount > 0) {
+                val text = clipData.getItemAt(0).coerceToText(this)?.toString()?.trim()
+                if (!text.isNullOrBlank() && text != lastCheckedClipboardText) {
+                    val extracted = com.suzu.downloader.util.UrlExtractor.extractUrls(text)
+                    if (extracted.isNotEmpty()) {
+                        lastCheckedClipboardText = text
+                        _clipboardDetectedUrl.value = extracted.first()
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun clearClipboardDetectedUrl() {
+        _clipboardDetectedUrl.value = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -184,6 +218,18 @@ fun MainApp(
                 Toast.makeText(context, "Gagal membaca file: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        uri?.let { settingsViewModel.backupHistory(it) }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { settingsViewModel.restoreHistory(it) }
     }
 
     var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -476,6 +522,15 @@ fun MainApp(
                             networkConfig = settingsUiState.networkConfig,
                             onUpdateNetworkConfig = settingsViewModel::setNetworkConfig,
                             onSpeedLimitSelected = settingsViewModel::setSpeedLimit,
+                            groupByPlatform = settingsUiState.groupByPlatform,
+                            onGroupByPlatformToggle = settingsViewModel::setGroupByPlatform,
+                            onBackupHistory = {
+                                val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                                backupLauncher.launch("SuzuDownloader_Backup_$timeStamp.json")
+                            },
+                            onRestoreHistory = {
+                                restoreLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                            },
                             onOpenUpdateUrl = { url ->
                                 try {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -492,6 +547,39 @@ fun MainApp(
                             },
                         )
                     }
+                }
+
+                // Smart Clipboard Prompt (Section 5.3)
+                val activity = context as? MainActivity
+                val detectedClipboardUrl by activity?.clipboardDetectedUrl?.collectAsState() ?: remember { mutableStateOf(null) }
+
+                if (!detectedClipboardUrl.isNullOrBlank()) {
+                    val detectedUrl = detectedClipboardUrl!!
+                    val platformName = remember(detectedUrl) {
+                        com.suzu.downloader.scraper.PlatformDetector.detectPlatform(detectedUrl).displayName
+                    }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { activity?.clearClipboardDetectedUrl() },
+                        title = { androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_title)) },
+                        text = { androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_desc, platformName)) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    activity?.clearClipboardDetectedUrl()
+                                    homeViewModel.downloadUrl(detectedUrl)
+                                }
+                            ) {
+                                androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_download))
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { activity?.clearClipboardDetectedUrl() }
+                            ) {
+                                androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_ignore))
+                            }
+                        }
+                    )
                 }
             }
         }

@@ -1,10 +1,10 @@
 package com.suzu.downloader.ui.viewer
 
+import android.app.Activity
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.media.AudioManager
 import android.net.Uri
-import android.widget.VideoView
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +18,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,22 +41,35 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.suzu.downloader.service.PlaybackService
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -179,6 +193,12 @@ fun MediaViewerScreen(
     }
 }
 
+enum class VideoAspectRatio(val resizeMode: Int, @StringRes val labelRes: Int) {
+    FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, R.string.player_aspect_fit),
+    STRETCH(AspectRatioFrameLayout.RESIZE_MODE_FILL, R.string.player_aspect_stretch),
+    ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, R.string.player_aspect_zoom),
+}
+
 @Composable
 fun VideoPlayerSlide(
     slide: MediaSlide,
@@ -191,7 +211,6 @@ fun VideoPlayerSlide(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -199,7 +218,73 @@ fun VideoPlayerSlide(
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
 
-    // Auto-hide controls setelah 3.5 detik jika video sedang berjalan dan tidak dalam mode PiP
+    var aspectRatioMode by remember { mutableStateOf(VideoAspectRatio.FIT) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+
+    var brightnessOverlay by remember { mutableStateOf<Int?>(null) }
+    var volumeOverlay by remember { mutableStateOf<Int?>(null) }
+    var doubleTapSeekForward by remember { mutableStateOf(false) }
+    var doubleTapSeekBackward by remember { mutableStateOf(false) }
+    var dragStartX by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(brightnessOverlay) {
+        if (brightnessOverlay != null) {
+            delay(1500)
+            brightnessOverlay = null
+        }
+    }
+
+    LaunchedEffect(volumeOverlay) {
+        if (volumeOverlay != null) {
+            delay(1500)
+            volumeOverlay = null
+        }
+    }
+
+    LaunchedEffect(doubleTapSeekForward) {
+        if (doubleTapSeekForward) {
+            delay(800)
+            doubleTapSeekForward = false
+        }
+    }
+
+    LaunchedEffect(doubleTapSeekBackward) {
+        if (doubleTapSeekBackward) {
+            delay(800)
+            doubleTapSeekBackward = false
+        }
+    }
+
+    val exoPlayer = remember(slide.mediaUri) {
+        ExoPlayer.Builder(context).build().apply {
+            val uri = Uri.parse(slide.mediaUri)
+            val mediaItem = MediaItem.fromUri(uri)
+            setMediaItem(mediaItem)
+            repeatMode = Player.REPEAT_MODE_ONE
+            prepare()
+            playWhenReady = true
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
     LaunchedEffect(isControlsVisible, isPlaying, isDraggingSlider) {
         if (isControlsVisible && isPlaying && !isDraggingSlider && !isInPiP) {
             delay(3500)
@@ -207,58 +292,192 @@ fun VideoPlayerSlide(
         }
     }
 
-    // Update progress seekbar secara berkala
     LaunchedEffect(isPlaying, isDraggingSlider) {
         while (isPlaying && !isDraggingSlider) {
-            videoViewRef?.let { vv ->
-                if (vv.isPlaying) {
-                    currentPositionMs = vv.currentPosition.toLong().coerceAtLeast(0L)
-                    if (durationMs <= 0L && vv.duration > 0) {
-                        durationMs = vv.duration.toLong()
-                    }
-                }
+            currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (durationMs <= 0L && exoPlayer.duration > 0) {
+                durationMs = exoPlayer.duration
             }
             delay(250)
         }
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                if (!isInPiP) {
-                    isControlsVisible = !isControlsVisible
-                }
-            },
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                VideoView(ctx).apply {
-                    val uri = Uri.parse(slide.mediaUri)
-                    setVideoURI(uri)
-                    setOnPreparedListener { mp ->
-                        durationMs = mp.duration.toLong().coerceAtLeast(0L)
-                        mp.isLooping = true
-                        start()
-                        isPlaying = true
-                    }
-                    setOnCompletionListener {
-                        isPlaying = false
-                    }
-                    videoViewRef = this
+                PlayerView(ctx).apply {
+                    useController = false
+                    resizeMode = aspectRatioMode.resizeMode
+                    player = exoPlayer
                 }
             },
-            update = { vv ->
-                videoViewRef = vv
+            update = { pv ->
+                pv.player = exoPlayer
+                pv.resizeMode = aspectRatioMode.resizeMode
             },
         )
 
-        // Tampilkan overlay kontrol hanya saat BUKAN dalam mode PiP
+        // Gesture detector overlay
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(isInPiP) {
+                    if (isInPiP) return@pointerInput
+                    detectTapGestures(
+                        onTap = {
+                            isControlsVisible = !isControlsVisible
+                        },
+                        onDoubleTap = { offset ->
+                            val isLeft = offset.x < size.width / 2
+                            if (isLeft) {
+                                val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(newPos)
+                                currentPositionMs = newPos
+                                doubleTapSeekBackward = true
+                            } else {
+                                val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
+                                val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
+                                exoPlayer.seekTo(newPos)
+                                currentPositionMs = newPos
+                                doubleTapSeekForward = true
+                            }
+                        }
+                    )
+                }
+                .pointerInput(isInPiP) {
+                    if (isInPiP) return@pointerInput
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            dragStartX = offset.x
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val isLeft = dragStartX < size.width / 2
+                            if (isLeft) {
+                                val activity = context as? Activity
+                                val window = activity?.window
+                                if (window != null) {
+                                    val lp = window.attributes
+                                    val currentB = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                    val delta = -dragAmount / size.height.toFloat()
+                                    val newB = (currentB + delta).coerceIn(0.01f, 1.0f)
+                                    lp.screenBrightness = newB
+                                    window.attributes = lp
+                                    brightnessOverlay = (newB * 100).toInt()
+                                }
+                            } else {
+                                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                if (audioManager != null) {
+                                    val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                    val currentV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    val step = if (dragAmount < -4) 1 else if (dragAmount > 4) -1 else 0
+                                    val newV = (currentV + step).coerceIn(0, maxV)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newV, 0)
+                                    volumeOverlay = (newV * 100 / maxOf(maxV, 1))
+                                }
+                            }
+                        }
+                    )
+                }
+        )
+
+        // Brightness indicator overlay
+        if (brightnessOverlay != null && !isInPiP) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.75f),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BrightnessMedium,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.player_brightness, brightnessOverlay!!),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        // Volume indicator overlay
+        if (volumeOverlay != null && !isInPiP) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.75f),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VolumeUp,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.player_volume, volumeOverlay!!),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        // Double Tap Feedback Left (-10s)
+        if (doubleTapSeekBackward && !isInPiP) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.4f)
+                    .fillMaxSize(0.6f)
+                    .align(Alignment.CenterStart)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(imageVector = Icons.Default.Replay10, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.player_seek_backward), color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Double Tap Feedback Right (+10s)
+        if (doubleTapSeekForward && !isInPiP) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.4f)
+                    .fillMaxSize(0.6f)
+                    .align(Alignment.CenterEnd)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.player_seek_forward), color = Color.White, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(imageVector = Icons.Default.Forward10, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+            }
+        }
+
+        // Overlay controls
         if (!isInPiP) {
             AnimatedVisibility(
                 visible = isControlsVisible,
@@ -307,6 +526,31 @@ fun VideoPlayerSlide(
                                 .padding(horizontal = 8.dp),
                         )
 
+                        // Aspect Ratio Toggle
+                        IconButton(onClick = {
+                            aspectRatioMode = when (aspectRatioMode) {
+                                VideoAspectRatio.FIT -> VideoAspectRatio.STRETCH
+                                VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
+                                VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.AspectRatio,
+                                contentDescription = stringResource(aspectRatioMode.labelRes),
+                                tint = if (aspectRatioMode != VideoAspectRatio.FIT) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
+
+                        // Playback Speed Toggle
+                        IconButton(onClick = { showSpeedDialog = true }) {
+                            Text(
+                                text = "${playbackSpeed}x",
+                                color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                            )
+                        }
+
                         IconButton(onClick = onPipRequested) {
                             Icon(
                                 imageVector = Icons.Default.PictureInPictureAlt,
@@ -348,11 +592,9 @@ fun VideoPlayerSlide(
                     ) {
                         IconButton(
                             onClick = {
-                                videoViewRef?.let { vv ->
-                                    val newPos = (vv.currentPosition - 10000).coerceAtLeast(0)
-                                    vv.seekTo(newPos)
-                                    currentPositionMs = newPos.toLong()
-                                }
+                                val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(newPos)
+                                currentPositionMs = newPos
                             },
                             modifier = Modifier
                                 .size(48.dp)
@@ -368,14 +610,10 @@ fun VideoPlayerSlide(
 
                         IconButton(
                             onClick = {
-                                videoViewRef?.let { vv ->
-                                    if (vv.isPlaying) {
-                                        vv.pause()
-                                        isPlaying = false
-                                    } else {
-                                        vv.start()
-                                        isPlaying = true
-                                    }
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    exoPlayer.play()
                                 }
                             },
                             modifier = Modifier
@@ -392,12 +630,10 @@ fun VideoPlayerSlide(
 
                         IconButton(
                             onClick = {
-                                videoViewRef?.let { vv ->
-                                    val maxPos = if (durationMs > 0) durationMs.toInt() else vv.duration
-                                    val newPos = (vv.currentPosition + 10000).coerceAtMost(maxPos)
-                                    vv.seekTo(newPos)
-                                    currentPositionMs = newPos.toLong()
-                                }
+                                val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
+                                val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
+                                exoPlayer.seekTo(newPos)
+                                currentPositionMs = newPos
                             },
                             modifier = Modifier
                                 .size(48.dp)
@@ -448,7 +684,7 @@ fun VideoPlayerSlide(
                                 sliderPositionMs = newVal
                             },
                             onValueChangeFinished = {
-                                videoViewRef?.seekTo(sliderPositionMs.toInt())
+                                exoPlayer.seekTo(sliderPositionMs.toLong())
                                 currentPositionMs = sliderPositionMs.toLong()
                                 isDraggingSlider = false
                             },
@@ -463,6 +699,52 @@ fun VideoPlayerSlide(
                     }
                 }
             }
+        }
+
+        // Speed Selection Dialog
+        if (showSpeedDialog) {
+            val speedOptions = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+            AlertDialog(
+                onDismissRequest = { showSpeedDialog = false },
+                title = { Text(stringResource(R.string.player_speed_title)) },
+                text = {
+                    Column {
+                        speedOptions.forEach { spd ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        playbackSpeed = spd
+                                        exoPlayer.setPlaybackSpeed(spd)
+                                        showSpeedDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                RadioButton(
+                                    selected = playbackSpeed == spd,
+                                    onClick = {
+                                        playbackSpeed = spd
+                                        exoPlayer.setPlaybackSpeed(spd)
+                                        showSpeedDialog = false
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${spd}x" + if (spd == 1.0f) " (Normal)" else "",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showSpeedDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            )
         }
     }
 }
@@ -674,9 +956,10 @@ fun AudioPlayerSlide(
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "disc_rotation")
     val rotationAngle by infiniteTransition.animateFloat(
@@ -690,39 +973,22 @@ fun AudioPlayerSlide(
     )
 
     DisposableEffect(slide.mediaUri) {
-        val mp = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
-            try {
-                setDataSource(context, Uri.parse(slide.mediaUri))
-                prepare()
-                durationMs = duration.toLong().coerceAtLeast(0L)
-                start()
-                isPlaying = true
-            } catch (_: Exception) {
-            }
-            setOnCompletionListener {
-                isPlaying = false
-            }
-        }
-        mediaPlayer = mp
-
+        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName)
         onDispose {
-            mp.stop()
-            mp.release()
-            mediaPlayer = null
+            // Biarkan service tetap memutar di latar belakang jika sedang berjalan
         }
     }
 
-    LaunchedEffect(isPlaying, isDraggingSlider) {
-        while (isPlaying && !isDraggingSlider) {
-            mediaPlayer?.let { mp ->
-                if (mp.isPlaying) {
-                    currentPositionMs = mp.currentPosition.toLong().coerceAtLeast(0L)
+    LaunchedEffect(Unit) {
+        while (true) {
+            val player = PlaybackService.activePlayer
+            if (player != null) {
+                isPlaying = player.isPlaying
+                if (!isDraggingSlider) {
+                    currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                }
+                if (player.duration > 0) {
+                    durationMs = player.duration
                 }
             }
             delay(250)
@@ -765,6 +1031,16 @@ fun AudioPlayerSlide(
                     .weight(1f)
                     .padding(horizontal = 8.dp),
             )
+
+            // Playback Speed Toggle
+            IconButton(onClick = { showSpeedDialog = true }) {
+                Text(
+                    text = "${playbackSpeed}x",
+                    color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                )
+            }
 
             IconButton(onClick = onShare) {
                 Icon(
@@ -850,7 +1126,7 @@ fun AudioPlayerSlide(
                     sliderPositionMs = newVal
                 },
                 onValueChangeFinished = {
-                    mediaPlayer?.seekTo(sliderPositionMs.toInt())
+                    PlaybackService.activePlayer?.seekTo(sliderPositionMs.toLong())
                     currentPositionMs = sliderPositionMs.toLong()
                     isDraggingSlider = false
                 },
@@ -894,10 +1170,10 @@ fun AudioPlayerSlide(
         ) {
             IconButton(
                 onClick = {
-                    mediaPlayer?.let { mp ->
-                        val newPos = (mp.currentPosition - 10000).coerceAtLeast(0)
-                        mp.seekTo(newPos)
-                        currentPositionMs = newPos.toLong()
+                    PlaybackService.activePlayer?.let { player ->
+                        val newPos = (player.currentPosition - 10000L).coerceAtLeast(0L)
+                        player.seekTo(newPos)
+                        currentPositionMs = newPos
                     }
                 },
                 modifier = Modifier
@@ -916,14 +1192,17 @@ fun AudioPlayerSlide(
 
             IconButton(
                 onClick = {
-                    mediaPlayer?.let { mp ->
-                        if (mp.isPlaying) {
-                            mp.pause()
+                    val player = PlaybackService.activePlayer
+                    if (player != null) {
+                        if (player.isPlaying) {
+                            player.pause()
                             isPlaying = false
                         } else {
-                            mp.start()
+                            player.play()
                             isPlaying = true
                         }
+                    } else {
+                        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName)
                     }
                 },
                 modifier = Modifier
@@ -942,11 +1221,11 @@ fun AudioPlayerSlide(
 
             IconButton(
                 onClick = {
-                    mediaPlayer?.let { mp ->
-                        val maxPos = if (durationMs > 0) durationMs.toInt() else mp.duration
-                        val newPos = (mp.currentPosition + 10000).coerceAtMost(maxPos)
-                        mp.seekTo(newPos)
-                        currentPositionMs = newPos.toLong()
+                    PlaybackService.activePlayer?.let { player ->
+                        val maxPos = if (durationMs > 0) durationMs else player.duration
+                        val newPos = (player.currentPosition + 10000L).coerceAtMost(maxPos)
+                        player.seekTo(newPos)
+                        currentPositionMs = newPos
                     }
                 },
                 modifier = Modifier
@@ -960,6 +1239,52 @@ fun AudioPlayerSlide(
                     modifier = Modifier.size(24.dp),
                 )
             }
+        }
+
+        // Speed Selection Dialog
+        if (showSpeedDialog) {
+            val speedOptions = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+            AlertDialog(
+                onDismissRequest = { showSpeedDialog = false },
+                title = { Text(stringResource(R.string.player_speed_title)) },
+                text = {
+                    Column {
+                        speedOptions.forEach { spd ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        playbackSpeed = spd
+                                        PlaybackService.activePlayer?.setPlaybackSpeed(spd)
+                                        showSpeedDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                RadioButton(
+                                    selected = playbackSpeed == spd,
+                                    onClick = {
+                                        playbackSpeed = spd
+                                        PlaybackService.activePlayer?.setPlaybackSpeed(spd)
+                                        showSpeedDialog = false
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${spd}x" + if (spd == 1.0f) " (Normal)" else "",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showSpeedDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            )
         }
     }
 }

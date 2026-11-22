@@ -47,6 +47,7 @@ data class SettingsUiState(
     val isInstagramLoggedIn: Boolean = false,
     val networkConfig: NetworkConfig = NetworkConfig(),
     val maxConcurrentDownloads: Int = 2,
+    val groupByPlatform: Boolean = false,
 )
 
 sealed interface SettingsUiEvent {
@@ -99,11 +100,13 @@ class SettingsViewModel(
         instagramCookieFlow,
         preferencesRepository.networkConfig,
         preferencesRepository.maxConcurrentDownloads,
+        preferencesRepository.groupByPlatform,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
         val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
         val maxConcurrent = args[10] as? Int ?: 2
+        val groupByPlat = args[11] as? Boolean ?: false
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -117,6 +120,7 @@ class SettingsViewModel(
             isInstagramLoggedIn = !igCookie.isNullOrBlank(),
             networkConfig = netCfg,
             maxConcurrentDownloads = maxConcurrent,
+            groupByPlatform = groupByPlat,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -128,6 +132,7 @@ class SettingsViewModel(
             isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
             networkConfig = initialNetworkConfig,
             maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
+            groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
         ),
     )
 
@@ -329,6 +334,41 @@ class SettingsViewModel(
     fun setSpeedLimit(bytesPerSec: Long) {
         val current = uiState.value.networkConfig
         setNetworkConfig(current.copy(speedLimitBytesPerSec = bytesPerSec))
+    }
+
+    fun setGroupByPlatform(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setGroupByPlatform(enabled)
+        }
+    }
+
+    fun backupHistory(uri: android.net.Uri) {
+        val app = application ?: return
+        viewModelScope.launch {
+            val list = downloadRepository.getAllHistoryList()
+            val result = com.suzu.downloader.data.backup.HistoryBackupManager.exportHistoryToJson(app, uri, list)
+            result.onSuccess { count ->
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.backup_success, listOf(count)))
+            }.onFailure { e ->
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.backup_failed, listOf(e.message ?: "Unknown error")))
+            }
+        }
+    }
+
+    fun restoreHistory(uri: android.net.Uri) {
+        val app = application ?: return
+        viewModelScope.launch {
+            val result = com.suzu.downloader.data.backup.HistoryBackupManager.importHistoryFromJson(
+                context = app,
+                sourceUri = uri,
+                dao = downloadRepository.getDao(),
+            )
+            result.onSuccess { count ->
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.restore_success, listOf(count)))
+            }.onFailure {
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.restore_failed))
+            }
+        }
     }
 
     fun applyOrbotPreset() {

@@ -16,6 +16,7 @@
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:name=".SuzuApplication"
@@ -71,6 +72,36 @@
             android:exported="false"
             android:theme="@style/Theme.SuzuDownloader"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Quick Settings Tile Clipboard Translucent Handler -->
+        <activity
+            android:name=".ui.QuickTileHandlerActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
+        <!-- Quick Settings Tile Service -->
+        <service
+            android:name=".service.QuickDownloadTileService"
+            android:icon="@drawable/ic_quick_download_tile"
+            android:label="@string/tile_quick_download_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Media3 Background Media Playback Service -->
+        <service
+            android:name=".service.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
 
         <!-- Standby Persistent Notification Service -->
         <service

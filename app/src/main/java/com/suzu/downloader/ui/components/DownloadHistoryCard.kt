@@ -85,7 +85,7 @@ fun DownloadHistoryCard(
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 onClick = {
-                    if (isFailed && onRetryClick != null && !isSelectionMode) {
+                    if ((isFailed || item.isMissingPhysicalFile) && onRetryClick != null && !isSelectionMode) {
                         onRetryClick()
                     } else {
                         onClick()
@@ -228,10 +228,16 @@ fun DownloadHistoryCard(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false },
                             ) {
-                                if (isFailed) {
+                                if (isFailed || item.isMissingPhysicalFile) {
                                     onRetryClick?.let { onRetry ->
                                         DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.action_retry)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            text = { Text(stringResource(if (item.isMissingPhysicalFile) R.string.action_redownload else R.string.action_retry)) },
                                             onClick = {
                                                 showMenu = false
                                                 onRetry()
@@ -295,6 +301,28 @@ fun DownloadHistoryCard(
                             text = item.errorMessage ?: stringResource(R.string.download_failed),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else if (item.isMissingPhysicalFile) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_redownload),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

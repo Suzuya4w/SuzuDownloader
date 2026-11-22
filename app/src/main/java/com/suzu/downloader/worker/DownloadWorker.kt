@@ -624,6 +624,7 @@ class DownloadWorker(
                 displayName = finalDisplayName,
                 isVideo = finalIsVideo,
                 customFolderUri = customFolderUri,
+                platform = mediaItem.sourcePlatform,
             )
 
             if (savedMediaUri == null) {

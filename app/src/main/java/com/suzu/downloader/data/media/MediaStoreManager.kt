@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import java.io.File
 import java.io.FileInputStream
@@ -35,7 +36,12 @@ sealed interface BulkDeleteResult {
 class MediaStoreManager(private val context: Context) {
 
     companion object {
-        fun resolveRelativeSubDir(displayName: String, isVideo: Boolean): String {
+        fun resolveRelativeSubDir(
+            displayName: String,
+            isVideo: Boolean,
+            platform: String? = null,
+            groupByPlatform: Boolean = false,
+        ): String {
             val lower = displayName.lowercase()
             val isAudio = lower.endsWith(".m4a") ||
                     lower.endsWith(".mp3") ||
@@ -47,11 +53,17 @@ class MediaStoreManager(private val context: Context) {
                     lower.endsWith(".png") ||
                     lower.endsWith(".webp") ||
                     lower.endsWith(".gif")
-            return when {
+            val baseDir = when {
                 isAudio -> "Music/SuzuDownloader"
                 isVideo -> "Movies/SuzuDownloader"
                 isImage -> "Pictures/SuzuDownloader"
                 else -> "Download/SuzuDownloader"
+            }
+            return if (groupByPlatform && !platform.isNullOrBlank()) {
+                val sanitized = platform.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+                if (sanitized.isNotBlank()) "$baseDir/$sanitized" else baseDir
+            } else {
+                baseDir
             }
         }
     }
@@ -654,6 +666,7 @@ class MediaStoreManager(private val context: Context) {
         displayName: String,
         isVideo: Boolean,
         customMimeType: String? = null,
+        platform: String? = null,
     ): Uri? {
         if (!tempFile.exists() || tempFile.length() == 0L) {
             return null
@@ -712,7 +725,8 @@ class MediaStoreManager(private val context: Context) {
             }
         }
 
-        val relativeSubDir = resolveRelativeSubDir(displayName, isVideo)
+        val isGroupByPlatform = UserPreferencesRepository.isGroupByPlatformSync(context)
+        val relativeSubDir = resolveRelativeSubDir(displayName, isVideo, platform, isGroupByPlatform)
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -728,7 +742,13 @@ class MediaStoreManager(private val context: Context) {
                     StorageCategory.IMAGE -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
                     StorageCategory.DOWNLOAD -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 }
-                val suzuDir = File(legacyPublicDir, "SuzuDownloader").apply {
+                val subDirName = if (isGroupByPlatform && !platform.isNullOrBlank()) {
+                    val sanitized = platform.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+                    if (sanitized.isNotBlank()) "SuzuDownloader/$sanitized" else "SuzuDownloader"
+                } else {
+                    "SuzuDownloader"
+                }
+                val suzuDir = File(legacyPublicDir, subDirName).apply {
                     if (!exists()) mkdirs()
                 }
                 val targetFile = File(suzuDir, displayName)
@@ -815,6 +835,7 @@ class MediaStoreManager(private val context: Context) {
         isVideo: Boolean,
         customFolderUri: String? = null,
         customMimeType: String? = null,
+        platform: String? = null,
     ): Uri? {
         if (!customFolderUri.isNullOrBlank()) {
             val safUri = saveToCustomFolderSaf(
@@ -830,6 +851,7 @@ class MediaStoreManager(private val context: Context) {
             displayName = displayName,
             isVideo = isVideo,
             customMimeType = customMimeType,
+            platform = platform,
         )
     }
 }

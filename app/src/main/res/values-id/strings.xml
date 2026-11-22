@@ -282,4 +282,39 @@
     <string name="action_schedule">Jadwalkan</string>
     <string name="queue_summary_waiting">%d item menunggu di antrean</string>
     <string name="queue_summary_running">%1$d mengunduh • %2$d antre</string>
+
+    <!-- Feature 5 & 6: Media Viewer, Smart Clipboard, Quick Settings & Storage Management -->
+    <string name="group_by_platform_title">Kelompokkan Folder per Platform</string>
+    <string name="group_by_platform_desc">Simpan file ke subfolder berdasarkan nama platform (misal: Movies/SuzuDownloader/Instagram)</string>
+
+    <string name="smart_clipboard_title">Tautan Terdeteksi</string>
+    <string name="smart_clipboard_desc">Tautan dari %s terdeteksi di papan klip. Unduh sekarang?</string>
+    <string name="smart_clipboard_download">Unduh Sekarang</string>
+    <string name="smart_clipboard_ignore">Abaikan</string>
+
+    <string name="tile_quick_download_label">Tempel Link Unduhan</string>
+    <string name="tile_no_link_found">Tidak ada tautan unduhan di papan klip</string>
+    <string name="tile_downloading_batch">Mulai mengunduh %d tautan dari papan klip</string>
+
+    <string name="backup_history_title">Cadangkan Riwayat (JSON)</string>
+    <string name="backup_history_desc">Ekspor seluruh daftar riwayat unduhan ke berkas JSON</string>
+    <string name="restore_history_title">Pulihkan Riwayat (JSON)</string>
+    <string name="restore_history_desc">Impor riwayat unduhan dari berkas cadangan JSON</string>
+    <string name="backup_success">Berhasil mencadangkan %d riwayat ke file</string>
+    <string name="backup_failed">Gagal mencadangkan riwayat: %s</string>
+    <string name="restore_success">Berhasil memulihkan %d riwayat unduhan</string>
+    <string name="restore_failed">Gagal memulihkan riwayat: format berkas tidak valid</string>
+    <string name="action_redownload">Unduh Ulang</string>
+
+    <string name="player_speed_title">Kecepatan Putar</string>
+    <string name="player_aspect_title">Rasio Layar</string>
+    <string name="player_aspect_fit">Fit (Pas)</string>
+    <string name="player_aspect_stretch">Stretch (Penuh)</string>
+    <string name="player_aspect_zoom">Zoom (Potong)</string>
+    <string name="player_brightness">Kecerahan: %d%%</string>
+    <string name="player_volume">Volume: %d%%</string>
+    <string name="player_seek_forward">+10 dtk</string>
+    <string name="player_seek_backward">-10 dtk</string>
+    <string name="player_channel_name">Pemutaran Media</string>
+    <string name="player_channel_desc">Notifikasi kontrol pemutaran media latar belakang</string>
 </resources>

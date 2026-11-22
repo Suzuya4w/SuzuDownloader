@@ -59,6 +59,23 @@ class UserPreferencesRepository(
         private const val KEY_SPEED_LIMIT_BYTES = "speed_limit_bytes"
         private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
         const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
+        private const val KEY_GROUP_BY_PLATFORM = "group_by_platform"
+
+        fun isGroupByPlatformSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_GROUP_BY_PLATFORM, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveGroupByPlatformSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_GROUP_BY_PLATFORM, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getMaxConcurrentDownloadsSync(context: Context): Int {
             return try {
@@ -260,6 +277,7 @@ class UserPreferencesRepository(
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
         val SPEED_LIMIT_BYTES = longPreferencesKey("speed_limit_bytes")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+        val GROUP_BY_PLATFORM = booleanPreferencesKey("group_by_platform")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -480,6 +498,26 @@ class UserPreferencesRepository(
         context?.let { saveMaxConcurrentDownloadsSync(it, clamped) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.MAX_CONCURRENT_DOWNLOADS] = clamped
+        }
+    }
+
+    val groupByPlatform: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.GROUP_BY_PLATFORM]
+                ?: (context?.let { isGroupByPlatformSync(it) } ?: false)
+        }
+
+    suspend fun setGroupByPlatform(enabled: Boolean) {
+        context?.let { saveGroupByPlatformSync(it, enabled) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.GROUP_BY_PLATFORM] = enabled
         }
     }
 }
