@@ -227,4 +227,24 @@
     <string name="cookies_import_success">Cookies %1$s berhasil diimpor (%2$d parameter)</string>
     <string name="cookies_import_failed">Format cookies.txt tidak valid atau tidak memuat sesi %s</string>
     <string name="cookies_session_cleared">Sesi %s telah dihapus</string>
+
+    <!-- Advanced Network, DoH, Proxy, and Speed Limiter -->
+    <string name="section_network_advanced">Jaringan Lanjutan &amp; Privasi (DoH, Proxy, Kecepatan)</string>
+    <string name="doh_title">DNS-over-HTTPS (DoH)</string>
+    <string name="doh_desc">Tembus pemblokiran DNS ISP (TrustPositif / Internet Sehat) secara terenkripsi</string>
+    <string name="custom_doh_hint">https://example.com/dns-query</string>
+    <string name="proxy_title">Proxy (Tor / SOCKS5 / HTTP)</string>
+    <string name="proxy_desc">Salurkan unduhan lewat Proxy atau Orbot (Tor) untuk jaringan kampus/kantor &amp; sensor SNI</string>
+    <string name="proxy_type_label">Tipe Proxy</string>
+    <string name="proxy_host_label">Host / Alamat IP</string>
+    <string name="proxy_port_label">Port</string>
+    <string name="proxy_auth_label">Memerlukan Autentikasi</string>
+    <string name="proxy_username_label">Nama Pengguna</string>
+    <string name="proxy_password_label">Kata Sandi</string>
+    <string name="proxy_preset_orbot">Gunakan Preset Orbot (SOCKS5 127.0.0.1:9050)</string>
+    <string name="speed_limiter_title">Speed Limiter (Batas Kecepatan Unduh)</string>
+    <string name="speed_limiter_desc">Batasi kecepatan unduhan agar kuota hemat dan ping game/streaming stabil</string>
+    <string name="speed_unlimited">Tanpa Batas (Kecepatan Maksimal)</string>
+    <string name="network_settings_saved">Pengaturan jaringan berhasil disimpan</string>
+    <string name="action_save">Simpan</string>
 </resources>

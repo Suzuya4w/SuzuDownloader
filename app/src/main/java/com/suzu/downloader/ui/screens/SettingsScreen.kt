@@ -11,22 +11,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -36,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -51,13 +57,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AppLanguage
+import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
+import com.suzu.downloader.downloader.BandwidthLimiter
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 
@@ -105,10 +117,16 @@ fun SettingsScreen(
     onInstagramLoginClick: () -> Unit = {},
     onImportCookiesClick: () -> Unit = {},
     onInstagramLogoutClick: () -> Unit = {},
+    networkConfig: NetworkConfig = NetworkConfig(),
+    onUpdateNetworkConfig: (NetworkConfig) -> Unit = {},
+    onSpeedLimitSelected: (Long) -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
     var showClearHistoryDialog by remember { mutableStateOf(value = false) }
+    var showDohDialog by remember { mutableStateOf(false) }
+    var showProxyDialog by remember { mutableStateOf(false) }
+    var showSpeedLimitDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -191,6 +209,79 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         onDownloadOnlyWifiToggle(!downloadOnlyWifi)
+                    },
+                )
+            }
+            item {
+                val dohLabel = when (networkConfig.dohMode) {
+                    DohMode.CUSTOM -> networkConfig.customDohUrl.ifBlank { networkConfig.dohMode.displayName }
+                    else -> networkConfig.dohMode.displayName
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.doh_title))
+                    },
+                    supportingContent = {
+                        Text(dohLabel)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Dns,
+                            contentDescription = null,
+                            tint = if (networkConfig.dohMode != DohMode.SYSTEM) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showDohDialog = true
+                    },
+                )
+            }
+            item {
+                val proxyLabel = when (networkConfig.proxyType) {
+                    AppProxyType.NONE -> networkConfig.proxyType.displayName
+                    else -> "${networkConfig.proxyType.displayName} (${networkConfig.proxyHost}:${networkConfig.proxyPort})"
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.proxy_title))
+                    },
+                    supportingContent = {
+                        Text(proxyLabel)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.VpnLock,
+                            contentDescription = null,
+                            tint = if (networkConfig.proxyType != AppProxyType.NONE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showProxyDialog = true
+                    },
+                )
+            }
+            item {
+                val speedLabel = if (networkConfig.speedLimitBytesPerSec <= 0L) {
+                    stringResource(R.string.speed_unlimited)
+                } else {
+                    "${DownloadFormatUtils.formatBytes(networkConfig.speedLimitBytesPerSec)}/s"
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.speed_limiter_title))
+                    },
+                    supportingContent = {
+                        Text(speedLabel)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = if (networkConfig.speedLimitBytesPerSec > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showSpeedLimitDialog = true
                     },
                 )
             }
@@ -670,6 +761,270 @@ fun SettingsScreen(
                     Text(stringResource(R.string.cancel))
                 }
             },
+        )
+    }
+
+    // Dialog DNS-over-HTTPS (DoH)
+    if (showDohDialog) {
+        var selectedMode by remember { mutableStateOf(networkConfig.dohMode) }
+        var customUrlInput by remember { mutableStateOf(networkConfig.customDohUrl) }
+
+        AlertDialog(
+            onDismissRequest = { showDohDialog = false },
+            title = { Text(stringResource(R.string.doh_title)) },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.doh_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    DohMode.entries.forEach { mode ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedMode = mode }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = selectedMode == mode,
+                                onClick = { selectedMode = mode },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = mode.displayName, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (selectedMode == DohMode.CUSTOM) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = customUrlInput,
+                            onValueChange = { customUrlInput = it },
+                            label = { Text("Custom DoH URL") },
+                            placeholder = { Text(stringResource(R.string.custom_doh_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateNetworkConfig(
+                            networkConfig.copy(
+                                dohMode = selectedMode,
+                                customDohUrl = customUrlInput.trim(),
+                            )
+                        )
+                        showDohDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDohDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Dialog Konfigurasi Proxy (HTTP / SOCKS5 / Tor / Orbot)
+    if (showProxyDialog) {
+        var selectedType by remember { mutableStateOf(networkConfig.proxyType) }
+        var hostInput by remember { mutableStateOf(networkConfig.proxyHost) }
+        var portInput by remember { mutableStateOf(networkConfig.proxyPort.toString()) }
+        var authEnabled by remember { mutableStateOf(networkConfig.proxyAuthEnabled) }
+        var usernameInput by remember { mutableStateOf(networkConfig.proxyUsername) }
+        var passwordInput by remember { mutableStateOf(networkConfig.proxyPassword) }
+
+        AlertDialog(
+            onDismissRequest = { showProxyDialog = false },
+            title = { Text(stringResource(R.string.proxy_title)) },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.proxy_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    item {
+                        AppProxyType.entries.forEach { type ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedType = type }
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                RadioButton(
+                                    selected = selectedType == type,
+                                    onClick = { selectedType = type },
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(text = type.displayName, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                selectedType = AppProxyType.SOCKS5
+                                hostInput = "127.0.0.1"
+                                portInput = "9050"
+                                authEnabled = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.proxy_preset_orbot), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    if (selectedType != AppProxyType.NONE) {
+                        item {
+                            OutlinedTextField(
+                                value = hostInput,
+                                onValueChange = { hostInput = it },
+                                label = { Text(stringResource(R.string.proxy_host_label)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = portInput,
+                                onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
+                                label = { Text(stringResource(R.string.proxy_port_label)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { authEnabled = !authEnabled },
+                            ) {
+                                Checkbox(checked = authEnabled, onCheckedChange = { authEnabled = it })
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(text = stringResource(R.string.proxy_auth_label), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        if (authEnabled) {
+                            item {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = usernameInput,
+                                    onValueChange = { usernameInput = it },
+                                    label = { Text(stringResource(R.string.proxy_username_label)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = passwordInput,
+                                    onValueChange = { passwordInput = it },
+                                    label = { Text(stringResource(R.string.proxy_password_label)) },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val portNum = portInput.toIntOrNull() ?: 9050
+                        onUpdateNetworkConfig(
+                            networkConfig.copy(
+                                proxyType = selectedType,
+                                proxyHost = hostInput.trim().ifBlank { "127.0.0.1" },
+                                proxyPort = portNum,
+                                proxyAuthEnabled = authEnabled,
+                                proxyUsername = usernameInput.trim(),
+                                proxyPassword = passwordInput,
+                            )
+                        )
+                        showProxyDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProxyDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Dialog Speed Limiter
+    if (showSpeedLimitDialog) {
+        val speedPresets = listOf(
+            0L to stringResource(R.string.speed_unlimited),
+            BandwidthLimiter.LIMIT_512_KB to "512 KB/s",
+            BandwidthLimiter.LIMIT_1_MB to "1 MB/s",
+            BandwidthLimiter.LIMIT_2_MB to "2 MB/s",
+            BandwidthLimiter.LIMIT_5_MB to "5 MB/s",
+            BandwidthLimiter.LIMIT_10_MB to "10 MB/s",
+        )
+        var selectedSpeed by remember { mutableStateOf(networkConfig.speedLimitBytesPerSec) }
+
+        AlertDialog(
+            onDismissRequest = { showSpeedLimitDialog = false },
+            title = { Text(stringResource(R.string.speed_limiter_title)) },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.speed_limiter_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    speedPresets.forEach { (bytes, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedSpeed = bytes }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = selectedSpeed == bytes,
+                                onClick = { selectedSpeed = bytes },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSpeedLimitSelected(selectedSpeed)
+                        showSpeedLimitDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSpeedLimitDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 }

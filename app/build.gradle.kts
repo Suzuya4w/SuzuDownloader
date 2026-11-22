@@ -75,6 +75,7 @@ dependencies {
     // Networking & Parser
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.jsoup)
 
     // DataStore Preferences

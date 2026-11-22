@@ -1,42 +1,164 @@
 package com.suzu.downloader.data.network
 
+import com.suzu.downloader.data.model.AppProxyType
+import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.NetworkConfig
+import com.suzu.downloader.downloader.BandwidthLimiter
+import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.Authenticator
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
  * Provider penyedia instance OkHttpClient tersentralisasi dengan konfigurasi interceptor,
- * timeout dinamis (15-30 detik), dan penanganan sesi cookies.
+ * timeout dinamis, penanganan sesi cookies, serta dukungan reaktif untuk:
+ * 1. DNS-over-HTTPS (DoH) dengan bootstrap DNS hosts anti-ISP blocking.
+ * 2. Proxy (HTTP / SOCKS5 / Tor / Orbot) dengan autentikasi ganda (OkHttp + java.net.Authenticator).
+ * 3. Integrasi Global BandwidthLimiter (Speed Limiter).
  */
 object NetworkClientProvider {
 
     val cookieJar = InMemoryCookieJar()
 
-    val defaultClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+    @Volatile
+    var currentConfig: NetworkConfig = NetworkConfig()
+        private set
+
+    @Volatile
+    var defaultClient: OkHttpClient = buildClient(isDownload = false, currentConfig)
+        private set
+
+    @Volatile
+    var downloadClient: OkHttpClient = buildClient(isDownload = true, currentConfig)
+        private set
+
+    /**
+     * Memperbarui konfigurasi jaringan secara dinamis dari preferensi pengguna (DataStore).
+     * Membangun ulang instance OkHttpClient dan memperbarui batas kecepatan secara instan.
+     */
+    fun applyConfig(config: NetworkConfig) {
+        currentConfig = config
+        BandwidthLimiter.global.maxBytesPerSecond = config.speedLimitBytesPerSec
+        defaultClient = buildClient(isDownload = false, config)
+        downloadClient = buildClient(isDownload = true, config)
+    }
+
+    private fun buildClient(isDownload: Boolean, config: NetworkConfig): OkHttpClient {
+        val connectTimeoutSec = if (isDownload) 20L else 15L
+        val readTimeoutSec = if (isDownload) 60L else 30L
+        val writeTimeoutSec = if (isDownload) 60L else 30L
+
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .writeTimeout(writeTimeoutSec, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .cookieJar(cookieJar)
             .addInterceptor(UserAgentInterceptor())
-            .addInterceptor(RetryInterceptor())
-            .build()
+
+        if (!isDownload) {
+            builder.addInterceptor(RetryInterceptor())
+        }
+
+        // 1. Konfigurasi DNS-over-HTTPS (DoH)
+        val dohDns = createDohDns(config)
+        if (dohDns != null) {
+            builder.dns(dohDns)
+        }
+
+        // 2. Konfigurasi Proxy (HTTP / SOCKS5 / Tor / Orbot)
+        if (config.proxyType != AppProxyType.NONE && config.proxyHost.isNotBlank()) {
+            val javaProxyType = if (config.proxyType == AppProxyType.SOCKS5) {
+                Proxy.Type.SOCKS
+            } else {
+                Proxy.Type.HTTP
+            }
+
+            // Gunakan createUnresolved agar nama host tidak di-lookup ke DNS lokal (cegah DNS leak)
+            val socketAddress = InetSocketAddress.createUnresolved(config.proxyHost, config.proxyPort)
+            builder.proxy(Proxy(javaProxyType, socketAddress))
+
+            // Penanganan Autentikasi Proxy:
+            // SOCKS5 di Java memerlukan java.net.Authenticator.setDefault global
+            if (config.proxyType == AppProxyType.SOCKS5) {
+                if (config.proxyAuthEnabled && config.proxyUsername.isNotBlank()) {
+                    Authenticator.setDefault(object : Authenticator() {
+                        override fun getPasswordAuthentication(): PasswordAuthentication? {
+                            if (requestingHost.equals(config.proxyHost, ignoreCase = true) || requestingPort == config.proxyPort) {
+                                return PasswordAuthentication(config.proxyUsername, config.proxyPassword.toCharArray())
+                            }
+                            return null
+                        }
+                    })
+                } else {
+                    Authenticator.setDefault(null)
+                }
+            } else if (config.proxyType == AppProxyType.HTTP) {
+                // HTTP Proxy menggunakan OkHttp proxyAuthenticator (HTTP 407)
+                if (config.proxyAuthEnabled && config.proxyUsername.isNotBlank()) {
+                    builder.proxyAuthenticator { _, response ->
+                        val credential = Credentials.basic(config.proxyUsername, config.proxyPassword)
+                        response.request.newBuilder()
+                            .header("Proxy-Authorization", credential)
+                            .build()
+                    }
+                }
+            }
+        }
+
+        return builder.build()
     }
 
     /**
-     * Client khusus untuk download engine streaming / segmented range requests
-     * yang tidak menggunakan RetryInterceptor global (karena retry dikendalikan coroutine engine).
+     * Membangun DNS-over-HTTPS resolver dengan IP bootstrap mentah
+     * untuk menghindari ketergantungan pada DNS ISP lokal.
      */
-    val downloadClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .cookieJar(cookieJar)
-            .addInterceptor(UserAgentInterceptor())
+    fun createDohDns(config: NetworkConfig): DnsOverHttps? {
+        val mode = config.dohMode
+        if (mode == DohMode.SYSTEM) return null
+
+        val urlStr = if (mode == DohMode.CUSTOM) config.customDohUrl.trim() else mode.url
+        if (urlStr.isNullOrBlank()) return null
+        val httpUrl = urlStr.toHttpUrlOrNull() ?: return null
+
+        // Bootstrap Client mandiri berbobot ringan khusus resolusi query DoH
+        val bootstrapClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
+
+        val dohBuilder = DnsOverHttps.Builder()
+            .client(bootstrapClient)
+            .url(httpUrl)
+            .includeIPv6(false)
+
+        val bootstrapIps = if (mode == DohMode.CUSTOM) {
+            emptyList()
+        } else {
+            mode.bootstrapIps.mapNotNull { ipStr ->
+                try {
+                    InetAddress.getByName(ipStr)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+        if (bootstrapIps.isNotEmpty()) {
+            dohBuilder.bootstrapDnsHosts(bootstrapIps)
+        }
+
+        return try {
+            dohBuilder.build()
+        } catch (_: Exception) {
+            null
+        }
     }
 }

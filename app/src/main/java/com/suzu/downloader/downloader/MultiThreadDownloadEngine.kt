@@ -35,7 +35,7 @@ class MultiThreadDownloadEngine(
         const val MIN_CHUNK_SIZE = 1024 * 1024 * 2L // Ambang minimal 2 MB per chunk
         const val MAX_DIRECT_THREADS = 4            // 4 paralel threads untuk direct link umum
         const val MAX_SOCIAL_THREADS = 1            // 1 thread (single stream) untuk CDN sosmed anti HTTP 429
-        const val BUFFER_SIZE = 32768
+        const val BUFFER_SIZE = 16384               // 16 KB buffer untuk throttling halus dan responsif
         const val META_EXT = ".suzu_meta"
         private const val PROGRESS_THROTTLE_MS = 500L
 
@@ -356,7 +356,7 @@ class MultiThreadDownloadEngine(
         canResume
     }
 
-    private fun downloadChunk(
+    private suspend fun downloadChunk(
         url: String,
         destinationFile: File,
         chunk: ChunkRecord,
@@ -393,6 +393,7 @@ class MultiThreadDownloadEngine(
                         val buffer = ByteArray(BUFFER_SIZE)
                         var bytesRead: Int
                         while (input.read(buffer).also { bytesRead = it } != -1) {
+                            BandwidthLimiter.global.acquire(bytesRead)
                             raf.write(buffer, 0, bytesRead)
                             chunk.downloaded += bytesRead
                             val currentTotal = totalDownloaded.addAndGet(bytesRead.toLong())
@@ -418,7 +419,7 @@ class MultiThreadDownloadEngine(
         }
     }
 
-    private fun downloadSingleStream(
+    private suspend fun downloadSingleStream(
         url: String,
         destinationFile: File,
         knownLength: Long,
@@ -478,6 +479,7 @@ class MultiThreadDownloadEngine(
                     val buffer = ByteArray(BUFFER_SIZE)
                     var bytesRead: Int
                     while (input.read(buffer).also { bytesRead = it } != -1) {
+                        BandwidthLimiter.global.acquire(bytesRead)
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
                         notifyProgress(totalRead, false)

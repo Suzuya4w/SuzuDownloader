@@ -469,6 +469,9 @@ fun MainApp(
                                 importCookiesLauncher.launch(arrayOf("text/plain", "*/*"))
                             },
                             onInstagramLogoutClick = settingsViewModel::logoutInstagram,
+                            networkConfig = settingsUiState.networkConfig,
+                            onUpdateNetworkConfig = settingsViewModel::setNetworkConfig,
+                            onSpeedLimitSelected = settingsViewModel::setSpeedLimit,
                             onOpenUpdateUrl = { url ->
                                 try {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))

@@ -13,6 +13,8 @@ import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateChecker
 import com.suzu.downloader.data.network.UpdateInfo
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -43,6 +45,7 @@ data class SettingsUiState(
     val customDownloadFolderUri: String? = null,
     val customDownloadFolderLabel: String? = null,
     val isInstagramLoggedIn: Boolean = false,
+    val networkConfig: NetworkConfig = NetworkConfig(),
 )
 
 sealed interface SettingsUiEvent {
@@ -76,6 +79,10 @@ class SettingsViewModel(
         UserPreferencesRepository.getCustomDownloadFolderUriSync(application)
     } else null
 
+    private val initialNetworkConfig = if (application != null) {
+        UserPreferencesRepository.getNetworkConfigSync(application)
+    } else NetworkConfig()
+
     private val instagramCookieFlow: Flow<String?> =
         cookieStorageRepository?.instagramCookieFlow ?: flowOf(null)
 
@@ -89,9 +96,11 @@ class SettingsViewModel(
         _updateInfo,
         _stagingCacheBytes,
         instagramCookieFlow,
+        preferencesRepository.networkConfig,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
+        val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -103,6 +112,7 @@ class SettingsViewModel(
             updateInfo = args[6] as? UpdateInfo,
             stagingCacheBytes = args[7] as Long,
             isInstagramLoggedIn = !igCookie.isNullOrBlank(),
+            networkConfig = netCfg,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -112,6 +122,7 @@ class SettingsViewModel(
             customDownloadFolderUri = initialFolderUri,
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(initialFolderUri),
             isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
+            networkConfig = initialNetworkConfig,
         ),
     )
 
@@ -287,6 +298,35 @@ class SettingsViewModel(
                 )
             )
         }
+    }
+
+    fun setNetworkConfig(config: NetworkConfig) {
+        viewModelScope.launch {
+            preferencesRepository.setNetworkConfig(config)
+            _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.network_settings_saved))
+        }
+    }
+
+    fun setDohMode(mode: DohMode, customUrl: String = "") {
+        val current = uiState.value.networkConfig
+        setNetworkConfig(current.copy(dohMode = mode, customDohUrl = customUrl))
+    }
+
+    fun setSpeedLimit(bytesPerSec: Long) {
+        val current = uiState.value.networkConfig
+        setNetworkConfig(current.copy(speedLimitBytesPerSec = bytesPerSec))
+    }
+
+    fun applyOrbotPreset() {
+        val current = uiState.value.networkConfig
+        setNetworkConfig(
+            current.copy(
+                proxyType = com.suzu.downloader.data.model.AppProxyType.SOCKS5,
+                proxyHost = "127.0.0.1",
+                proxyPort = 9050,
+                proxyAuthEnabled = false,
+            )
+        )
     }
 
     companion object {

@@ -228,4 +228,24 @@
     <string name="cookies_import_success">%1$s cookies imported successfully (%2$d parameters)</string>
     <string name="cookies_import_failed">Invalid cookies.txt file or no %s session found</string>
     <string name="cookies_session_cleared">%s session cleared</string>
+
+    <!-- Advanced Network, DoH, Proxy, and Speed Limiter -->
+    <string name="section_network_advanced">Network &amp; Privacy (DoH, Proxy, Speed)</string>
+    <string name="doh_title">DNS-over-HTTPS (DoH)</string>
+    <string name="doh_desc">Bypass ISP DNS blocks (TrustPositif / Internet Sehat) safely</string>
+    <string name="custom_doh_hint">https://example.com/dns-query</string>
+    <string name="proxy_title">Proxy (Tor / SOCKS5 / HTTP)</string>
+    <string name="proxy_desc">Route traffic through proxy or Orbot (Tor) for restricted networks and privacy</string>
+    <string name="proxy_type_label">Proxy Type</string>
+    <string name="proxy_host_label">Host / IP</string>
+    <string name="proxy_port_label">Port</string>
+    <string name="proxy_auth_label">Authentication Required</string>
+    <string name="proxy_username_label">Username</string>
+    <string name="proxy_password_label">Password</string>
+    <string name="proxy_preset_orbot">Orbot (Tor SOCKS5 127.0.0.1:9050)</string>
+    <string name="speed_limiter_title">Speed Limiter (Bandwidth)</string>
+    <string name="speed_limiter_desc">Limit overall download speed to save bandwidth and reduce latency</string>
+    <string name="speed_unlimited">Unlimited (Maximum Speed)</string>
+    <string name="network_settings_saved">Network settings updated</string>
+    <string name="action_save">Save</string>
 </resources>

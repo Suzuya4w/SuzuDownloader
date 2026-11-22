@@ -635,7 +635,7 @@ class HlsDownloadEngine(
         }
     }
 
-    private fun fetchBytes(url: String): ByteArray {
+    private suspend fun fetchBytes(url: String): ByteArray {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DEFAULT_USER_AGENT)
@@ -644,11 +644,21 @@ class HlsDownloadEngine(
             if (!resp.isSuccessful) {
                 throw IOException("Gagal mengunduh biner HLS (HTTP ${resp.code}): $url")
             }
-            return resp.body?.bytes() ?: throw IOException("Biner HLS kosong: $url")
+            val body = resp.body ?: throw IOException("Biner HLS kosong: $url")
+            val output = java.io.ByteArrayOutputStream(65536)
+            body.byteStream().use { input ->
+                val buffer = ByteArray(16384)
+                var bytesRead: Int
+                while (input.read(buffer).also { bytesRead = it } != -1) {
+                    BandwidthLimiter.global.acquire(bytesRead)
+                    output.write(buffer, 0, bytesRead)
+                }
+            }
+            return output.toByteArray()
         }
     }
 
-    private fun fetchBytesWithByteRange(url: String, length: Long?, offset: Long?): ByteArray {
+    private suspend fun fetchBytesWithByteRange(url: String, length: Long?, offset: Long?): ByteArray {
         val reqBuilder = Request.Builder().url(url)
         if (length != null && length > 0L) {
             val start = offset ?: 0L
@@ -661,7 +671,17 @@ class HlsDownloadEngine(
             if (!resp.isSuccessful) {
                 throw IOException("Gagal mengunduh data segmen HLS (HTTP ${resp.code}): $url")
             }
-            return resp.body?.bytes() ?: throw IOException("Segmen HLS kosong: $url")
+            val body = resp.body ?: throw IOException("Segmen HLS kosong: $url")
+            val output = java.io.ByteArrayOutputStream(length?.toInt()?.coerceAtLeast(1024) ?: 65536)
+            body.byteStream().use { input ->
+                val buffer = ByteArray(16384)
+                var bytesRead: Int
+                while (input.read(buffer).also { bytesRead = it } != -1) {
+                    BandwidthLimiter.global.acquire(bytesRead)
+                    output.write(buffer, 0, bytesRead)
+                }
+            }
+            return output.toByteArray()
         }
     }
 }

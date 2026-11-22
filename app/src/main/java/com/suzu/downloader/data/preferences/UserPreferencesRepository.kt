@@ -6,9 +6,15 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.suzu.downloader.data.model.AppLanguage
+import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.NetworkConfig
+import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -41,6 +47,61 @@ class UserPreferencesRepository(
         private const val KEY_CUSTOM_DOWNLOAD_FOLDER = "custom_download_folder_uri"
         private const val KEY_INITIAL_STORAGE_SCAN_DONE = "initial_storage_scan_done"
         private const val KEY_HISTORY_CLEARED = "history_explicitly_cleared"
+
+        private const val KEY_DOH_MODE = "doh_mode"
+        private const val KEY_CUSTOM_DOH_URL = "custom_doh_url"
+        private const val KEY_PROXY_TYPE = "proxy_type"
+        private const val KEY_PROXY_HOST = "proxy_host"
+        private const val KEY_PROXY_PORT = "proxy_port"
+        private const val KEY_PROXY_AUTH_ENABLED = "proxy_auth_enabled"
+        private const val KEY_PROXY_USERNAME = "proxy_username"
+        private const val KEY_PROXY_PASSWORD = "proxy_password"
+        private const val KEY_SPEED_LIMIT_BYTES = "speed_limit_bytes"
+
+        fun getNetworkConfigSync(context: Context): NetworkConfig {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val dohMode = DohMode.fromName(prefs.getString(KEY_DOH_MODE, null))
+                val customDoh = prefs.getString(KEY_CUSTOM_DOH_URL, "").orEmpty()
+                val proxyType = AppProxyType.fromName(prefs.getString(KEY_PROXY_TYPE, null))
+                val proxyHost = prefs.getString(KEY_PROXY_HOST, "127.0.0.1").orEmpty().ifBlank { "127.0.0.1" }
+                val proxyPort = prefs.getInt(KEY_PROXY_PORT, 9050)
+                val proxyAuth = prefs.getBoolean(KEY_PROXY_AUTH_ENABLED, false)
+                val proxyUser = prefs.getString(KEY_PROXY_USERNAME, "").orEmpty()
+                val proxyPass = prefs.getString(KEY_PROXY_PASSWORD, "").orEmpty()
+                val speedLimit = prefs.getLong(KEY_SPEED_LIMIT_BYTES, 0L)
+                NetworkConfig(
+                    dohMode = dohMode,
+                    customDohUrl = customDoh,
+                    proxyType = proxyType,
+                    proxyHost = proxyHost,
+                    proxyPort = proxyPort,
+                    proxyAuthEnabled = proxyAuth,
+                    proxyUsername = proxyUser,
+                    proxyPassword = proxyPass,
+                    speedLimitBytesPerSec = speedLimit,
+                )
+            } catch (_: Exception) {
+                NetworkConfig()
+            }
+        }
+
+        fun saveNetworkConfigSync(context: Context, config: NetworkConfig) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putString(KEY_DOH_MODE, config.dohMode.name)
+                    .putString(KEY_CUSTOM_DOH_URL, config.customDohUrl)
+                    .putString(KEY_PROXY_TYPE, config.proxyType.name)
+                    .putString(KEY_PROXY_HOST, config.proxyHost)
+                    .putInt(KEY_PROXY_PORT, config.proxyPort)
+                    .putBoolean(KEY_PROXY_AUTH_ENABLED, config.proxyAuthEnabled)
+                    .putString(KEY_PROXY_USERNAME, config.proxyUsername)
+                    .putString(KEY_PROXY_PASSWORD, config.proxyPassword)
+                    .putLong(KEY_SPEED_LIMIT_BYTES, config.speedLimitBytesPerSec)
+                    .apply()
+            } catch (_: Exception) {}
+        }
 
         fun isHistoryExplicitlyClearedSync(context: Context): Boolean {
             return try {
@@ -171,6 +232,15 @@ class UserPreferencesRepository(
         val HISTORY_SORT_MODE = stringPreferencesKey("history_sort_mode")
         val DOWNLOAD_ONLY_WIFI = booleanPreferencesKey("download_only_wifi")
         val CUSTOM_DOWNLOAD_FOLDER_URI = stringPreferencesKey("custom_download_folder_uri")
+        val DOH_MODE = stringPreferencesKey("doh_mode")
+        val CUSTOM_DOH_URL = stringPreferencesKey("custom_doh_url")
+        val PROXY_TYPE = stringPreferencesKey("proxy_type")
+        val PROXY_HOST = stringPreferencesKey("proxy_host")
+        val PROXY_PORT = intPreferencesKey("proxy_port")
+        val PROXY_AUTH_ENABLED = booleanPreferencesKey("proxy_auth_enabled")
+        val PROXY_USERNAME = stringPreferencesKey("proxy_username")
+        val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
+        val SPEED_LIMIT_BYTES = longPreferencesKey("speed_limit_bytes")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -322,5 +392,54 @@ class UserPreferencesRepository(
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.HISTORY_SORT_MODE] = mode.name
         }
+    }
+
+    val networkConfig: Flow<NetworkConfig> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            val sync = context?.let { getNetworkConfigSync(it) } ?: NetworkConfig()
+            val dohModeName = preferences[PreferencesKeys.DOH_MODE] ?: sync.dohMode.name
+            val customDoh = preferences[PreferencesKeys.CUSTOM_DOH_URL] ?: sync.customDohUrl
+            val proxyTypeName = preferences[PreferencesKeys.PROXY_TYPE] ?: sync.proxyType.name
+            val proxyHost = preferences[PreferencesKeys.PROXY_HOST] ?: sync.proxyHost
+            val proxyPort = preferences[PreferencesKeys.PROXY_PORT] ?: sync.proxyPort
+            val proxyAuth = preferences[PreferencesKeys.PROXY_AUTH_ENABLED] ?: sync.proxyAuthEnabled
+            val proxyUser = preferences[PreferencesKeys.PROXY_USERNAME] ?: sync.proxyUsername
+            val proxyPass = preferences[PreferencesKeys.PROXY_PASSWORD] ?: sync.proxyPassword
+            val speedLimit = preferences[PreferencesKeys.SPEED_LIMIT_BYTES] ?: sync.speedLimitBytesPerSec
+
+            NetworkConfig(
+                dohMode = DohMode.fromName(dohModeName),
+                customDohUrl = customDoh,
+                proxyType = AppProxyType.fromName(proxyTypeName),
+                proxyHost = proxyHost,
+                proxyPort = proxyPort,
+                proxyAuthEnabled = proxyAuth,
+                proxyUsername = proxyUser,
+                proxyPassword = proxyPass,
+                speedLimitBytesPerSec = speedLimit,
+            )
+        }
+
+    suspend fun setNetworkConfig(config: NetworkConfig) {
+        context?.let { saveNetworkConfigSync(it, config) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.DOH_MODE] = config.dohMode.name
+            preferences[PreferencesKeys.CUSTOM_DOH_URL] = config.customDohUrl
+            preferences[PreferencesKeys.PROXY_TYPE] = config.proxyType.name
+            preferences[PreferencesKeys.PROXY_HOST] = config.proxyHost
+            preferences[PreferencesKeys.PROXY_PORT] = config.proxyPort
+            preferences[PreferencesKeys.PROXY_AUTH_ENABLED] = config.proxyAuthEnabled
+            preferences[PreferencesKeys.PROXY_USERNAME] = config.proxyUsername
+            preferences[PreferencesKeys.PROXY_PASSWORD] = config.proxyPassword
+            preferences[PreferencesKeys.SPEED_LIMIT_BYTES] = config.speedLimitBytesPerSec
+        }
+        NetworkClientProvider.applyConfig(config)
     }
 }

@@ -58,6 +58,10 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         userPreferencesRepository = UserPreferencesRepository(preferencesDataStore, this)
         cookieStorageRepository = CookieStorageRepository.getInstance(this)
 
+        // Inisialisasi konfigurasi jaringan tersentralisasi (DoH, Proxy, Speed Limiter)
+        val initialNetworkConfig = UserPreferencesRepository.getNetworkConfigSync(this)
+        NetworkClientProvider.applyConfig(initialNetworkConfig)
+
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {
             NewPipe.init(NewPipeDownloader(NetworkClientProvider.defaultClient))
