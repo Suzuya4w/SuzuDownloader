@@ -1,18 +1,36 @@
 package com.suzu.downloader.data.media
 
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+
+sealed interface DeleteResult {
+    object Success : DeleteResult
+    data class RequiresPermission(val intentSender: IntentSender) : DeleteResult
+    data class Failed(val message: String? = null) : DeleteResult
+}
+
+sealed interface BulkDeleteResult {
+    data class Completed(val deletedIds: List<Long>) : BulkDeleteResult
+    data class RequiresPermission(
+        val intentSender: IntentSender,
+        val idsNeedingPermission: List<Long>,
+        val directlyDeletedIds: List<Long>,
+    ) : BulkDeleteResult
+}
 
 class MediaStoreManager(private val context: Context) {
 
@@ -264,66 +282,145 @@ class MediaStoreManager(private val context: Context) {
     }
 
     /**
-     * Menghapus file fisik media dari penyimpanan perangkat (MediaStore / publik / SAF).
-     * Melakukan penghapusan komprehensif pada URI MediaStore, berkas fisik langsung di folder SuzuDownloader,
-     * serta dokumen SAF jika menggunakan folder kustom.
+     * Mencari URI MediaStore yang sesuai untuk file tertentu berdasarkan URI atau DISPLAY_NAME.
      */
-    fun deletePhysicalMedia(mediaUriString: String?, fileName: String? = null): Boolean {
-        var anyDeleted = false
+    fun findMediaStoreUri(mediaUriString: String?, fileName: String?): Uri? {
+        val resolver = context.contentResolver
 
-        // 1. Tangani via mediaUriString jika tersedia
+        // 1. Cek jika mediaUriString adalah URI valid
         if (!mediaUriString.isNullOrBlank()) {
             try {
                 val uri = Uri.parse(mediaUriString)
-                when {
-                    uri.scheme.equals("file", ignoreCase = true) -> {
-                        val file = File(uri.path.orEmpty())
-                        if (file.exists() && file.delete()) {
-                            anyDeleted = true
-                        }
-                    }
-                    DocumentsContract.isDocumentUri(context, uri) -> {
-                        if (DocumentsContract.deleteDocument(context.contentResolver, uri)) {
-                            anyDeleted = true
-                        }
-                    }
-                    else -> {
-                        // MediaStore URI: coba ambil path fisik riil dari DATA column
-                        try {
-                            context.contentResolver.query(
-                                uri,
-                                arrayOf(MediaStore.MediaColumns.DATA),
-                                null,
-                                null,
-                                null
-                            )?.use { cursor ->
-                                if (cursor.moveToFirst()) {
-                                    val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
-                                    if (idx != -1) {
-                                        val rawPath = cursor.getString(idx)
-                                        if (!rawPath.isNullOrBlank()) {
-                                            val f = File(rawPath)
-                                            if (f.exists() && f.delete()) {
-                                                anyDeleted = true
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
-
-                        // Hapus entri record dari ContentResolver
-                        val rows = context.contentResolver.delete(uri, null, null)
-                        if (rows > 0) {
-                            anyDeleted = true
-                        }
-                    }
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    return uri
+                }
+                if (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true)) {
+                    val exists = resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
+                        it.moveToFirst()
+                    } ?: false
+                    if (exists) return uri
                 }
             } catch (_: Exception) {}
         }
 
-        // 2. Tangani via fileName (bersihkan file fisik di direktori publik SuzuDownloader)
+        // 2. Jika bukan URI valid atau file telah dipulihkan dari disk, cari di koleksi MediaStore berdasarkan DISPLAY_NAME
         val targetName = fileName ?: mediaUriString?.substringAfterLast('/')?.substringBefore('?')
+        if (!targetName.isNullOrBlank()) {
+            val collections = mutableListOf(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                collections.add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+            }
+            collections.add(MediaStore.Files.getContentUri("external"))
+
+            for (collection in collections) {
+                try {
+                    resolver.query(
+                        collection,
+                        arrayOf(MediaStore.MediaColumns._ID),
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(targetName),
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                            return ContentUris.withAppendedId(collection, id)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        return null
+    }
+
+    /**
+     * Memeriksa keberadaan file langsung di direktori publik perangkat.
+     */
+    fun checkDirectFileExists(fileName: String): Boolean {
+        val publicDirs = listOf(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SuzuDownloader"),
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
+        )
+        for (dir in publicDirs) {
+            try {
+                val candidate = File(dir, fileName)
+                if (candidate.exists() && candidate.length() > 0L) return true
+            } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    /**
+     * Menghapus file fisik media dari penyimpanan perangkat (MediaStore / publik / SAF).
+     * Jika file tidak dimiliki langsung oleh app (misal pasca install ulang pada Android 11+),
+     * mengembalikan DeleteResult.RequiresPermission agar Activity dapat meminta konfirmasi sistem.
+     */
+    fun deletePhysicalMedia(mediaUriString: String?, fileName: String? = null): DeleteResult {
+        val targetName = fileName ?: mediaUriString?.substringAfterLast('/')?.substringBefore('?')
+        val uri = findMediaStoreUri(mediaUriString, targetName)
+
+        // 1. Jika merupakan dokumen SAF
+        if (uri != null && DocumentsContract.isDocumentUri(context, uri)) {
+            return try {
+                if (DocumentsContract.deleteDocument(context.contentResolver, uri)) {
+                    if (targetName != null) cleanupStagingFile(targetName)
+                    DeleteResult.Success
+                } else {
+                    DeleteResult.Failed("Gagal menghapus dokumen SAF")
+                }
+            } catch (e: Exception) {
+                DeleteResult.Failed(e.message)
+            }
+        }
+
+        // 2. Jika merupakan URI MediaStore
+        if (uri != null && (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true))) {
+            try {
+                val rows = context.contentResolver.delete(uri, null, null)
+                if (rows > 0) {
+                    if (targetName != null) cleanupStagingFile(targetName)
+                    return DeleteResult.Success
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    // Pada Android 11+, jika rows == 0 dan file masih ada di storage, mintakan konfirmasi izin sistem
+                    if (checkMediaExists(uri.toString()) || (targetName != null && checkDirectFileExists(targetName))) {
+                        val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                        return DeleteResult.RequiresPermission(pendingIntent.intentSender)
+                    } else {
+                        if (targetName != null) cleanupStagingFile(targetName)
+                        return DeleteResult.Success
+                    }
+                }
+            } catch (e: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    return try {
+                        val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                        DeleteResult.RequiresPermission(pendingIntent.intentSender)
+                    } catch (ex: Exception) {
+                        DeleteResult.Failed(ex.message)
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is RecoverableSecurityException) {
+                    return DeleteResult.RequiresPermission(e.userAction.actionIntent.intentSender)
+                }
+            }
+        }
+
+        // 3. Coba hapus file fisik langsung (berkas file:// atau Android < 10)
+        var anyDeleted = false
+        if (!mediaUriString.isNullOrBlank() && mediaUriString.startsWith("file:", ignoreCase = true)) {
+            try {
+                val f = File(Uri.parse(mediaUriString).path.orEmpty())
+                if (f.exists() && f.delete()) {
+                    anyDeleted = true
+                }
+            } catch (_: Exception) {}
+        }
+
         if (!targetName.isNullOrBlank()) {
             val publicDirs = listOf(
                 File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
@@ -339,49 +436,125 @@ class MediaStoreManager(private val context: Context) {
                     }
                 } catch (_: Exception) {}
             }
+            cleanupStagingFile(targetName)
+        }
 
-            // Hapus setiap entri yang tersisa di MediaStore berdasarkan DISPLAY_NAME
-            val collections = mutableListOf(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                collections.add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
-            }
-            collections.add(MediaStore.Files.getContentUri("external"))
+        // 4. Verifikasi akhir: jika file sudah tidak ada di penyimpanan, sukses
+        val stillExists = checkMediaExists(mediaUriString) || (targetName != null && checkDirectFileExists(targetName))
+        return if (anyDeleted || !stillExists) {
+            DeleteResult.Success
+        } else {
+            DeleteResult.Failed("File tidak dapat dihapus dari penyimpanan")
+        }
+    }
 
-            for (collection in collections) {
+    /**
+     * Menghapus beberapa file fisik media secara massal.
+     * Mengelompokkan URI yang memerlukan konfirmasi izin sistem pada Android 11+
+     * sehingga hanya memunculkan 1 dialog konfirmasi sistem untuk semua item sekaligus.
+     */
+    fun deleteMultiplePhysicalMedia(items: List<DownloadHistoryItem>): BulkDeleteResult {
+        val directlyDeletedIds = mutableListOf<Long>()
+        val urisNeedingPermission = mutableListOf<Uri>()
+        val idsNeedingPermission = mutableListOf<Long>()
+        var api29IntentSender: IntentSender? = null
+
+        for (item in items) {
+            val targetName = item.fileName.ifBlank { item.mediaUri?.substringAfterLast('/')?.substringBefore('?').orEmpty() }
+            val uri = findMediaStoreUri(item.mediaUri, targetName)
+
+            // 1. SAF Document
+            if (uri != null && DocumentsContract.isDocumentUri(context, uri)) {
                 try {
-                    context.contentResolver.query(
-                        collection,
-                        arrayOf(MediaStore.MediaColumns._ID),
-                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
-                        arrayOf(targetName),
-                        null
-                    )?.use { cursor ->
-                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                        val ids = mutableListOf<Long>()
-                        while (cursor.moveToNext()) {
-                            ids.add(cursor.getLong(idCol))
-                        }
-                        for (id in ids) {
-                            val rowUri = ContentUris.withAppendedId(collection, id)
-                            if (context.contentResolver.delete(rowUri, null, null) > 0) {
-                                anyDeleted = true
-                            }
-                        }
+                    if (DocumentsContract.deleteDocument(context.contentResolver, uri)) {
+                        directlyDeletedIds.add(item.id)
+                        cleanupStagingFile(targetName)
+                        continue
                     }
                 } catch (_: Exception) {}
             }
 
-            // Bersihkan staging cache jika ada
+            // 2. MediaStore URI
+            if (uri != null && (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true))) {
+                try {
+                    val rows = context.contentResolver.delete(uri, null, null)
+                    if (rows > 0) {
+                        directlyDeletedIds.add(item.id)
+                        cleanupStagingFile(targetName)
+                        continue
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        if (checkMediaExists(uri.toString()) || checkDirectFileExists(targetName)) {
+                            urisNeedingPermission.add(uri)
+                            idsNeedingPermission.add(item.id)
+                            continue
+                        } else {
+                            directlyDeletedIds.add(item.id)
+                            continue
+                        }
+                    }
+                } catch (e: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        urisNeedingPermission.add(uri)
+                        idsNeedingPermission.add(item.id)
+                        continue
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is RecoverableSecurityException) {
+                        if (api29IntentSender == null) {
+                            api29IntentSender = e.userAction.actionIntent.intentSender
+                        }
+                        idsNeedingPermission.add(item.id)
+                        continue
+                    }
+                }
+            }
+
+            // 3. Direct file deletion fallback
+            var directDeleted = false
+            if (item.mediaUri?.startsWith("file:", ignoreCase = true) == true) {
+                try {
+                    val f = File(Uri.parse(item.mediaUri).path.orEmpty())
+                    if (f.exists() && f.delete()) directDeleted = true
+                } catch (_: Exception) {}
+            }
+            val publicDirs = listOf(
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
+            )
+            for (dir in publicDirs) {
+                try {
+                    val candidate = File(dir, targetName)
+                    if (candidate.exists() && candidate.delete()) directDeleted = true
+                } catch (_: Exception) {}
+            }
             cleanupStagingFile(targetName)
+
+            if (directDeleted || (!checkMediaExists(item.mediaUri) && !checkDirectFileExists(targetName))) {
+                directlyDeletedIds.add(item.id)
+            }
         }
 
-        // Jika file sudah tidak eksis sama sekali, operasi berhasil
-        val stillExists = checkMediaExists(mediaUriString)
-        return anyDeleted || !stillExists
+        // Jika ada URI yang butuh izin sistem di Android 11+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && urisNeedingPermission.isNotEmpty()) {
+            return try {
+                val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, urisNeedingPermission)
+                BulkDeleteResult.RequiresPermission(
+                    intentSender = pendingIntent.intentSender,
+                    idsNeedingPermission = idsNeedingPermission,
+                    directlyDeletedIds = directlyDeletedIds,
+                )
+            } catch (_: Exception) {
+                BulkDeleteResult.Completed(directlyDeletedIds)
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && api29IntentSender != null) {
+            return BulkDeleteResult.RequiresPermission(
+                intentSender = api29IntentSender,
+                idsNeedingPermission = idsNeedingPermission,
+                directlyDeletedIds = directlyDeletedIds,
+            )
+        } else {
+            return BulkDeleteResult.Completed(directlyDeletedIds)
+        }
     }
 
     private enum class StorageCategory {

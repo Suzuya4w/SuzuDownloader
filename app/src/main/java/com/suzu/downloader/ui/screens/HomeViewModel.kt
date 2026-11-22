@@ -1,6 +1,7 @@
 package com.suzu.downloader.ui.screens
 
 import android.app.Application
+import android.content.IntentSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.media.BulkDeleteResult
+import com.suzu.downloader.data.media.DeleteResult
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
@@ -38,6 +41,7 @@ sealed interface HomeUiEvent {
     data class ShowToast(val message: String) : HomeUiEvent
     data class OpenMedia(val item: DownloadHistoryItem) : HomeUiEvent
     data class MediaFileNotFound(val item: DownloadHistoryItem) : HomeUiEvent
+    data class RequestDeletePermission(val intentSender: IntentSender, val itemIds: List<Long>, val isMultiple: Boolean) : HomeUiEvent
 }
 
 data class ActiveDownloadTask(
@@ -566,41 +570,110 @@ class HomeViewModel(
     }
 
     fun deleteHistory(id: Long, deletePhysicalFile: Boolean = false, mediaUri: String? = null, fileName: String? = null) {
-        viewModelScope.launch {
-            if (deletePhysicalFile && application != null) {
-                val deleted = MediaStoreManager(application).deletePhysicalMedia(mediaUri, fileName)
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!deletePhysicalFile || application == null) {
                 downloadRepository.deleteById(id)
-                val msg = if (deleted) "File dan riwayat berhasil dihapus" else "Riwayat dihapus (file fisik sudah tidak ada)"
+                if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
+                    UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+                }
+                val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+                val msg = locContext?.getString(R.string.delete_history_success) ?: "Riwayat berhasil dihapus"
                 _uiEvent.emit(HomeUiEvent.ShowToast(msg))
-            } else {
-                downloadRepository.deleteById(id)
-                _uiEvent.emit(HomeUiEvent.ShowToast("Riwayat berhasil dihapus"))
+                return@launch
             }
-            if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
-                UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+
+            val mediaStoreManager = MediaStoreManager(application)
+            when (val result = mediaStoreManager.deletePhysicalMedia(mediaUri, fileName)) {
+                is DeleteResult.Success -> {
+                    downloadRepository.deleteById(id)
+                    if (downloadRepository.getAllHistoryList().isEmpty()) {
+                        UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+                    }
+                    val locContext = LocaleHelper.getLocalizedContext(application)
+                    val msg = locContext.getString(R.string.delete_file_success)
+                    _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                }
+                is DeleteResult.RequiresPermission -> {
+                    // Minta konfirmasi penghapusan sistem ke pengguna via Activity result
+                    _uiEvent.emit(HomeUiEvent.RequestDeletePermission(result.intentSender, listOf(id), isMultiple = false))
+                }
+                is DeleteResult.Failed -> {
+                    downloadRepository.deleteById(id)
+                    val locContext = LocaleHelper.getLocalizedContext(application)
+                    val msg = locContext.getString(R.string.delete_history_success)
+                    _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                }
             }
         }
     }
 
     fun deleteMultipleHistory(items: List<DownloadHistoryItem>, deletePhysicalFiles: Boolean = false) {
+        if (items.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val mediaStoreManager = application?.let { MediaStoreManager(it) }
-            for (item in items) {
-                if (deletePhysicalFiles && mediaStoreManager != null) {
-                    mediaStoreManager.deletePhysicalMedia(item.mediaUri, item.fileName)
+            if (!deletePhysicalFiles || application == null) {
+                for (item in items) {
+                    downloadRepository.deleteById(item.id)
                 }
-                downloadRepository.deleteById(item.id)
+                if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
+                    UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+                }
+                val count = items.size
+                val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+                val msg = locContext?.getString(R.string.bulk_delete_history_success, count)
+                    ?: "$count riwayat berhasil dihapus"
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                return@launch
             }
-            val count = items.size
-            val msg = if (deletePhysicalFiles) {
-                "$count file dan riwayat berhasil dihapus"
-            } else {
-                "$count riwayat berhasil dihapus"
+
+            val mediaStoreManager = MediaStoreManager(application)
+            when (val result = mediaStoreManager.deleteMultiplePhysicalMedia(items)) {
+                is BulkDeleteResult.Completed -> {
+                    for (item in items) {
+                        downloadRepository.deleteById(item.id)
+                    }
+                    if (downloadRepository.getAllHistoryList().isEmpty()) {
+                        UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
+                    }
+                    val count = items.size
+                    val locContext = LocaleHelper.getLocalizedContext(application)
+                    val msg = locContext.getString(R.string.bulk_delete_success, count)
+                    _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                }
+                is BulkDeleteResult.RequiresPermission -> {
+                    // Hapus item yang berhasil dihapus langsung dari database
+                    for (id in result.directlyDeletedIds) {
+                        downloadRepository.deleteById(id)
+                    }
+                    // Mintakan konfirmasi sistem untuk item yang tersisa
+                    _uiEvent.emit(
+                        HomeUiEvent.RequestDeletePermission(
+                            intentSender = result.intentSender,
+                            itemIds = result.idsNeedingPermission,
+                            isMultiple = items.size > 1,
+                        )
+                    )
+                }
             }
-            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+        }
+    }
+
+    fun confirmDeleteAfterPermission(ids: List<Long>, isMultiple: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            for (id in ids) {
+                downloadRepository.deleteById(id)
+            }
             if (application != null && downloadRepository.getAllHistoryList().isEmpty()) {
                 UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
             }
+            val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+            val msg = if (isMultiple) {
+                locContext?.getString(R.string.bulk_delete_success, ids.size)
+                    ?: "${ids.size} file dan riwayat berhasil dihapus"
+            } else {
+                locContext?.getString(R.string.delete_file_success)
+                    ?: "File dan riwayat berhasil dihapus"
+            }
+            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
         }
     }
 

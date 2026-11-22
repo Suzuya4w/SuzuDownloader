@@ -21,6 +21,7 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -157,6 +158,26 @@ fun MainApp(
         }
     }
 
+    var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var pendingDeleteIsMultiple by remember { mutableStateOf(false) }
+
+    val deletePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val ids = pendingDeleteIds
+            val isMult = pendingDeleteIsMultiple
+            pendingDeleteIds = emptyList()
+            pendingDeleteIsMultiple = false
+            homeViewModel.confirmDeleteAfterPermission(ids, isMult)
+        } else {
+            pendingDeleteIds = emptyList()
+            pendingDeleteIsMultiple = false
+            val locContext = LocaleHelper.getLocalizedContext(context)
+            Toast.makeText(context, locContext.getString(R.string.delete_permission_denied), Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(Unit) {
         val hasMissingPermission = permissionsToRequest.any { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
@@ -190,6 +211,16 @@ fun MainApp(
                 }
                 is HomeUiEvent.OpenMedia -> {
                     openMediaItem(context, event.item)
+                }
+                is HomeUiEvent.RequestDeletePermission -> {
+                    pendingDeleteIds = event.itemIds
+                    pendingDeleteIsMultiple = event.isMultiple
+                    try {
+                        val request = IntentSenderRequest.Builder(event.intentSender).build()
+                        deletePermissionLauncher.launch(request)
+                    } catch (_: Exception) {
+                        pendingDeleteIds = emptyList()
+                    }
                 }
                 else -> {}
             }

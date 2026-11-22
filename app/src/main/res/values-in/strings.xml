@@ -49,6 +49,16 @@
     <string name="bulk_delete_msg">Pilih cara penghapusan untuk item yang dipilih:</string>
     <string name="bulk_delete_history_only">Riwayat Saja (%d)</string>
     <string name="bulk_delete_files_and_history">File &amp; Riwayat (%d)</string>
+    <string name="confirm_delete_file_title">Hapus File Permanen?</string>
+    <string name="confirm_delete_file_msg">File \"%s\" akan dihapus secara permanen dari penyimpanan perangkat dan galeri. Tindakan ini tidak dapat dibatalkan.\n\nApakah Anda yakin ingin melanjutkan?</string>
+    <string name="confirm_delete_bulk_title">Hapus %d File Permanen?</string>
+    <string name="confirm_delete_bulk_msg">Sebanyak %d file yang dipilih akan dihapus secara permanen dari penyimpanan perangkat dan galeri. Tindakan ini tidak dapat dibatalkan.\n\nApakah Anda yakin ingin melanjutkan?</string>
+    <string name="action_delete_permanent">Hapus Permanen</string>
+    <string name="delete_permission_denied">Izin penghapusan dibatalkan atau ditolak</string>
+    <string name="delete_file_success">File dan riwayat berhasil dihapus</string>
+    <string name="delete_history_success">Riwayat berhasil dihapus</string>
+    <string name="bulk_delete_success">%d file dan riwayat berhasil dihapus</string>
+    <string name="bulk_delete_history_success">%d riwayat unduhan berhasil dihapus</string>
     <string name="file_not_found_title">File Tidak Ditemukan</string>
     <string name="file_not_found_desc">File fisik telah dihapus dari perangkat (misal melalui Google Foto atau File Manager).\n\nApakah Anda ingin menghapus kartu ini dari riwayat unduhan?</string>
     <string name="delete_from_history">Hapus dari Riwayat</string>

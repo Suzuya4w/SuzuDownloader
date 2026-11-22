@@ -45,8 +45,11 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -160,7 +163,9 @@ fun HomeScreen(
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
     var singleItemToDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var itemForDoubleConfirmDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    var itemsForDoubleConfirmBulkDelete by remember { mutableStateOf<List<DownloadHistoryItem>>(emptyList()) }
     var selectedItemForInfo by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     // Helper untuk mengekstrak list riwayat dari uiState
@@ -835,7 +840,7 @@ fun HomeScreen(
         }
     }
 
-    // Single Item Delete Confirmation Dialog
+    // Single Item Delete Confirmation Dialog (Pilih mode hapus)
     singleItemToDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { singleItemToDelete = null },
@@ -861,7 +866,7 @@ fun HomeScreen(
                         onClick = {
                             val toDelete = item
                             singleItemToDelete = null
-                            onDeleteItem(toDelete, true)
+                            itemForDoubleConfirmDelete = toDelete
                         },
                     ) {
                         Text(
@@ -874,7 +879,53 @@ fun HomeScreen(
         )
     }
 
-    // Bulk Delete Confirmation Dialog
+    // Single Item Double Confirmation Dialog (Konfirmasi permanen hapus file fisik)
+    itemForDoubleConfirmDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { itemForDoubleConfirmDelete = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.confirm_delete_file_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.confirm_delete_file_msg, item.fileName),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { itemForDoubleConfirmDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = item
+                        itemForDoubleConfirmDelete = null
+                        onDeleteItem(toDelete, true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.action_delete_permanent))
+                }
+            },
+        )
+    }
+
+    // Bulk Delete Confirmation Dialog (Pilih mode hapus massal)
     if (showBulkDeleteDialog && selectedIds.isNotEmpty()) {
         val itemsToDelete = filteredHistory.filter { selectedIds.contains(it.id) }
         AlertDialog(
@@ -901,9 +952,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             showBulkDeleteDialog = false
-                            isSelectionMode = false
-                            selectedIds = emptySet()
-                            onBulkDelete(itemsToDelete, true)
+                            itemsForDoubleConfirmBulkDelete = itemsToDelete
                         },
                     ) {
                         Text(
@@ -911,6 +960,55 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
+                }
+            },
+        )
+    }
+
+    // Bulk Delete Double Confirmation Dialog (Konfirmasi permanen hapus massal file fisik)
+    if (itemsForDoubleConfirmBulkDelete.isNotEmpty()) {
+        val count = itemsForDoubleConfirmBulkDelete.size
+        AlertDialog(
+            onDismissRequest = { itemsForDoubleConfirmBulkDelete = emptyList() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.confirm_delete_bulk_title, count),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.confirm_delete_bulk_msg, count),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { itemsForDoubleConfirmBulkDelete = emptyList() }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = itemsForDoubleConfirmBulkDelete
+                        itemsForDoubleConfirmBulkDelete = emptyList()
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                        onBulkDelete(toDelete, true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.action_delete_permanent))
                 }
             },
         )

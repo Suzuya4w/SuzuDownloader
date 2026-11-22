@@ -49,6 +49,16 @@
     <string name="bulk_delete_msg">Choose how you want to delete the selected items:</string>
     <string name="bulk_delete_history_only">History Only (%d)</string>
     <string name="bulk_delete_files_and_history">Files &amp; History (%d)</string>
+    <string name="confirm_delete_file_title">Permanently Delete File?</string>
+    <string name="confirm_delete_file_msg">The file \"%s\" will be permanently deleted from your device storage and gallery. This action cannot be undone.\n\nAre you sure you want to continue?</string>
+    <string name="confirm_delete_bulk_title">Permanently Delete %d Files?</string>
+    <string name="confirm_delete_bulk_msg">%d selected files will be permanently deleted from your device storage and gallery. This action cannot be undone.\n\nAre you sure you want to continue?</string>
+    <string name="action_delete_permanent">Delete Permanently</string>
+    <string name="delete_permission_denied">File deletion was cancelled or denied</string>
+    <string name="delete_file_success">File and history successfully deleted</string>
+    <string name="delete_history_success">History successfully deleted</string>
+    <string name="bulk_delete_success">%d files and history successfully deleted</string>
+    <string name="bulk_delete_history_success">%d download history records deleted</string>
     <string name="file_not_found_title">File Not Found</string>
     <string name="file_not_found_desc">The physical file has been deleted from your device storage (via Google Photos or File Manager).\n\nWould you like to remove this item from your download history?</string>
     <string name="delete_from_history">Remove from History</string>
