@@ -1,6 +1,8 @@
 package com.suzu.downloader.orchestrator
 
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -189,7 +191,9 @@ object QueueOrchestrator {
     }
 
     /**
-     * Mengatur trigger WorkManager untuk penjadwalan unduhan.
+     * Mengatur trigger WorkManager & AlarmManager untuk penjadwalan unduhan.
+     * Menggunakan dual-trigger: AlarmManager RTC_WAKEUP untuk membangunkan CPU dari Deep Doze,
+     * serta WorkManager untuk persistensi antar-reboot dan manajemen batasan jaringan.
      */
     fun scheduleTrigger(context: Context, targetTimestamp: Long) {
         val delayMs = (targetTimestamp - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -203,6 +207,27 @@ object QueueOrchestrator {
             ExistingWorkPolicy.REPLACE,
             workRequest,
         )
+
+        // AlarmManager Wakeup Trigger (bangun tepat waktu bahkan dalam Deep Doze / layar mati)
+        try {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+            if (alarmManager != null && targetTimestamp > System.currentTimeMillis()) {
+                val intent = Intent(context, com.suzu.downloader.receiver.ScheduleAlarmReceiver::class.java).apply {
+                    action = "com.suzu.downloader.ACTION_TRIGGER_SCHEDULE"
+                }
+                val pendingIntent = android.app.PendingIntent.getBroadcast(
+                    context,
+                    targetTimestamp.hashCode(),
+                    intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, targetTimestamp, pendingIntent)
+                } else {
+                    alarmManager.set(android.app.AlarmManager.RTC_WAKEUP, targetTimestamp, pendingIntent)
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     /**
@@ -216,6 +241,25 @@ object QueueOrchestrator {
         if (!task.workId.isNullOrBlank()) {
             try {
                 WorkManager.getInstance(context).cancelWorkById(UUID.fromString(task.workId))
+            } catch (_: Exception) {}
+        }
+
+        if (task.scheduledTime != null) {
+            try {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+                val intent = Intent(context, com.suzu.downloader.receiver.ScheduleAlarmReceiver::class.java).apply {
+                    action = "com.suzu.downloader.ACTION_TRIGGER_SCHEDULE"
+                }
+                val pendingIntent = android.app.PendingIntent.getBroadcast(
+                    context,
+                    task.scheduledTime.hashCode(),
+                    intent,
+                    android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                if (pendingIntent != null && alarmManager != null) {
+                    alarmManager.cancel(pendingIntent)
+                    pendingIntent.cancel()
+                }
             } catch (_: Exception) {}
         }
 

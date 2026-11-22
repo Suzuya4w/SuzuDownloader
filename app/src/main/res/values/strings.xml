@@ -278,9 +278,14 @@
     <string name="schedule_preset_2am">02:00 AM</string>
     <string name="schedule_preset_1h">+1 Hour</string>
     <string name="schedule_preset_3h">+3 Hours</string>
+    <string name="schedule_preset_custom">Custom Time…</string>
+    <string name="schedule_preset_custom_val">Custom: %s</string>
+    <string name="schedule_change_time">Change</string>
     <string name="schedule_network_label">Network Requirement</string>
-    <string name="schedule_network_any">Any Network (Mobile &amp; Wi-Fi)</string>
-    <string name="schedule_network_wifi">Wi-Fi Only (Save Data)</string>
+    <string name="schedule_network_any">Any Network</string>
+    <string name="schedule_network_wifi">Wi-Fi Only</string>
+    <string name="schedule_network_wifi_hint">Only starts when connected to Wi-Fi to save mobile data</string>
+    <string name="schedule_network_any_hint">Runs on any available network (mobile data or Wi-Fi)</string>
     <string name="schedule_action_confirm">Confirm Schedule</string>
     <string name="schedule_success_toast">Download scheduled for %1$s (%2$s)</string>
     <string name="status_scheduled_item">Scheduled: %1$s • %2$s</string>

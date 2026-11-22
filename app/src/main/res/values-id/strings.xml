@@ -271,9 +271,14 @@
     <string name="schedule_preset_2am">02:00 Dini Hari</string>
     <string name="schedule_preset_1h">+1 Jam ke Depan</string>
     <string name="schedule_preset_3h">+3 Jam ke Depan</string>
+    <string name="schedule_preset_custom">Pilih Jam…</string>
+    <string name="schedule_preset_custom_val">Kustom: %s</string>
+    <string name="schedule_change_time">Ubah</string>
     <string name="schedule_network_label">Syarat Jaringan</string>
-    <string name="schedule_network_any">Bebas (Semua Jaringan)</string>
-    <string name="schedule_network_wifi">Hanya Wi-Fi (Hemat Kuota)</string>
+    <string name="schedule_network_any">Semua Jaringan</string>
+    <string name="schedule_network_wifi">Hanya Wi-Fi</string>
+    <string name="schedule_network_wifi_hint">Hemat kuota seluler (hanya jalan saat terhubung Wi-Fi)</string>
+    <string name="schedule_network_any_hint">Berjalan di semua jaringan (kuota seluler maupun Wi-Fi)</string>
     <string name="schedule_action_confirm">Konfirmasi Jadwal</string>
     <string name="schedule_success_toast">Unduhan dijadwalkan pada %1$s (%2$s)</string>
     <string name="status_scheduled_item">Terjadwal: %1$s • %2$s</string>

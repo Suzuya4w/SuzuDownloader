@@ -77,6 +77,15 @@ class HomeViewModel(
 
     init {
         syncHistoryWithStorage()
+        viewModelScope.launch {
+            val app = application ?: return@launch
+            try {
+                val database = com.suzu.downloader.data.local.AppDatabase.getInstance(app)
+                val dao = database.downloadHistoryDao()
+                dao.activateScheduledTasks(System.currentTimeMillis())
+                QueueOrchestrator.dispatchNext(app)
+            } catch (_: Exception) {}
+        }
     }
 
     private val _fallbackViewMode = MutableStateFlow(HistoryViewMode.GRID)
