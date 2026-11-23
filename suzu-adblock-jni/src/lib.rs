@@ -3,6 +3,7 @@ use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use serde::Serialize;
+use std::sync::Mutex;
 
 #[derive(Serialize)]
 pub struct CosmeticPayload {
@@ -23,7 +24,7 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_creat
     };
 
     let engine = Engine::new_with_list_text(rules_str);
-    let boxed = Box::new(engine);
+    let boxed = Box::new(Mutex::new(engine));
     Box::into_raw(boxed) as jlong
 }
 
@@ -43,7 +44,7 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_creat
         return 0;
     }
 
-    let boxed = Box::new(engine);
+    let boxed = Box::new(Mutex::new(engine));
     Box::into_raw(boxed) as jlong
 }
 
@@ -56,7 +57,11 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_seria
     if engine_ptr == 0 {
         return std::ptr::null_mut();
     }
-    let engine = unsafe { &*(engine_ptr as *const Engine) };
+    let mutex = unsafe { &*(engine_ptr as *const Mutex<Engine>) };
+    let engine = match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     let serialized = engine.serialize();
 
     match env.byte_array_from_slice(&serialized) {
@@ -79,42 +84,38 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_shoul
         return JNI_FALSE;
     }
 
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let engine = unsafe { &*(engine_ptr as *const Engine) };
+    let url_str: String = match env.get_string(&url) {
+        Ok(s) => s.into(),
+        Err(_) => return JNI_FALSE,
+    };
+    let source_str: String = match env.get_string(&source_url) {
+        Ok(s) => s.into(),
+        Err(_) => return JNI_FALSE,
+    };
+    let type_str: String = match env.get_string(&request_type) {
+        Ok(s) => s.into(),
+        Err(_) => "other".to_string(),
+    };
+    let method_str: String = match env.get_string(&method) {
+        Ok(s) => s.into(),
+        Err(_) => "GET".to_string(),
+    };
 
-        let url_str: String = match env.get_string(&url) {
-            Ok(s) => s.into(),
-            Err(_) => return JNI_FALSE,
-        };
-        let source_str: String = match env.get_string(&source_url) {
-            Ok(s) => s.into(),
-            Err(_) => return JNI_FALSE,
-        };
-        let type_str: String = match env.get_string(&request_type) {
-            Ok(s) => s.into(),
-            Err(_) => "other".to_string(),
-        };
-        let method_str: String = match env.get_string(&method) {
-            Ok(s) => s.into(),
-            Err(_) => "GET".to_string(),
-        };
+    let req = match adblock::request::Request::new(&url_str, &source_str, &type_str, &method_str) {
+        Ok(r) => r,
+        Err(_) => return JNI_FALSE,
+    };
 
-        let req = match adblock::request::Request::new(&url_str, &source_str, &type_str, &method_str) {
-            Ok(r) => r,
-            Err(_) => return JNI_FALSE,
-        };
+    let mutex = unsafe { &*(engine_ptr as *const Mutex<Engine>) };
+    let engine = match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
 
-        let result = engine.check_network_request(&req);
-        if result.should_block() {
-            JNI_TRUE
-        } else {
-            JNI_FALSE
-        }
-    }));
-
-    match res {
-        Ok(b) => b,
-        Err(_) => JNI_FALSE,
+    if engine.check_network_request(&req).should_block() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
     }
 }
 
@@ -129,37 +130,34 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_getCo
         return std::ptr::null_mut();
     }
 
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let engine = unsafe { &*(engine_ptr as *const Engine) };
+    let url_str: String = match env.get_string(&url) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
 
-        let url_str: String = match env.get_string(&url) {
-            Ok(s) => s.into(),
-            Err(_) => return std::ptr::null_mut(),
-        };
+    let mutex = unsafe { &*(engine_ptr as *const Mutex<Engine>) };
+    let engine = match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
 
-        let resources = engine.url_cosmetic_resources(&url_str);
-        let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
-        selectors.sort();
+    let resources = engine.url_cosmetic_resources(&url_str);
+    let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
+    selectors.sort();
 
-        let payload = CosmeticPayload {
-            hide_selectors: selectors,
-            injected_script: resources.injected_script,
-            generichide: resources.generichide,
-        };
+    let payload = CosmeticPayload {
+        hide_selectors: selectors,
+        injected_script: resources.injected_script,
+        generichide: resources.generichide,
+    };
 
-        let json = match serde_json::to_string(&payload) {
-            Ok(j) => j,
-            Err(_) => return std::ptr::null_mut(),
-        };
+    let json = match serde_json::to_string(&payload) {
+        Ok(j) => j,
+        Err(_) => return std::ptr::null_mut(),
+    };
 
-        match env.new_string(json) {
-            Ok(s) => s.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        }
-    }));
-
-    match res {
-        Ok(p) => p,
+    match env.new_string(json) {
+        Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
 }
@@ -172,7 +170,7 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_destr
 ) {
     if engine_ptr != 0 {
         unsafe {
-            let _ = Box::from_raw(engine_ptr as *mut Engine);
+            let _ = Box::from_raw(engine_ptr as *mut Mutex<Engine>);
         }
     }
 }
@@ -189,11 +187,13 @@ mod tests {
 example.com##.ad-container
 ";
         let engine = Engine::new_with_list_text(rules);
-        let serialized = engine.serialize();
+        let mutex = Mutex::new(engine);
+        let serialized = mutex.lock().unwrap().serialize();
         assert!(!serialized.is_empty());
 
         let mut deserialized = Engine::default();
         deserialized.deserialize(&serialized).unwrap();
+        let mutex_deser = Mutex::new(deserialized);
 
         let req = adblock::request::Request::new(
             "https://doubleclick.net/ad.js",
@@ -201,14 +201,14 @@ example.com##.ad-container
             "script",
             "GET",
         ).unwrap();
-        assert!(deserialized.check_network_request(&req).should_block());
+        assert!(mutex_deser.lock().unwrap().check_network_request(&req).should_block());
 
-        let cosmetic = deserialized.url_cosmetic_resources("https://example.com");
+        let cosmetic = mutex_deser.lock().unwrap().url_cosmetic_resources("https://example.com");
         assert!(cosmetic.hide_selectors.contains(".ad-container"));
 
         // Test edge-case URLs
-        let _ = deserialized.url_cosmetic_resources("about:blank");
-        let _ = deserialized.url_cosmetic_resources("");
-        let _ = deserialized.url_cosmetic_resources("data:text/html,test");
+        let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("about:blank");
+        let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("");
+        let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("data:text/html,test");
     }
 }
