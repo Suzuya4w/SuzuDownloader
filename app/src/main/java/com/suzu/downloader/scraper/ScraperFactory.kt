@@ -14,6 +14,8 @@ object ScraperFactory {
     private val youTubeScraper by lazy { YouTubeScraper() }
     private val redditScraper by lazy { RedditScraper() }
     private val pinterestScraper by lazy { PinterestScraper() }
+    private val threadsScraper by lazy { ThreadsScraper() }
+    private val blueskyScraper by lazy { BlueskyScraper() }
     private val directLinkScraper by lazy { DirectLinkScraper() }
 
     fun getScraper(platform: SupportedPlatform): MediaScraper = when (platform) {
@@ -24,6 +26,8 @@ object ScraperFactory {
         SupportedPlatform.YOUTUBE -> youTubeScraper
         SupportedPlatform.REDDIT -> redditScraper
         SupportedPlatform.PINTEREST -> pinterestScraper
+        SupportedPlatform.THREADS -> threadsScraper
+        SupportedPlatform.BLUESKY -> blueskyScraper
         SupportedPlatform.DIRECT_LINK, SupportedPlatform.UNKNOWN -> directLinkScraper
     }
 

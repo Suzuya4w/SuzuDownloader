@@ -30,11 +30,32 @@ class InstagramScraper(
         Pattern.CASE_INSENSITIVE
     )
 
+    private val highlightPattern = Pattern.compile(
+        "/stories/highlights/([0-9a-zA-Z_-]+)",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val storyPattern = Pattern.compile(
+        "/stories/([a-zA-Z0-9_.-]+)(?:/([0-9]+))?",
+        Pattern.CASE_INSENSITIVE
+    )
+
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
+            val cookies = cookieProvider()?.takeIf { it.isNotBlank() }
+
+            // 0. Cek apakah URL merupakan Instagram Story atau Highlight
+            val highlightMatcher = highlightPattern.matcher(url)
+            val isHighlight = highlightMatcher.find()
+            val storyMatcher = storyPattern.matcher(url)
+            val isStory = !isHighlight && storyMatcher.find() && !url.contains("/stories/highlights/")
+
+            if (isHighlight || isStory) {
+                return@runCatching extractStoryOrHighlight(url, cookies, isHighlight, highlightMatcher, storyMatcher)
+            }
+
             val matcher = shortcodePattern.matcher(url)
             val shortcode = if (matcher.find()) matcher.group(1) ?: "IG_${System.currentTimeMillis()}" else "IG_${System.currentTimeMillis()}"
-            val cookies = cookieProvider()?.takeIf { it.isNotBlank() }
 
             // 1. Jika sesi login/cookies tersedia, coba panggil API endpoint Instagram terlebih dahulu
             //    (karena akun privat hanya bisa diekstraksi via sesi akun terautentikasi)
@@ -168,6 +189,276 @@ class InstagramScraper(
                 isCarousel = false,
             )
         }
+    }
+
+    /**
+     * Mengekstrak Instagram Stories atau Highlights via reels_media API.
+     * Memerlukan session cookies dari akun Instagram pengguna.
+     */
+    private fun extractStoryOrHighlight(
+        url: String,
+        cookies: String?,
+        isHighlight: Boolean,
+        highlightMatcher: java.util.regex.Matcher,
+        storyMatcher: java.util.regex.Matcher
+    ): MediaItem {
+        if (cookies.isNullOrBlank()) {
+            throw IOException("Mengunduh Instagram Stories atau Highlights memerlukan sesi login. Silakan login ke akun Instagram Anda di menu Pengaturan > Akun & Cookies.")
+        }
+
+        val reelId: String
+        val targetMediaId: String?
+        val identifier: String
+
+        if (isHighlight) {
+            val highlightId = highlightMatcher.group(1).orEmpty()
+            if (highlightId.isBlank()) {
+                throw IOException("ID Highlight Instagram tidak valid")
+            }
+            reelId = "highlight:$highlightId"
+            targetMediaId = extractQueryParam(url, "story_media_id")
+            identifier = "highlight_$highlightId"
+        } else {
+            val username = storyMatcher.group(1).orEmpty()
+            if (username.isBlank()) {
+                throw IOException("Username Instagram Story tidak valid")
+            }
+            targetMediaId = storyMatcher.group(2)?.takeIf { it.isNotBlank() }
+            identifier = username
+
+            // Resolusi username ke numeric user ID via web_profile_info
+            val numericUserId = fetchUserIdFromUsername(username, cookies)
+                ?: throw IOException("Tidak dapat menemukan ID pengguna untuk akun '@$username'. Akun mungkin diprivat, dinonaktifkan, atau sesi cookies Anda telah kadaluwarsa.")
+            reelId = numericUserId
+        }
+
+        val reelsJson = fetchReelsMedia(reelId, cookies)
+            ?: throw IOException("Gagal mengakses endpoint reels media Instagram. Pastikan akun Anda telah mem-follow akun ini jika privat.")
+
+        return parseReelsMediaResponse(reelsJson, reelId, targetMediaId, identifier)
+            ?: throw IOException("Tidak ada Story atau Highlight aktif yang ditemukan untuk tautan ini (mungkin telah kadaluwarsa lebih dari 24 jam atau telah dihapus).")
+    }
+
+    /**
+     * Mengambil numeric user ID dari username via endpoint web_profile_info.
+     */
+    fun fetchUserIdFromUsername(username: String, cookies: String): String? {
+        val profileUrl = "https://www.instagram.com/api/v1/users/web_profile_info/?username=$username"
+        val reqBuilder = Request.Builder()
+            .url(profileUrl)
+            .header("User-Agent", DESKTOP_USER_AGENT)
+            .header("Accept", "*/*")
+            .header("X-IG-App-ID", IG_APP_ID)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Referer", "https://www.instagram.com/$username/")
+            .header("Cookie", cookies)
+
+        val csrf = CookieStorageRepository.extractCookieValue(cookies, "csrftoken")
+        if (!csrf.isNullOrBlank()) {
+            reqBuilder.header("X-CSRFToken", csrf)
+        }
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    parseUserIdFromProfileJson(body)
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Mem-parsing numeric user ID dari JSON web_profile_info.
+     */
+    fun parseUserIdFromProfileJson(jsonStr: String): String? {
+        return runCatching {
+            val json = JSONObject(jsonStr)
+            json.optJSONObject("data")?.optJSONObject("user")?.optString("id")?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    /**
+     * Memanggil reels_media API untuk mengambil data Story/Highlight reel.
+     */
+    fun fetchReelsMedia(reelId: String, cookies: String): String? {
+        val reelsUrl = "https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$reelId"
+        val reqBuilder = Request.Builder()
+            .url(reelsUrl)
+            .header("User-Agent", DESKTOP_USER_AGENT)
+            .header("Accept", "*/*")
+            .header("X-IG-App-ID", IG_APP_ID)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Referer", "https://www.instagram.com/")
+            .header("Cookie", cookies)
+
+        val csrf = CookieStorageRepository.extractCookieValue(cookies, "csrftoken")
+        if (!csrf.isNullOrBlank()) {
+            reqBuilder.header("X-CSRFToken", csrf)
+        }
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.isSuccessful) {
+                    response.body?.string()
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Mem-parsing JSON respons dari endpoint reels_media.
+     */
+    fun parseReelsMediaResponse(
+        jsonStr: String,
+        reelId: String,
+        targetMediaId: String?,
+        identifier: String
+    ): MediaItem? {
+        return runCatching {
+            val root = JSONObject(jsonStr)
+
+            // Dapatkan objek reel dari "reels" atau "reels_media"
+            val reelObj = root.optJSONObject("reels")?.let { reels ->
+                reels.optJSONObject(reelId)
+                    ?: reels.optJSONObject(reelId.removePrefix("highlight:"))
+                    ?: reels.keys().asSequence().firstOrNull()?.let { reels.optJSONObject(it) }
+            } ?: root.optJSONArray("reels_media")?.optJSONObject(0) ?: return null
+
+            val itemsArray = reelObj.optJSONArray("items") ?: return null
+            if (itemsArray.length() == 0) return null
+
+            val itemsList = mutableListOf<JSONObject>()
+            for (i in 0 until itemsArray.length()) {
+                val item = itemsArray.optJSONObject(i) ?: continue
+                itemsList.add(item)
+            }
+
+            // Jika terdapat targetMediaId spesifik, cari item yang cocok
+            val matchedItem = if (!targetMediaId.isNullOrBlank()) {
+                itemsList.firstOrNull { item ->
+                    val pk = item.optString("pk")
+                    val id = item.optString("id")
+                    pk == targetMediaId || id.startsWith(targetMediaId)
+                }
+            } else {
+                null
+            }
+
+            // Jika hanya meminta 1 story tertentu yang cocok
+            if (matchedItem != null) {
+                return parseSingleStoryItem(matchedItem, identifier)
+            }
+
+            // Jika hanya ada 1 story dalam reel
+            if (itemsList.size == 1) {
+                return parseSingleStoryItem(itemsList.first(), identifier)
+            }
+
+            // Jika banyak story dan tidak ada filter spesifik, jadikan carousel / multi-media
+            val slideUrls = mutableListOf<String>()
+            var thumbUrl: String? = null
+            for (item in itemsList) {
+                val videoUrl = item.optJSONArray("video_versions")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                val imgUrl = item.optJSONObject("image_versions2")?.optJSONArray("candidates")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                val selected = videoUrl ?: imgUrl
+                if (selected != null) {
+                    slideUrls.add(selected)
+                    if (thumbUrl == null) thumbUrl = imgUrl ?: videoUrl
+                }
+            }
+
+            if (slideUrls.isNotEmpty()) {
+                val title = "Suzu_Instagram_Story_${identifier}_${System.currentTimeMillis()}.jpg"
+                return MediaItem(
+                    title = title,
+                    downloadUrls = slideUrls,
+                    isVideo = false,
+                    sourcePlatform = "Instagram",
+                    thumbnailUri = thumbUrl ?: slideUrls.first(),
+                    formatOptions = listOf(
+                        MediaFormatOption(
+                            id = "ig_story_all",
+                            label = "Unduh Semua Story (${slideUrls.size} Media)",
+                            downloadUrl = slideUrls.first(),
+                            isVideo = false,
+                            qualityLabel = "${slideUrls.size} Story",
+                        )
+                    ),
+                    isCarousel = true,
+                )
+            }
+
+            null
+        }.getOrNull()
+    }
+
+    private fun parseSingleStoryItem(item: JSONObject, identifier: String): MediaItem? {
+        val videoVersions = item.optJSONArray("video_versions")
+        val videoUrl = videoVersions?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+
+        val imageCandidates = item.optJSONObject("image_versions2")?.optJSONArray("candidates")
+        val imageUrl = imageCandidates?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+
+        val finalUrl = videoUrl ?: imageUrl ?: return null
+        val isVideo = videoUrl != null
+        val ext = if (isVideo) "mp4" else "jpg"
+        val itemId = item.optString("pk").takeIf { it.isNotBlank() } ?: item.optString("id").takeIf { it.isNotBlank() } ?: identifier
+        val title = "Suzu_Instagram_Story_${identifier}_${itemId}_${System.currentTimeMillis()}.$ext"
+
+        val formatOptions = mutableListOf<MediaFormatOption>()
+        if (isVideo) {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "ig_story_video",
+                    label = "Video Story (MP4)",
+                    downloadUrl = finalUrl,
+                    isVideo = true,
+                    qualityLabel = "MP4",
+                )
+            )
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "ig_story_audio",
+                    label = "Audio Saja (M4A)",
+                    downloadUrl = finalUrl,
+                    isVideo = false,
+                    qualityLabel = "Audio",
+                    ext = "m4a",
+                )
+            )
+        } else {
+            formatOptions.add(
+                MediaFormatOption(
+                    id = "ig_story_photo",
+                    label = "Foto Story (JPG)",
+                    downloadUrl = finalUrl,
+                    isVideo = false,
+                    qualityLabel = "JPG",
+                    ext = "jpg",
+                )
+            )
+        }
+
+        return MediaItem(
+            title = title,
+            downloadUrls = listOf(finalUrl),
+            isVideo = isVideo,
+            sourcePlatform = "Instagram",
+            thumbnailUri = imageUrl ?: finalUrl,
+            formatOptions = formatOptions,
+            isCarousel = false,
+        )
+    }
+
+    private fun extractQueryParam(url: String, paramName: String): String? {
+        val pattern = Pattern.compile("[?&]$paramName=([^&#]+)")
+        val matcher = pattern.matcher(url)
+        return if (matcher.find()) matcher.group(1) else null
     }
 
     /**

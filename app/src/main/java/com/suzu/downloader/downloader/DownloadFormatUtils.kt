@@ -167,6 +167,24 @@ object DownloadFormatUtils {
             }
         }
 
+        // 6. Threads: Suzu_Threads_C8xyz123_timestamp or Suzu_Threads_Carousel_C8xyz123_timestamp
+        if (cleanName.startsWith("Suzu_Threads_", ignoreCase = true)) {
+            val thRegex = Regex("""Threads_(?:Carousel_)?([a-zA-Z0-9_-]+)_""", RegexOption.IGNORE_CASE)
+            val match = thRegex.find(cleanName)
+            if (match != null) {
+                return "https://www.threads.net/t/${match.groupValues[1]}"
+            }
+        }
+
+        // 7. Bluesky: Suzu_Bluesky_3lb5dsvyzk22e_timestamp or Suzu_Bluesky_Carousel_3lb5dsvyzk22e_timestamp
+        if (cleanName.startsWith("Suzu_Bluesky_", ignoreCase = true)) {
+            val bskyRegex = Regex("""Bluesky_(?:Carousel_)?([a-zA-Z0-9_-]+)_""", RegexOption.IGNORE_CASE)
+            val match = bskyRegex.find(cleanName)
+            if (match != null) {
+                return "https://bsky.app/profile/user/post/${match.groupValues[1]}"
+            }
+        }
+
         return null
     }
 

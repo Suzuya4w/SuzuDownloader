@@ -128,6 +128,18 @@ class DownloadFormatUtilsTest {
             "https://x.com/i/status/179505174981829102",
             DownloadFormatUtils.resolveUrlFromFileName("Suzu_X_179505174981829102_1795227917438.mp4")
         )
+
+        // Threads
+        assertEquals(
+            "https://www.threads.net/t/C8xyz123abc",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Threads_C8xyz123abc_1795227917438.mp4")
+        )
+
+        // Bluesky
+        assertEquals(
+            "https://bsky.app/profile/user/post/3lb5dsvyzk22e",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Bluesky_3lb5dsvyzk22e_1795227917438.mp4")
+        )
     }
 
     @Test

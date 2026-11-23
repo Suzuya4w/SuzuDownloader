@@ -215,6 +215,8 @@ fun HomeScreen(
                 "YOUTUBE" -> item.platform == SupportedPlatform.YOUTUBE
                 "REDDIT" -> item.platform == SupportedPlatform.REDDIT
                 "PINTEREST" -> item.platform == SupportedPlatform.PINTEREST
+                "THREADS" -> item.platform == SupportedPlatform.THREADS
+                "BLUESKY" -> item.platform == SupportedPlatform.BLUESKY
                 "DIRECT" -> item.platform == SupportedPlatform.DIRECT_LINK
                 else -> true
             }
@@ -452,6 +454,8 @@ fun HomeScreen(
                 "YOUTUBE" to "YouTube",
                 "REDDIT" to "Reddit",
                 "PINTEREST" to "Pinterest",
+                "THREADS" to "Threads",
+                "BLUESKY" to "Bluesky",
                 "DIRECT" to stringResource(R.string.platform_direct),
             )
 

@@ -123,6 +123,8 @@ class DirectLinkScraperTest {
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.TIKTOK) is TikTokScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.X) is XScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.YOUTUBE) is YouTubeScraper)
+        assertTrue(ScraperFactory.getScraper(SupportedPlatform.THREADS) is ThreadsScraper)
+        assertTrue(ScraperFactory.getScraper(SupportedPlatform.BLUESKY) is BlueskyScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.DIRECT_LINK) is DirectLinkScraper)
 
         assertTrue(ScraperFactory.getScraperForUrl("https://instagram.com/reel/123") is InstagramScraper)
@@ -130,6 +132,8 @@ class DirectLinkScraperTest {
         assertTrue(ScraperFactory.getScraperForUrl("https://tiktok.com/@user/video/123") is TikTokScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://x.com/user/status/123") is XScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is YouTubeScraper)
+        assertTrue(ScraperFactory.getScraperForUrl("https://www.threads.net/@user/post/C_xyz123") is ThreadsScraper)
+        assertTrue(ScraperFactory.getScraperForUrl("https://bsky.app/profile/alice.bsky.social/post/3lb5") is BlueskyScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://example.com/file.zip") is DirectLinkScraper)
     }
 }

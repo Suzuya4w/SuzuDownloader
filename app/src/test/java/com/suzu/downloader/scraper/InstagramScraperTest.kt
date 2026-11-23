@@ -173,4 +173,146 @@ class InstagramScraperTest {
         assertTrue(item.isVideo)
         assertEquals("https://instagram.faal.net/graphql_video.mp4", item.downloadUrls.first())
     }
+
+    @Test
+    fun parseUserIdFromProfileJson_extractsNumericId() {
+        val json = """
+            {
+                "data": {
+                    "user": {
+                        "id": "1234567890",
+                        "username": "cristiano"
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val userId = scraper.parseUserIdFromProfileJson(json)
+        assertEquals("1234567890", userId)
+    }
+
+    @Test
+    fun parseReelsMediaResponse_singleStoryVideo_extractsVideoFormat() {
+        val json = """
+            {
+                "reels": {
+                    "1234567890": {
+                        "id": "1234567890",
+                        "items": [
+                            {
+                                "id": "33567890123456789_1234567890",
+                                "pk": "33567890123456789",
+                                "media_type": 2,
+                                "video_versions": [
+                                    {"url": "https://instagram.faal.net/story_video.mp4", "width": 1080, "height": 1920}
+                                ],
+                                "image_versions2": {
+                                    "candidates": [
+                                        {"url": "https://instagram.faal.net/story_thumb.jpg", "width": 1080, "height": 1920}
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val item = scraper.parseReelsMediaResponse(json, "1234567890", "33567890123456789", "cristiano")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isVideo)
+        assertEquals("https://instagram.faal.net/story_video.mp4", item.downloadUrls.first())
+        assertEquals("https://instagram.faal.net/story_thumb.jpg", item.thumbnailUri)
+        assertFalse(item.isCarousel)
+        assertTrue(item.formatOptions.any { it.id == "ig_story_video" })
+        assertTrue(item.formatOptions.any { it.id == "ig_story_audio" })
+    }
+
+    @Test
+    fun parseReelsMediaResponse_highlightWithSpecificMediaId_filtersExactItem() {
+        val json = """
+            {
+                "reels": {
+                    "highlight:17987654321012345": {
+                        "id": "highlight:17987654321012345",
+                        "items": [
+                            {
+                                "id": "11111111_123",
+                                "pk": "11111111",
+                                "image_versions2": {
+                                    "candidates": [{"url": "https://instagram.faal.net/hl_item_1.jpg"}]
+                                }
+                            },
+                            {
+                                "id": "22222222_123",
+                                "pk": "22222222",
+                                "video_versions": [{"url": "https://instagram.faal.net/hl_item_2.mp4"}],
+                                "image_versions2": {
+                                    "candidates": [{"url": "https://instagram.faal.net/hl_item_2_thumb.jpg"}]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val item = scraper.parseReelsMediaResponse(json, "highlight:17987654321012345", "22222222", "highlight_17987654321012345")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isVideo)
+        assertEquals("https://instagram.faal.net/hl_item_2.mp4", item.downloadUrls.first())
+        assertFalse(item.isCarousel)
+    }
+
+    @Test
+    fun parseReelsMediaResponse_multipleStoriesNoFilter_extractsAsCarousel() {
+        val json = """
+            {
+                "reels": {
+                    "99999999": {
+                        "id": "99999999",
+                        "items": [
+                            {
+                                "id": "story_1",
+                                "pk": "1",
+                                "image_versions2": {
+                                    "candidates": [{"url": "https://instagram.faal.net/story_1.jpg"}]
+                                }
+                            },
+                            {
+                                "id": "story_2",
+                                "pk": "2",
+                                "video_versions": [{"url": "https://instagram.faal.net/story_2.mp4"}]
+                            }
+                        ]
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val item = scraper.parseReelsMediaResponse(json, "99999999", null, "testuser")
+        assertNotNull(item)
+        item!!
+
+        assertTrue(item.isCarousel)
+        assertEquals(2, item.downloadUrls.size)
+        assertEquals("https://instagram.faal.net/story_1.jpg", item.downloadUrls[0])
+        assertEquals("https://instagram.faal.net/story_2.mp4", item.downloadUrls[1])
+        assertTrue(item.formatOptions.any { it.id == "ig_story_all" })
+    }
+
+    @Test
+    fun extract_storyWithoutCookies_returnsFailureWithLoginInstructions() = kotlinx.coroutines.runBlocking {
+        val unauthenticatedScraper = InstagramScraper(cookieProvider = { null })
+        val result = unauthenticatedScraper.extract("https://www.instagram.com/stories/cristiano/33567890123456789/")
+
+        assertTrue(result.isFailure)
+        val exception = result.exceptionOrNull()
+        assertNotNull(exception)
+        assertTrue(exception!!.message!!.contains("Pengaturan > Akun & Cookies"))
+    }
 }

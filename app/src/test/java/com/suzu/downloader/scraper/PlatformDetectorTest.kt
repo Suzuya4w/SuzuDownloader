@@ -117,6 +117,35 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_threadsUrls_returnsThreads() {
+        val urls = listOf(
+            "https://www.threads.net/@user/post/C_xyz123abc",
+            "https://threads.net/t/C_xyz123abc",
+            "https://threads.com/@user/post/C_xyz123abc",
+            "https://www.threads.com/t/C_xyz123abc",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai THREADS: $url", SupportedPlatform.THREADS, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_blueskyUrls_returnsBluesky() {
+        val urls = listOf(
+            "https://bsky.app/profile/alice.bsky.social/post/3lb5dsvyzk22e",
+            "https://bsky.social/profile/nytimes.com/post/3lb5dsvyzk22e",
+            "https://staging.bsky.app/profile/user.bsky.social/post/12345",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai BLUESKY: $url", SupportedPlatform.BLUESKY, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_directLinks_returnsDirectLink() {
         val urls = listOf(
             "https://example.com/files/installer.apk",
@@ -159,6 +188,9 @@ class PlatformDetectorTest {
             "https://v.redd.it/abcdefg/DASH_720.mp4",
             "https://i.redd.it/abcdefg.jpg",
             "https://i.pinimg.com/originals/ab/cd/ef/abcdef.jpg",
+            "https://video.bsky.app/watch/did%3Aplc%3A123/playlist.m3u8",
+            "https://cdn.bsky.network/img/feed_fullsize/plain/did:plc:123/bafk.jpeg",
+            "https://scontent.threads.net/v/t51.2885-15/123_n.mp4",
         )
 
         socialCdnUrls.forEach { url ->

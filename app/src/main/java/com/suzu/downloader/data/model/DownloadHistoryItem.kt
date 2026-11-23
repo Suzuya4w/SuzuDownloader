@@ -13,6 +13,8 @@ enum class SupportedPlatform(val displayName: String) {
     YOUTUBE("YouTube"),
     REDDIT("Reddit"),
     PINTEREST("Pinterest"),
+    THREADS("Threads"),
+    BLUESKY("Bluesky"),
     DIRECT_LINK("Direct"),
     UNKNOWN("Other");
 

@@ -60,6 +60,16 @@ fun PlatformBadge(
             Color.White,
             "Pinterest",
         )
+        SupportedPlatform.THREADS -> Triple(
+            Color(0xFF101010),
+            Color.White,
+            "Threads",
+        )
+        SupportedPlatform.BLUESKY -> Triple(
+            Color(0xFF0085FF),
+            Color.White,
+            "Bluesky",
+        )
         SupportedPlatform.DIRECT_LINK -> Triple(
             Color(0xFF2563EB),
             Color.White,
