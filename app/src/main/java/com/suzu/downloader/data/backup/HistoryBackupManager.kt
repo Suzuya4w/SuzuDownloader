@@ -96,9 +96,9 @@ object HistoryBackupManager {
                 val originalMediaUri = obj.optString("mediaUri", "")
                 val sourceUrl = obj.optString("sourceUrl", "").ifBlank { null }
 
-                // Cek apakah file fisik masih ada di storage HP saat ini
-                val existsLocally = mediaStoreManager.checkMediaExists(originalMediaUri)
-                val finalMediaUri = if (existsLocally) originalMediaUri else ""
+                // Cek apakah file fisik masih ada di storage HP saat ini (via URI atau nama file)
+                val resolvedUri = mediaStoreManager.findMediaStoreUri(originalMediaUri, fileName)
+                val finalMediaUri = resolvedUri?.toString() ?: ""
 
                 val entity = DownloadHistoryEntity(
                     id = 0L, // Auto-generate ID baru di database lokal untuk mencegah bentrok

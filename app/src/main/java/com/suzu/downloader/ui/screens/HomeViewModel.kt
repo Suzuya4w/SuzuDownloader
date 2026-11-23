@@ -17,6 +17,7 @@ import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.PreviewItemState
 import com.suzu.downloader.data.model.UnifiedPreviewSheetState
+import com.suzu.downloader.data.model.toEntity
 import com.suzu.downloader.data.model.toHistoryItem
 import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
@@ -449,18 +450,44 @@ class HomeViewModel(
                     }
                 }
 
-                // 2. Auto-Prune (Bersihkan riwayat yatim jika file fisik hilang dan tidak ada URL sumber)
+                // 2. Auto-Prune & Auto-Heal (Sinkronkan status file fisik dan pulihkan URI yang hilang/kosong)
                 for (item in validList) {
-                    val mediaExists = mediaStoreManager.checkMediaExists(item.mediaUri)
-                    if (item.status == "COMPLETED" && !mediaExists) {
-                        if (item.sourceUrl.isNullOrBlank()) {
-                            downloadRepository.deleteById(item.id)
-                            seenFileNames.remove(item.fileName.lowercase().trim())
-                        } else if (item.mediaUri.isNotBlank()) {
-                            // Kosongkan mediaUri agar UI menampilkan status / tombol Unduh Ulang
-                            downloadRepository.insert(item.copy(mediaUri = ""))
+                    val activeUri = mediaStoreManager.findMediaStoreUri(item.mediaUri, item.fileName)
+                    val mediaExists = activeUri != null
+
+                    if (item.status == "COMPLETED") {
+                        if (mediaExists) {
+                            val activeUriStr = activeUri.toString()
+                            val isMediaUriMissing = item.mediaUri.isBlank()
+                            val isThumbMissing = item.thumbnailUri.isNullOrBlank() ||
+                                    (!item.thumbnailUri.startsWith("http://", ignoreCase = true) &&
+                                     !item.thumbnailUri.startsWith("https://", ignoreCase = true) &&
+                                     item.thumbnailUri != activeUriStr)
+
+                            if (isMediaUriMissing || item.mediaUri != activeUriStr || isThumbMissing) {
+                                val healedItem = item.copy(
+                                    mediaUri = activeUriStr,
+                                    thumbnailUri = if (item.thumbnailUri.isNullOrBlank() ||
+                                        (!item.thumbnailUri.startsWith("http://", ignoreCase = true) && !item.thumbnailUri.startsWith("https://", ignoreCase = true))) {
+                                        activeUriStr
+                                    } else {
+                                        item.thumbnailUri
+                                    }
+                                )
+                                downloadRepository.insert(healedItem)
+                            }
+                        } else {
+                            if (item.sourceUrl.isNullOrBlank()) {
+                                downloadRepository.deleteById(item.id)
+                                seenFileNames.remove(item.fileName.lowercase().trim())
+                            } else if (item.mediaUri.isNotBlank()) {
+                                // Kosongkan mediaUri agar UI menampilkan status / tombol Unduh Ulang
+                                downloadRepository.insert(item.copy(mediaUri = ""))
+                            }
                         }
-                    } else if (item.sourceUrl.isNullOrBlank()) {
+                    }
+
+                    if (item.sourceUrl.isNullOrBlank()) {
                         val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
                         if (restoredUrl != null) {
                             downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
@@ -1000,12 +1027,19 @@ class HomeViewModel(
             return
         }
         viewModelScope.launch {
-            val exists = if (application != null) {
-                MediaStoreManager(application).checkMediaExists(item.mediaUri)
-            } else true
+            val app = application
+            val mediaStoreManager = if (app != null) MediaStoreManager(app) else null
+            val activeUri = mediaStoreManager?.findMediaStoreUri(item.mediaUri, item.fileName)
+            val exists = activeUri != null
 
             if (exists) {
-                _uiEvent.emit(HomeUiEvent.OpenMedia(item))
+                val activeUriStr = activeUri.toString()
+                val updatedItem = if (item.mediaUri != activeUriStr) {
+                    val newItem = item.copy(mediaUri = activeUriStr)
+                    downloadRepository.insert(newItem.toEntity())
+                    newItem
+                } else item
+                _uiEvent.emit(HomeUiEvent.OpenMedia(updatedItem))
             } else if (!item.sourceUrl.isNullOrBlank()) {
                 // File fisik belum ada / dipulihkan dari cadangan -> unduh ulang!
                 val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }

@@ -70,32 +70,10 @@ class MediaStoreManager(private val context: Context) {
 
     /**
      * Memeriksa apakah file fisik media masih eksis di memori perangkat
-     * atau telah dihapus manual oleh pengguna (misal lewat Google Foto / File Manager / ZArchiver).
+     * (baik via URI MediaStore, SAF, maupun file langsung di direktori publik).
      */
-    fun checkMediaExists(mediaUriString: String?): Boolean {
-        if (mediaUriString.isNullOrBlank()) return false
-        return try {
-            val uri = Uri.parse(mediaUriString)
-            if (uri.scheme.equals("file", ignoreCase = true)) {
-                val file = File(uri.path.orEmpty())
-                file.exists() && file.length() > 0L
-            } else {
-                val existsInDb = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { cursor ->
-                    cursor.moveToFirst()
-                } ?: false
-                if (!existsInDb) return false
-
-                // Verifikasi keberadaan file fisik riil jika dihapus via aplikasi pihak ketiga (ZArchiver, dll)
-                // Membuka InputStream akan melempar FileNotFoundException jika file fisik telah dihapus dari filesystem.
-                try {
-                    context.contentResolver.openInputStream(uri)?.use { true } ?: false
-                } catch (_: Exception) {
-                    false
-                }
-            }
-        } catch (_: Exception) {
-            false
-        }
+    fun checkMediaExists(mediaUriString: String?, fileName: String? = null): Boolean {
+        return findMediaStoreUri(mediaUriString, fileName) != null
     }
 
     /**
@@ -299,6 +277,7 @@ class MediaStoreManager(private val context: Context) {
 
     /**
      * Mencari URI MediaStore yang sesuai untuk file tertentu berdasarkan URI atau DISPLAY_NAME.
+     * Mampu menelusuri database MediaStore, dokumen SAF, maupun file langsung di direktori publik (termasuk subfolder).
      */
     fun findMediaStoreUri(mediaUriString: String?, fileName: String?): Uri? {
         val resolver = context.contentResolver
@@ -307,10 +286,17 @@ class MediaStoreManager(private val context: Context) {
         if (!mediaUriString.isNullOrBlank()) {
             try {
                 val uri = Uri.parse(mediaUriString)
-                if (DocumentsContract.isDocumentUri(context, uri)) {
-                    return uri
-                }
-                if (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true)) {
+                if (uri.scheme.equals("file", ignoreCase = true)) {
+                    val file = File(uri.path.orEmpty())
+                    if (file.exists() && file.length() > 0L) return uri
+                } else if (DocumentsContract.isDocumentUri(context, uri)) {
+                    val exists = try {
+                        resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use {
+                            it.moveToFirst()
+                        } ?: false
+                    } catch (_: Exception) { false }
+                    if (exists) return uri
+                } else if (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true)) {
                     val exists = resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
                         it.moveToFirst()
                     } ?: false
@@ -332,6 +318,7 @@ class MediaStoreManager(private val context: Context) {
             }
             collections.add(MediaStore.Files.getContentUri("external"))
 
+            // A. Pencarian exact match
             for (collection in collections) {
                 try {
                     resolver.query(
@@ -348,13 +335,66 @@ class MediaStoreManager(private val context: Context) {
                     }
                 } catch (_: Exception) {}
             }
+
+            // B. Pencarian prefix match (jika Android MediaStore menambahkan suffix " (1)" akibat bentrok nama)
+            val baseName = targetName.substringBeforeLast('.')
+            val ext = targetName.substringAfterLast('.', "")
+            if (baseName.isNotBlank()) {
+                for (collection in collections) {
+                    try {
+                        resolver.query(
+                            collection,
+                            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                            arrayOf("$baseName%"),
+                            null
+                        )?.use { cursor ->
+                            val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                            while (cursor.moveToNext()) {
+                                val name = cursor.getString(nameCol)
+                                if (name != null && (name.equals(targetName, ignoreCase = true) || (ext.isNotBlank() && name.endsWith(ext, ignoreCase = true)))) {
+                                    val id = cursor.getLong(idCol)
+                                    return ContentUris.withAppendedId(collection, id)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+
+            // C. Cek keberadaan file langsung di direktori publik perangkat (termasuk subfolder platform)
+            val publicDirs = listOf(
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "SuzuDownloader"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SuzuDownloader"),
+            )
+            for (dir in publicDirs) {
+                try {
+                    if (!dir.exists()) continue
+                    val directFile = File(dir, targetName)
+                    if (directFile.exists() && directFile.length() > 0L) {
+                        return Uri.fromFile(directFile)
+                    }
+                    val subDirs = dir.listFiles { f -> f.isDirectory }
+                    if (subDirs != null) {
+                        for (sub in subDirs) {
+                            val subFile = File(sub, targetName)
+                            if (subFile.exists() && subFile.length() > 0L) {
+                                return Uri.fromFile(subFile)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
         }
 
         return null
     }
 
     /**
-     * Memeriksa keberadaan file langsung di direktori publik perangkat.
+     * Memeriksa keberadaan file langsung di direktori publik perangkat (termasuk subdirektori platform).
      */
     fun checkDirectFileExists(fileName: String): Boolean {
         val publicDirs = listOf(
@@ -365,8 +405,16 @@ class MediaStoreManager(private val context: Context) {
         )
         for (dir in publicDirs) {
             try {
+                if (!dir.exists()) continue
                 val candidate = File(dir, fileName)
                 if (candidate.exists() && candidate.length() > 0L) return true
+                val subDirs = dir.listFiles { f -> f.isDirectory }
+                if (subDirs != null) {
+                    for (sub in subDirs) {
+                        val subCandidate = File(sub, fileName)
+                        if (subCandidate.exists() && subCandidate.length() > 0L) return true
+                    }
+                }
             } catch (_: Exception) {}
         }
         return false
