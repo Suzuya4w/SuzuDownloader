@@ -73,6 +73,8 @@
     <string name="section_background_service">Layanan Latar Belakang</string>
     <string name="standby_notification">Notifikasi Siaga</string>
     <string name="standby_notification_desc">Tampilkan notifikasi tempel cepat &amp; unduh di panel notifikasi</string>
+    <string name="setting_auto_detect_clipboard">Deteksi tautan papan klip</string>
+    <string name="setting_auto_detect_clipboard_desc">Deteksi otomatis tautan video atau media yang disalin saat membuka aplikasi</string>
     <string name="section_network">Jaringan &amp; Kuota</string>
     <string name="download_wifi_only">Hanya unduh lewat Wi-Fi</string>
     <string name="download_wifi_only_desc">Batasi pengunduhan hanya saat terhubung ke Wi-Fi untuk menghemat kuota seluler</string>

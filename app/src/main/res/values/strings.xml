@@ -73,6 +73,8 @@
     <string name="section_background_service">Background Service</string>
     <string name="standby_notification">Standby Notification</string>
     <string name="standby_notification_desc">Keep persistent notification for quick paste &amp; download</string>
+    <string name="setting_auto_detect_clipboard">Auto-detect clipboard link</string>
+    <string name="setting_auto_detect_clipboard_desc">Automatically detect copied video or media links when opening the app</string>
     <string name="section_network">Network &amp; Data</string>
     <string name="download_wifi_only">Download via Wi-Fi only</string>
     <string name="download_wifi_only_desc">Save mobile data by restricting downloads to Wi-Fi connections only</string>

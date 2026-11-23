@@ -1,7 +1,11 @@
 package com.suzu.downloader.ui.screens
 
+import android.Manifest
 import android.app.Application
 import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -512,7 +516,8 @@ class HomeViewModel(
                 //    - ATAU belum pernah melakukan initial scan
                 val isDbEmpty = validList.isEmpty()
                 val isExplicitlyCleared = UserPreferencesRepository.isHistoryExplicitlyClearedSync(application)
-                val shouldRestore = forceRestore || (!UserPreferencesRepository.hasCompletedInitialScanSync(application) && !isExplicitlyCleared) || (isDbEmpty && !isExplicitlyCleared)
+                val hasPermission = hasStoragePermission()
+                val shouldRestore = (forceRestore || (!UserPreferencesRepository.hasCompletedInitialScanSync(application) && !isExplicitlyCleared) || (isDbEmpty && !isExplicitlyCleared)) && hasPermission
                 if (shouldRestore) {
                     val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
                     var restoredCount = 0
@@ -526,7 +531,9 @@ class HomeViewModel(
                             restoredCount++
                         }
                     }
-                    UserPreferencesRepository.setInitialScanDoneSync(application, true)
+                    if (hasPermission) {
+                        UserPreferencesRepository.setInitialScanDoneSync(application, true)
+                    }
                     UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
                     if (forceRestore) {
                         val msg = if (restoredCount > 0) {
@@ -540,6 +547,16 @@ class HomeViewModel(
             } finally {
                 isSyncing.set(false)
             }
+        }
+    }
+
+    private fun hasStoragePermission(): Boolean {
+        val app = application ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
     }
 

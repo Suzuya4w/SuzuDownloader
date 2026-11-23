@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.videoFrameMicros
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaTypeCategory
@@ -130,6 +131,11 @@ fun DownloadHistoryCard(
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(thumbnailSource)
+                            .apply {
+                                if (item.isVideo) {
+                                    videoFrameMicros(1_000_000L)
+                                }
+                            }
                             .crossfade(enable = true)
                             .build(),
                         contentDescription = item.fileName,

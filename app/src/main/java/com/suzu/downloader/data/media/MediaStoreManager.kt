@@ -141,6 +141,7 @@ class MediaStoreManager(private val context: Context) {
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.RELATIVE_PATH,
                 MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.SIZE,
             )
         } else {
             arrayOf(
@@ -148,6 +149,7 @@ class MediaStoreManager(private val context: Context) {
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATA,
                 MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.SIZE,
             )
         }
 
@@ -169,6 +171,7 @@ class MediaStoreManager(private val context: Context) {
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
@@ -177,6 +180,7 @@ class MediaStoreManager(private val context: Context) {
                     if (!seenFileNames.add(normalizedKey)) continue
 
                     val dateAdded = if (dateCol != -1) cursor.getLong(dateCol) * 1000L else System.currentTimeMillis()
+                    val sizeBytes = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
                     val itemUri = ContentUris.withAppendedId(contentUri, mediaId)
                     val platform = resolvePlatformFromFileName(displayName)
 
@@ -187,6 +191,8 @@ class MediaStoreManager(private val context: Context) {
                         mediaUri = itemUri.toString(),
                         isVideo = isVideo,
                         timestamp = dateAdded,
+                        downloadedBytes = sizeBytes,
+                        totalBytes = sizeBytes,
                     )
                     into.add(entity)
                 }

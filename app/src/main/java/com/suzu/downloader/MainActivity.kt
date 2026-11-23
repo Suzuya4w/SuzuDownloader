@@ -118,6 +118,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun checkClipboardForUrl() {
+        if (!UserPreferencesRepository.isAutoDetectClipboardSync(this)) return
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
             if (!clipboard.hasPrimaryClip()) return
@@ -177,9 +178,12 @@ fun MainApp(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        // Segera sinkronkan riwayat dengan penyimpanan saat izin telah diputuskan
-        homeViewModel.syncHistoryWithStorage()
+    ) { permissions ->
+        // Segera pulihkan dan sinkronkan riwayat dengan penyimpanan saat izin telah diberikan
+        val anyGranted = permissions.values.any { it }
+        if (anyGranted) {
+            homeViewModel.syncHistoryWithStorage(forceRestore = true)
+        }
     }
 
     val openFolderLauncher = rememberLauncherForActivityResult(
@@ -480,6 +484,7 @@ fun MainApp(
                         SettingsScreen(
                             modifier = Modifier.fillMaxSize(),
                             standbyNotificationEnabled = settingsUiState.standbyNotificationEnabled,
+                            autoDetectClipboardEnabled = settingsUiState.autoDetectClipboardEnabled,
                             downloadOnlyWifi = settingsUiState.downloadOnlyWifi,
                             maxConcurrentDownloads = settingsUiState.maxConcurrentDownloads,
                             downloadThreads = settingsUiState.downloadThreads,
@@ -491,6 +496,7 @@ fun MainApp(
                             updateInfo = settingsUiState.updateInfo,
                             onNavigateBack = { currentScreen = Screen.HOME },
                             onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
+                            onAutoDetectClipboardToggle = settingsViewModel::setAutoDetectClipboardEnabled,
                             onDownloadOnlyWifiToggle = settingsViewModel::setDownloadOnlyWifi,
                             onMaxConcurrentSelected = settingsViewModel::setMaxConcurrentDownloads,
                             onDownloadThreadsSelected = settingsViewModel::setDownloadThreads,

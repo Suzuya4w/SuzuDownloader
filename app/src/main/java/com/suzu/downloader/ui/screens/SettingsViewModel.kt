@@ -38,6 +38,7 @@ data class SettingsUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val standbyNotificationEnabled: Boolean = true,
+    val autoDetectClipboardEnabled: Boolean = true,
     val isCheckingUpdate: Boolean = false,
     val updateInfo: UpdateInfo? = null,
     val downloadOnlyWifi: Boolean = false,
@@ -105,6 +106,7 @@ class SettingsViewModel(
         preferencesRepository.groupByPlatform,
         preferencesRepository.downloadThreads,
         preferencesRepository.fileNameTemplate,
+        preferencesRepository.autoDetectClipboardEnabled,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
@@ -113,10 +115,12 @@ class SettingsViewModel(
         val groupByPlat = args[11] as? Boolean ?: false
         val threads = args[12] as? Int ?: 4
         val namingTmpl = args[13] as? String ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE
+        val autoDetect = args[14] as? Boolean ?: true
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
             standbyNotificationEnabled = args[2] as Boolean,
+            autoDetectClipboardEnabled = autoDetect,
             downloadOnlyWifi = args[3] as Boolean,
             customDownloadFolderUri = customUri,
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(customUri),
@@ -143,6 +147,7 @@ class SettingsViewModel(
             groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
             downloadThreads = application?.let { UserPreferencesRepository.getDownloadThreadsSync(it) } ?: 4,
             fileNameTemplate = application?.let { UserPreferencesRepository.getFileNameTemplateSync(it) } ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
+            autoDetectClipboardEnabled = application?.let { UserPreferencesRepository.isAutoDetectClipboardSync(it) } ?: true,
         ),
     )
 
@@ -167,6 +172,12 @@ class SettingsViewModel(
     fun setFileNameTemplate(template: String) {
         viewModelScope.launch {
             preferencesRepository.setFileNameTemplate(template)
+        }
+    }
+
+    fun setAutoDetectClipboardEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoDetectClipboardEnabled(enabled)
         }
     }
 

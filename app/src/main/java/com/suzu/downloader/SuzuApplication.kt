@@ -83,7 +83,19 @@ class SuzuApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .components {
+                add(com.suzu.downloader.ui.util.MediaStoreVideoThumbnailFetcher.Factory(this@SuzuApplication))
                 add(VideoFrameDecoder.Factory())
+            }
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizePercent(0.05)
+                    .build()
             }
             .crossfade(true)
             .build()

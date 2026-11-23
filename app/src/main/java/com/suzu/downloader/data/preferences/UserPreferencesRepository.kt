@@ -60,6 +60,23 @@ class UserPreferencesRepository(
         private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
         const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
         private const val KEY_GROUP_BY_PLATFORM = "group_by_platform"
+        private const val KEY_AUTO_DETECT_CLIPBOARD = "auto_detect_clipboard"
+
+        fun isAutoDetectClipboardSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_AUTO_DETECT_CLIPBOARD, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveAutoDetectClipboardSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_AUTO_DETECT_CLIPBOARD, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun isGroupByPlatformSync(context: Context): Boolean {
             return try {
@@ -302,6 +319,7 @@ class UserPreferencesRepository(
     private object PreferencesKeys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val STANDBY_NOTIFICATION = booleanPreferencesKey("standby_notification")
+        val AUTO_DETECT_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val HISTORY_VIEW_MODE = stringPreferencesKey("history_view_mode")
         val HISTORY_SORT_MODE = stringPreferencesKey("history_sort_mode")
@@ -349,6 +367,20 @@ class UserPreferencesRepository(
         }
         .map { preferences ->
             preferences[PreferencesKeys.STANDBY_NOTIFICATION] ?: true
+        }
+
+    val autoDetectClipboardEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.AUTO_DETECT_CLIPBOARD]
+                ?: context?.let { isAutoDetectClipboardSync(it) }
+                ?: true
         }
 
     val appLanguage: Flow<AppLanguage> = dataStore.data
@@ -458,6 +490,13 @@ class UserPreferencesRepository(
     suspend fun setStandbyNotificationEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.STANDBY_NOTIFICATION] = enabled
+        }
+    }
+
+    suspend fun setAutoDetectClipboardEnabled(enabled: Boolean) {
+        context?.let { saveAutoDetectClipboardSync(it, enabled) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.AUTO_DETECT_CLIPBOARD] = enabled
         }
     }
 

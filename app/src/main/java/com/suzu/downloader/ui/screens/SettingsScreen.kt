@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -108,6 +109,7 @@ fun AppLanguage.getLabel(): String = when (this) {
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     standbyNotificationEnabled: Boolean = true,
+    autoDetectClipboardEnabled: Boolean = true,
     downloadOnlyWifi: Boolean = false,
     maxConcurrentDownloads: Int = 2,
     downloadThreads: Int = 4,
@@ -119,6 +121,7 @@ fun SettingsScreen(
     updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
+    onAutoDetectClipboardToggle: (Boolean) -> Unit = {},
     onDownloadOnlyWifiToggle: (Boolean) -> Unit = {},
     onMaxConcurrentSelected: (Int) -> Unit = {},
     onDownloadThreadsSelected: (Int) -> Unit = {},
@@ -205,6 +208,32 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         onStandbyNotificationToggle(!standbyNotificationEnabled)
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.setting_auto_detect_clipboard))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.setting_auto_detect_clipboard_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentPaste,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = autoDetectClipboardEnabled,
+                            onCheckedChange = onAutoDetectClipboardToggle,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        onAutoDetectClipboardToggle(!autoDetectClipboardEnabled)
                     },
                 )
             }
