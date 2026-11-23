@@ -125,6 +125,8 @@ class DirectLinkScraperTest {
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.YOUTUBE) is YouTubeScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.THREADS) is ThreadsScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.BLUESKY) is BlueskyScraper)
+        assertTrue(ScraperFactory.getScraper(SupportedPlatform.SOUNDCLOUD) is SoundCloudScraper)
+        assertTrue(ScraperFactory.getScraper(SupportedPlatform.BANDCAMP) is BandcampScraper)
         assertTrue(ScraperFactory.getScraper(SupportedPlatform.DIRECT_LINK) is DirectLinkScraper)
 
         assertTrue(ScraperFactory.getScraperForUrl("https://instagram.com/reel/123") is InstagramScraper)
@@ -134,6 +136,8 @@ class DirectLinkScraperTest {
         assertTrue(ScraperFactory.getScraperForUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is YouTubeScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://www.threads.net/@user/post/C_xyz123") is ThreadsScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://bsky.app/profile/alice.bsky.social/post/3lb5") is BlueskyScraper)
+        assertTrue(ScraperFactory.getScraperForUrl("https://soundcloud.com/artist/track") is SoundCloudScraper)
+        assertTrue(ScraperFactory.getScraperForUrl("https://artist.bandcamp.com/track/song") is BandcampScraper)
         assertTrue(ScraperFactory.getScraperForUrl("https://example.com/file.zip") is DirectLinkScraper)
     }
 }

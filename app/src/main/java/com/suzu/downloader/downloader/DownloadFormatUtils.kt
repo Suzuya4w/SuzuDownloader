@@ -185,6 +185,26 @@ object DownloadFormatUtils {
             }
         }
 
+        // 8. SoundCloud: Suzu_SoundCloud_Artist_-_Track_timestamp
+        if (cleanName.startsWith("Suzu_SoundCloud_", ignoreCase = true)) {
+            val scPart = cleanName.removePrefix("Suzu_SoundCloud_").substringBeforeLast('_')
+            if (scPart.isNotBlank()) {
+                val artist = scPart.substringBefore("_-_").lowercase().replace('_', '-')
+                val track = scPart.substringAfter("_-_").lowercase().replace('_', '-')
+                return "https://soundcloud.com/$artist/$track"
+            }
+        }
+
+        // 9. Bandcamp: Suzu_Bandcamp_Artist_-_Track_timestamp or Suzu_Bandcamp_Album_...
+        if (cleanName.startsWith("Suzu_Bandcamp_", ignoreCase = true)) {
+            val bcPart = cleanName.removePrefix("Suzu_Bandcamp_").removePrefix("Album_").substringBeforeLast('_')
+            if (bcPart.isNotBlank()) {
+                val artist = bcPart.substringBefore("_-_").lowercase().replace('_', '-')
+                val track = bcPart.substringAfter("_-_").lowercase().replace('_', '-')
+                return "https://$artist.bandcamp.com/track/$track"
+            }
+        }
+
         return null
     }
 

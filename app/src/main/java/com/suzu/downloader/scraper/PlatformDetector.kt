@@ -54,6 +54,16 @@ object PlatformDetector {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val SOUNDCLOUD_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:soundcloud\\.com|snd\\.sc)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val BANDCAMP_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?bandcamp\\.com/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val GENERIC_HTTP_URL = Pattern.compile(
         "^https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+.*$",
         Pattern.CASE_INSENSITIVE
@@ -79,12 +89,14 @@ object PlatformDetector {
             PINTEREST_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.PINTEREST
             THREADS_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.THREADS
             BLUESKY_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.BLUESKY
+            SOUNDCLOUD_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.SOUNDCLOUD
+            BANDCAMP_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.BANDCAMP
             else -> SupportedPlatform.DIRECT_LINK
         }
     }
 
     /**
-     * Memeriksa apakah URL merupakan tautan platform media sosial (IG, FB, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky).
+     * Memeriksa apakah URL merupakan tautan platform media sosial / audio (IG, FB, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky, SoundCloud, Bandcamp).
      */
     fun isSocialMedia(url: String): Boolean {
         val platform = detectPlatform(url)
@@ -96,12 +108,14 @@ object PlatformDetector {
                platform == SupportedPlatform.REDDIT ||
                platform == SupportedPlatform.PINTEREST ||
                platform == SupportedPlatform.THREADS ||
-               platform == SupportedPlatform.BLUESKY
+               platform == SupportedPlatform.BLUESKY ||
+               platform == SupportedPlatform.SOUNDCLOUD ||
+               platform == SupportedPlatform.BANDCAMP
     }
 
     /**
      * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial
-     * (Instagram, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky) yang wajib dibatasi 1–2 thread guna mematuhi
+     * (Instagram, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky, SoundCloud, Bandcamp) yang wajib dibatasi 1–2 thread guna mematuhi
      * Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
      */
     fun isSocialCdn(url: String): Boolean {
@@ -120,6 +134,8 @@ object PlatformDetector {
                lower.contains("redditmedia.com") ||
                lower.contains("pinimg.com") ||
                lower.contains("bsky.network") ||
-               lower.contains("video.bsky.app")
+               lower.contains("video.bsky.app") ||
+               lower.contains("sndcdn.com") ||
+               lower.contains("bcbits.com")
     }
 }

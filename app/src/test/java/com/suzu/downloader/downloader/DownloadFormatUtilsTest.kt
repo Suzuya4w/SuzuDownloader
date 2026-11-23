@@ -140,6 +140,18 @@ class DownloadFormatUtilsTest {
             "https://bsky.app/profile/user/post/3lb5dsvyzk22e",
             DownloadFormatUtils.resolveUrlFromFileName("Suzu_Bluesky_3lb5dsvyzk22e_1795227917438.mp4")
         )
+
+        // SoundCloud
+        assertEquals(
+            "https://soundcloud.com/producer/summer-vibes",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_SoundCloud_Producer_-_Summer_Vibes_1795227917438.mp3")
+        )
+
+        // Bandcamp
+        assertEquals(
+            "https://artist.bandcamp.com/track/cool-song",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Bandcamp_Artist_-_Cool_Song_1795227917438.mp3")
+        )
     }
 
     @Test

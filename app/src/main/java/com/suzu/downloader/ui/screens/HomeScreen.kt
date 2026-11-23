@@ -217,6 +217,8 @@ fun HomeScreen(
                 "PINTEREST" -> item.platform == SupportedPlatform.PINTEREST
                 "THREADS" -> item.platform == SupportedPlatform.THREADS
                 "BLUESKY" -> item.platform == SupportedPlatform.BLUESKY
+                "SOUNDCLOUD" -> item.platform == SupportedPlatform.SOUNDCLOUD
+                "BANDCAMP" -> item.platform == SupportedPlatform.BANDCAMP
                 "DIRECT" -> item.platform == SupportedPlatform.DIRECT_LINK
                 else -> true
             }
@@ -456,6 +458,8 @@ fun HomeScreen(
                 "PINTEREST" to "Pinterest",
                 "THREADS" to "Threads",
                 "BLUESKY" to "Bluesky",
+                "SOUNDCLOUD" to "SoundCloud",
+                "BANDCAMP" to "Bandcamp",
                 "DIRECT" to stringResource(R.string.platform_direct),
             )
 

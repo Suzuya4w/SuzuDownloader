@@ -70,6 +70,16 @@ fun PlatformBadge(
             Color.White,
             "Bluesky",
         )
+        SupportedPlatform.SOUNDCLOUD -> Triple(
+            Color(0xFFFF5500),
+            Color.White,
+            "SoundCloud",
+        )
+        SupportedPlatform.BANDCAMP -> Triple(
+            Color(0xFF1DA0C3),
+            Color.White,
+            "Bandcamp",
+        )
         SupportedPlatform.DIRECT_LINK -> Triple(
             Color(0xFF2563EB),
             Color.White,

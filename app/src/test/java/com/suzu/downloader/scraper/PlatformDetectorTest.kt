@@ -146,6 +146,35 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_soundCloudUrls_returnsSoundCloud() {
+        val urls = listOf(
+            "https://soundcloud.com/artist/track-name",
+            "https://m.soundcloud.com/artist/track-name",
+            "https://on.soundcloud.com/abc1234",
+            "https://snd.sc/xyz567",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai SOUNDCLOUD: $url", SupportedPlatform.SOUNDCLOUD, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_bandcampUrls_returnsBandcamp() {
+        val urls = listOf(
+            "https://artist.bandcamp.com/track/my-song",
+            "https://bandcamp.com/track/popular-song",
+            "https://label.bandcamp.com/album/great-album",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai BANDCAMP: $url", SupportedPlatform.BANDCAMP, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_directLinks_returnsDirectLink() {
         val urls = listOf(
             "https://example.com/files/installer.apk",
@@ -191,6 +220,8 @@ class PlatformDetectorTest {
             "https://video.bsky.app/watch/did%3Aplc%3A123/playlist.m3u8",
             "https://cdn.bsky.network/img/feed_fullsize/plain/did:plc:123/bafk.jpeg",
             "https://scontent.threads.net/v/t51.2885-15/123_n.mp4",
+            "https://cf-media.sndcdn.com/stream/xyz123?token=abc",
+            "https://m4.bcbits.com/stream/12345/mp3-128/abc.mp3",
         )
 
         socialCdnUrls.forEach { url ->
