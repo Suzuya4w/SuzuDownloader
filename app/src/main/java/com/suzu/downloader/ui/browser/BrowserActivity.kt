@@ -94,11 +94,13 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.suzu.downloader.R
 import com.suzu.downloader.adblock.BraveAdblockManager
+import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.sniffer.WebMediaSniffer
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.launch
+import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
@@ -551,6 +553,16 @@ fun BrowserScreen(
                                         ?: request.requestHeaders?.get("user-agent")
                                         ?: userAgentRef.get()
                                     sniffer.interceptRequest(request, page, title, ua)
+
+                                    // 3. Muat halaman & aset web via DoH (NetworkClientProvider) untuk bypass blokir ISP di dalam aplikasi
+                                    if (method.equals("GET", ignoreCase = true) &&
+                                        (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
+                                    ) {
+                                        val dohResponse = executeWithOkHttp(reqUrl, request)
+                                        if (dohResponse != null) {
+                                            return dohResponse
+                                        }
+                                    }
                                 }
                                 return super.shouldInterceptRequest(view, request)
                             }
@@ -608,5 +620,75 @@ fun BrowserScreen(
                 showSnifferSheet = false
             },
         )
+    }
+}
+
+/**
+ * Menjalankan request GET via NetworkClientProvider (OkHttp dengan DoH/Proxy)
+ * untuk menembus sensor ISP dan DNS hijacking langsung dari aplikasi tanpa perlu konfigurasi HP.
+ */
+private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebResourceResponse? {
+    return try {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .get()
+
+        request.requestHeaders?.forEach { (key, value) ->
+            if (!key.equals("Accept-Encoding", ignoreCase = true)) {
+                reqBuilder.header(key, value)
+            }
+        }
+
+        // Teruskan cookies aktif dari CookieManager jika belum ada
+        val hasCookieHeader = request.requestHeaders?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
+        if (!hasCookieHeader) {
+            val cookies = CookieManager.getInstance().getCookie(url)
+            if (!cookies.isNullOrBlank()) {
+                reqBuilder.header("Cookie", cookies)
+            }
+        }
+
+        val response = NetworkClientProvider.defaultClient.newCall(reqBuilder.build()).execute()
+        if (!response.isSuccessful && response.code >= 400 && response.code != 403 && response.code != 404) {
+            response.close()
+            return null
+        }
+
+        // Sinkronisasi Set-Cookie dari respon server ke CookieManager
+        val setCookieHeaders = response.headers.values("Set-Cookie")
+        if (setCookieHeaders.isNotEmpty()) {
+            val cookieManager = CookieManager.getInstance()
+            setCookieHeaders.forEach { cookieStr ->
+                cookieManager.setCookie(url, cookieStr)
+            }
+        }
+
+        val responseHeaders = mutableMapOf<String, String>()
+        for (i in 0 until response.headers.size) {
+            val name = response.headers.name(i)
+            val value = response.headers.value(i)
+            responseHeaders[name] = value
+        }
+
+        val rawContentType = response.header("Content-Type") ?: "text/html; charset=utf-8"
+        val mimeType = rawContentType.substringBefore(";").trim().ifBlank { "text/html" }
+        val encoding = if (rawContentType.contains("charset=", ignoreCase = true)) {
+            rawContentType.substringAfter("charset=", "").substringBefore(";").trim().ifBlank { "UTF-8" }
+        } else {
+            "UTF-8"
+        }
+
+        val stream = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+
+        WebResourceResponse(
+            mimeType,
+            encoding,
+            response.code,
+            response.message.ifBlank { "OK" },
+            responseHeaders,
+            stream
+        )
+    } catch (_: Throwable) {
+        null
     }
 }

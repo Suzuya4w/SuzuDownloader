@@ -136,7 +136,7 @@ class UserPreferencesRepository(
         fun getNetworkConfigSync(context: Context): NetworkConfig {
             return try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val dohMode = DohMode.fromName(prefs.getString(KEY_DOH_MODE, null))
+                val dohMode = DohMode.fromName(prefs.getString(KEY_DOH_MODE, DohMode.CLOUDFLARE.name))
                 val customDoh = prefs.getString(KEY_CUSTOM_DOH_URL, "").orEmpty()
                 val proxyType = AppProxyType.fromName(prefs.getString(KEY_PROXY_TYPE, null))
                 val proxyHost = prefs.getString(KEY_PROXY_HOST, "127.0.0.1").orEmpty().ifBlank { "127.0.0.1" }

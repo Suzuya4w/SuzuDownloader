@@ -56,7 +56,7 @@ enum class AppProxyType(val displayName: String) {
  * Model konfigurasi jaringan tersentralisasi (DoH, Proxy, Speed Limiter).
  */
 data class NetworkConfig(
-    val dohMode: DohMode = DohMode.SYSTEM,
+    val dohMode: DohMode = DohMode.CLOUDFLARE,
     val customDohUrl: String = "",
     val proxyType: AppProxyType = AppProxyType.NONE,
     val proxyHost: String = "127.0.0.1",
