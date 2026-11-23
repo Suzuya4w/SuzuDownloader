@@ -32,8 +32,41 @@ class BraveAdblockManager private constructor(context: Context) {
     }
 
     companion object {
-        private const val CACHE_FILE_NAME = "adblock_rules.dat"
+        private const val CACHE_FILE_NAME = "adblock_rules_v2.dat"
         private const val ASSETS_RULES_FILE = "adblock_rules.txt"
+        private const val ASSETS_RESOURCES_FILE = "resources.json"
+
+        const val DOCUMENT_START_BOOTSTRAP_JS = """
+(function() {
+    if (window.__suzu_doc_start_installed) return;
+    window.__suzu_doc_start_installed = true;
+
+    // 1. Suntikkan CSS hide & scriptlet domain sebelum DOM selesai diparsing
+    try {
+        if (window.SuzuShieldBridge && location.href && location.href.startsWith('http')) {
+            var payload = window.SuzuShieldBridge.getCosmeticPayload(location.href);
+            if (payload) {
+                (new Function(payload))();
+            }
+        }
+    } catch (e) {}
+
+    // 2. Blokir window.open() ke domain eksternal / ad network
+    var origOpen = window.open;
+    window.open = function(url, target, features) {
+        try {
+            if (!url || url === 'about:blank') return null;
+            var resolved = new URL(url, location.href);
+            if (resolved.hostname !== location.hostname) {
+                return null;
+            }
+        } catch (e) {
+            return null;
+        }
+        return origOpen.apply(this, arguments);
+    };
+})();
+"""
 
         @Volatile
         private var INSTANCE: BraveAdblockManager? = null
@@ -105,11 +138,25 @@ class BraveAdblockManager private constructor(context: Context) {
             synchronized(lock) {
                 if (enginePtr != 0L) return
 
+                // Bersihkan cache lama (v1) bila ada
+                val oldCache = File(appContext.filesDir, "adblock_rules.dat")
+                if (oldCache.exists()) {
+                    oldCache.delete()
+                }
+
+                val resourcesJson = try {
+                    appContext.assets.open(ASSETS_RESOURCES_FILE)
+                        .bufferedReader()
+                        .use { it.readText() }
+                } catch (_: Throwable) {
+                    ""
+                }
+
                 val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
                 if (cacheFile.exists() && cacheFile.length() > 0) {
                     try {
                         val bytes = cacheFile.readBytes()
-                        enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes)
+                        enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes, resourcesJson)
                     } catch (_: Throwable) {
                         enginePtr = 0L
                         cacheFile.delete()
@@ -121,7 +168,7 @@ class BraveAdblockManager private constructor(context: Context) {
                         val rulesText = appContext.assets.open(ASSETS_RULES_FILE)
                             .bufferedReader()
                             .use { it.readText() }
-                        val ptr = BraveAdblockBridge.createEngineFromRules(rulesText)
+                        val ptr = BraveAdblockBridge.createEngineFromRules(rulesText, resourcesJson)
                         enginePtr = ptr
 
                         if (ptr != 0L) {
@@ -141,7 +188,7 @@ class BraveAdblockManager private constructor(context: Context) {
     private fun ensureEngineReady() {
         if (enginePtr == 0L && !readySignal.isCompleted) {
             runBlocking {
-                withTimeoutOrNull(1500L) {
+                withTimeoutOrNull(5000L) {
                     readySignal.await()
                 }
             }

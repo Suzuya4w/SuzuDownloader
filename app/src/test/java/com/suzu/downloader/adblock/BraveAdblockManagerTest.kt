@@ -21,4 +21,12 @@ class BraveAdblockManagerTest {
         assertTrue(script.contains("window.fuckadblock = undefined"))
         assertTrue(script.contains("console.log('defuser')"))
     }
+
+    @Test
+    fun documentStartBootstrapJs_containsBridgeCallAndWindowOpenGuard() {
+        val js = BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS
+        assertTrue(js.contains("__suzu_doc_start_installed"))
+        assertTrue(js.contains("SuzuShieldBridge.getCosmeticPayload"))
+        assertTrue(js.contains("window.open = function"))
+    }
 }

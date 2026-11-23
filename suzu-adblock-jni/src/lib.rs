@@ -12,27 +12,44 @@ pub struct CosmeticPayload {
     pub generichide: bool,
 }
 
+fn load_resources_into_engine(engine: &mut Engine, resources_json: &str) {
+    if resources_json.trim().is_empty() {
+        return;
+    }
+    if let Ok(resource_list) = serde_json::from_str::<Vec<adblock::resources::Resource>>(resources_json) {
+        engine.use_resources(resource_list);
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_createEngineFromRules(
     mut env: JNIEnv,
     _class: JClass,
     rules: JString,
+    resources_json: JString,
 ) -> jlong {
     let rules_str: String = match env.get_string(&rules) {
         Ok(s) => s.into(),
         Err(_) => return 0,
     };
 
-    let engine = Engine::new_with_list_text(rules_str);
+    let mut engine = Engine::new_with_list_text(rules_str);
+
+    if let Ok(res_str) = env.get_string(&resources_json) {
+        let res_str: String = res_str.into();
+        load_resources_into_engine(&mut engine, &res_str);
+    }
+
     let boxed = Box::new(Mutex::new(engine));
     Box::into_raw(boxed) as jlong
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_createEngineFromSerialized(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     serialized: JByteArray,
+    resources_json: JString,
 ) -> jlong {
     let bytes = match env.convert_byte_array(&serialized) {
         Ok(b) => b,
@@ -42,6 +59,11 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_creat
     let mut engine = Engine::default();
     if engine.deserialize(&bytes).is_err() {
         return 0;
+    }
+
+    if let Ok(res_str) = env.get_string(&resources_json) {
+        let res_str: String = res_str.into();
+        load_resources_into_engine(&mut engine, &res_str);
     }
 
     let boxed = Box::new(Mutex::new(engine));
@@ -210,5 +232,50 @@ example.com##.ad-container
         let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("about:blank");
         let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("");
         let _ = mutex_deser.lock().unwrap().url_cosmetic_resources("data:text/html,test");
+    }
+
+    #[test]
+    fn test_engine_with_resources() {
+        let rules = "
+-ad-banner.
+||doubleclick.net^
+example.com##+js(no-window-open-if)
+";
+        let resources = r#"[
+            {
+                "name": "no-window-open-if.js",
+                "aliases": ["no-window-open-if"],
+                "kind": { "mime": "application/javascript" },
+                "content": "KGZ1bmN0aW9uKCkgeyBjb25zb2xlLmxvZygnbm8gd2luZG93IG9wZW4nKTsgfSkoKTs="
+            }
+        ]"#;
+
+        let mut engine = Engine::new_with_list_text(rules);
+        load_resources_into_engine(&mut engine, resources);
+        let cosmetic = engine.url_cosmetic_resources("https://example.com");
+        assert!(!cosmetic.injected_script.is_empty(), "Injected script should not be empty!");
+
+        // Test with the actual resources.json file
+        let actual_resources = std::fs::read_to_string("../app/src/main/assets/resources.json").unwrap();
+        let mut actual_engine = Engine::new_with_list_text(rules);
+        load_resources_into_engine(&mut actual_engine, &actual_resources);
+        let cosmetic2 = actual_engine.url_cosmetic_resources("https://example.com");
+        assert!(!cosmetic2.injected_script.is_empty(), "Injected script with actual resources should not be empty!");
+
+        // Test combined rules if present
+        if let Ok(combined) = std::fs::read_to_string("../app/src/main/assets/adblock_rules.txt") {
+            let start = std::time::Instant::now();
+            let mut engine = Engine::new_with_list_text(&combined);
+            println!("Parsed {} rules in {:?}", combined.lines().count(), start.elapsed());
+            load_resources_into_engine(&mut engine, &actual_resources);
+            let ser_start = std::time::Instant::now();
+            let serialized = engine.serialize();
+            println!("Serialized size: {} bytes in {:?}", serialized.len(), ser_start.elapsed());
+            let deser_start = std::time::Instant::now();
+            let mut deser_engine = Engine::default();
+            deser_engine.deserialize(&serialized).unwrap();
+            load_resources_into_engine(&mut deser_engine, &actual_resources);
+            println!("Deserialized in {:?}", deser_start.elapsed());
+        }
     }
 }

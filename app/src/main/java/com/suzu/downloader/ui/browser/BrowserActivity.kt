@@ -448,14 +448,35 @@ fun BrowserScreen(
                             domStorageEnabled = true
                             useWideViewPort = true
                             loadWithOverviewMode = true
-                            // Anti-Popup Ad Guard: Tolak pembuatan window baru secara otomatis
-                            setSupportMultipleWindows(false)
+                            // Anti-Popup Ad Guard: Tangani window baru lewat WebChromeClient.onCreateWindow
+                            setSupportMultipleWindows(true)
                             javaScriptCanOpenWindowsAutomatically = false
                             cacheMode = WebSettings.LOAD_DEFAULT
                             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             // Gunakan UA bawaan tanpa token '; wv'
                             userAgentString = userAgentString.replace("; wv", "")
                             userAgentRef.set(userAgentString)
+                        }
+
+                        // Tambahkan JavascriptInterface untuk injeksi cepat saat document_start
+                        addJavascriptInterface(
+                            object {
+                                @android.webkit.JavascriptInterface
+                                fun getCosmeticPayload(url: String): String {
+                                    val cosmetic = adblockManager.getCosmeticResources(url)
+                                    return adblockManager.generateCosmeticScript(cosmetic)
+                                }
+                            },
+                            "SuzuShieldBridge"
+                        )
+
+                        // Aktifkan injeksi JS sebelum DOM selesai dimuat
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                            WebViewCompat.addDocumentStartJavaScript(
+                                this,
+                                BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
+                                setOf("*")
+                            )
                         }
 
                         val cookieManager = CookieManager.getInstance()
@@ -475,14 +496,67 @@ fun BrowserScreen(
                                     activeTitleRef.set(title)
                                 }
                             }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean {
+                                // Tolak popup otomatis yang tidak berasal dari sentuhan user
+                                if (!isUserGesture) {
+                                    blockedCounter.incrementAndGet()
+                                    blockedAdsCount = blockedCounter.get()
+                                    return false
+                                }
+
+                                val hitTest = view?.hitTestResult
+                                val targetUrl = hitTest?.extra
+                                val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                    hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+
+                                // Hanya izinkan navigasi jika user benar-benar mengetuk tag <a> asli dan bukan URL iklan
+                                if (isRealLink && !targetUrl.isNullOrBlank() &&
+                                    (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
+                                ) {
+                                    val isAd = adblockManager.shouldBlockRequest(
+                                        url = targetUrl,
+                                        sourceUrl = activeUrlRef.get().orEmpty(),
+                                        requestType = "main_frame",
+                                        method = "GET"
+                                    )
+                                    if (!isAd) {
+                                        view.loadUrl(targetUrl)
+                                        return false
+                                    }
+                                }
+
+                                // Pop-under / overlay click-hijack diblokir tanpa meninggalkan halaman aktif
+                                blockedCounter.incrementAndGet()
+                                blockedAdsCount = blockedCounter.get()
+                                return false
+                            }
                         }
 
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val url = request?.url?.toString() ?: return false
-                                // Anti-Redirect Guard: Blokir skema eksternal/iklan seperti intent, market
-                                if (url.startsWith("intent://") || url.startsWith("market://") || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+
+                                // Blokir skema eksternal/iklan
+                                if (url.startsWith("intent://") || url.startsWith("market://") ||
+                                    (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))
+                                ) {
                                     return true
+                                }
+
+                                // Cegat redirect iklan/tracker pada frame utama sebelum WebView meninggalkan halaman saat ini
+                                if (request.isForMainFrame) {
+                                    val sourcePage = activeUrlRef.get().orEmpty()
+                                    if (adblockManager.shouldBlockRequest(url = url, sourceUrl = sourcePage, requestType = "main_frame", method = request.method ?: "GET")) {
+                                        blockedCounter.incrementAndGet()
+                                        blockedAdsCount = blockedCounter.get()
+                                        return true
+                                    }
                                 }
                                 return false
                             }

@@ -17,10 +17,10 @@ class BraveAdblockBridge {
         fun isAvailable(): Boolean = isLibraryLoaded
 
         @JvmStatic
-        external fun createEngineFromRules(rules: String): Long
+        external fun createEngineFromRules(rules: String, resourcesJson: String): Long
 
         @JvmStatic
-        external fun createEngineFromSerialized(serialized: ByteArray): Long
+        external fun createEngineFromSerialized(serialized: ByteArray, resourcesJson: String): Long
 
         @JvmStatic
         external fun serializeEngine(enginePtr: Long): ByteArray?
