@@ -437,6 +437,10 @@
     <string name="vault_unlock_error">Autentikasi gagal atau dibatalkan</string>
     <string name="vault_delete_confirm_title">Hapus dari Brankas?</string>
     <string name="vault_delete_confirm_msg">Berkas ini akan dihapus permanen dari brankas pribadi Anda.</string>
+    <string name="vault_export_confirm_title">Ekspor ke Galeri Publik?</string>
+    <string name="vault_export_confirm_msg">Berkas \"%s\" akan dipindahkan kembali ke galeri perangkat dan dapat diakses oleh aplikasi lain.\n\nApakah Anda yakin ingin melanjutkan?</string>
+    <string name="vault_move_confirm_title">Pindahkan ke Brankas Pribadi?</string>
+    <string name="vault_move_confirm_msg">Berkas \"%s\" akan disembunyikan dari galeri publik dan hanya dapat dibuka di dalam Brankas menggunakan sidik jari/PIN.\n\nApakah Anda yakin ingin melanjutkan?</string>
 
     <!-- Mini Browser & Sniffer -->
     <string name="browser_title">Peramban Web</string>

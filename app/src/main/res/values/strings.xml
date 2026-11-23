@@ -437,6 +437,10 @@
     <string name="vault_unlock_error">Authentication failed or canceled</string>
     <string name="vault_delete_confirm_title">Delete from Vault?</string>
     <string name="vault_delete_confirm_msg">This file will be permanently removed from your private vault.</string>
+    <string name="vault_export_confirm_title">Export to Gallery?</string>
+    <string name="vault_export_confirm_msg">The file \"%s\" will be moved back to your device gallery and can be accessed by other apps.\n\nAre you sure you want to continue?</string>
+    <string name="vault_move_confirm_title">Move to Private Vault?</string>
+    <string name="vault_move_confirm_msg">The file \"%s\" will be hidden from your public device gallery and can only be accessed inside the Private Vault with biometric/PIN.\n\nAre you sure you want to continue?</string>
 
     <!-- Mini Browser & Sniffer -->
     <string name="browser_title">Web Browser</string>

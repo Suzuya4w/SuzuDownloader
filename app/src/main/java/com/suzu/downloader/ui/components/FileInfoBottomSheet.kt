@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -189,6 +191,9 @@ fun FileInfoBottomSheet(
     var isCalculatingChecksum by remember(fileName, mediaUri) { mutableStateOf(false) }
     var checksumError by remember(fileName, mediaUri) { mutableStateOf<String?>(null) }
     var comparisonInput by remember(fileName, mediaUri) { mutableStateOf("") }
+
+    var showExportConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
+    var showMoveToVaultConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
 
     LaunchedEffect(fileName, mediaUri) {
         isLoading = true
@@ -470,10 +475,7 @@ fun FileInfoBottomSheet(
 
                     if (isVault && onExportToGallery != null) {
                         Button(
-                            onClick = {
-                                onExportToGallery()
-                                onDismiss()
-                            },
+                            onClick = { showExportConfirmDialog = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp),
@@ -495,10 +497,7 @@ fun FileInfoBottomSheet(
                         Spacer(modifier = Modifier.height(8.dp))
                     } else if (!isVault && onMoveToVault != null) {
                         OutlinedButton(
-                            onClick = {
-                                onMoveToVault()
-                                onDismiss()
-                            },
+                            onClick = { showMoveToVaultConfirmDialog = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp),
@@ -543,6 +542,88 @@ fun FileInfoBottomSheet(
                 }
             }
         }
+    }
+
+    if (showExportConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CloudUpload,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.vault_export_confirm_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.vault_export_confirm_msg, fileName),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportConfirmDialog = false
+                        onExportToGallery?.invoke()
+                        onDismiss()
+                    }
+                ) {
+                    Text(stringResource(R.string.vault_action_export_gallery))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportConfirmDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showMoveToVaultConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoveToVaultConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.vault_move_confirm_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.vault_move_confirm_msg, fileName),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMoveToVaultConfirmDialog = false
+                        onMoveToVault?.invoke()
+                        onDismiss()
+                    }
+                ) {
+                    Text(stringResource(R.string.vault_action_move_to_vault))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMoveToVaultConfirmDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
     }
 }
 

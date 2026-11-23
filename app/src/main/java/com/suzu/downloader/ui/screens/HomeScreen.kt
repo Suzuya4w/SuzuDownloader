@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.suzu.downloader.R
@@ -178,6 +180,7 @@ fun HomeScreen(
 
     var isShowingVaultBottomSheet by remember { mutableStateOf(false) }
     var itemToDeleteFromVault by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var itemToExportFromVault by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
@@ -359,62 +362,95 @@ fun HomeScreen(
                 )
             } else {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     actions = {
-                        IconButton(onClick = {
-                            context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Public,
-                                contentDescription = stringResource(R.string.browser_title),
-                            )
-                        }
-                        IconButton(onClick = {
-                            val activity = context as? FragmentActivity
-                            if (activity != null && BiometricHelper.canAuthenticate(activity)) {
-                                BiometricHelper.authenticate(
-                                    activity = activity,
-                                    title = context.getString(R.string.vault_auth_prompt_title),
-                                    subtitle = context.getString(R.string.vault_auth_prompt_subtitle),
-                                    onSuccess = { isShowingVaultBottomSheet = true },
-                                    onError = { _, err ->
-                                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
-                                    },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = stringResource(R.string.browser_title),
+                                    modifier = Modifier.size(22.dp),
                                 )
-                            } else {
-                                isShowingVaultBottomSheet = true
                             }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = stringResource(R.string.vault_title),
-                            )
-                        }
-                        IconButton(onClick = { isSearchActive = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = stringResource(R.string.search_history_hint),
-                            )
-                        }
-                        IconButton(onClick = onToggleViewMode) {
-                            Icon(
-                                imageVector = if (viewMode == HistoryViewMode.GRID) {
-                                    Icons.AutoMirrored.Filled.ViewList
-                                } else {
-                                    Icons.Default.GridView
+                            IconButton(
+                                onClick = {
+                                    val activity = context as? FragmentActivity
+                                    if (activity != null && BiometricHelper.canAuthenticate(activity)) {
+                                        BiometricHelper.authenticate(
+                                            activity = activity,
+                                            title = context.getString(R.string.vault_auth_prompt_title),
+                                            subtitle = context.getString(R.string.vault_auth_prompt_subtitle),
+                                            onSuccess = { isShowingVaultBottomSheet = true },
+                                            onError = { _, err ->
+                                                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                        )
+                                    } else {
+                                        isShowingVaultBottomSheet = true
+                                    }
                                 },
-                                contentDescription = if (viewMode == HistoryViewMode.GRID) {
-                                    stringResource(R.string.view_mode_list)
-                                } else {
-                                    stringResource(R.string.view_mode_grid)
-                                },
-                            )
-                        }
-                        IconButton(onClick = onNavigateToSettings) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.settings),
-                            )
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = stringResource(R.string.vault_title),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { isSearchActive = true },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.search_history_hint),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleViewMode,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (viewMode == HistoryViewMode.GRID) {
+                                        Icons.AutoMirrored.Filled.ViewList
+                                    } else {
+                                        Icons.Default.GridView
+                                    },
+                                    contentDescription = if (viewMode == HistoryViewMode.GRID) {
+                                        stringResource(R.string.view_mode_list)
+                                    } else {
+                                        stringResource(R.string.view_mode_grid)
+                                    },
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onNavigateToSettings,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = stringResource(R.string.settings),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                     },
                 )
@@ -1238,24 +1274,82 @@ fun HomeScreen(
             onDismissRequest = { isShowingVaultBottomSheet = false },
             onOpenItem = { item -> onHistoryItemClick(item) },
             onItemInfo = { item -> selectedItemForInfo = item },
-            onExportToGallery = { item -> onExportFromVault(item) },
+            onExportToGallery = { item -> itemToExportFromVault = item },
             onDeleteItem = { item -> itemToDeleteFromVault = item },
+        )
+    }
+
+    itemToExportFromVault?.let { item ->
+        AlertDialog(
+            onDismissRequest = { itemToExportFromVault = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CloudUpload,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.vault_export_confirm_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.vault_export_confirm_msg, item.fileName),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toExport = item
+                        itemToExportFromVault = null
+                        onExportFromVault(toExport)
+                    }
+                ) {
+                    Text(stringResource(R.string.vault_action_export_gallery))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { itemToExportFromVault = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 
     itemToDeleteFromVault?.let { item ->
         AlertDialog(
             onDismissRequest = { itemToDeleteFromVault = null },
-            title = { Text(stringResource(R.string.vault_delete_confirm_title)) },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.vault_delete_confirm_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
             text = { Text(stringResource(R.string.vault_delete_confirm_msg)) },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
-                        onDeleteVaultItem(item)
+                        val toDelete = item
                         itemToDeleteFromVault = null
-                    }
+                        onDeleteVaultItem(toDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 ) {
-                    Text(stringResource(R.string.delete_history_item), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.delete_history_item))
                 }
             },
             dismissButton = {
