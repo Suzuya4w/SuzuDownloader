@@ -492,33 +492,40 @@ fun BrowserScreen(
                         setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
                             val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
                             val isAudio = mimeType?.startsWith("audio/", ignoreCase = true) == true
+                            val pageUrl = activeUrlRef.get().orEmpty()
+                            val headersMap = mutableMapOf<String, String>()
+                            val ua = userAgent ?: userAgentRef.get()
+                            if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
+                            if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
+
                             val detectedItem = SniffedMediaItem(
                                 url = downloadUrl,
                                 mimeType = mimeType,
                                 title = guessedFileName,
-                                pageUrl = activeUrlRef.get().orEmpty(),
-                                headers = mapOf("User-Agent" to (userAgent ?: userAgentRef.get())),
+                                pageUrl = pageUrl,
+                                headers = headersMap,
                                 isVideo = !isAudio,
                             )
                             mainHandler.post {
-                                if (detectedMediaList.none { it.url == detectedItem.url }) {
+                                val norm = downloadUrl.substringBefore('?').trimEnd('/')
+                                val existingIdx = detectedMediaList.indexOfFirst {
+                                    it.url == downloadUrl ||
+                                    it.url.substringBefore('?').trimEnd('/') == norm ||
+                                    (it.url.contains("/d/") && downloadUrl.contains("/d/") &&
+                                        it.url.substringAfter("/d/").substringBefore('/') == downloadUrl.substringAfter("/d/").substringBefore('/'))
+                                }
+                                if (existingIdx >= 0) {
+                                    val existing = detectedMediaList[existingIdx]
+                                    detectedMediaList[existingIdx] = existing.copy(
+                                        title = guessedFileName,
+                                        mimeType = mimeType ?: existing.mimeType,
+                                        headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
+                                        isVideo = !isAudio,
+                                    )
+                                } else {
                                     detectedMediaList.add(0, detectedItem)
                                 }
-                            }
-                            coroutineScope.launch {
-                                try {
-                                    QueueOrchestrator.enqueue(
-                                        context = context,
-                                        url = activeUrlRef.get().orEmpty().ifBlank { downloadUrl },
-                                        isAudioOnly = isAudio,
-                                        customTitle = guessedFileName,
-                                        directMediaUrl = downloadUrl,
-                                    )
-                                    val msg = context.getString(R.string.sniffer_download_enqueued)
-                                    Toast.makeText(context, "$msg: $guessedFileName", Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Gagal menambahkan: ${e.message}", Toast.LENGTH_SHORT).show()
-                                }
+                                showSnifferSheet = true
                             }
                         }
 

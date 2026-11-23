@@ -40,6 +40,24 @@ class MultiThreadDownloadEngine(
         private const val PROGRESS_THROTTLE_MS = 500L
 
         /**
+         * Membersihkan header yang berpotensi merusak atau bentrok dengan chunking Range HTTP.
+         */
+        fun sanitizeHeaders(headers: Map<String, String>?): Map<String, String> {
+            if (headers.isNullOrEmpty()) return emptyMap()
+            val stripped = setOf(
+                "range",
+                "if-range",
+                "if-none-match",
+                "if-modified-since",
+                "content-length",
+                "host",
+                "connection",
+                "accept-encoding"
+            )
+            return headers.filterKeys { it.lowercase() !in stripped }
+        }
+
+        /**
          * Mengembalikan file metadata checkpoint untuk file unduhan tertentu.
          */
         fun getMetaFile(destinationFile: File): File {
@@ -175,9 +193,18 @@ class MultiThreadDownloadEngine(
     fun resolveThreadBudget(url: String, maxDirectThreads: Int = MAX_DIRECT_THREADS): Int {
         val lower = url.lowercase()
         val directThreads = maxDirectThreads.coerceIn(1, 16)
+        val isStrictSingleConnHost = lower.contains("mp4upload.com") ||
+            lower.contains(":183/") ||
+            lower.contains(":8080/") ||
+            lower.contains(":8443/") ||
+            lower.contains("krakenfiles.com") ||
+            lower.contains("buzzheavier.com") ||
+            lower.contains("pixeldrain.com") ||
+            lower.contains("gofile.io") ||
+            lower.contains("mediafire.com")
         return when {
             lower.contains("googlevideo.com") -> directThreads // Thread paralel untuk YouTube agar tidak terkena throttling ~91 KB/s dari CDN Google Video
-            PlatformDetector.isSocialCdn(url) -> MAX_SOCIAL_THREADS
+            isStrictSingleConnHost || PlatformDetector.isSocialCdn(url) -> MAX_SOCIAL_THREADS
             else -> directThreads
         }
     }
@@ -236,10 +263,11 @@ class MultiThreadDownloadEngine(
         // 1. Periksa kapabilitas server via HTTP HEAD Request
         var contentLength = -1L
         var acceptRanges = false
+        val cleanHeaders = sanitizeHeaders(headers)
 
         try {
             val headBuilder = Request.Builder().url(url).head()
-            headers?.forEach { (k, v) -> headBuilder.header(k, v) }
+            cleanHeaders.forEach { (k, v) -> headBuilder.header(k, v) }
             val headRequest = headBuilder.build()
             client.newCall(headRequest).execute().use { response ->
                 if (response.code == 403 || response.code == 410) {
@@ -260,10 +288,9 @@ class MultiThreadDownloadEngine(
         // Probe cadangan via HTTP Range bytes=0-0 jika HEAD tidak mengembalikan panjang konten / Accept-Ranges
         if (contentLength <= 0 || !acceptRanges) {
             try {
-                val probeBuilder = Request.Builder()
-                    .url(url)
-                    .header("Range", "bytes=0-0")
-                headers?.forEach { (k, v) -> probeBuilder.header(k, v) }
+                val probeBuilder = Request.Builder().url(url)
+                cleanHeaders.forEach { (k, v) -> probeBuilder.header(k, v) }
+                probeBuilder.header("Range", "bytes=0-0")
                 val probeRequest = probeBuilder.build()
                 client.newCall(probeRequest).execute().use { response ->
                     if (response.code == 403 || response.code == 410) {
@@ -297,14 +324,39 @@ class MultiThreadDownloadEngine(
         val useMultiThread = chunks.size > 1
 
         return if (useMultiThread) {
-            val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers)
-            DownloadResult(
-                success = true,
-                totalBytes = contentLength,
-                outputFile = destinationFile,
-                isMultiThreaded = true,
-                isResumed = isResumed,
-            )
+            try {
+                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers)
+                DownloadResult(
+                    success = true,
+                    totalBytes = contentLength,
+                    outputFile = destinationFile,
+                    isMultiThreaded = true,
+                    isResumed = isResumed,
+                )
+            } catch (e: ExpiredUrlException) {
+                throw e
+            } catch (e: Exception) {
+                // Fallback otomatis ke single-thread stream jika server menolak koneksi chunk paralel (misal port custom atau limit_conn)
+                cleanupResumeMeta(destinationFile)
+                if (destinationFile.exists()) {
+                    destinationFile.delete()
+                }
+                val (singleBytes, singleResumed) = downloadSingleStream(
+                    url = url,
+                    destinationFile = destinationFile,
+                    knownLength = contentLength,
+                    acceptRanges = acceptRanges,
+                    onProgress = onProgress,
+                    headers = headers,
+                )
+                DownloadResult(
+                    success = true,
+                    totalBytes = singleBytes,
+                    outputFile = destinationFile,
+                    isMultiThreaded = false,
+                    isResumed = singleResumed,
+                )
+            }
         } else {
             val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers)
             DownloadResult(
@@ -430,10 +482,10 @@ class MultiThreadDownloadEngine(
         onProgress: (currentTotal: Long, force: Boolean) -> Unit,
         headers: Map<String, String>? = null,
     ) {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Range", "bytes=$startByte-$endByte")
-        headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val cleanHeaders = sanitizeHeaders(headers)
+        val reqBuilder = Request.Builder().url(url)
+        cleanHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+        reqBuilder.header("Range", "bytes=$startByte-$endByte")
         val request = reqBuilder.build()
 
         var lastSaveTime = System.currentTimeMillis()
@@ -496,8 +548,9 @@ class MultiThreadDownloadEngine(
         val existingBytes = if (destinationFile.exists()) destinationFile.length() else 0L
         val canResume = acceptRanges && knownLength > 0 && existingBytes > 0 && existingBytes < knownLength
 
+        val cleanHeaders = sanitizeHeaders(headers)
         val requestBuilder = Request.Builder().url(url)
-        headers?.forEach { (k, v) -> requestBuilder.header(k, v) }
+        cleanHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
         if (canResume) {
             requestBuilder.header("Range", "bytes=$existingBytes-")
         }

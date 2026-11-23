@@ -41,6 +41,38 @@ class MultiThreadDownloadEngineTest {
     }
 
     @Test
+    fun resolveThreadBudget_fileHostingAndCustomPort_returnsMaxOneThread() {
+        val mp4UploadUrl = "https://a6.mp4upload.com:183/d/w2x5plflz3b4quuoh/video.mp4"
+        assertEquals(1, engine.resolveThreadBudget(mp4UploadUrl))
+
+        val customPortUrl = "https://example.com:8080/stream/video.mp4"
+        assertEquals(1, engine.resolveThreadBudget(customPortUrl))
+
+        val krakenUrl = "https://krakenfiles.com/view/abc/file.html"
+        assertEquals(1, engine.resolveThreadBudget(krakenUrl))
+    }
+
+    @Test
+    fun sanitizeHeaders_removesClashingHeaders() {
+        val input = mapOf(
+            "User-Agent" to "Mozilla/5.0",
+            "Referer" to "https://example.com",
+            "Range" to "bytes=0-",
+            "range" to "bytes=0-",
+            "If-Range" to "xyz",
+            "If-None-Match" to "etag",
+            "Host" to "example.com",
+            "Accept-Encoding" to "gzip",
+            "Custom-Auth" to "Bearer 123",
+        )
+        val sanitized = MultiThreadDownloadEngine.sanitizeHeaders(input)
+        assertEquals(3, sanitized.size)
+        assertEquals("Mozilla/5.0", sanitized["User-Agent"])
+        assertEquals("https://example.com", sanitized["Referer"])
+        assertEquals("Bearer 123", sanitized["Custom-Auth"])
+    }
+
+    @Test
     fun calculateChunks_zeroOrNegativeSize_returnsEmptyList() {
         assertTrue(engine.calculateChunks(0L, 4).isEmpty())
         assertTrue(engine.calculateChunks(-100L, 4).isEmpty())

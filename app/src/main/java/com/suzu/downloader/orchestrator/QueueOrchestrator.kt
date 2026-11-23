@@ -64,16 +64,37 @@ object QueueOrchestrator {
         preferredQuality: String? = null,
         isVault: Boolean = false,
         headersJson: String? = null,
-    ): Long {
+    ): Long = mutex.withLock {
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
-        val platform = PlatformDetector.detectPlatform(url).displayName
+        val trimmedUrl = url.trim()
+        val trimmedDirect = directMediaUrl?.trim()
+
+        // Cegah duplikasi jika tugas dengan URL media/sumber yang sama sedang QUEUED atau RUNNING
+        val activeTasks = dao.getTasksByStatus("QUEUED") + dao.getTasksByStatus("RUNNING")
+        val existing = activeTasks.firstOrNull { task ->
+            (!trimmedDirect.isNullOrBlank() && !task.directMediaUrl.isNullOrBlank() &&
+                task.directMediaUrl!!.substringBefore('?') == trimmedDirect.substringBefore('?')) ||
+            (trimmedDirect.isNullOrBlank() && task.sourceUrl == trimmedUrl && task.isAudioOnly == isAudioOnly) ||
+            (!trimmedDirect.isNullOrBlank() && task.sourceUrl == trimmedUrl && task.isAudioOnly == isAudioOnly)
+        }
+
+        if (existing != null) {
+            // Jika tugas sebelumnya belum memiliki directMediaUrl, perbarui dengan URL langsung yang baru
+            if (existing.directMediaUrl.isNullOrBlank() && !trimmedDirect.isNullOrBlank()) {
+                dao.updateDirectMediaUrl(existing.id, trimmedDirect)
+            }
+            dispatchNext(context)
+            return@withLock existing.id
+        }
+
+        val platform = PlatformDetector.detectPlatform(trimmedUrl).displayName
 
         val isScheduled = scheduledTime != null && scheduledTime > System.currentTimeMillis()
         val initialStatus = if (isScheduled) "SCHEDULED" else "QUEUED"
 
         val title = customTitle?.takeIf { it.isNotBlank() }
-            ?: (url.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download")
+            ?: (trimmedUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download")
 
         val entity = DownloadHistoryEntity(
             fileName = title,
@@ -83,11 +104,11 @@ object QueueOrchestrator {
             isVideo = !isAudioOnly,
             timestamp = System.currentTimeMillis(),
             status = initialStatus,
-            sourceUrl = url.trim(),
+            sourceUrl = trimmedUrl,
             isAudioOnly = isAudioOnly,
             scheduledTime = if (isScheduled) scheduledTime else null,
             networkRequirement = networkRequirement,
-            directMediaUrl = directMediaUrl,
+            directMediaUrl = trimmedDirect,
             customTitle = customTitle,
             audioUrl = audioUrl,
             preferredQuality = preferredQuality,
@@ -103,7 +124,7 @@ object QueueOrchestrator {
             dispatchNext(context)
         }
 
-        return insertedId
+        return@withLock insertedId
     }
 
     /**
@@ -118,18 +139,28 @@ object QueueOrchestrator {
         networkRequirement: String = "ANY",
         preferredQuality: String? = null,
         isVault: Boolean = false,
-    ): List<Long> {
-        if (urls.isEmpty()) return emptyList()
+    ): List<Long> = mutex.withLock {
+        if (urls.isEmpty()) return@withLock emptyList()
 
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
         val isScheduled = scheduledTime != null && scheduledTime > System.currentTimeMillis()
         val initialStatus = if (isScheduled) "SCHEDULED" else "QUEUED"
         val insertedIds = mutableListOf<Long>()
+        val activeTasks = dao.getTasksByStatus("QUEUED") + dao.getTasksByStatus("RUNNING")
 
         for ((index, url) in urls.withIndex()) {
             val trimmedUrl = url.trim()
             if (trimmedUrl.isBlank()) continue
+
+            // Hindari duplikasi tugas yang sudah aktif
+            val existing = activeTasks.firstOrNull { task ->
+                task.sourceUrl == trimmedUrl && task.isAudioOnly == isAudioOnly
+            }
+            if (existing != null) {
+                insertedIds.add(existing.id)
+                continue
+            }
 
             val platform = PlatformDetector.detectPlatform(trimmedUrl).displayName
             val title = trimmedUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
@@ -160,7 +191,7 @@ object QueueOrchestrator {
             dispatchNext(context)
         }
 
-        return insertedIds
+        return@withLock insertedIds
     }
 
     /**

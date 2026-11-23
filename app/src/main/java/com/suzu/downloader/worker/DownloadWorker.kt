@@ -403,7 +403,7 @@ class DownloadWorker(
             )
 
             // Staging di cache privat aplikasi (Seksi 9.2)
-            val tempFile = mediaStoreManager.createStagingTempFile(displayName)
+            val tempFile = mediaStoreManager.createStagingTempFile(displayName, taskId)
             var lastProgressPercent = 10
             var currentDirectUrl = directUrl
             var activeMediaItem = mediaItem
@@ -467,6 +467,44 @@ class DownloadWorker(
                                 KEY_TOTAL_BYTES to totalBytes,
                             )
                         )
+                    } else {
+                        val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                        val sizeText = DownloadFormatUtils.formatBytes(bytesRead)
+                        val statusMsg = if (speedText.isNotBlank()) {
+                            "$sizeText ($speedText)"
+                        } else {
+                            sizeText
+                        }
+
+                        DownloadNotificationManager.showActiveNotification(
+                            context = applicationContext,
+                            notificationId = activeNotificationId,
+                            title = displayName,
+                            progress = 0,
+                            isIndeterminate = true,
+                            cancelWorkId = id.toString(),
+                            speed = speedText,
+                            sizeText = sizeText,
+                        )
+                        com.suzu.downloader.widget.DownloadMonitorWidgetProvider.updateThrottled(
+                            context = applicationContext,
+                            title = displayName,
+                            progress = 0,
+                            speed = speedText,
+                        )
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_PROGRESS to 0,
+                                KEY_STATUS to statusMsg,
+                                KEY_TITLE to displayName,
+                                KEY_SPEED to speedText,
+                                KEY_URL to targetUrl,
+                                KEY_AUDIO_ONLY to isAudioOnly,
+                                KEY_PLATFORM to platform.displayName,
+                                KEY_DOWNLOADED_BYTES to bytesRead,
+                                KEY_TOTAL_BYTES to 0L,
+                            )
+                        )
                     }
                 }
 
@@ -517,6 +555,12 @@ class DownloadWorker(
                         return Result.failure(workDataOf(KEY_ERROR to msg))
                     }
                 } catch (e: IOException) {
+                    if (runAttemptCount >= 3) {
+                        val errorMsg = "Gagal mengunduh file setelah 3 percobaan: ${e.message ?: "Koneksi terputus"}"
+                        recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, errorMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                        return Result.failure(workDataOf(KEY_ERROR to errorMsg))
+                    }
+
                     // Jeda unduhan tanpa menghapus file temp agar dapat di-resume saat koneksi internet aktif kembali
                     val pausedLabel = localizedContext.getString(R.string.status_paused)
                     val waitingLabel = localizedContext.getString(R.string.status_waiting_network)

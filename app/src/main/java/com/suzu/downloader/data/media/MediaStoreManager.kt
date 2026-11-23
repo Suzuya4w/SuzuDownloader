@@ -632,28 +632,36 @@ class MediaStoreManager(private val context: Context) {
      * Membuat atau mengambil file sementara di direktori privat aplikasi (App Cache)
      * untuk tempat penulisan segmen chunks via RandomAccessFile.
      * Menggunakan penamaan deterministik agar mendukung resume checkpoint (.suzu_meta).
+     * Menerima taskId untuk mengisolasi file unduhan dan mencegah tabrakan file jika dua unduhan memiliki nama yang sama.
      */
-    fun createStagingTempFile(fileName: String): File {
+    fun createStagingTempFile(fileName: String, taskId: Long? = null): File {
         val baseCacheDir = context.externalCacheDir ?: context.cacheDir
         val stagingDir = File(baseCacheDir, "staging").apply {
             if (!exists()) mkdirs()
         }
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        return File(stagingDir, "suzu_${safeName}.tmp")
+        val prefix = if (taskId != null && taskId > 0L) "suzu_${taskId}_" else "suzu_"
+        return File(stagingDir, "${prefix}${safeName}.tmp")
     }
 
     /**
      * Membersihkan file staging dan metadata checkpoint untuk file tertentu.
      */
-    fun cleanupStagingFile(fileName: String) {
+    fun cleanupStagingFile(fileName: String, taskId: Long? = null) {
         try {
             val baseCacheDir = context.externalCacheDir ?: context.cacheDir
             val stagingDir = File(baseCacheDir, "staging")
             val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val target = File(stagingDir, "suzu_${safeName}.tmp")
-            if (target.exists()) target.delete()
-            val meta = File(stagingDir, "suzu_${safeName}.tmp.suzu_meta")
-            if (meta.exists()) meta.delete()
+            if (taskId != null && taskId > 0L) {
+                val target = File(stagingDir, "suzu_${taskId}_${safeName}.tmp")
+                if (target.exists()) target.delete()
+                val meta = File(stagingDir, "suzu_${taskId}_${safeName}.tmp.suzu_meta")
+                if (meta.exists()) meta.delete()
+            }
+            val targetNoId = File(stagingDir, "suzu_${safeName}.tmp")
+            if (targetNoId.exists()) targetNoId.delete()
+            val metaNoId = File(stagingDir, "suzu_${safeName}.tmp.suzu_meta")
+            if (metaNoId.exists()) metaNoId.delete()
         } catch (_: Exception) {}
     }
 

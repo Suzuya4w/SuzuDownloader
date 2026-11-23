@@ -189,6 +189,7 @@ private fun SniffedItemCard(
     onCopyUrl: () -> Unit,
 ) {
     var saveToVault by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -316,7 +317,13 @@ private fun SniffedItemCard(
                 }
 
                 Button(
-                    onClick = { onDownload(saveToVault) },
+                    onClick = {
+                        if (!isSubmitting) {
+                            isSubmitting = true
+                            onDownload(saveToVault)
+                        }
+                    },
+                    enabled = !isSubmitting,
                     modifier = Modifier.weight(1.2f),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
