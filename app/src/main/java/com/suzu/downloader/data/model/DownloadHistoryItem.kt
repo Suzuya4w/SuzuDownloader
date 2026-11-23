@@ -17,6 +17,9 @@ enum class SupportedPlatform(val displayName: String) {
     BLUESKY("Bluesky"),
     SOUNDCLOUD("SoundCloud"),
     BANDCAMP("Bandcamp"),
+    TWITCH("Twitch"),
+    DAILYMOTION("Dailymotion"),
+    VIMEO("Vimeo"),
     DIRECT_LINK("Direct"),
     UNKNOWN("Other");
 

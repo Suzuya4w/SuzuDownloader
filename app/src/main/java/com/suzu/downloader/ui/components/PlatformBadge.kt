@@ -80,6 +80,21 @@ fun PlatformBadge(
             Color.White,
             "Bandcamp",
         )
+        SupportedPlatform.TWITCH -> Triple(
+            Color(0xFF9146FF),
+            Color.White,
+            "Twitch",
+        )
+        SupportedPlatform.DAILYMOTION -> Triple(
+            Color(0xFF0066DC),
+            Color.White,
+            "Dailymotion",
+        )
+        SupportedPlatform.VIMEO -> Triple(
+            Color(0xFF1AB7EA),
+            Color.White,
+            "Vimeo",
+        )
         SupportedPlatform.DIRECT_LINK -> Triple(
             Color(0xFF2563EB),
             Color.White,

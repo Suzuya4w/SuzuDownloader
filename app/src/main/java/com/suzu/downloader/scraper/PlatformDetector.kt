@@ -64,6 +64,21 @@ object PlatformDetector {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val TWITCH_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:twitch\\.tv|clips\\.twitch\\.tv)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val DAILYMOTION_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:dailymotion\\.com|dai\\.ly)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val VIMEO_PATTERN = Pattern.compile(
+        "^https?://(?:[a-zA-Z0-9_.-]+\\.)?(?:vimeo\\.com|player\\.vimeo\\.com)/.*$",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val GENERIC_HTTP_URL = Pattern.compile(
         "^https?://[a-zA-Z0-9_.-]+(?:\\.[a-zA-Z0-9_.-]+)+.*$",
         Pattern.CASE_INSENSITIVE
@@ -91,12 +106,15 @@ object PlatformDetector {
             BLUESKY_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.BLUESKY
             SOUNDCLOUD_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.SOUNDCLOUD
             BANDCAMP_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.BANDCAMP
+            TWITCH_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.TWITCH
+            DAILYMOTION_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.DAILYMOTION
+            VIMEO_PATTERN.matcher(trimmed).matches() -> SupportedPlatform.VIMEO
             else -> SupportedPlatform.DIRECT_LINK
         }
     }
 
     /**
-     * Memeriksa apakah URL merupakan tautan platform media sosial / audio (IG, FB, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky, SoundCloud, Bandcamp).
+     * Memeriksa apakah URL merupakan tautan platform media sosial / video / audio (IG, FB, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky, SoundCloud, Bandcamp, Twitch, Dailymotion, Vimeo).
      */
     fun isSocialMedia(url: String): Boolean {
         val platform = detectPlatform(url)
@@ -110,13 +128,15 @@ object PlatformDetector {
                platform == SupportedPlatform.THREADS ||
                platform == SupportedPlatform.BLUESKY ||
                platform == SupportedPlatform.SOUNDCLOUD ||
-               platform == SupportedPlatform.BANDCAMP
+               platform == SupportedPlatform.BANDCAMP ||
+               platform == SupportedPlatform.TWITCH ||
+               platform == SupportedPlatform.DAILYMOTION ||
+               platform == SupportedPlatform.VIMEO
     }
 
     /**
-     * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial
-     * (Instagram, TikTok, X, YouTube, Reddit, Pinterest, Threads, Bluesky, SoundCloud, Bandcamp) yang wajib dibatasi 1–2 thread guna mematuhi
-     * Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
+     * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial / streaming
+     * yang wajib dibatasi 1–2 thread guna mematuhi Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
      */
     fun isSocialCdn(url: String): Boolean {
         val lower = url.lowercase()
@@ -136,6 +156,13 @@ object PlatformDetector {
                lower.contains("bsky.network") ||
                lower.contains("video.bsky.app") ||
                lower.contains("sndcdn.com") ||
-               lower.contains("bcbits.com")
+               lower.contains("bcbits.com") ||
+               lower.contains("ttvnw.net") ||
+               lower.contains("jtvnw.net") ||
+               lower.contains("twitchcdn.net") ||
+               lower.contains("dmcdn.net") ||
+               lower.contains("dailymotion.com") ||
+               lower.contains("vimeocdn.com") ||
+               lower.contains("akamaized.net")
     }
 }

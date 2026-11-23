@@ -205,6 +205,33 @@ object DownloadFormatUtils {
             }
         }
 
+        // 10. Twitch: Suzu_Twitch_..._timestamp
+        if (cleanName.startsWith("Suzu_Twitch_", ignoreCase = true)) {
+            val twitchRegex = Regex("""Suzu_Twitch_(?:.+_)?([a-zA-Z0-9]+)_""", RegexOption.IGNORE_CASE)
+            val match = twitchRegex.find(cleanName)
+            if (match != null) {
+                return "https://clips.twitch.tv/${match.groupValues[1]}"
+            }
+        }
+
+        // 11. Dailymotion: Suzu_Dailymotion_..._timestamp
+        if (cleanName.startsWith("Suzu_Dailymotion_", ignoreCase = true)) {
+            val dmRegex = Regex("""Suzu_Dailymotion_(?:.+_)?([a-zA-Z0-9]+)_""", RegexOption.IGNORE_CASE)
+            val match = dmRegex.find(cleanName)
+            if (match != null) {
+                return "https://www.dailymotion.com/video/${match.groupValues[1]}"
+            }
+        }
+
+        // 12. Vimeo: Suzu_Vimeo_..._timestamp
+        if (cleanName.startsWith("Suzu_Vimeo_", ignoreCase = true)) {
+            val vimeoRegex = Regex("""Suzu_Vimeo_(?:.+_)?([0-9]+)_""", RegexOption.IGNORE_CASE)
+            val match = vimeoRegex.find(cleanName)
+            if (match != null) {
+                return "https://vimeo.com/${match.groupValues[1]}"
+            }
+        }
+
         return null
     }
 

@@ -219,6 +219,9 @@ fun HomeScreen(
                 "BLUESKY" -> item.platform == SupportedPlatform.BLUESKY
                 "SOUNDCLOUD" -> item.platform == SupportedPlatform.SOUNDCLOUD
                 "BANDCAMP" -> item.platform == SupportedPlatform.BANDCAMP
+                "TWITCH" -> item.platform == SupportedPlatform.TWITCH
+                "DAILYMOTION" -> item.platform == SupportedPlatform.DAILYMOTION
+                "VIMEO" -> item.platform == SupportedPlatform.VIMEO
                 "DIRECT" -> item.platform == SupportedPlatform.DIRECT_LINK
                 else -> true
             }
@@ -460,6 +463,9 @@ fun HomeScreen(
                 "BLUESKY" to "Bluesky",
                 "SOUNDCLOUD" to "SoundCloud",
                 "BANDCAMP" to "Bandcamp",
+                "TWITCH" to "Twitch",
+                "DAILYMOTION" to "Dailymotion",
+                "VIMEO" to "Vimeo",
                 "DIRECT" to stringResource(R.string.platform_direct),
             )
 

@@ -152,6 +152,24 @@ class DownloadFormatUtilsTest {
             "https://artist.bandcamp.com/track/cool-song",
             DownloadFormatUtils.resolveUrlFromFileName("Suzu_Bandcamp_Artist_-_Cool_Song_1795227917438.mp3")
         )
+
+        // Twitch
+        assertEquals(
+            "https://clips.twitch.tv/AwkwardHelplessWolverine",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Twitch_Tarik_-_AwkwardHelplessWolverine_1795227917438.mp4")
+        )
+
+        // Dailymotion
+        assertEquals(
+            "https://www.dailymotion.com/video/x8abcd",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Dailymotion_Documentary_-_x8abcd_1795227917438.mp4")
+        )
+
+        // Vimeo
+        assertEquals(
+            "https://vimeo.com/76979871",
+            DownloadFormatUtils.resolveUrlFromFileName("Suzu_Vimeo_Creative_Film_-_76979871_1795227917438.mp4")
+        )
     }
 
     @Test

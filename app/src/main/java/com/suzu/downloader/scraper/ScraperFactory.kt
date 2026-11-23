@@ -18,6 +18,9 @@ object ScraperFactory {
     private val blueskyScraper by lazy { BlueskyScraper() }
     private val soundCloudScraper by lazy { SoundCloudScraper() }
     private val bandcampScraper by lazy { BandcampScraper() }
+    private val twitchScraper by lazy { TwitchScraper() }
+    private val dailymotionScraper by lazy { DailymotionScraper() }
+    private val vimeoScraper by lazy { VimeoScraper() }
     private val directLinkScraper by lazy { DirectLinkScraper() }
 
     fun getScraper(platform: SupportedPlatform): MediaScraper = when (platform) {
@@ -32,6 +35,9 @@ object ScraperFactory {
         SupportedPlatform.BLUESKY -> blueskyScraper
         SupportedPlatform.SOUNDCLOUD -> soundCloudScraper
         SupportedPlatform.BANDCAMP -> bandcampScraper
+        SupportedPlatform.TWITCH -> twitchScraper
+        SupportedPlatform.DAILYMOTION -> dailymotionScraper
+        SupportedPlatform.VIMEO -> vimeoScraper
         SupportedPlatform.DIRECT_LINK, SupportedPlatform.UNKNOWN -> directLinkScraper
     }
 

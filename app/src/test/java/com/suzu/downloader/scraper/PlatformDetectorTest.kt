@@ -175,6 +175,49 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun detectPlatform_twitchUrls_returnsTwitch() {
+        val urls = listOf(
+            "https://clips.twitch.tv/AwkwardHelplessWolverine",
+            "https://www.twitch.tv/shroud/clip/FunnyMoments",
+            "https://twitch.tv/tarik/clip/ClutchPlay",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai TWITCH: $url", SupportedPlatform.TWITCH, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_dailymotionUrls_returnsDailymotion() {
+        val urls = listOf(
+            "https://www.dailymotion.com/video/x8abcd",
+            "https://dailymotion.com/video/x12345",
+            "https://dai.ly/x8abcd",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai DAILYMOTION: $url", SupportedPlatform.DAILYMOTION, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
+    fun detectPlatform_vimeoUrls_returnsVimeo() {
+        val urls = listOf(
+            "https://vimeo.com/76979871",
+            "https://player.vimeo.com/video/76979871",
+            "https://vimeo.com/channels/staffpicks/12345678",
+            "https://vimeo.com/groups/motion/videos/98765432",
+        )
+
+        urls.forEach { url ->
+            assertEquals("URL harus terdeteksi sebagai VIMEO: $url", SupportedPlatform.VIMEO, PlatformDetector.detectPlatform(url))
+            assertTrue(PlatformDetector.isSocialMedia(url))
+        }
+    }
+
+    @Test
     fun detectPlatform_directLinks_returnsDirectLink() {
         val urls = listOf(
             "https://example.com/files/installer.apk",
@@ -222,6 +265,12 @@ class PlatformDetectorTest {
             "https://scontent.threads.net/v/t51.2885-15/123_n.mp4",
             "https://cf-media.sndcdn.com/stream/xyz123?token=abc",
             "https://m4.bcbits.com/stream/12345/mp3-128/abc.mp3",
+            "https://production.assets.clips.twitchcdn.net/1080p.mp4",
+            "https://video-edge-123.ttvnw.net/v1/segment.ts",
+            "https://proxy-01.dailymotion.com/video/x8abcd.m3u8",
+            "https://s1.dmcdn.net/v/poster.jpg",
+            "https://skyfire.vimeocdn.com/playlist.m3u8",
+            "https://vod-progressive.akamaized.net/1080p.mp4",
         )
 
         socialCdnUrls.forEach { url ->
