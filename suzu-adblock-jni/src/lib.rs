@@ -78,35 +78,43 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_shoul
     if engine_ptr == 0 {
         return JNI_FALSE;
     }
-    let engine = unsafe { &*(engine_ptr as *const Engine) };
 
-    let url_str: String = match env.get_string(&url) {
-        Ok(s) => s.into(),
-        Err(_) => return JNI_FALSE,
-    };
-    let source_str: String = match env.get_string(&source_url) {
-        Ok(s) => s.into(),
-        Err(_) => return JNI_FALSE,
-    };
-    let type_str: String = match env.get_string(&request_type) {
-        Ok(s) => s.into(),
-        Err(_) => "other".to_string(),
-    };
-    let method_str: String = match env.get_string(&method) {
-        Ok(s) => s.into(),
-        Err(_) => "GET".to_string(),
-    };
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let engine = unsafe { &*(engine_ptr as *const Engine) };
 
-    let req = match adblock::request::Request::new(&url_str, &source_str, &type_str, &method_str) {
-        Ok(r) => r,
-        Err(_) => return JNI_FALSE,
-    };
+        let url_str: String = match env.get_string(&url) {
+            Ok(s) => s.into(),
+            Err(_) => return JNI_FALSE,
+        };
+        let source_str: String = match env.get_string(&source_url) {
+            Ok(s) => s.into(),
+            Err(_) => return JNI_FALSE,
+        };
+        let type_str: String = match env.get_string(&request_type) {
+            Ok(s) => s.into(),
+            Err(_) => "other".to_string(),
+        };
+        let method_str: String = match env.get_string(&method) {
+            Ok(s) => s.into(),
+            Err(_) => "GET".to_string(),
+        };
 
-    let result = engine.check_network_request(&req);
-    if result.should_block() {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
+        let req = match adblock::request::Request::new(&url_str, &source_str, &type_str, &method_str) {
+            Ok(r) => r,
+            Err(_) => return JNI_FALSE,
+        };
+
+        let result = engine.check_network_request(&req);
+        if result.should_block() {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }));
+
+    match res {
+        Ok(b) => b,
+        Err(_) => JNI_FALSE,
     }
 }
 
@@ -120,30 +128,38 @@ pub extern "system" fn Java_com_suzu_downloader_adblock_BraveAdblockBridge_getCo
     if engine_ptr == 0 {
         return std::ptr::null_mut();
     }
-    let engine = unsafe { &*(engine_ptr as *const Engine) };
 
-    let url_str: String = match env.get_string(&url) {
-        Ok(s) => s.into(),
-        Err(_) => return std::ptr::null_mut(),
-    };
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let engine = unsafe { &*(engine_ptr as *const Engine) };
 
-    let resources = engine.url_cosmetic_resources(&url_str);
-    let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
-    selectors.sort();
+        let url_str: String = match env.get_string(&url) {
+            Ok(s) => s.into(),
+            Err(_) => return std::ptr::null_mut(),
+        };
 
-    let payload = CosmeticPayload {
-        hide_selectors: selectors,
-        injected_script: resources.injected_script,
-        generichide: resources.generichide,
-    };
+        let resources = engine.url_cosmetic_resources(&url_str);
+        let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
+        selectors.sort();
 
-    let json = match serde_json::to_string(&payload) {
-        Ok(j) => j,
-        Err(_) => return std::ptr::null_mut(),
-    };
+        let payload = CosmeticPayload {
+            hide_selectors: selectors,
+            injected_script: resources.injected_script,
+            generichide: resources.generichide,
+        };
 
-    match env.new_string(json) {
-        Ok(s) => s.into_raw(),
+        let json = match serde_json::to_string(&payload) {
+            Ok(j) => j,
+            Err(_) => return std::ptr::null_mut(),
+        };
+
+        match env.new_string(json) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }));
+
+    match res {
+        Ok(p) => p,
         Err(_) => std::ptr::null_mut(),
     }
 }
@@ -189,5 +205,10 @@ example.com##.ad-container
 
         let cosmetic = deserialized.url_cosmetic_resources("https://example.com");
         assert!(cosmetic.hide_selectors.contains(".ad-container"));
+
+        // Test edge-case URLs
+        let _ = deserialized.url_cosmetic_resources("about:blank");
+        let _ = deserialized.url_cosmetic_resources("");
+        let _ = deserialized.url_cosmetic_resources("data:text/html,test");
     }
 }

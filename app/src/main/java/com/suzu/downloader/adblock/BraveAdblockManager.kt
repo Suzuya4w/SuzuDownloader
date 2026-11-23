@@ -134,16 +134,17 @@ class BraveAdblockManager private constructor(context: Context) {
         requestType: String = "other",
         method: String = "GET",
     ): Boolean {
-        if (enginePtr == 0L) return false
+        if (enginePtr == 0L || url.isBlank()) return false
+        val safeSource = if (sourceUrl.isBlank()) url else sourceUrl
         return try {
             BraveAdblockBridge.shouldBlock(
                 enginePtr = enginePtr,
                 url = url,
-                sourceUrl = sourceUrl,
-                requestType = requestType,
-                method = method,
+                sourceUrl = safeSource,
+                requestType = requestType.ifBlank { "other" },
+                method = method.ifBlank { "GET" },
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -153,10 +154,10 @@ class BraveAdblockManager private constructor(context: Context) {
      * untuk halaman target.
      */
     fun getCosmeticResources(url: String): CosmeticResources? {
-        if (enginePtr == 0L) return null
+        if (enginePtr == 0L || url.isBlank()) return null
         val jsonStr = try {
             BraveAdblockBridge.getCosmeticResources(enginePtr, url)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         } ?: return null
 

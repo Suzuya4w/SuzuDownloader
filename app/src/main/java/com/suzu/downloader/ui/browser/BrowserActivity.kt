@@ -8,6 +8,7 @@ import android.net.http.SslError
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -170,6 +171,8 @@ fun BrowserScreen(
 
     val adblockManager = remember { BraveAdblockManager.getInstance(context) }
     var blockedAdsCount by remember { mutableIntStateOf(0) }
+    val blockedCounter = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val isBlockedUpdatePending = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     val detectedMediaList = remember { mutableStateListOf<SniffedMediaItem>() }
@@ -476,20 +479,6 @@ fun BrowserScreen(
                                     currentUrl = url
                                     inputUrlText = url
                                     activeUrlRef.set(url)
-
-                                    // Suntikkan scriptlet defuser & cosmetic filter Brave
-                                    val cosmetic = adblockManager.getCosmeticResources(url)
-                                    val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
-
-                                    if (view != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                                        try {
-                                            WebViewCompat.addDocumentStartJavaScript(view, cosmeticScript, setOf("*"))
-                                        } catch (_: Exception) {
-                                            view.evaluateJavascript(cosmeticScript, null)
-                                        }
-                                    } else {
-                                        view?.evaluateJavascript(cosmeticScript, null)
-                                    }
                                 }
                                 canGoBack = view?.canGoBack() ?: false
                                 canGoForward = view?.canGoForward() ?: false
@@ -502,10 +491,14 @@ fun BrowserScreen(
                                     currentUrl = url
                                     inputUrlText = url
                                     activeUrlRef.set(url)
-                                    // Evaluasi ulang filter kosmetik untuk elemen DOM dinamis
-                                    val cosmetic = adblockManager.getCosmeticResources(url)
-                                    val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
-                                    view?.evaluateJavascript(cosmeticScript, null)
+                                    // Evaluasi ulang filter kosmetik untuk elemen DOM dinamis secara aman
+                                    try {
+                                        val cosmetic = adblockManager.getCosmeticResources(url)
+                                        val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                        if (cosmeticScript.isNotBlank()) {
+                                            view?.evaluateJavascript(cosmeticScript, null)
+                                        }
+                                    } catch (_: Exception) {}
                                 }
                                 canGoBack = view?.canGoBack() ?: false
                                 canGoForward = view?.canGoForward() ?: false
@@ -538,8 +531,12 @@ fun BrowserScreen(
 
                                     // 1. Cek apakah request diblokir oleh Brave Adblock Engine (sub-millisecond)
                                     if (adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)) {
-                                        mainHandler.post {
-                                            blockedAdsCount++
+                                        blockedCounter.incrementAndGet()
+                                        if (!isBlockedUpdatePending.getAndSet(true)) {
+                                            mainHandler.postDelayed({
+                                                blockedAdsCount = blockedCounter.get()
+                                                isBlockedUpdatePending.set(false)
+                                            }, 300)
                                         }
                                         return WebResourceResponse(
                                             "text/plain",
@@ -561,15 +558,18 @@ fun BrowserScreen(
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                                 handler?.proceed()
                             }
+
+                            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                // Mencegah OS mematikan (kill) seluruh proses aplikasi jika proses render Chromium crash/terhenti
+                                return true
+                            }
                         }
 
                         loadUrl(initialUrl)
                         webViewInstance = this
                     }
                 },
-                update = { wv ->
-                    webViewInstance = wv
-                },
+                update = { /* Jangan re-assign webViewInstance di sini untuk menghindari loop recomposition */ },
                 modifier = Modifier.fillMaxSize(),
             )
         }
