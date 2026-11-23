@@ -62,6 +62,8 @@ object QueueOrchestrator {
         scheduledTime: Long? = null,
         networkRequirement: String = "ANY",
         preferredQuality: String? = null,
+        isVault: Boolean = false,
+        headersJson: String? = null,
     ): Long {
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
@@ -89,6 +91,8 @@ object QueueOrchestrator {
             customTitle = customTitle,
             audioUrl = audioUrl,
             preferredQuality = preferredQuality,
+            isVault = isVault,
+            headersJson = headersJson,
         )
 
         val insertedId = dao.insert(entity)
@@ -113,6 +117,7 @@ object QueueOrchestrator {
         scheduledTime: Long? = null,
         networkRequirement: String = "ANY",
         preferredQuality: String? = null,
+        isVault: Boolean = false,
     ): List<Long> {
         if (urls.isEmpty()) return emptyList()
 
@@ -143,6 +148,7 @@ object QueueOrchestrator {
                 scheduledTime = if (isScheduled) scheduledTime else null,
                 networkRequirement = networkRequirement,
                 preferredQuality = preferredQuality,
+                isVault = isVault,
             )
 
             insertedIds.add(dao.insert(entity))
@@ -164,6 +170,7 @@ object QueueOrchestrator {
     suspend fun enqueueCarousel(
         context: Context,
         mediaItem: MediaItem,
+        isVault: Boolean = false,
     ): List<Long> {
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
@@ -186,6 +193,7 @@ object QueueOrchestrator {
                 isAudioOnly = false,
                 directMediaUrl = directUrl,
                 customTitle = slideTitle,
+                isVault = isVault,
             )
             insertedIds.add(dao.insert(entity))
         }
@@ -362,6 +370,7 @@ object QueueOrchestrator {
                 .putLong(DownloadWorker.KEY_TASK_ID, task.id)
                 .putString(DownloadWorker.KEY_URL, task.sourceUrl.orEmpty())
                 .putBoolean(DownloadWorker.KEY_AUDIO_ONLY, task.isAudioOnly)
+                .putBoolean(DownloadWorker.KEY_IS_VAULT, task.isVault)
 
             if (task.fileName.isNotBlank() && task.fileName != "Download") {
                 inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, task.fileName)
@@ -380,6 +389,9 @@ object QueueOrchestrator {
             }
             if (!task.preferredQuality.isNullOrBlank()) {
                 inputBuilder.putString(DownloadWorker.KEY_PREFERRED_QUALITY, task.preferredQuality)
+            }
+            if (!task.headersJson.isNullOrBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_HEADERS_JSON, task.headersJson)
             }
 
             val workRequest = OneTimeWorkRequestBuilder<DownloadWorker>()

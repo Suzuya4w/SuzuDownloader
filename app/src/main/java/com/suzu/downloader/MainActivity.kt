@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,7 +86,7 @@ enum class Screen {
     SETTINGS,
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
@@ -399,6 +400,7 @@ fun MainApp(
                 val previewMediaItem by homeViewModel.previewMediaItem.collectAsState()
                 val unifiedPreviewState by homeViewModel.unifiedPreviewState.collectAsState()
                 val isExtracting by homeViewModel.isExtracting.collectAsState()
+                val vaultItems by homeViewModel.vaultItems.collectAsState()
 
                 HomeScreen(
                     modifier = Modifier.fillMaxSize(),
@@ -408,6 +410,11 @@ fun MainApp(
                     sortMode = homeSortMode,
                     previewMediaItem = previewMediaItem,
                     isExtracting = isExtracting,
+                    vaultItems = vaultItems,
+                    onToggleSaveToVault = homeViewModel::toggleSaveToVault,
+                    onExportFromVault = homeViewModel::exportFromVaultToGallery,
+                    onMoveToVault = homeViewModel::moveToVault,
+                    onDeleteVaultItem = homeViewModel::deleteVaultItem,
                     onDismissPreview = homeViewModel::dismissPreview,
                     onFormatSelected = { media, option ->
                         homeViewModel.confirmFormatDownload(media, option)
@@ -540,6 +547,8 @@ fun MainApp(
                             onSpeedLimitSelected = settingsViewModel::setSpeedLimit,
                             groupByPlatform = settingsUiState.groupByPlatform,
                             onGroupByPlatformToggle = settingsViewModel::setGroupByPlatform,
+                            fileNameTemplate = settingsUiState.fileNameTemplate,
+                            onFileNameTemplateSelected = settingsViewModel::setFileNameTemplate,
                             onBackupHistory = {
                                 val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
                                 backupLauncher.launch("SuzuDownloader_Backup_$timeStamp.json")

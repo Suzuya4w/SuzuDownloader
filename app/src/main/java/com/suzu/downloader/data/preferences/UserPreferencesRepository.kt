@@ -95,6 +95,25 @@ class UserPreferencesRepository(
 
         private const val KEY_DOWNLOAD_THREADS = "download_threads"
         const val DEFAULT_DOWNLOAD_THREADS = 4
+        private const val KEY_FILE_NAME_TEMPLATE = "file_name_template"
+        const val DEFAULT_FILE_NAME_TEMPLATE = "Suzu_{platform}_{title}_{timestamp}"
+
+        fun getFileNameTemplateSync(context: Context): String {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getString(KEY_FILE_NAME_TEMPLATE, DEFAULT_FILE_NAME_TEMPLATE)
+                    ?.takeIf { it.isNotBlank() } ?: DEFAULT_FILE_NAME_TEMPLATE
+            } catch (_: Exception) {
+                DEFAULT_FILE_NAME_TEMPLATE
+            }
+        }
+
+        fun saveFileNameTemplateSync(context: Context, template: String) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_FILE_NAME_TEMPLATE, template.trim()).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getDownloadThreadsSync(context: Context): Int {
             return try {
@@ -300,6 +319,7 @@ class UserPreferencesRepository(
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
         val DOWNLOAD_THREADS = intPreferencesKey("download_threads")
         val GROUP_BY_PLATFORM = booleanPreferencesKey("group_by_platform")
+        val FILE_NAME_TEMPLATE = stringPreferencesKey("file_name_template")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -562,6 +582,27 @@ class UserPreferencesRepository(
         context?.let { saveGroupByPlatformSync(it, enabled) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.GROUP_BY_PLATFORM] = enabled
+        }
+    }
+
+    val fileNameTemplate: Flow<String> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.FILE_NAME_TEMPLATE]
+                ?: (context?.let { getFileNameTemplateSync(it) } ?: DEFAULT_FILE_NAME_TEMPLATE)
+        }
+
+    suspend fun setFileNameTemplate(template: String) {
+        val sanitized = template.trim().ifBlank { DEFAULT_FILE_NAME_TEMPLATE }
+        context?.let { saveFileNameTemplateSync(it, sanitized) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.FILE_NAME_TEMPLATE] = sanitized
         }
     }
 }

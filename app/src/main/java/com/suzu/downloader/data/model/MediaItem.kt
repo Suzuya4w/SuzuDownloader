@@ -25,6 +25,7 @@ data class MediaFormatOption(
  * @property formatOptions Daftar opsi kualitas/resolusi yang dapat dipilih pengguna
  * @property isCarousel True jika postingan berupa carousel multi-slide (Instagram / TikTok Photo)
  * @property sourceUrl Tautan sumber asli dari halaman/postingan media
+ * @property author Nama pembuat konten / author / channel jika tersedia
  */
 data class MediaItem(
     val title: String,
@@ -36,4 +37,5 @@ data class MediaItem(
     val formatOptions: List<MediaFormatOption> = emptyList(),
     val isCarousel: Boolean = false,
     val sourceUrl: String? = null,
+    val author: String? = null,
 )

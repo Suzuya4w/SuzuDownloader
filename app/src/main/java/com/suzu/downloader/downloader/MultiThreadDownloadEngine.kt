@@ -193,6 +193,7 @@ class MultiThreadDownloadEngine(
         maxDirectThreads: Int = MAX_DIRECT_THREADS,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
+        headers: Map<String, String>? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         var currentUrl = url
         var refreshAttempts = 0
@@ -205,6 +206,7 @@ class MultiThreadDownloadEngine(
                     destinationFile = destinationFile,
                     maxDirectThreads = maxDirectThreads,
                     onProgress = onProgress,
+                    headers = headers,
                 )
             } catch (e: ExpiredUrlException) {
                 if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
@@ -227,6 +229,7 @@ class MultiThreadDownloadEngine(
         destinationFile: File,
         maxDirectThreads: Int = MAX_DIRECT_THREADS,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
+        headers: Map<String, String>? = null,
     ): DownloadResult {
         destinationFile.parentFile?.mkdirs()
 
@@ -235,7 +238,9 @@ class MultiThreadDownloadEngine(
         var acceptRanges = false
 
         try {
-            val headRequest = Request.Builder().url(url).head().build()
+            val headBuilder = Request.Builder().url(url).head()
+            headers?.forEach { (k, v) -> headBuilder.header(k, v) }
+            val headRequest = headBuilder.build()
             client.newCall(headRequest).execute().use { response ->
                 if (response.code == 403 || response.code == 410) {
                     throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
@@ -255,10 +260,11 @@ class MultiThreadDownloadEngine(
         // Probe cadangan via HTTP Range bytes=0-0 jika HEAD tidak mengembalikan panjang konten / Accept-Ranges
         if (contentLength <= 0 || !acceptRanges) {
             try {
-                val probeRequest = Request.Builder()
+                val probeBuilder = Request.Builder()
                     .url(url)
                     .header("Range", "bytes=0-0")
-                    .build()
+                headers?.forEach { (k, v) -> probeBuilder.header(k, v) }
+                val probeRequest = probeBuilder.build()
                 client.newCall(probeRequest).execute().use { response ->
                     if (response.code == 403 || response.code == 410) {
                         throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
@@ -291,7 +297,7 @@ class MultiThreadDownloadEngine(
         val useMultiThread = chunks.size > 1
 
         return if (useMultiThread) {
-            val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress)
+            val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers)
             DownloadResult(
                 success = true,
                 totalBytes = contentLength,
@@ -300,7 +306,7 @@ class MultiThreadDownloadEngine(
                 isResumed = isResumed,
             )
         } else {
-            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress)
+            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers)
             DownloadResult(
                 success = true,
                 totalBytes = totalBytes,
@@ -317,6 +323,7 @@ class MultiThreadDownloadEngine(
         totalBytes: Long,
         chunks: List<Pair<Long, Long>>,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
+        headers: Map<String, String>? = null,
     ): Boolean = coroutineScope {
         val metaFile = getMetaFile(destinationFile)
         var metadata = ResumeMetadata.loadFromFile(metaFile)
@@ -396,6 +403,7 @@ class MultiThreadDownloadEngine(
                         metaFile = metaFile,
                         metadata = safeMetadata,
                         onProgress = notifyProgress,
+                        headers = headers,
                     )
                 }
             }
@@ -420,11 +428,13 @@ class MultiThreadDownloadEngine(
         metaFile: File,
         metadata: ResumeMetadata,
         onProgress: (currentTotal: Long, force: Boolean) -> Unit,
+        headers: Map<String, String>? = null,
     ) {
-        val request = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("Range", "bytes=$startByte-$endByte")
-            .build()
+        headers?.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val request = reqBuilder.build()
 
         var lastSaveTime = System.currentTimeMillis()
 
@@ -481,11 +491,13 @@ class MultiThreadDownloadEngine(
         knownLength: Long,
         acceptRanges: Boolean,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
+        headers: Map<String, String>? = null,
     ): Pair<Long, Boolean> {
         val existingBytes = if (destinationFile.exists()) destinationFile.length() else 0L
         val canResume = acceptRanges && knownLength > 0 && existingBytes > 0 && existingBytes < knownLength
 
         val requestBuilder = Request.Builder().url(url)
+        headers?.forEach { (k, v) -> requestBuilder.header(k, v) }
         if (canResume) {
             requestBuilder.header("Range", "bytes=$existingBytes-")
         }

@@ -88,4 +88,10 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
+
+    // Biometric Authentication
+    implementation(libs.androidx.biometric)
+
+    // AndroidX WebKit (WebViewCompat, addDocumentStartJavaScript)
+    implementation(libs.androidx.webkit)
 }

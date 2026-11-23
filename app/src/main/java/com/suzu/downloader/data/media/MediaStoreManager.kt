@@ -902,4 +902,40 @@ class MediaStoreManager(private val context: Context) {
             platform = platform,
         )
     }
+
+    /**
+     * Mengambil nama tampilan riil (actual DISPLAY_NAME) yang ditentukan oleh MediaStore atau SAF
+     * setelah penyimpanan berhasil. Berguna untuk mendeteksi apakah sistem menambahkan suffix " (1)"
+     * akibat konflik nama file di penyimpanan, sehingga Room Database tetap 100% sinkron dengan disk.
+     */
+    fun queryActualDisplayName(uri: Uri): String? {
+        return try {
+            val resolver = context.contentResolver
+            if (DocumentsContract.isDocumentUri(context, uri)) {
+                resolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        if (idx != -1) cursor.getString(idx) else null
+                    } else null
+                }
+            } else {
+                resolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        if (idx != -1) cursor.getString(idx) else null
+                    } else null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

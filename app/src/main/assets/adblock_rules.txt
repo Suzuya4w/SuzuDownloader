@@ -1,0 +1,93 @@
+! -------------------------------------------------------------
+! SuzuDownloader - Brave Adblock Shields Default Filter Rules
+! Powered by brave/adblock-rust
+! -------------------------------------------------------------
+
+! --- Network Ad Servers & Popup Networks ---
+||doubleclick.net^
+||googleadservices.com^
+||googlesyndication.com^
+||adservice.google.com^
+||pagead2.googlesyndication.com^
+||partner.googleadservices.com^
+||tpc.googlesyndication.com^
+||adnxs.com^
+||adsystem.com^
+||scorecardresearch.com^
+||facebook.net^$third-party
+||adroll.com^
+||criteo.com^
+||criteo.net^
+||outbrain.com^
+||taboola.com^
+||popads.net^
+||popcash.net^
+||adsterra.com^
+||adcash.com^
+||propellerads.com^
+||propellerclick.com^
+||monetag.com^
+||exoclick.com^
+||trafficjunky.com^
+||juicyads.com^
+||zeroredirect.com^
+||onclickbright.com^
+||syndication.exoclick.com^
+||delivery.adrecover.com^
+||serving-sys.com^
+||zedo.com^
+||adform.net^
+||smartadserver.com^
+||yieldmo.com^
+||pubmatic.com^
+||openx.net^
+||rubiconproject.com^
+||casalemedia.com^
+||contextweb.com^
+||bidswitch.net^
+||mgid.com^
+||revcontent.com^
+
+! --- Video Streaming & File Host Specific Ad Injections ---
+||streamtape.com/ad/*
+||streamtape.com/player/ad/*
+||fembed.com/ad/*
+||doodstream.com/ad/*
+||dood.to/ad/*
+||dood.watch/ad/*
+||voe.sx/ad/*
+||mixdrop.co/ad/*
+||upstream.to/ad/*
+
+! --- Generic Ad Paths & Patterns ---
+-ad-banner.
+-ad-header.
+-ad-footer.
+-ad-sidebar.
+/ads/banner-
+/ad-banner-
+/wp-content/uploads/ads/
+/pagead/
+/adserver/
+/adsense/
+
+! --- Cosmetic Selectors (Element Hiding) ---
+##.ad-banner
+##.adsbox
+##.adsbygoogle
+##.ad-container
+##.video-ad
+##.advertisement
+##.popup-ad
+##.popunder
+##.sponsored-post
+##div[id^="ad_"]
+##div[class^="ad-"]
+##div[id^="google_ads_"]
+##div[class*="banner-ads"]
+##div[class*="ad-wrapper"]
+##iframe[src*="doubleclick"]
+##iframe[src*="adservice"]
+##iframe[src*="googleads"]
+##iframe[src*="adsterra"]
+##iframe[src*="popcash"]

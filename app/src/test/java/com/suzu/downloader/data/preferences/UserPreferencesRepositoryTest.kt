@@ -26,4 +26,9 @@ class UserPreferencesRepositoryTest {
         val label = UserPreferencesRepository.getReadablePathFromTreeUri(uri)
         assertEquals("SD Card (1234-5678): /Media/Downloads", label)
     }
+
+    @Test
+    fun defaultFileNameTemplate_isSuzuPlatformTitleTimestamp() {
+        assertEquals("Suzu_{platform}_{title}_{timestamp}", UserPreferencesRepository.DEFAULT_FILE_NAME_TEMPLATE)
+    }
 }

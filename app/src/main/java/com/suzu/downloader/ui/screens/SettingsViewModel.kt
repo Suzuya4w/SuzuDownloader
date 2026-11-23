@@ -49,6 +49,7 @@ data class SettingsUiState(
     val maxConcurrentDownloads: Int = 2,
     val downloadThreads: Int = 4,
     val groupByPlatform: Boolean = false,
+    val fileNameTemplate: String = com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
 )
 
 sealed interface SettingsUiEvent {
@@ -103,6 +104,7 @@ class SettingsViewModel(
         preferencesRepository.maxConcurrentDownloads,
         preferencesRepository.groupByPlatform,
         preferencesRepository.downloadThreads,
+        preferencesRepository.fileNameTemplate,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
@@ -110,6 +112,7 @@ class SettingsViewModel(
         val maxConcurrent = args[10] as? Int ?: 2
         val groupByPlat = args[11] as? Boolean ?: false
         val threads = args[12] as? Int ?: 4
+        val namingTmpl = args[13] as? String ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -125,6 +128,7 @@ class SettingsViewModel(
             maxConcurrentDownloads = maxConcurrent,
             groupByPlatform = groupByPlat,
             downloadThreads = threads,
+            fileNameTemplate = namingTmpl,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -138,6 +142,7 @@ class SettingsViewModel(
             maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
             groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
             downloadThreads = application?.let { UserPreferencesRepository.getDownloadThreadsSync(it) } ?: 4,
+            fileNameTemplate = application?.let { UserPreferencesRepository.getFileNameTemplateSync(it) } ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
         ),
     )
 
@@ -156,6 +161,12 @@ class SettingsViewModel(
     fun setDownloadThreads(threads: Int) {
         viewModelScope.launch {
             preferencesRepository.setDownloadThreads(threads)
+        }
+    }
+
+    fun setFileNameTemplate(template: String) {
+        viewModelScope.launch {
+            preferencesRepository.setFileNameTemplate(template)
         }
     }
 

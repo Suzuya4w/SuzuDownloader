@@ -1,0 +1,187 @@
+package com.suzu.downloader.adblock
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+
+data class CosmeticResources(
+    val hideSelectors: List<String>,
+    val injectedScript: String,
+    val genericHide: Boolean,
+)
+
+class BraveAdblockManager private constructor(context: Context) {
+
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var enginePtr: Long = 0L
+    private val lock = Any()
+
+    init {
+        initEngine(context.applicationContext)
+    }
+
+    companion object {
+        private const val CACHE_FILE_NAME = "adblock_rules.dat"
+        private const val ASSETS_RULES_FILE = "adblock_rules.txt"
+
+        @Volatile
+        private var INSTANCE: BraveAdblockManager? = null
+
+        fun getInstance(context: Context): BraveAdblockManager {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: BraveAdblockManager(context).also { INSTANCE = it }
+            }
+        }
+
+        /**
+         * Menghasilkan script JavaScript lengkap (CSS injection + anti-adblock defusers)
+         * untuk disuntikkan sebelum DOM selesai dimuat (addDocumentStartJavaScript).
+         */
+        fun generateCosmeticScript(cosmetic: CosmeticResources?): String {
+            val selectors = cosmetic?.hideSelectors.orEmpty()
+            val scriptlet = cosmetic?.injectedScript.orEmpty()
+
+            val cssBlock = if (selectors.isNotEmpty()) {
+                val combinedSelectors = selectors.joinToString(", ")
+                """
+                (function() {
+                    var style = document.createElement('style');
+                    style.type = 'text/css';
+                    style.textContent = '$combinedSelectors { display: none !important; visibility: hidden !important; height: 0 !important; width: 0 !important; }';
+                    (document.head || document.documentElement).appendChild(style);
+                })();
+                """.trimIndent()
+            } else ""
+
+            val scriptletBlock = if (scriptlet.isNotBlank()) {
+                """
+                try {
+                    $scriptlet
+                } catch(e) {}
+                """.trimIndent()
+            } else ""
+
+            // uBlock/Brave anti-adblock defuser stubs (melindungi pemutar video web dari freeze)
+            val defuserBlock = """
+            (function() {
+                try {
+                    window.fuckadblock = undefined;
+                    window.BlockAdBlock = undefined;
+                    window.canRunAds = true;
+                    window.isAdBlocked = function() { return false; };
+                } catch(e) {}
+            })();
+            """.trimIndent()
+
+            return """
+            (function() {
+                if (window.__suzu_brave_shield_injected) return;
+                window.__suzu_brave_shield_injected = true;
+                $defuserBlock
+                $cssBlock
+                $scriptletBlock
+            })();
+            """.trimIndent()
+        }
+    }
+
+    private fun initEngine(appContext: Context) {
+        if (!BraveAdblockBridge.isAvailable()) return
+
+        synchronized(lock) {
+            val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
+            if (cacheFile.exists() && cacheFile.length() > 0) {
+                try {
+                    val bytes = cacheFile.readBytes()
+                    enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes)
+                } catch (_: Exception) {
+                    enginePtr = 0L
+                }
+            }
+
+            if (enginePtr == 0L) {
+                try {
+                    val rulesText = appContext.assets.open(ASSETS_RULES_FILE).bufferedReader().use { it.readText() }
+                    enginePtr = BraveAdblockBridge.createEngineFromRules(rulesText)
+
+                    if (enginePtr != 0L) {
+                        val serialized = BraveAdblockBridge.serializeEngine(enginePtr)
+                        if (serialized != null && serialized.isNotEmpty()) {
+                            scope.launch {
+                                try {
+                                    cacheFile.writeBytes(serialized)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun isEngineReady(): Boolean = enginePtr != 0L
+
+    /**
+     * Memeriksa apakah request jaringan harus diblokir oleh filter Brave adblock.
+     */
+    fun shouldBlockRequest(
+        url: String,
+        sourceUrl: String,
+        requestType: String = "other",
+        method: String = "GET",
+    ): Boolean {
+        if (enginePtr == 0L) return false
+        return try {
+            BraveAdblockBridge.shouldBlock(
+                enginePtr = enginePtr,
+                url = url,
+                sourceUrl = sourceUrl,
+                requestType = requestType,
+                method = method,
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Mengambil sumber daya kosmetik (CSS selectors yang harus disembunyikan dan scriptlet defuser)
+     * untuk halaman target.
+     */
+    fun getCosmeticResources(url: String): CosmeticResources? {
+        if (enginePtr == 0L) return null
+        val jsonStr = try {
+            BraveAdblockBridge.getCosmeticResources(enginePtr, url)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        return try {
+            val json = JSONObject(jsonStr)
+            val selectorsArray = json.optJSONArray("hide_selectors")
+            val selectorsList = mutableListOf<String>()
+            if (selectorsArray != null) {
+                for (i in 0 until selectorsArray.length()) {
+                    selectorsList.add(selectorsArray.getString(i))
+                }
+            }
+            CosmeticResources(
+                hideSelectors = selectorsList,
+                injectedScript = json.optString("injected_script", ""),
+                genericHide = json.optBoolean("generichide", false),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Menghasilkan script JavaScript lengkap (CSS injection + anti-adblock defusers)
+     * untuk disuntikkan sebelum DOM selesai dimuat (addDocumentStartJavaScript).
+     */
+    fun generateCosmeticScript(cosmetic: CosmeticResources?): String = Companion.generateCosmeticScript(cosmetic)
+}

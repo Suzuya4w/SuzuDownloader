@@ -28,6 +28,7 @@ data class PreviewItemState(
 data class UnifiedPreviewSheetState(
     val items: List<PreviewItemState>,
     val isScheduleMode: Boolean = false,
+    val isSaveToVault: Boolean = false,
 ) {
     val selectedCount: Int
         get() = items.count { it.isSelected }

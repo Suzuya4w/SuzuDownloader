@@ -1,0 +1,612 @@
+package com.suzu.downloader.ui.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.suzu.downloader.R
+import com.suzu.downloader.adblock.BraveAdblockManager
+import com.suzu.downloader.orchestrator.QueueOrchestrator
+import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.WebMediaSniffer
+import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
+import java.net.URLEncoder
+
+class BrowserActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_INITIAL_URL = "extra_initial_url"
+        const val DEFAULT_HOME_URL = "https://www.google.com"
+
+        fun createIntent(context: Context, initialUrl: String? = null): Intent {
+            return Intent(context, BrowserActivity::class.java).apply {
+                if (!initialUrl.isNullOrBlank()) {
+                    putExtra(EXTRA_INITIAL_URL, initialUrl)
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val rawUrl = intent.getStringExtra(EXTRA_INITIAL_URL)?.trim()
+        val initialUrl = if (!rawUrl.isNullOrBlank()) {
+            if (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)) {
+                rawUrl
+            } else {
+                "https://$rawUrl"
+            }
+        } else {
+            DEFAULT_HOME_URL
+        }
+
+        setContent {
+            SuzuDownloaderTheme {
+                BrowserScreen(
+                    initialUrl = initialUrl,
+                    onClose = { finish() },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowserScreen(
+    initialUrl: String,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+
+    var currentUrl by remember { mutableStateOf(initialUrl) }
+    var inputUrlText by remember { mutableStateOf(initialUrl) }
+    var pageTitle by remember { mutableStateOf("") }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var isLoading by remember { mutableStateOf(true) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+
+    // Thread-safe holders untuk dibaca dari Chromium background thread (shouldInterceptRequest)
+    val activeUrlRef = remember { java.util.concurrent.atomic.AtomicReference(initialUrl) }
+    val activeTitleRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    val userAgentRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+
+    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var showSnifferSheet by remember { mutableStateOf(false) }
+
+    val adblockManager = remember { BraveAdblockManager.getInstance(context) }
+    var blockedAdsCount by remember { mutableIntStateOf(0) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    val detectedMediaList = remember { mutableStateListOf<SniffedMediaItem>() }
+    val sniffer = remember {
+        WebMediaSniffer(
+            onMediaDetected = { item ->
+                // Pastikan penambahan ke daftar Compose berjalan di main thread
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (detectedMediaList.none { it.url == item.url }) {
+                        detectedMediaList.add(0, item)
+                    }
+                }
+            }
+        )
+    }
+
+    BackHandler {
+        if (showSnifferSheet) {
+            showSnifferSheet = false
+        } else if (webViewInstance?.canGoBack() == true) {
+            webViewInstance?.goBack()
+        } else {
+            onClose()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.close),
+                            )
+                        }
+
+                        // URL / Search Bar
+                        OutlinedTextField(
+                            value = inputUrlText,
+                            onValueChange = { inputUrlText = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
+                            shape = RoundedCornerShape(25.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Go,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onGo = {
+                                    focusManager.clearFocus()
+                                    val trimmed = inputUrlText.trim()
+                                    val targetUrl = when {
+                                        trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                                        trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
+                                        else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
+                                    }
+                                    webViewInstance?.loadUrl(targetUrl)
+                                }
+                            ),
+                            trailingIcon = {
+                                if (inputUrlText.isNotBlank()) {
+                                    IconButton(onClick = { inputUrlText = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = stringResource(R.string.clear),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                        )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        // Brave Shields Indicator
+                        IconButton(onClick = {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.brave_shields_status, blockedAdsCount),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }) {
+                            BadgedBox(
+                                badge = {
+                                    if (blockedAdsCount > 0) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ) {
+                                            Text(
+                                                text = blockedAdsCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Security,
+                                    contentDescription = stringResource(R.string.brave_shields_title),
+                                    tint = if (blockedAdsCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = { webViewInstance?.reload() }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.browser_refresh),
+                            )
+                        }
+                    }
+
+                    if (isLoading) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 6.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { webViewInstance?.goBack() },
+                        enabled = canGoBack,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.browser_back),
+                            tint = if (canGoBack) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { webViewInstance?.goForward() },
+                        enabled = canGoForward,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = stringResource(R.string.browser_forward),
+                            tint = if (canGoForward) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            inputUrlText = BrowserActivity.DEFAULT_HOME_URL
+                            webViewInstance?.loadUrl(BrowserActivity.DEFAULT_HOME_URL)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.browser_home),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    // Media Sniffer Pill / Trigger Button
+                    BadgedBox(
+                        badge = {
+                            if (detectedMediaList.isNotEmpty()) {
+                                Badge(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ) {
+                                    Text(
+                                        text = detectedMediaList.size.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        ExtendedFloatingActionButton(
+                            onClick = { showSnifferSheet = true },
+                            containerColor = if (detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.height(44.dp),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = if (detectedMediaList.isNotEmpty()) {
+                                        stringResource(R.string.sniffer_media_found, detectedMediaList.size)
+                                    } else {
+                                        stringResource(R.string.sniffer_sniff)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding(),
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setBackgroundColor(android.graphics.Color.WHITE)
+
+                        @SuppressLint("SetJavaScriptEnabled")
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            // Anti-Popup Ad Guard: Tolak pembuatan window baru secara otomatis
+                            setSupportMultipleWindows(false)
+                            javaScriptCanOpenWindowsAutomatically = false
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            // Gunakan UA bawaan tanpa token '; wv'
+                            userAgentString = userAgentString.replace("; wv", "")
+                            userAgentRef.set(userAgentString)
+                        }
+
+                        val cookieManager = CookieManager.getInstance()
+                        cookieManager.setAcceptCookie(true)
+                        cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                progress = newProgress / 100f
+                                isLoading = newProgress < 100
+                            }
+
+                            override fun onReceivedTitle(view: WebView?, title: String?) {
+                                super.onReceivedTitle(view, title)
+                                if (!title.isNullOrBlank()) {
+                                    pageTitle = title
+                                    activeTitleRef.set(title)
+                                }
+                            }
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val url = request?.url?.toString() ?: return false
+                                // Anti-Redirect Guard: Blokir skema eksternal/iklan seperti intent, market
+                                if (url.startsWith("intent://") || url.startsWith("market://") || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                isLoading = true
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                    inputUrlText = url
+                                    activeUrlRef.set(url)
+
+                                    // Suntikkan scriptlet defuser & cosmetic filter Brave
+                                    val cosmetic = adblockManager.getCosmeticResources(url)
+                                    val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+
+                                    if (view != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                        try {
+                                            WebViewCompat.addDocumentStartJavaScript(view, cosmeticScript, setOf("*"))
+                                        } catch (_: Exception) {
+                                            view.evaluateJavascript(cosmeticScript, null)
+                                        }
+                                    } else {
+                                        view?.evaluateJavascript(cosmeticScript, null)
+                                    }
+                                }
+                                canGoBack = view?.canGoBack() ?: false
+                                canGoForward = view?.canGoForward() ?: false
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                isLoading = false
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                    inputUrlText = url
+                                    activeUrlRef.set(url)
+                                    // Evaluasi ulang filter kosmetik untuk elemen DOM dinamis
+                                    val cosmetic = adblockManager.getCosmeticResources(url)
+                                    val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                    view?.evaluateJavascript(cosmeticScript, null)
+                                }
+                                canGoBack = view?.canGoBack() ?: false
+                                canGoForward = view?.canGoForward() ?: false
+                            }
+
+                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                                if (request != null) {
+                                    val reqUrl = request.url?.toString().orEmpty()
+                                    if (request.isForMainFrame && reqUrl.isNotBlank()) {
+                                        activeUrlRef.set(reqUrl)
+                                    }
+                                    val referer = request.requestHeaders?.get("Referer")
+                                        ?: request.requestHeaders?.get("referer")
+                                    val page = when {
+                                        request.isForMainFrame -> reqUrl
+                                        !referer.isNullOrBlank() -> referer
+                                        else -> activeUrlRef.get().orEmpty()
+                                    }
+                                    val method = request.method ?: "GET"
+
+                                    val lower = reqUrl.lowercase()
+                                    val reqType = when {
+                                        lower.endsWith(".js") || lower.contains(".js?") -> "script"
+                                        lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
+                                        lower.endsWith(".jpg") || lower.endsWith(".png") || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".svg") -> "image"
+                                        lower.endsWith(".mp4") || lower.endsWith(".m3u8") || lower.endsWith(".mpd") || lower.endsWith(".ts") -> "media"
+                                        request.isForMainFrame -> "main_frame"
+                                        else -> "sub_frame"
+                                    }
+
+                                    // 1. Cek apakah request diblokir oleh Brave Adblock Engine (sub-millisecond)
+                                    if (adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)) {
+                                        mainHandler.post {
+                                            blockedAdsCount++
+                                        }
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            ByteArrayInputStream(ByteArray(0)),
+                                        )
+                                    }
+
+                                    // 2. Teruskan request non-iklan ke Video Sniffer (tanpa memanggil method WebView pada background thread)
+                                    val title = activeTitleRef.get().takeIf { it.isNotBlank() }
+                                    val ua = request.requestHeaders?.get("User-Agent")
+                                        ?: request.requestHeaders?.get("user-agent")
+                                        ?: userAgentRef.get()
+                                    sniffer.interceptRequest(request, page, title, ua)
+                                }
+                                return super.shouldInterceptRequest(view, request)
+                            }
+
+                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                handler?.proceed()
+                            }
+                        }
+
+                        loadUrl(initialUrl)
+                        webViewInstance = this
+                    }
+                },
+                update = { wv ->
+                    webViewInstance = wv
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+
+    if (showSnifferSheet) {
+        SnifferBottomSheet(
+            items = detectedMediaList,
+            onDismiss = { showSnifferSheet = false },
+            onClearAll = {
+                detectedMediaList.clear()
+                sniffer.clear()
+            },
+            onDownload = { item, saveToVault ->
+                coroutineScope.launch {
+                    try {
+                        QueueOrchestrator.enqueue(
+                            context = context,
+                            url = item.pageUrl.ifBlank { item.url },
+                            isAudioOnly = !item.isVideo,
+                            customTitle = item.title,
+                            directMediaUrl = item.url,
+                            isVault = saveToVault,
+                            headersJson = item.headersJson,
+                        )
+                        val msg = if (saveToVault) {
+                            context.getString(R.string.sniffer_download_enqueued_vault)
+                        } else {
+                            context.getString(R.string.sniffer_download_enqueued)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Gagal menambahkan: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                showSnifferSheet = false
+            },
+        )
+    }
+}

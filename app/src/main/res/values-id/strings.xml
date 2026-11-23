@@ -364,4 +364,87 @@
     <string name="player_seek_backward">-10 dtk</string>
     <string name="player_channel_name">Pemutaran Media</string>
     <string name="player_channel_desc">Notifikasi kontrol pemutaran media latar belakang</string>
+
+    <!-- Batch 1: File Integrity Checksum & Custom File Naming -->
+    <string name="checksum_title">Integritas Berkas / Checksum</string>
+    <string name="checksum_desc">Pastikan berkas yang diunduh otentik dan tidak korup</string>
+    <string name="checksum_calculate_btn">Hitung Hash (SHA-256 &amp; MD5)</string>
+    <string name="checksum_calculating">Menghitung hash berkas…</string>
+    <string name="checksum_sha256_label">SHA-256</string>
+    <string name="checksum_md5_label">MD5</string>
+    <string name="checksum_calc_failed">Gagal menghitung checksum untuk berkas ini</string>
+    <string name="checksum_copied">%s disalin ke papan klip</string>
+    <string name="checksum_compare_label">Verifikasi Hash</string>
+    <string name="checksum_compare_hint">Tempel hash resmi untuk membandingkan…</string>
+    <string name="checksum_match_sha256">✓ Cocok dengan SHA-256 berkas (Otentik)</string>
+    <string name="checksum_match_md5">✓ Cocok dengan MD5 berkas (Otentik)</string>
+    <string name="checksum_mismatch">⚠ Hash tidak cocok! Berkas mungkin rusak atau dimodifikasi.</string>
+
+    <string name="file_naming_title">Pola Penamaan Berkas</string>
+    <string name="file_naming_desc">Atur format penamaan otomatis untuk berkas yang diunduh</string>
+    <string name="file_naming_dialog_title">Format Nama Berkas</string>
+    <string name="file_naming_preset_default">Bawaan (Suzu_Platform_Judul_Timestamp)</string>
+    <string name="file_naming_preset_clean">Bersih (Hanya Judul)</string>
+    <string name="file_naming_preset_platform_title">Platform &amp; Judul</string>
+    <string name="file_naming_preset_author_title">Author &amp; Judul</string>
+    <string name="file_naming_preset_title_quality">Judul &amp; Kualitas</string>
+    <string name="file_naming_preset_detailed">Lengkap (Platform_Author_Judul_Kualitas)</string>
+    <string name="file_naming_preset_custom">Pola Kustom</string>
+    <string name="file_naming_custom_hint">misal: {author} - {title} ({quality})</string>
+    <string name="file_naming_live_preview">Pratinjau Hasil:</string>
+    <string name="file_naming_tokens_help">Variabel yang tersedia: {title}, {platform}, {author}, {quality}, {date}, {time}, {timestamp}</string>
+
+    <!-- Batch 2: Home Screen AppWidgets -->
+    <string name="widget_quick_download_name">Unduh Cepat</string>
+    <string name="widget_quick_download_desc">1-Ketuk unduh langsung dari papan klip</string>
+    <string name="widget_download_monitor_name">Monitor Unduhan</string>
+    <string name="widget_download_monitor_desc">Pantau progres dan kecepatan unduhan real-time</string>
+    <string name="widget_idle_title">Tidak ada unduhan aktif</string>
+    <string name="widget_idle_desc">Ketuk untuk buka Suzu Downloader atau tempel tautan</string>
+    <string name="widget_action_paste">Tempel</string>
+    <string name="widget_status_downloading">Mengunduh</string>
+
+    <!-- Batch 3: Private Vault -->
+    <string name="vault_title">Brankas Pribadi</string>
+    <string name="vault_subtitle">Tersembunyi dari galeri &amp; dilindungi PIN/Biometrik</string>
+    <string name="vault_auth_prompt_title">Buka Brankas Pribadi</string>
+    <string name="vault_auth_prompt_subtitle">Gunakan sidik jari, wajah, atau PIN perangkat untuk melanjutkan</string>
+    <string name="vault_empty_title">Brankas Masih Kosong</string>
+    <string name="vault_empty_desc">Berkas yang diunduh dengan opsi \"Simpan ke Brankas\" atau dipindahkan ke sini disembunyikan dari Google Photos dan galeri perangkat.</string>
+    <string name="vault_action_export_gallery">Ekspor ke Galeri</string>
+    <string name="vault_action_move_to_vault">Pindahkan ke Brankas</string>
+    <string name="vault_export_success">Berkas berhasil diekspor ke Galeri</string>
+    <string name="vault_move_success">Berkas dipindahkan ke Brankas Pribadi</string>
+    <string name="vault_toggle_label">Simpan ke Brankas Pribadi</string>
+    <string name="vault_toggle_desc">Sembunyikan dari galeri publik perangkat</string>
+    <string name="vault_download_completed_title">Berkas Tersimpan di Brankas Pribadi</string>
+    <string name="vault_download_completed_desc">Unduhan selesai secara aman</string>
+    <string name="vault_lock_button">Kunci Brankas</string>
+    <string name="vault_unlock_error">Autentikasi gagal atau dibatalkan</string>
+    <string name="vault_delete_confirm_title">Hapus dari Brankas?</string>
+    <string name="vault_delete_confirm_msg">Berkas ini akan dihapus permanen dari brankas pribadi Anda.</string>
+
+    <!-- Mini Browser & Sniffer -->
+    <string name="browser_title">Peramban Web</string>
+    <string name="browser_back">Kembali</string>
+    <string name="browser_forward">Maju</string>
+    <string name="browser_home">Beranda</string>
+    <string name="browser_refresh">Muat Ulang</string>
+    <string name="sniffer_title">Pencegat Media (Sniffer)</string>
+    <string name="sniffer_detected_count">%1$d media terdeteksi</string>
+    <string name="sniffer_clear">Bersihkan Daftar</string>
+    <string name="sniffer_empty_title">Belum Ada Media Terdeteksi</string>
+    <string name="sniffer_empty_desc">Putar video atau musik di halaman web untuk memicu deteksi otomatis.</string>
+    <string name="sniffer_save_to_vault">Simpan ke Brankas Pribadi</string>
+    <string name="sniffer_copy_url">Salin Tautan</string>
+    <string name="sniffer_url_copied">Tautan media disalin ke papan klip</string>
+    <string name="sniffer_download_now">Unduh Sekarang</string>
+    <string name="sniffer_media_found">%1$d Media</string>
+    <string name="sniffer_sniff">Cari Media</string>
+    <string name="sniffer_download_enqueued">Unduhan ditambahkan ke antrean</string>
+    <string name="sniffer_download_enqueued_vault">Unduhan masuk antrean Brankas Pribadi</string>
+
+    <!-- Brave Adblock Shields -->
+    <string name="brave_shields_title">Brave Shields</string>
+    <string name="brave_shields_status">Brave Shields aktif: %1$d iklan &amp; pelacak diblokir</string>
 </resources>

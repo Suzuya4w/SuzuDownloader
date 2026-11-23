@@ -373,4 +373,87 @@
     <string name="player_exit_fullscreen">Exit Fullscreen</string>
     <string name="player_channel_name">Media Playback</string>
     <string name="player_channel_desc">Background media playback service notifications</string>
+
+    <!-- Batch 1: File Integrity Checksum & Custom File Naming -->
+    <string name="checksum_title">File Integrity Checksum</string>
+    <string name="checksum_desc">Verify that your downloaded file is authentic and not corrupted</string>
+    <string name="checksum_calculate_btn">Calculate Hash (SHA-256 &amp; MD5)</string>
+    <string name="checksum_calculating">Calculating file hash…</string>
+    <string name="checksum_sha256_label">SHA-256</string>
+    <string name="checksum_md5_label">MD5</string>
+    <string name="checksum_calc_failed">Failed to compute checksum for this file</string>
+    <string name="checksum_copied">%s copied to clipboard</string>
+    <string name="checksum_compare_label">Verify Checksum</string>
+    <string name="checksum_compare_hint">Paste expected hash to verify…</string>
+    <string name="checksum_match_sha256">✓ Matches SHA-256 checksum (Authentic)</string>
+    <string name="checksum_match_md5">✓ Matches MD5 checksum (Authentic)</string>
+    <string name="checksum_mismatch">⚠ Checksum mismatch! File may be corrupted or altered.</string>
+
+    <string name="file_naming_title">File Naming Format</string>
+    <string name="file_naming_desc">Choose how downloaded files are automatically named</string>
+    <string name="file_naming_dialog_title">File Naming Template</string>
+    <string name="file_naming_preset_default">Default (Suzu_Platform_Title_Timestamp)</string>
+    <string name="file_naming_preset_clean">Clean (Title only)</string>
+    <string name="file_naming_preset_platform_title">Platform &amp; Title</string>
+    <string name="file_naming_preset_author_title">Author &amp; Title</string>
+    <string name="file_naming_preset_title_quality">Title &amp; Quality</string>
+    <string name="file_naming_preset_detailed">Detailed (Platform_Author_Title_Quality)</string>
+    <string name="file_naming_preset_custom">Custom Template</string>
+    <string name="file_naming_custom_hint">e.g., {author} - {title} ({quality})</string>
+    <string name="file_naming_live_preview">Live Preview:</string>
+    <string name="file_naming_tokens_help">Available tokens: {title}, {platform}, {author}, {quality}, {date}, {time}, {timestamp}</string>
+
+    <!-- Batch 2: Home Screen AppWidgets -->
+    <string name="widget_quick_download_name">Quick Download</string>
+    <string name="widget_quick_download_desc">1-Tap download from clipboard</string>
+    <string name="widget_download_monitor_name">Download Monitor</string>
+    <string name="widget_download_monitor_desc">Track active downloads and speed in real-time</string>
+    <string name="widget_idle_title">No active downloads</string>
+    <string name="widget_idle_desc">Tap to open Suzu Downloader or paste a link</string>
+    <string name="widget_action_paste">Paste</string>
+    <string name="widget_status_downloading">Downloading</string>
+
+    <!-- Batch 3: Private Vault -->
+    <string name="vault_title">Private Vault</string>
+    <string name="vault_subtitle">Hidden from device gallery &amp; protected by biometrics</string>
+    <string name="vault_auth_prompt_title">Unlock Private Vault</string>
+    <string name="vault_auth_prompt_subtitle">Use fingerprint, face, or device PIN to continue</string>
+    <string name="vault_empty_title">Private Vault is Empty</string>
+    <string name="vault_empty_desc">Files downloaded with \"Save to Vault\" or moved here are hidden from Google Photos and device galleries.</string>
+    <string name="vault_action_export_gallery">Export to Gallery</string>
+    <string name="vault_action_move_to_vault">Move to Private Vault</string>
+    <string name="vault_export_success">File successfully exported to Gallery</string>
+    <string name="vault_move_success">File moved to Private Vault</string>
+    <string name="vault_toggle_label">Save to Private Vault</string>
+    <string name="vault_toggle_desc">Hide file from public device gallery</string>
+    <string name="vault_download_completed_title">File Saved to Private Vault</string>
+    <string name="vault_download_completed_desc">Download completed securely</string>
+    <string name="vault_lock_button">Lock Vault</string>
+    <string name="vault_unlock_error">Authentication failed or canceled</string>
+    <string name="vault_delete_confirm_title">Delete from Vault?</string>
+    <string name="vault_delete_confirm_msg">This file will be permanently removed from your private vault.</string>
+
+    <!-- Mini Browser & Sniffer -->
+    <string name="browser_title">Web Browser</string>
+    <string name="browser_back">Back</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_home">Home</string>
+    <string name="browser_refresh">Refresh</string>
+    <string name="sniffer_title">Media Sniffer</string>
+    <string name="sniffer_detected_count">%1$d media found</string>
+    <string name="sniffer_clear">Clear List</string>
+    <string name="sniffer_empty_title">No Media Detected</string>
+    <string name="sniffer_empty_desc">Play a video or audio on the webpage to trigger detection.</string>
+    <string name="sniffer_save_to_vault">Save to Private Vault</string>
+    <string name="sniffer_copy_url">Copy URL</string>
+    <string name="sniffer_url_copied">Media URL copied to clipboard</string>
+    <string name="sniffer_download_now">Download</string>
+    <string name="sniffer_media_found">%1$d Media</string>
+    <string name="sniffer_sniff">Sniff Media</string>
+    <string name="sniffer_download_enqueued">Download added to queue</string>
+    <string name="sniffer_download_enqueued_vault">Download queued to Private Vault</string>
+
+    <!-- Brave Adblock Shields -->
+    <string name="brave_shields_title">Brave Shields</string>
+    <string name="brave_shields_status">Brave Shields active: %1$d ads &amp; trackers blocked</string>
 </resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppWidget Colors (Dark) -->
+    <color name="widget_bg">#1D1B20</color>
+    <color name="widget_card_stroke">#36343B</color>
+    <color name="widget_primary">#D0BCFF</color>
+    <color name="widget_primary_container">#4F378B</color>
+    <color name="widget_on_primary_container">#EADDFF</color>
+    <color name="widget_text_title">#E6E1E5</color>
+    <color name="widget_text_subtitle">#CAC4D0</color>
+    <color name="widget_btn_text">#381E72</color>
+    <color name="widget_progress_track">#4A4458</color>
+</resources>

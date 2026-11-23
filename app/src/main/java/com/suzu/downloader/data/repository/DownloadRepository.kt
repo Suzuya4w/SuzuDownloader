@@ -11,6 +11,14 @@ class DownloadRepository(
 
     suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = dao.getAllHistoryList()
 
+    fun getVaultHistory(): Flow<List<DownloadHistoryEntity>> = dao.getVaultHistory()
+
+    suspend fun getVaultHistoryList(): List<DownloadHistoryEntity> = dao.getVaultHistoryList()
+
+    suspend fun updateVaultStatus(id: Long, isVault: Boolean): Int = dao.updateVaultStatus(id, isVault)
+
+    suspend fun updateMediaUriAndVault(id: Long, mediaUri: String, isVault: Boolean): Int = dao.updateMediaUriAndVault(id, mediaUri, isVault)
+
     fun getActiveQueueFlow(): Flow<List<DownloadHistoryEntity>> = dao.getActiveQueueFlow()
 
     suspend fun getActiveQueueList(): List<DownloadHistoryEntity> = dao.getActiveQueueList()

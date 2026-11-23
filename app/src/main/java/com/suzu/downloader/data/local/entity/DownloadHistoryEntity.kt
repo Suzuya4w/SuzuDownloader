@@ -42,4 +42,8 @@ data class DownloadHistoryEntity(
     val parentTaskId: Long? = null,
     @ColumnInfo(defaultValue = "NULL")
     val preferredQuality: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isVault: Boolean = false,
+    @ColumnInfo(defaultValue = "NULL")
+    val headersJson: String? = null,
 )

@@ -52,9 +52,10 @@ data class DownloadHistoryItem(
     val isAudioOnly: Boolean = false,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
+    val isVault: Boolean = false,
 ) {
     val relativeStoragePath: String
-        get() = com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
+        get() = if (isVault) "Internal/Vault" else com.suzu.downloader.data.media.MediaStoreManager.resolveRelativeSubDir(fileName, isVideo)
 
     val isMissingPhysicalFile: Boolean
         get() = status == "COMPLETED" && mediaUri.isNullOrBlank()
@@ -89,6 +90,7 @@ fun com.suzu.downloader.data.local.entity.DownloadHistoryEntity.toHistoryItem():
         isAudioOnly = isAudioOnly,
         downloadedBytes = downloadedBytes,
         totalBytes = totalBytes,
+        isVault = isVault,
     )
 }
 
@@ -107,6 +109,7 @@ fun DownloadHistoryItem.toEntity(): com.suzu.downloader.data.local.entity.Downlo
         isAudioOnly = isAudioOnly,
         downloadedBytes = downloadedBytes,
         totalBytes = totalBytes,
+        isVault = isVault,
     )
 }
 

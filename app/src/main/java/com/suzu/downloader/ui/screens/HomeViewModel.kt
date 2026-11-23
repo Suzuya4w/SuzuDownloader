@@ -403,6 +403,14 @@ class HomeViewModel(
             initialValue = HomeUiState.Loading,
         )
 
+    val vaultItems: StateFlow<List<DownloadHistoryItem>> = downloadRepository.getVaultHistory()
+        .map { list -> list.map { it.toHistoryItem() } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
     private val _uiEvent = MutableSharedFlow<HomeUiEvent>()
     val uiEvent: SharedFlow<HomeUiEvent> = _uiEvent.asSharedFlow()
 
@@ -744,6 +752,11 @@ class HomeViewModel(
         _unifiedPreviewState.value = current.copy(items = updated)
     }
 
+    fun toggleSaveToVault(isVault: Boolean) {
+        val current = _unifiedPreviewState.value ?: return
+        _unifiedPreviewState.value = current.copy(isSaveToVault = isVault)
+    }
+
     fun confirmUnifiedDownloadNow() {
         val current = _unifiedPreviewState.value ?: return
         dismissUnifiedPreview()
@@ -759,7 +772,7 @@ class HomeViewModel(
                 val isAudio = item.isAudioOnly || (opt?.isVideo == false)
 
                 if (mediaItem != null && (opt?.id == "tiktok_all_photos" || opt?.id == "instagram_all_photos")) {
-                    QueueOrchestrator.enqueueCarousel(app, mediaItem)
+                    QueueOrchestrator.enqueueCarousel(app, mediaItem, isVault = current.isSaveToVault)
                     continue
                 }
 
@@ -789,6 +802,7 @@ class HomeViewModel(
                     thumbnailUri = item.thumbnailUri,
                     audioUrl = mediaItem?.audioUrl,
                     preferredQuality = opt?.qualityLabel ?: opt?.label,
+                    isVault = current.isSaveToVault,
                 )
             }
 
@@ -844,6 +858,7 @@ class HomeViewModel(
                     scheduledTime = targetTimestamp,
                     networkRequirement = networkRequirement,
                     preferredQuality = opt?.qualityLabel ?: opt?.label,
+                    isVault = current.isSaveToVault,
                 )
             }
 
@@ -855,6 +870,49 @@ class HomeViewModel(
                 locContext.getString(R.string.schedule_network_any)
             }
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.schedule_success_toast, timeStr, netStr)))
+        }
+    }
+
+    fun exportFromVaultToGallery(item: DownloadHistoryItem) {
+        val app = application ?: return
+        viewModelScope.launch {
+            val mediaStoreManager = MediaStoreManager(app)
+            val newUri = withContext(Dispatchers.IO) {
+                com.suzu.downloader.data.vault.VaultManager.exportToGallery(app, item, mediaStoreManager)
+            }
+            if (newUri != null) {
+                downloadRepository.updateMediaUriAndVault(item.id, newUri.toString(), false)
+                val locContext = LocaleHelper.getLocalizedContext(app)
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.vault_export_success)))
+            }
+        }
+    }
+
+    fun moveToVault(item: DownloadHistoryItem) {
+        val app = application ?: return
+        viewModelScope.launch {
+            val mediaStoreManager = MediaStoreManager(app)
+            val targetFile = withContext(Dispatchers.IO) {
+                com.suzu.downloader.data.vault.VaultManager.moveToVault(app, item, mediaStoreManager)
+            }
+            if (targetFile != null) {
+                val newUri = android.net.Uri.fromFile(targetFile)
+                downloadRepository.updateMediaUriAndVault(item.id, newUri.toString(), true)
+                val locContext = LocaleHelper.getLocalizedContext(app)
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.vault_move_success)))
+            }
+        }
+    }
+
+    fun deleteVaultItem(item: DownloadHistoryItem) {
+        val app = application ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                com.suzu.downloader.data.vault.VaultManager.deleteVaultFile(app, item)
+            }
+            downloadRepository.deleteById(item.id)
+            val locContext = LocaleHelper.getLocalizedContext(app)
+            _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.delete_file_success)))
         }
     }
 

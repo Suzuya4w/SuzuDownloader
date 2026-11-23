@@ -27,18 +27,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +57,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +81,10 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.ui.viewer.MediaSlide
+import com.suzu.downloader.util.ChecksumResult
+import com.suzu.downloader.util.ChecksumUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -92,6 +106,8 @@ fun FileInfoBottomSheet(
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
+    onExportToGallery: (() -> Unit)? = null,
+    onMoveToVault: (() -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = item.fileName,
@@ -102,6 +118,9 @@ fun FileInfoBottomSheet(
         timestamp = item.timestamp,
         totalBytes = item.totalBytes,
         thumbnailUri = item.thumbnailUri,
+        isVault = item.isVault,
+        onExportToGallery = onExportToGallery,
+        onMoveToVault = onMoveToVault,
         onDismiss = onDismiss,
         sheetState = sheetState,
         onOpenUrl = onOpenUrl,
@@ -115,6 +134,8 @@ fun FileInfoBottomSheet(
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
+    onExportToGallery: (() -> Unit)? = null,
+    onMoveToVault: (() -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = slide.fileName,
@@ -128,6 +149,8 @@ fun FileInfoBottomSheet(
         onDismiss = onDismiss,
         sheetState = sheetState,
         onOpenUrl = onOpenUrl,
+        onExportToGallery = onExportToGallery,
+        onMoveToVault = onMoveToVault,
     )
 }
 
@@ -142,13 +165,22 @@ fun FileInfoBottomSheet(
     timestamp: Long,
     totalBytes: Long,
     thumbnailUri: String? = null,
+    isVault: Boolean = false,
+    onExportToGallery: (() -> Unit)? = null,
+    onMoveToVault: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var fileInfo by remember(fileName, mediaUri) { mutableStateOf<MediaFileInfo?>(null) }
     var isLoading by remember(fileName, mediaUri) { mutableStateOf(true) }
+
+    var checksumResult by remember(fileName, mediaUri) { mutableStateOf<ChecksumResult?>(null) }
+    var isCalculatingChecksum by remember(fileName, mediaUri) { mutableStateOf(false) }
+    var checksumError by remember(fileName, mediaUri) { mutableStateOf<String?>(null) }
+    var comparisonInput by remember(fileName, mediaUri) { mutableStateOf("") }
 
     LaunchedEffect(fileName, mediaUri) {
         isLoading = true
@@ -423,7 +455,316 @@ fun FileInfoBottomSheet(
                             value = stringResource(R.string.file_info_source_not_available),
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (isVault && onExportToGallery != null) {
+                        Button(
+                            onClick = {
+                                onExportToGallery()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.vault_action_export_gallery),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else if (!isVault && onMoveToVault != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onMoveToVault()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.vault_action_move_to_vault),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // Section Verifikasi Integritas Berkas (Checksum SHA-256 / MD5)
+                    ChecksumVerifierSection(
+                        checksumResult = checksumResult,
+                        isCalculating = isCalculatingChecksum,
+                        errorMessage = checksumError,
+                        comparisonInput = comparisonInput,
+                        onComparisonInputChange = { comparisonInput = it },
+                        onCalculate = {
+                            coroutineScope.launch {
+                                isCalculatingChecksum = true
+                                checksumError = null
+                                val res = ChecksumUtils.calculateChecksums(context, mediaUri, fileName)
+                                res.fold(
+                                    onSuccess = { checksumResult = it },
+                                    onFailure = { checksumError = it.message ?: context.getString(R.string.checksum_calc_failed) }
+                                )
+                                isCalculatingChecksum = false
+                            }
+                        }
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChecksumVerifierSection(
+    checksumResult: ChecksumResult?,
+    isCalculating: Boolean,
+    errorMessage: String?,
+    comparisonInput: String,
+    onComparisonInputChange: (String) -> Unit,
+    onCalculate: () -> Unit,
+) {
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Security,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.checksum_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.checksum_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (checksumResult == null) {
+            if (isCalculating) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.checksum_calculating),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onCalculate,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.checksum_calculate_btn))
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        } else {
+            // Tampilan Hash SHA-256
+            ChecksumValueCard(
+                label = stringResource(R.string.checksum_sha256_label),
+                hashValue = checksumResult.sha256,
+                onCopy = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("SHA-256", checksumResult.sha256))
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.checksum_copied, "SHA-256"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Tampilan Hash MD5
+            ChecksumValueCard(
+                label = stringResource(R.string.checksum_md5_label),
+                hashValue = checksumResult.md5,
+                onCopy = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("MD5", checksumResult.md5))
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.checksum_copied, "MD5"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Input Verifikasi Pembanding
+            val verificationStatus = ChecksumUtils.verify(comparisonInput, checksumResult)
+
+            OutlinedTextField(
+                value = comparisonInput,
+                onValueChange = onComparisonInputChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.checksum_compare_label)) },
+                placeholder = { Text(stringResource(R.string.checksum_compare_hint), fontSize = 12.sp) },
+                singleLine = true,
+                trailingIcon = {
+                    when (verificationStatus) {
+                        ChecksumUtils.VerificationStatus.MATCH_SHA256,
+                        ChecksumUtils.VerificationStatus.MATCH_MD5 -> {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF2E7D32),
+                            )
+                        }
+                        ChecksumUtils.VerificationStatus.MISMATCH -> {
+                            Icon(
+                                imageVector = Icons.Default.Cancel,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        ChecksumUtils.VerificationStatus.EMPTY -> {}
+                    }
+                }
+            )
+
+            if (verificationStatus != ChecksumUtils.VerificationStatus.EMPTY) {
+                Spacer(modifier = Modifier.height(6.dp))
+                when (verificationStatus) {
+                    ChecksumUtils.VerificationStatus.MATCH_SHA256 -> {
+                        Text(
+                            text = stringResource(R.string.checksum_match_sha256),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF2E7D32),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    ChecksumUtils.VerificationStatus.MATCH_MD5 -> {
+                        Text(
+                            text = stringResource(R.string.checksum_match_md5),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF2E7D32),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    ChecksumUtils.VerificationStatus.MISMATCH -> {
+                        Text(
+                            text = stringResource(R.string.checksum_mismatch),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChecksumValueCard(
+    label: String,
+    hashValue: String,
+    onCopy: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = hashValue,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

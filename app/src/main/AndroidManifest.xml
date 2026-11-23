@@ -74,6 +74,14 @@
             android:theme="@style/Theme.SuzuDownloader"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- Mini Web Browser & Video Sniffer Activity -->
+        <activity
+            android:name=".ui.browser.BrowserActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SuzuDownloader"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Quick Settings Tile Clipboard Translucent Handler -->
         <activity
             android:name=".ui.QuickTileHandlerActivity"
@@ -136,6 +144,32 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
+        </receiver>
+
+        <!-- AppWidget: 1-Tap Quick Download -->
+        <receiver
+            android:name=".widget.QuickDownloadWidgetProvider"
+            android:label="@string/widget_quick_download_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_download_info" />
+        </receiver>
+
+        <!-- AppWidget: Live Download Monitor -->
+        <receiver
+            android:name=".widget.DownloadMonitorWidgetProvider"
+            android:label="@string/widget_download_monitor_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_download_monitor_info" />
         </receiver>
 
         <!-- FileProvider for opening external files safely -->

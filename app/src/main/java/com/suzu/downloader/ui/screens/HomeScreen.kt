@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
@@ -106,10 +107,14 @@ import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
+import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
+import com.suzu.downloader.ui.browser.BrowserActivity
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
 import com.suzu.downloader.ui.components.SpotlightHistoryItemDialog
 import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
+import com.suzu.downloader.util.BiometricHelper
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
@@ -160,11 +165,19 @@ fun HomeScreen(
     onTogglePreviewSelect: (String) -> Unit = {},
     onSelectPreviewFormat: (String, MediaFormatOption) -> Unit = { _, _ -> },
     onPreparePreview: (List<String>, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    vaultItems: List<DownloadHistoryItem> = emptyList(),
+    onToggleSaveToVault: (Boolean) -> Unit = {},
+    onExportFromVault: (DownloadHistoryItem) -> Unit = {},
+    onMoveToVault: (DownloadHistoryItem) -> Unit = {},
+    onDeleteVaultItem: (DownloadHistoryItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
+
+    var isShowingVaultBottomSheet by remember { mutableStateOf(false) }
+    var itemToDeleteFromVault by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     LaunchedEffect(gridState.isScrollInProgress) {
         if (gridState.isScrollInProgress) {
@@ -348,6 +361,35 @@ fun HomeScreen(
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
+                        IconButton(onClick = {
+                            context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = stringResource(R.string.browser_title),
+                            )
+                        }
+                        IconButton(onClick = {
+                            val activity = context as? FragmentActivity
+                            if (activity != null && BiometricHelper.canAuthenticate(activity)) {
+                                BiometricHelper.authenticate(
+                                    activity = activity,
+                                    title = context.getString(R.string.vault_auth_prompt_title),
+                                    subtitle = context.getString(R.string.vault_auth_prompt_subtitle),
+                                    onSuccess = { isShowingVaultBottomSheet = true },
+                                    onError = { _, err ->
+                                        android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                )
+                            } else {
+                                isShowingVaultBottomSheet = true
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = stringResource(R.string.vault_title),
+                            )
+                        }
                         IconButton(onClick = { isSearchActive = true }) {
                             Icon(
                                 imageVector = Icons.Default.Search,
@@ -1156,6 +1198,7 @@ fun HomeScreen(
             },
             onToggleSelect = onTogglePreviewSelect,
             onSelectFormat = onSelectPreviewFormat,
+            onToggleSaveToVault = onToggleSaveToVault,
         )
     }
 
@@ -1184,6 +1227,42 @@ fun HomeScreen(
         FileInfoBottomSheet(
             item = item,
             onDismiss = { selectedItemForInfo = null },
+            onExportToGallery = { onExportFromVault(item) },
+            onMoveToVault = { onMoveToVault(item) },
+        )
+    }
+
+    if (isShowingVaultBottomSheet) {
+        PrivateVaultBottomSheet(
+            vaultItems = vaultItems,
+            onDismissRequest = { isShowingVaultBottomSheet = false },
+            onOpenItem = { item -> onHistoryItemClick(item) },
+            onItemInfo = { item -> selectedItemForInfo = item },
+            onExportToGallery = { item -> onExportFromVault(item) },
+            onDeleteItem = { item -> itemToDeleteFromVault = item },
+        )
+    }
+
+    itemToDeleteFromVault?.let { item ->
+        AlertDialog(
+            onDismissRequest = { itemToDeleteFromVault = null },
+            title = { Text(stringResource(R.string.vault_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.vault_delete_confirm_msg)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteVaultItem(item)
+                        itemToDeleteFromVault = null
+                    }
+                ) {
+                    Text(stringResource(R.string.delete_history_item), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { itemToDeleteFromVault = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 

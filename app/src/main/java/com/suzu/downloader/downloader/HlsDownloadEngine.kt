@@ -150,6 +150,7 @@ class HlsDownloadEngine(
         destinationFile: File,
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit = { _, _, _ -> },
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
+        headers: Map<String, String>? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
         val baseStaging = cacheDir ?: destinationFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
         val stagingDir = File(baseStaging, "hls_stage_${System.currentTimeMillis()}").apply { mkdirs() }
@@ -162,7 +163,7 @@ class HlsDownloadEngine(
             while (true) {
                 try {
                     // 1. Unduh teks playlist awal
-                    val playlistText = fetchText(currentPlaylistUrl)
+                    val playlistText = fetchText(currentPlaylistUrl, headers)
                     val isMaster = playlistText.contains("#EXT-X-STREAM-INF")
 
                     val (mediaPlaylistUrl, separateAudioUrl) = if (isMaster) {
@@ -178,7 +179,7 @@ class HlsDownloadEngine(
                     }
 
                     // 2. Unduh dan parse Media Playlist Video
-                    val videoMediaPlaylistText = if (mediaPlaylistUrl == currentPlaylistUrl) playlistText else fetchText(mediaPlaylistUrl)
+                    val videoMediaPlaylistText = if (mediaPlaylistUrl == currentPlaylistUrl) playlistText else fetchText(mediaPlaylistUrl, headers)
                     val videoMediaPlaylist = parseMediaPlaylist(videoMediaPlaylistText, mediaPlaylistUrl)
 
                     if (videoMediaPlaylist.segments.isEmpty()) {
@@ -193,12 +194,13 @@ class HlsDownloadEngine(
                         progressPrefix = 0L,
                         totalProgressTarget = if (separateAudioUrl != null) 80 else 100,
                         onProgress = onProgress,
+                        headers = headers,
                     )
 
                     // 4. Jika ada track audio terpisah (#EXT-X-MEDIA:TYPE=AUDIO)
                     if (!separateAudioUrl.isNullOrBlank()) {
                         val audioDir = File(stagingDir, "audio").apply { mkdirs() }
-                        val audioMediaPlaylistText = fetchText(separateAudioUrl)
+                        val audioMediaPlaylistText = fetchText(separateAudioUrl, headers)
                         val audioMediaPlaylist = parseMediaPlaylist(audioMediaPlaylistText, separateAudioUrl)
 
                         if (audioMediaPlaylist.segments.isNotEmpty()) {
@@ -208,6 +210,7 @@ class HlsDownloadEngine(
                                 progressPrefix = 80L,
                                 totalProgressTarget = 100,
                                 onProgress = onProgress,
+                                headers = headers,
                             )
 
                             // Gabungkan stream video dan audio terpisah menggunakan AudioExtractor
@@ -446,13 +449,14 @@ class HlsDownloadEngine(
         progressPrefix: Long,
         totalProgressTarget: Int,
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
+        headers: Map<String, String>? = null,
     ): File = coroutineScope {
         val keyCache = mutableMapOf<String, ByteArray>()
 
         // 1. Ambil seluruh kunci enkripsi unik jika ada
         val uniqueKeyUrls = playlist.segments.mapNotNull { it.keyUrl }.distinct()
         for (kUrl in uniqueKeyUrls) {
-            val keyBytes = fetchBytes(kUrl)
+            val keyBytes = fetchBytes(kUrl, headers)
             keyCache[kUrl] = keyBytes
         }
 
@@ -463,6 +467,7 @@ class HlsDownloadEngine(
                 url = playlist.initSegmentUrl,
                 length = playlist.initByteRangeLength,
                 offset = playlist.initByteRangeOffset,
+                headers = headers,
             )
         }
 
@@ -489,6 +494,7 @@ class HlsDownloadEngine(
                         url = seg.url,
                         length = seg.byteRangeLength,
                         offset = seg.byteRangeOffset,
+                        headers = headers,
                     )
 
                     val finalBytes = if (seg.keyUrl != null) {
@@ -651,11 +657,16 @@ class HlsDownloadEngine(
         }
     }
 
-    private fun fetchText(url: String): String {
-        val req = Request.Builder()
+    private fun fetchText(url: String, headers: Map<String, String>? = null): String {
+        val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", DEFAULT_USER_AGENT)
-            .build()
+            .header("User-Agent", headers?.get("User-Agent") ?: DEFAULT_USER_AGENT)
+        headers?.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
+        val req = reqBuilder.build()
         client.newCall(req).execute().use { resp ->
             if (resp.code == 403 || resp.code == 410) {
                 throw ExpiredUrlException(resp.code, "Teks playlist HLS kadaluwarsa (HTTP ${resp.code})", url)
@@ -667,11 +678,16 @@ class HlsDownloadEngine(
         }
     }
 
-    private suspend fun fetchBytes(url: String): ByteArray {
-        val req = Request.Builder()
+    private suspend fun fetchBytes(url: String, headers: Map<String, String>? = null): ByteArray {
+        val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", DEFAULT_USER_AGENT)
-            .build()
+            .header("User-Agent", headers?.get("User-Agent") ?: DEFAULT_USER_AGENT)
+        headers?.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
+        val req = reqBuilder.build()
         client.newCall(req).execute().use { resp ->
             if (resp.code == 403 || resp.code == 410) {
                 throw ExpiredUrlException(resp.code, "Biner HLS kadaluwarsa (HTTP ${resp.code})", url)
@@ -693,14 +709,24 @@ class HlsDownloadEngine(
         }
     }
 
-    private suspend fun fetchBytesWithByteRange(url: String, length: Long?, offset: Long?): ByteArray {
+    private suspend fun fetchBytesWithByteRange(
+        url: String,
+        length: Long?,
+        offset: Long?,
+        headers: Map<String, String>? = null,
+    ): ByteArray {
         val reqBuilder = Request.Builder().url(url)
         if (length != null && length > 0L) {
             val start = offset ?: 0L
             val end = start + length - 1L
             reqBuilder.header("Range", "bytes=$start-$end")
         }
-        reqBuilder.header("User-Agent", DEFAULT_USER_AGENT)
+        reqBuilder.header("User-Agent", headers?.get("User-Agent") ?: DEFAULT_USER_AGENT)
+        headers?.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
 
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (resp.code == 403 || resp.code == 410) {

@@ -1,0 +1,35 @@
+package com.suzu.downloader.sniffer
+
+data class SniffedMediaItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val url: String,
+    val mimeType: String? = null,
+    val title: String,
+    val pageUrl: String,
+    val headers: Map<String, String> = emptyMap(),
+    val isHls: Boolean = false,
+    val isDash: Boolean = false,
+    val isVideo: Boolean = true,
+    val timestamp: Long = System.currentTimeMillis(),
+) {
+    val headersJson: String
+        get() {
+            if (headers.isEmpty()) return "{}"
+            val jsonObj = org.json.JSONObject()
+            headers.forEach { (k, v) -> jsonObj.put(k, v) }
+            return jsonObj.toString()
+        }
+
+    val displayExt: String
+        get() = when {
+            isHls -> "HLS (.m3u8)"
+            isDash -> "DASH (.mpd)"
+            url.contains(".mp4", ignoreCase = true) -> "MP4"
+            url.contains(".webm", ignoreCase = true) -> "WebM"
+            url.contains(".mkv", ignoreCase = true) -> "MKV"
+            url.contains(".mp3", ignoreCase = true) -> "MP3"
+            url.contains(".m4a", ignoreCase = true) -> "M4A"
+            !isVideo -> "Audio"
+            else -> "Video"
+        }
+}

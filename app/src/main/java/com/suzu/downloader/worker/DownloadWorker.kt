@@ -2,6 +2,7 @@ package com.suzu.downloader.worker
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,7 @@ import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.ui.util.LocaleHelper
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CancellationException
 
@@ -61,6 +63,8 @@ class DownloadWorker(
         const val KEY_THUMBNAIL_URL = "key_thumbnail_url"
         const val KEY_AUDIO_URL = "key_audio_url"
         const val KEY_PREFERRED_QUALITY = "key_preferred_quality"
+        const val KEY_IS_VAULT = "key_is_vault"
+        const val KEY_HEADERS_JSON = "key_headers_json"
 
         const val TAG_DOWNLOAD = "suzu_download_task"
     }
@@ -102,6 +106,22 @@ class DownloadWorker(
         val inputThumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.trim()
         val inputAudioUrl = inputData.getString(KEY_AUDIO_URL)?.trim()
         val preferredQuality = inputData.getString(KEY_PREFERRED_QUALITY)?.trim()
+        val isVault = inputData.getBoolean(KEY_IS_VAULT, false)
+        val headersJson = inputData.getString(KEY_HEADERS_JSON)?.trim()
+        val requestHeaders: Map<String, String>? = if (!headersJson.isNullOrBlank()) {
+            try {
+                val jsonObj = org.json.JSONObject(headersJson)
+                val map = mutableMapOf<String, String>()
+                val keys = jsonObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = jsonObj.optString(key)
+                }
+                map
+            } catch (_: Exception) {
+                null
+            }
+        } else null
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -234,26 +254,44 @@ class DownloadWorker(
                 isVideo = false,
                 sourcePlatform = qualityAdjustedMediaItem.sourcePlatform,
                 thumbnailUri = qualityAdjustedMediaItem.thumbnailUri,
+                author = qualityAdjustedMediaItem.author,
             )
         } else {
             qualityAdjustedMediaItem
         }
 
+        // Terapkan Pola Penamaan Berkas (Custom File Naming Template) dari preferensi pengguna jika judul tidak dikustomisasi manual
+        val namingTemplate = UserPreferencesRepository.getFileNameTemplateSync(applicationContext)
+        val templateFormattedMediaItem = if (customTitle.isNullOrBlank()) {
+            val rawExt = processedMediaItem.title.substringAfterLast('.', if (processedMediaItem.isVideo) "mp4" else "jpg")
+            val formatted = com.suzu.downloader.util.FileNameFormatter.format(
+                template = namingTemplate,
+                title = processedMediaItem.title,
+                platform = platform.displayName,
+                author = processedMediaItem.author,
+                quality = preferredQuality,
+                ext = rawExt,
+            )
+            processedMediaItem.copy(title = formatted)
+        } else {
+            processedMediaItem.copy(title = customTitle)
+        }
+
         // Aturan Carousel Multi-Item: Jika URL berisi lebih dari 1 item dan directMediaUrl belum diset,
         // unduh item pertama dan daftarkan sisa item ke Room sebagai tugas QUEUED agar tetap mematuhi batas konkurensi.
-        val mediaItem = if (processedMediaItem.downloadUrls.size > 1 && directMediaUrl.isNullOrBlank()) {
-            val baseTitle = processedMediaItem.title.substringBeforeLast('.')
-            val ext = processedMediaItem.title.substringAfterLast('.', if (processedMediaItem.isVideo) "mp4" else "jpg")
+        val mediaItem = if (templateFormattedMediaItem.downloadUrls.size > 1 && directMediaUrl.isNullOrBlank()) {
+            val baseTitle = templateFormattedMediaItem.title.substringBeforeLast('.')
+            val ext = templateFormattedMediaItem.title.substringAfterLast('.', if (templateFormattedMediaItem.isVideo) "mp4" else "jpg")
 
-            for (i in 1 until processedMediaItem.downloadUrls.size) {
-                val slideUrl = processedMediaItem.downloadUrls[i]
+            for (i in 1 until templateFormattedMediaItem.downloadUrls.size) {
+                val slideUrl = templateFormattedMediaItem.downloadUrls[i]
                 val slideTitle = "${baseTitle}_${i + 1}.$ext"
                 val childEntity = DownloadHistoryEntity(
                     fileName = slideTitle,
                     platform = platform.displayName,
-                    thumbnailUri = processedMediaItem.thumbnailUri,
+                    thumbnailUri = templateFormattedMediaItem.thumbnailUri,
                     mediaUri = "",
-                    isVideo = processedMediaItem.isVideo,
+                    isVideo = templateFormattedMediaItem.isVideo,
                     timestamp = System.currentTimeMillis() + i,
                     status = "QUEUED",
                     sourceUrl = targetUrl,
@@ -267,12 +305,12 @@ class DownloadWorker(
             QueueOrchestrator.dispatchNext(applicationContext)
 
             val firstTitle = "${baseTitle}_1.$ext"
-            processedMediaItem.copy(
+            templateFormattedMediaItem.copy(
                 title = firstTitle,
-                downloadUrls = listOf(processedMediaItem.downloadUrls.first()),
+                downloadUrls = listOf(templateFormattedMediaItem.downloadUrls.first()),
             )
         } else {
-            processedMediaItem
+            templateFormattedMediaItem
         }
 
         // Helper untuk Auto-Refresh jika signed URL dari CDN kadaluwarsa (HTTP 403 Forbidden / 410 Gone)
@@ -404,6 +442,12 @@ class DownloadWorker(
                             speed = speedText,
                             sizeText = sizeText,
                         )
+                        com.suzu.downloader.widget.DownloadMonitorWidgetProvider.updateThrottled(
+                            context = applicationContext,
+                            title = displayName,
+                            progress = percent,
+                            speed = speedText,
+                        )
                         setProgressAsync(
                             workDataOf(
                                 KEY_PROGRESS to percent,
@@ -427,6 +471,7 @@ class DownloadWorker(
                             destinationFile = tempFile,
                             onProgress = onProgressUpdate,
                             onRefreshUrl = refreshCallback,
+                            headers = requestHeaders,
                         )
                         hlsRes.getOrThrow()
                     } else if (isDash) {
@@ -446,6 +491,7 @@ class DownloadWorker(
                             maxDirectThreads = configuredThreads,
                             onProgress = onProgressUpdate,
                             onRefreshUrl = refreshCallback,
+                            headers = requestHeaders,
                         )
                     }
                     downloadSuccess = true
@@ -612,6 +658,7 @@ class DownloadWorker(
                         url = audioUrlToMux,
                         destinationFile = tempAudioFile,
                         maxDirectThreads = configuredThreads,
+                        headers = requestHeaders,
                         onRefreshUrl = { expiredAudioUrl ->
                             val (_, freshItem) = refreshExpiredUrl(expiredAudioUrl, activeMediaItem)
                             freshItem.audioUrl
@@ -631,6 +678,12 @@ class DownloadWorker(
                                     cancelWorkId = id.toString(),
                                     speed = aSpeedText,
                                     sizeText = aSizeText,
+                                )
+                                com.suzu.downloader.widget.DownloadMonitorWidgetProvider.updateThrottled(
+                                    context = applicationContext,
+                                    title = displayName,
+                                    progress = scaledPercent,
+                                    speed = aSpeedText,
                                 )
                                 setProgressAsync(
                                     workDataOf(
@@ -711,14 +764,33 @@ class DownloadWorker(
                 )
             )
 
-            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
-            val savedMediaUri = mediaStoreManager.saveDownloadedMedia(
-                tempFile = fileToSave,
-                displayName = finalDisplayName,
-                isVideo = finalIsVideo,
-                customFolderUri = customFolderUri,
-                platform = mediaItem.sourcePlatform,
-            )
+            val savedMediaUri: Uri?
+            val actualDisplayName: String
+
+            if (isVault) {
+                val vaultFile = com.suzu.downloader.data.vault.VaultManager.saveToVault(
+                    context = applicationContext,
+                    sourceFile = fileToSave,
+                    desiredName = finalDisplayName,
+                )
+                savedMediaUri = Uri.fromFile(vaultFile)
+                actualDisplayName = vaultFile.name
+            } else {
+                val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
+                val mediaUri = mediaStoreManager.saveDownloadedMedia(
+                    tempFile = fileToSave,
+                    displayName = finalDisplayName,
+                    isVideo = finalIsVideo,
+                    customFolderUri = customFolderUri,
+                    platform = mediaItem.sourcePlatform,
+                )
+                savedMediaUri = mediaUri
+                actualDisplayName = if (mediaUri != null) {
+                    mediaStoreManager.queryActualDisplayName(mediaUri) ?: finalDisplayName
+                } else {
+                    finalDisplayName
+                }
+            }
 
             if (savedMediaUri == null) {
                 fileToSave.delete()
@@ -731,11 +803,17 @@ class DownloadWorker(
             }
 
             lastSavedUri = savedMediaUri.toString()
+            lastDisplayName = actualDisplayName
 
             // Bersihkan entri PAUSED atau FAILED yang sebelumnya tersimpan untuk file/URL ini
+            repository.deletePausedOrFailed(actualDisplayName, targetUrl)
             repository.deletePausedOrFailed(finalDisplayName, targetUrl)
 
-            val fileSizeBytes = fileToSave.length()
+            val fileSizeBytes = if (isVault) {
+                File(savedMediaUri.path.orEmpty()).length()
+            } else {
+                fileToSave.length()
+            }
             // Prioritaskan URI lokal untuk thumbnail agar video/gambar bisa dimuat instan dan offline
             val resolvedThumbnailUri = when {
                 finalIsVideo || !isAudioOnly -> lastSavedUri ?: mediaItem.thumbnailUri
@@ -746,10 +824,10 @@ class DownloadWorker(
                 targetUrl
             } else null
 
-            // 5. Simpan catatan ke Room Database
+            // 5. Simpan catatan ke Room Database dengan nama file fisik aktual
             val historyEntity = DownloadHistoryEntity(
                 id = if (taskId > 0L) taskId else 0L,
-                fileName = finalDisplayName,
+                fileName = actualDisplayName,
                 platform = mediaItem.sourcePlatform,
                 thumbnailUri = resolvedThumbnailUri,
                 mediaUri = lastSavedUri,
@@ -760,6 +838,7 @@ class DownloadWorker(
                 isAudioOnly = isAudioOnly,
                 downloadedBytes = fileSizeBytes,
                 totalBytes = fileSizeBytes,
+                isVault = isVault,
             )
             repository.insert(historyEntity)
             UserPreferencesRepository.setHistoryExplicitlyClearedSync(applicationContext, false)
@@ -771,22 +850,46 @@ class DownloadWorker(
         // Picu QueueOrchestrator untuk mendispatch antrean berikutnya
         QueueOrchestrator.dispatchNext(applicationContext)
 
-        val targetFolder = MediaStoreManager.resolveRelativeSubDir(lastDisplayName, lastIsVideo)
+        val targetFolder = if (isVault) {
+            "Internal/Vault"
+        } else {
+            MediaStoreManager.resolveRelativeSubDir(lastDisplayName, lastIsVideo)
+        }
 
         // 6. Alokasikan ID terpisah untuk Notifikasi Sukses (COMPLETED)
         val completedNotificationId = DownloadNotificationManager.getNewCompletedNotificationId()
-        DownloadNotificationManager.showCompletedNotification(
-            context = applicationContext,
-            notificationId = completedNotificationId,
-            title = lastDisplayName,
-            mediaUri = lastSavedUri ?: "",
-            isVideo = lastIsVideo,
-            storagePath = targetFolder,
-        )
+        if (isVault) {
+            // Lindungi privasi metadata: jangan bocorkan judul berkas riil atau thumbnail di notifikasi sistem
+            DownloadNotificationManager.showCompletedNotification(
+                context = applicationContext,
+                notificationId = completedNotificationId,
+                title = localizedContext.getString(R.string.vault_download_completed_title),
+                mediaUri = "",
+                isVideo = false,
+                storagePath = "Vault",
+            )
+        } else {
+            DownloadNotificationManager.showCompletedNotification(
+                context = applicationContext,
+                notificationId = completedNotificationId,
+                title = lastDisplayName,
+                mediaUri = lastSavedUri ?: "",
+                isVideo = lastIsVideo,
+                storagePath = targetFolder,
+            )
+        }
 
         val completeMsg = localizedContext.getString(R.string.status_download_completed)
         setProgress(workDataOf(KEY_PROGRESS to 100, KEY_STATUS to completeMsg))
         showToast(completeMsg + ": " + localizedContext.getString(R.string.notification_saved_to, targetFolder))
+
+        com.suzu.downloader.widget.DownloadMonitorWidgetProvider.updateImmediate(
+            context = applicationContext,
+            title = null,
+            progress = 100,
+            speed = null,
+            isRunning = false,
+        )
 
         return Result.success(
             workDataOf(
@@ -839,6 +942,13 @@ class DownloadWorker(
                 )
                 repository.insert(failedEntity)
             }
+            com.suzu.downloader.widget.DownloadMonitorWidgetProvider.updateImmediate(
+                context = applicationContext,
+                title = null,
+                progress = 0,
+                speed = null,
+                isRunning = false,
+            )
         } catch (_: Exception) {}
         QueueOrchestrator.dispatchNext(applicationContext)
     }

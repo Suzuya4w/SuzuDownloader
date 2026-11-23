@@ -24,7 +24,35 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
 
     override fun getAllHistory(): Flow<List<DownloadHistoryEntity>> = flow
 
-    override suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = items.toList()
+    override suspend fun getAllHistoryList(): List<DownloadHistoryEntity> = items.filter { !it.isVault }
+
+    override fun getVaultHistory(): Flow<List<DownloadHistoryEntity>> {
+        return MutableStateFlow(items.filter { it.status in listOf("COMPLETED", "FAILED") && it.isVault }.sortedByDescending { it.timestamp })
+    }
+
+    override suspend fun getVaultHistoryList(): List<DownloadHistoryEntity> {
+        return items.filter { it.status in listOf("COMPLETED", "FAILED") && it.isVault }.sortedByDescending { it.timestamp }
+    }
+
+    override suspend fun updateVaultStatus(id: Long, isVault: Boolean): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(isVault = isVault)
+            flow.value = items.filter { !it.isVault }.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
+    override suspend fun updateMediaUriAndVault(id: Long, mediaUri: String, isVault: Boolean): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(mediaUri = mediaUri, isVault = isVault)
+            flow.value = items.filter { !it.isVault }.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
 
     override fun getPausedDownloads(): Flow<List<DownloadHistoryEntity>> {
         return MutableStateFlow(items.filter { it.status == "PAUSED" })
@@ -439,5 +467,39 @@ class DownloadRepositoryTest {
         assertEquals(2, results.size)
         assertEquals("slide1.jpg", results[0].fileName)
         assertEquals("slide2.jpg", results[1].fileName)
+    }
+
+    @Test
+    fun vaultHistory_isolatedFromRegularHistory() = runBlocking {
+        repository.insert(DownloadHistoryEntity(id = 1, fileName = "public.mp4", platform = "Instagram", mediaUri = "uri1", status = "COMPLETED", isVault = false))
+        repository.insert(DownloadHistoryEntity(id = 2, fileName = "secret.mp4", platform = "Instagram", mediaUri = "uri2", status = "COMPLETED", isVault = true))
+
+        val regularHistory = repository.getAllHistoryList()
+        val vaultHistory = repository.getVaultHistoryList()
+
+        assertEquals(1, regularHistory.size)
+        assertEquals("public.mp4", regularHistory[0].fileName)
+        assertFalse(regularHistory[0].isVault)
+
+        assertEquals(1, vaultHistory.size)
+        assertEquals("secret.mp4", vaultHistory[0].fileName)
+        assertTrue(vaultHistory[0].isVault)
+    }
+
+    @Test
+    fun updateVaultStatus_movesItemBetweenPublicAndVault() = runBlocking {
+        repository.insert(DownloadHistoryEntity(id = 10, fileName = "video.mp4", platform = "TikTok", mediaUri = "uri10", status = "COMPLETED", isVault = false))
+
+        repository.updateVaultStatus(10, true)
+        var vaultList = repository.getVaultHistoryList()
+        var publicList = repository.getAllHistoryList()
+        assertEquals(1, vaultList.size)
+        assertEquals(0, publicList.size)
+
+        repository.updateVaultStatus(10, false)
+        vaultList = repository.getVaultHistoryList()
+        publicList = repository.getAllHistoryList()
+        assertEquals(0, vaultList.size)
+        assertEquals(1, publicList.size)
     }
 }

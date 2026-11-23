@@ -2,6 +2,9 @@
 .gradle
 .idea/
 /local.properties
+suzu-adblock-jni/target/
+**/target/
+
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -14,3 +17,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+suzu-adblock-jni/target/
+**/target/
+

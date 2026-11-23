@@ -1,7 +1,9 @@
 package com.suzu.downloader.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +57,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +75,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.suzu.downloader.BuildConfig
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AppLanguage
@@ -136,6 +142,8 @@ fun SettingsScreen(
     onSpeedLimitSelected: (Long) -> Unit = {},
     groupByPlatform: Boolean = false,
     onGroupByPlatformToggle: (Boolean) -> Unit = {},
+    fileNameTemplate: String = com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
+    onFileNameTemplateSelected: (String) -> Unit = {},
     onBackupHistory: () -> Unit = {},
     onRestoreHistory: () -> Unit = {},
 ) {
@@ -147,6 +155,7 @@ fun SettingsScreen(
     var showSpeedLimitDialog by remember { mutableStateOf(false) }
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
     var showDownloadThreadsDialog by remember { mutableStateOf(false) }
+    var showFileNamingDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -433,6 +442,39 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         onGroupByPlatformToggle(!groupByPlatform)
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.file_naming_title))
+                    },
+                    supportingContent = {
+                        Column(modifier = Modifier.padding(top = 4.dp)) {
+                            Text(
+                                text = fileNameTemplate,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.file_naming_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            )
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.DriveFileRenameOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showFileNamingDialog = true
                     },
                 )
             }
@@ -1404,6 +1446,176 @@ fun SettingsScreen(
             }
         )
     }
+
+    // Dialog Pemilihan Pola Penamaan Berkas
+    if (showFileNamingDialog) {
+        FileNamingDialog(
+            currentTemplate = fileNameTemplate,
+            onDismiss = { showFileNamingDialog = false },
+            onConfirm = { selectedTemplate ->
+                onFileNameTemplateSelected(selectedTemplate)
+                showFileNamingDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun FileNamingDialog(
+    currentTemplate: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var selectedTemplate by remember { mutableStateOf(currentTemplate) }
+    var isCustom by remember {
+        mutableStateOf(!com.suzu.downloader.util.FileNameFormatter.AVAILABLE_PRESETS.contains(currentTemplate))
+    }
+
+    val presets = listOf(
+        com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE to stringResource(R.string.file_naming_preset_default),
+        com.suzu.downloader.util.FileNameFormatter.PRESET_CLEAN to stringResource(R.string.file_naming_preset_clean),
+        com.suzu.downloader.util.FileNameFormatter.PRESET_PLATFORM_TITLE to stringResource(R.string.file_naming_preset_platform_title),
+        com.suzu.downloader.util.FileNameFormatter.PRESET_AUTHOR_TITLE to stringResource(R.string.file_naming_preset_author_title),
+        com.suzu.downloader.util.FileNameFormatter.PRESET_TITLE_QUALITY to stringResource(R.string.file_naming_preset_title_quality),
+        com.suzu.downloader.util.FileNameFormatter.PRESET_DETAILED to stringResource(R.string.file_naming_preset_detailed),
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.file_naming_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                presets.forEach { (preset, label) ->
+                    val isSelected = !isCustom && selectedTemplate == preset
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                isCustom = false
+                                selectedTemplate = preset
+                            }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = {
+                                isCustom = false
+                                selectedTemplate = preset
+                            },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // Opsi Pola Kustom
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { isCustom = true }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = isCustom,
+                        onClick = { isCustom = true },
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.file_naming_preset_custom),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isCustom) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                if (isCustom) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = selectedTemplate,
+                        onValueChange = { selectedTemplate = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text(stringResource(R.string.file_naming_custom_hint), fontSize = 12.sp) },
+                        singleLine = true,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.file_naming_tokens_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Live Preview
+                Text(
+                    text = stringResource(R.string.file_naming_live_preview),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+
+                val samplePreview = com.suzu.downloader.util.FileNameFormatter.format(
+                    template = selectedTemplate,
+                    title = "Lofi Hip Hop Beat",
+                    platform = "YouTube",
+                    author = "LofiGirl",
+                    quality = "1080p",
+                    ext = "mp4",
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = samplePreview,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedTemplate) },
+            ) {
+                Text(text = stringResource(android.R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(android.R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable

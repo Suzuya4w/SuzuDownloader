@@ -9,11 +9,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DownloadHistoryDao {
-    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') ORDER BY timestamp DESC")
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') AND isVault = 0 ORDER BY timestamp DESC")
     fun getAllHistory(): Flow<List<DownloadHistoryEntity>>
 
-    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') ORDER BY timestamp DESC")
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') AND isVault = 0 ORDER BY timestamp DESC")
     suspend fun getAllHistoryList(): List<DownloadHistoryEntity>
+
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') AND isVault = 1 ORDER BY timestamp DESC")
+    fun getVaultHistory(): Flow<List<DownloadHistoryEntity>>
+
+    @Query("SELECT * FROM download_history WHERE status IN ('COMPLETED', 'FAILED') AND isVault = 1 ORDER BY timestamp DESC")
+    suspend fun getVaultHistoryList(): List<DownloadHistoryEntity>
 
     @Query("SELECT * FROM download_history WHERE status IN ('QUEUED', 'RUNNING', 'SCHEDULED', 'PAUSED') ORDER BY timestamp ASC, id ASC")
     fun getActiveQueueFlow(): Flow<List<DownloadHistoryEntity>>
@@ -81,7 +87,13 @@ interface DownloadHistoryDao {
     @Query("DELETE FROM download_history WHERE (status = 'PAUSED' OR status = 'FAILED' OR status = 'QUEUED' OR status = 'SCHEDULED') AND (fileName = :fileName OR sourceUrl = :sourceUrl)")
     suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int
 
-    @Query("DELETE FROM download_history WHERE status IN ('COMPLETED', 'FAILED')")
+    @Query("UPDATE download_history SET isVault = :isVault WHERE id = :id")
+    suspend fun updateVaultStatus(id: Long, isVault: Boolean): Int
+
+    @Query("UPDATE download_history SET mediaUri = :mediaUri, isVault = :isVault WHERE id = :id")
+    suspend fun updateMediaUriAndVault(id: Long, mediaUri: String, isVault: Boolean): Int
+
+    @Query("DELETE FROM download_history WHERE status IN ('COMPLETED', 'FAILED') AND isVault = 0")
     suspend fun clearCompletedHistory(): Int
 
     @Query("DELETE FROM download_history")
