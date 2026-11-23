@@ -529,8 +529,8 @@ fun BrowserScreen(
                                     if (request.isForMainFrame && reqUrl.isNotBlank()) {
                                         activeUrlRef.set(reqUrl)
                                     }
-                                    val referer = request.requestHeaders?.get("Referer")
-                                        ?: request.requestHeaders?.get("referer")
+                                    val headers = request.requestHeaders.orEmpty()
+                                    val referer = headers["Referer"] ?: headers["referer"]
                                     val page = when {
                                         request.isForMainFrame -> reqUrl
                                         !referer.isNullOrBlank() -> referer
@@ -538,14 +538,19 @@ fun BrowserScreen(
                                     }
                                     val method = request.method ?: "GET"
 
+                                    val secFetchDest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"]
+                                    val acceptHeader = headers["Accept"] ?: headers["accept"] ?: ""
                                     val lower = reqUrl.lowercase()
+
                                     val reqType = when {
-                                        lower.endsWith(".js") || lower.contains(".js?") -> "script"
-                                        lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
-                                        lower.endsWith(".jpg") || lower.endsWith(".png") || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".svg") -> "image"
-                                        lower.endsWith(".mp4") || lower.endsWith(".m3u8") || lower.endsWith(".mpd") || lower.endsWith(".ts") -> "media"
                                         request.isForMainFrame -> "main_frame"
-                                        else -> "sub_frame"
+                                        secFetchDest == "iframe" || secFetchDest == "frame" -> "sub_frame"
+                                        secFetchDest == "script" || lower.endsWith(".js") || lower.contains(".js?") -> "script"
+                                        secFetchDest == "style" || acceptHeader.contains("text/css") || lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
+                                        secFetchDest == "image" || acceptHeader.contains("image/") || lower.matches(Regex(".*\\.(jpg|jpeg|png|gif|webp|svg|ico)(\\?.*)?$")) -> "image"
+                                        secFetchDest == "video" || secFetchDest == "audio" || lower.matches(Regex(".*\\.(mp4|m3u8|mpd|ts|webm|mp3)(\\?.*)?$")) -> "media"
+                                        secFetchDest == "empty" || acceptHeader.contains("application/json") -> "xmlhttprequest"
+                                        else -> "other"
                                     }
 
                                     // 1. Cek apakah request diblokir oleh Brave Adblock Engine (sub-millisecond)
@@ -566,14 +571,13 @@ fun BrowserScreen(
 
                                     // 2. Teruskan request non-iklan ke Video Sniffer (tanpa memanggil method WebView pada background thread)
                                     val title = activeTitleRef.get().takeIf { it.isNotBlank() }
-                                    val ua = request.requestHeaders?.get("User-Agent")
-                                        ?: request.requestHeaders?.get("user-agent")
+                                    val ua = headers["User-Agent"]
+                                        ?: headers["user-agent"]
                                         ?: userAgentRef.get()
                                     sniffer.interceptRequest(request, page, title, ua)
 
-                                    // 3. Gunakan OkHttp DoH HANYA untuk main_frame agar tidak merusak sub-resource, stream, dan 204/304
-                                    if (request.isForMainFrame &&
-                                        method.equals("GET", ignoreCase = true) &&
+                                    // 3. Gunakan OkHttp DoH untuk menembus sensor ISP (baik main_frame maupun sub-resource CSS, JS, Gambar)
+                                    if (method.equals("GET", ignoreCase = true) &&
                                         (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
                                     ) {
                                         val dohResponse = executeWithOkHttp(reqUrl, request)
@@ -657,7 +661,10 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
             .get()
 
         request.requestHeaders?.forEach { (key, value) ->
-            if (!key.equals("Accept-Encoding", ignoreCase = true)) {
+            if (!key.equals("Accept-Encoding", ignoreCase = true) &&
+                !key.equals("If-None-Match", ignoreCase = true) &&
+                !key.equals("If-Modified-Since", ignoreCase = true)
+            ) {
                 reqBuilder.header(key, value)
             }
         }
@@ -681,9 +688,9 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
             return null
         }
 
-        // Jika terjadi redirect di OkHttp sehingga URL akhir berbeda, serahkan ke WebView native
-        // agar relative path dan CORS tidak rusak
-        if (!response.request.url.toString().equals(url, ignoreCase = true)) {
+        // Jika terjadi redirect di OkHttp sehingga URL akhir berbeda (hanya untuk main_frame),
+        // serahkan ke WebView native agar relative path dan URL bar terupdate
+        if (request.isForMainFrame && !response.request.url.toString().equals(url, ignoreCase = true)) {
             response.close()
             return null
         }

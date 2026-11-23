@@ -1,10 +1,13 @@
 package com.suzu.downloader.adblock
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 
@@ -19,11 +22,13 @@ class BraveAdblockManager private constructor(context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile
     private var enginePtr: Long = 0L
-    private val isInitializing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val readySignal = CompletableDeferred<Boolean>()
     private val lock = Any()
 
     init {
-        initEngineAsync(context.applicationContext)
+        scope.launch {
+            initEngine(context.applicationContext)
+        }
     }
 
     companion object {
@@ -93,45 +98,52 @@ class BraveAdblockManager private constructor(context: Context) {
         }
     }
 
-    private fun initEngineAsync(appContext: Context) {
-        if (!BraveAdblockBridge.isAvailable()) return
-        if (!isInitializing.compareAndSet(false, true)) return
+    private fun initEngine(appContext: Context) {
+        try {
+            if (!BraveAdblockBridge.isAvailable()) return
 
-        scope.launch {
-            try {
-                synchronized(lock) {
-                    if (enginePtr != 0L) return@synchronized
+            synchronized(lock) {
+                if (enginePtr != 0L) return
 
-                    val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
-                    if (cacheFile.exists() && cacheFile.length() > 0) {
-                        try {
-                            val bytes = cacheFile.readBytes()
-                            enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes)
-                        } catch (_: Throwable) {
-                            enginePtr = 0L
-                            cacheFile.delete()
-                        }
-                    }
-
-                    if (enginePtr == 0L) {
-                        try {
-                            val rulesText = appContext.assets.open(ASSETS_RULES_FILE)
-                                .bufferedReader()
-                                .use { it.readText() }
-                            val ptr = BraveAdblockBridge.createEngineFromRules(rulesText)
-                            enginePtr = ptr
-
-                            if (ptr != 0L) {
-                                val serialized = BraveAdblockBridge.serializeEngine(ptr)
-                                if (serialized != null && serialized.isNotEmpty()) {
-                                    cacheFile.writeBytes(serialized)
-                                }
-                            }
-                        } catch (_: Throwable) {}
+                val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
+                if (cacheFile.exists() && cacheFile.length() > 0) {
+                    try {
+                        val bytes = cacheFile.readBytes()
+                        enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes)
+                    } catch (_: Throwable) {
+                        enginePtr = 0L
+                        cacheFile.delete()
                     }
                 }
-            } finally {
-                isInitializing.set(false)
+
+                if (enginePtr == 0L) {
+                    try {
+                        val rulesText = appContext.assets.open(ASSETS_RULES_FILE)
+                            .bufferedReader()
+                            .use { it.readText() }
+                        val ptr = BraveAdblockBridge.createEngineFromRules(rulesText)
+                        enginePtr = ptr
+
+                        if (ptr != 0L) {
+                            val serialized = BraveAdblockBridge.serializeEngine(ptr)
+                            if (serialized != null && serialized.isNotEmpty()) {
+                                cacheFile.writeBytes(serialized)
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+        } finally {
+            readySignal.complete(enginePtr != 0L)
+        }
+    }
+
+    private fun ensureEngineReady() {
+        if (enginePtr == 0L && !readySignal.isCompleted) {
+            runBlocking {
+                withTimeoutOrNull(1500L) {
+                    readySignal.await()
+                }
             }
         }
     }
@@ -148,6 +160,7 @@ class BraveAdblockManager private constructor(context: Context) {
         method: String = "GET",
     ): Boolean {
         if (url.isBlank()) return false
+        ensureEngineReady()
         val safeSource = if (sourceUrl.isBlank()) url else sourceUrl
         return synchronized(lock) {
             if (enginePtr == 0L) return@synchronized false
@@ -171,6 +184,7 @@ class BraveAdblockManager private constructor(context: Context) {
      */
     fun getCosmeticResources(url: String): CosmeticResources? {
         if (url.isBlank()) return null
+        ensureEngineReady()
         val jsonStr = synchronized(lock) {
             if (enginePtr == 0L) return@synchronized null
             try {
