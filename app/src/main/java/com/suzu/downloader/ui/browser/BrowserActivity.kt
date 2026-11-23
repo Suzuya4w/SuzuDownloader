@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -35,8 +36,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -223,7 +226,8 @@ fun BrowserScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .statusBarsPadding()
+                        .padding(top = 4.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -343,6 +347,7 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -482,6 +487,40 @@ fun BrowserScreen(
                         val cookieManager = CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                        // Tangani klik tombol download pada halaman web (misal tombol "Download Now")
+                        setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
+                            val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                            val isAudio = mimeType?.startsWith("audio/", ignoreCase = true) == true
+                            val detectedItem = SniffedMediaItem(
+                                url = downloadUrl,
+                                mimeType = mimeType,
+                                title = guessedFileName,
+                                pageUrl = activeUrlRef.get().orEmpty(),
+                                headers = mapOf("User-Agent" to (userAgent ?: userAgentRef.get())),
+                                isVideo = !isAudio,
+                            )
+                            mainHandler.post {
+                                if (detectedMediaList.none { it.url == detectedItem.url }) {
+                                    detectedMediaList.add(0, detectedItem)
+                                }
+                            }
+                            coroutineScope.launch {
+                                try {
+                                    QueueOrchestrator.enqueue(
+                                        context = context,
+                                        url = activeUrlRef.get().orEmpty().ifBlank { downloadUrl },
+                                        isAudioOnly = isAudio,
+                                        customTitle = guessedFileName,
+                                        directMediaUrl = downloadUrl,
+                                    )
+                                    val msg = context.getString(R.string.sniffer_download_enqueued)
+                                    Toast.makeText(context, "$msg: $guessedFileName", Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Gagal menambahkan: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {

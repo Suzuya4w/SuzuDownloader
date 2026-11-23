@@ -274,7 +274,13 @@ class DownloadWorker(
             )
             processedMediaItem.copy(title = formatted)
         } else {
-            processedMediaItem.copy(title = customTitle)
+            val titleWithExt = if (!customTitle.contains('.')) {
+                val ext = if (processedMediaItem.isVideo) "mp4" else if (isAudioOnly) "m4a" else "mp4"
+                "$customTitle.$ext"
+            } else {
+                customTitle
+            }
+            processedMediaItem.copy(title = titleWithExt)
         }
 
         // Aturan Carousel Multi-Item: Jika URL berisi lebih dari 1 item dan directMediaUrl belum diset,
@@ -593,6 +599,10 @@ class DownloadWorker(
             var fileToSave = tempFile
             var finalDisplayName = displayName
             var finalIsVideo = mediaItem.isVideo
+            if (!finalDisplayName.contains('.') || finalDisplayName.substringAfterLast('.').length > 5) {
+                val defaultExt = if (finalIsVideo) "mp4" else if (isAudioOnly) "m4a" else "mp4"
+                finalDisplayName = "$finalDisplayName.$defaultExt"
+            }
 
             // Jika mode Audio Saja aktif dan file yang diunduh berupa video (misal Reels/X/FB)
             if (isAudioOnly && mediaItem.isVideo) {
