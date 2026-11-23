@@ -288,6 +288,7 @@ fun VideoPlayerSlide(
     var doubleTapSeekForward by remember { mutableStateOf(false) }
     var doubleTapSeekBackward by remember { mutableStateOf(false) }
     var dragStartX by remember { mutableFloatStateOf(0f) }
+    var volumeAccumulator by remember { mutableFloatStateOf(0f) }
 
     var videoScale by remember { mutableFloatStateOf(1f) }
     var videoOffset by remember { mutableStateOf(Offset.Zero) }
@@ -477,6 +478,13 @@ fun VideoPlayerSlide(
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
                             dragStartX = offset.x
+                            volumeAccumulator = 0f
+                        },
+                        onDragEnd = {
+                            volumeAccumulator = 0f
+                        },
+                        onDragCancel = {
+                            volumeAccumulator = 0f
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
@@ -487,7 +495,8 @@ fun VideoPlayerSlide(
                                 if (window != null) {
                                     val lp = window.attributes
                                     val currentB = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
-                                    val delta = -dragAmount / size.height.toFloat()
+                                    // Damping factor 0.65f: membutuhkan sapuan jari yang terukur dan tidak licin
+                                    val delta = (-dragAmount / size.height.toFloat()) * 0.65f
                                     val newB = (currentB + delta).coerceIn(0.01f, 1.0f)
                                     lp.screenBrightness = newB
                                     window.attributes = lp
@@ -498,10 +507,22 @@ fun VideoPlayerSlide(
                                 if (audioManager != null) {
                                     val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                                     val currentV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                    val step = if (dragAmount < -4) 1 else if (dragAmount > 4) -1 else 0
-                                    val newV = (currentV + step).coerceIn(0, maxV)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newV, 0)
-                                    volumeOverlay = (newV * 100 / maxOf(maxV, 1))
+                                    volumeAccumulator += -dragAmount
+                                    // Ambang batas akumulasi: membutuhkan pergeseran ~30-60px per tingkat volume
+                                    val stepThreshold = (size.height / (maxOf(maxV, 1) * 1.6f)).coerceIn(28f, 70f)
+                                    var updatedV = currentV
+                                    while (volumeAccumulator >= stepThreshold) {
+                                        volumeAccumulator -= stepThreshold
+                                        updatedV = (updatedV + 1).coerceAtMost(maxV)
+                                    }
+                                    while (volumeAccumulator <= -stepThreshold) {
+                                        volumeAccumulator += stepThreshold
+                                        updatedV = (updatedV - 1).coerceAtLeast(0)
+                                    }
+                                    if (updatedV != currentV) {
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, updatedV, 0)
+                                    }
+                                    volumeOverlay = (updatedV * 100 / maxOf(maxV, 1))
                                 }
                             }
                         }
