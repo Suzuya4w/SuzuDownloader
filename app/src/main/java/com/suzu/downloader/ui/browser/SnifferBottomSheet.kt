@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -66,6 +67,7 @@ fun SnifferBottomSheet(
     onDismiss: () -> Unit,
     onDownload: (item: SniffedMediaItem, saveToVault: Boolean) -> Unit,
     onClearAll: () -> Unit,
+    onDeleteItem: (item: SniffedMediaItem) -> Unit = {},
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
@@ -174,6 +176,9 @@ fun SnifferBottomSheet(
                                 clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
                                 Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
                             },
+                            onDelete = {
+                                onDeleteItem(item)
+                            },
                         )
                     }
                 }
@@ -187,6 +192,7 @@ private fun SniffedItemCard(
     item: SniffedMediaItem,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
+    onDelete: () -> Unit = {},
 ) {
     var saveToVault by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -224,7 +230,11 @@ private fun SniffedItemCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
@@ -234,6 +244,18 @@ private fun SniffedItemCard(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.delete_history_item),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }

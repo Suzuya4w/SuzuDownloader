@@ -742,6 +742,10 @@ fun BrowserScreen(
                 detectedMediaList.clear()
                 sniffer.clear()
             },
+            onDeleteItem = { item ->
+                detectedMediaList.remove(item)
+                sniffer.removeItem(item)
+            },
             onDownload = { item, saveToVault ->
                 coroutineScope.launch {
                     try {
