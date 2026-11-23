@@ -201,6 +201,19 @@ fun BrowserScreen(
         }
     }
 
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            webViewInstance?.apply {
+                stopLoading()
+                loadUrl("about:blank")
+                clearHistory()
+                removeAllViews()
+                destroy()
+            }
+            webViewInstance = null
+        }
+    }
+
     Scaffold(
         topBar = {
             Surface(
@@ -493,14 +506,18 @@ fun BrowserScreen(
                                     currentUrl = url
                                     inputUrlText = url
                                     activeUrlRef.set(url)
-                                    // Evaluasi ulang filter kosmetik untuk elemen DOM dinamis secara aman
-                                    try {
-                                        val cosmetic = adblockManager.getCosmeticResources(url)
-                                        val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
-                                        if (cosmeticScript.isNotBlank()) {
-                                            view?.evaluateJavascript(cosmeticScript, null)
-                                        }
-                                    } catch (_: Exception) {}
+
+                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                                        try {
+                                            val cosmetic = adblockManager.getCosmeticResources(url)
+                                            val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                            if (cosmeticScript.isNotBlank()) {
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    view?.evaluateJavascript(cosmeticScript, null)
+                                                }
+                                            }
+                                        } catch (_: Throwable) {}
+                                    }
                                 }
                                 canGoBack = view?.canGoBack() ?: false
                                 canGoForward = view?.canGoForward() ?: false
@@ -554,8 +571,9 @@ fun BrowserScreen(
                                         ?: userAgentRef.get()
                                     sniffer.interceptRequest(request, page, title, ua)
 
-                                    // 3. Muat halaman & aset web via DoH (NetworkClientProvider) untuk bypass blokir ISP di dalam aplikasi
-                                    if (method.equals("GET", ignoreCase = true) &&
+                                    // 3. Gunakan OkHttp DoH HANYA untuk main_frame agar tidak merusak sub-resource, stream, dan 204/304
+                                    if (request.isForMainFrame &&
+                                        method.equals("GET", ignoreCase = true) &&
                                         (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
                                     ) {
                                         val dohResponse = executeWithOkHttp(reqUrl, request)
@@ -572,7 +590,12 @@ fun BrowserScreen(
                             }
 
                             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                                // Mencegah OS mematikan (kill) seluruh proses aplikasi jika proses render Chromium crash/terhenti
+                                Toast.makeText(
+                                    context,
+                                    "Halaman dimuat ulang karena memori renderer penuh",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                view?.reload()
                                 return true
                             }
                         }
@@ -649,7 +672,18 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
         }
 
         val response = NetworkClientProvider.defaultClient.newCall(reqBuilder.build()).execute()
-        if (!response.isSuccessful && response.code >= 400 && response.code != 403 && response.code != 404) {
+        val code = response.code
+
+        // KRUSIAL: Jangan pernah kembalikan 204, 304, atau 3xx dengan body stream ke WebResourceResponse
+        // karena menyebabkan Chromium native crash (SIGABRT)
+        if (code == 204 || code == 304 || code in 300..399 || (!response.isSuccessful && code >= 400 && code != 403 && code != 404)) {
+            response.close()
+            return null
+        }
+
+        // Jika terjadi redirect di OkHttp sehingga URL akhir berbeda, serahkan ke WebView native
+        // agar relative path dan CORS tidak rusak
+        if (!response.request.url.toString().equals(url, ignoreCase = true)) {
             response.close()
             return null
         }
@@ -663,11 +697,19 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
             }
         }
 
+        // Buang header encoding/length karena OkHttp sudah men-decompress stream secara otomatis
+        val ignoredHeaders = setOf(
+            "content-encoding",
+            "transfer-encoding",
+            "content-length",
+            "connection"
+        )
         val responseHeaders = mutableMapOf<String, String>()
         for (i in 0 until response.headers.size) {
             val name = response.headers.name(i)
-            val value = response.headers.value(i)
-            responseHeaders[name] = value
+            if (name.lowercase() !in ignoredHeaders) {
+                responseHeaders[name] = response.headers.value(i)
+            }
         }
 
         val rawContentType = response.header("Content-Type") ?: "text/html; charset=utf-8"
@@ -683,7 +725,7 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
         WebResourceResponse(
             mimeType,
             encoding,
-            response.code,
+            code,
             response.message.ifBlank { "OK" },
             responseHeaders,
             stream
