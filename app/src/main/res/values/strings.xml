@@ -53,6 +53,11 @@
     <string name="confirm_delete_file_msg">The file \"%s\" will be permanently deleted from your device storage and gallery. This action cannot be undone.\n\nAre you sure you want to continue?</string>
     <string name="confirm_delete_bulk_title">Permanently Delete %d Files?</string>
     <string name="confirm_delete_bulk_msg">%d selected files will be permanently deleted from your device storage and gallery. This action cannot be undone.\n\nAre you sure you want to continue?</string>
+    <string name="confirm_cancel_download_title">Cancel Download?</string>
+    <string name="confirm_cancel_download_msg">Download progress for \"%1$s\" (%2$d%%) will be stopped and temporary files will be deleted.\n\nAre you sure you want to cancel?</string>
+    <string name="confirm_cancel_queued_download_msg">\"%1$s\" will be removed from the download queue.\n\nAre you sure you want to cancel?</string>
+    <string name="confirm_cancel_keep_downloading">Keep Downloading</string>
+    <string name="confirm_cancel_action">Cancel Download</string>
     <string name="action_delete_permanent">Delete Permanently</string>
     <string name="delete_permission_denied">File deletion was cancelled or denied</string>
     <string name="delete_file_success">File and history successfully deleted</string>

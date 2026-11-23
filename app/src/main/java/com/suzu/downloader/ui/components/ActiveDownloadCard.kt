@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -67,6 +69,7 @@ fun ActiveDownloadCard(
     val haptic = LocalHapticFeedback.current
     var showPositionDialog by remember { mutableStateOf(false) }
     var showSpotlight by remember { mutableStateOf(false) }
+    var showCancelConfirmDialog by remember { mutableStateOf(false) }
 
     if (showSpotlight) {
         SpotlightActiveDownloadDialog(
@@ -74,8 +77,59 @@ fun ActiveDownloadCard(
             onDismiss = { showSpotlight = false },
             onPause = onPause,
             onResume = onResume,
-            onCancel = onCancel,
+            onCancel = {
+                showSpotlight = false
+                showCancelConfirmDialog = true
+            },
             onSetPosition = onSetPosition,
+        )
+    }
+
+    if (showCancelConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.confirm_cancel_download_title),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (task.isQueued || task.isScheduled) {
+                        stringResource(R.string.confirm_cancel_queued_download_msg, task.title)
+                    } else {
+                        stringResource(R.string.confirm_cancel_download_msg, task.title, task.progress)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelConfirmDialog = false }) {
+                    Text(stringResource(R.string.confirm_cancel_keep_downloading))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCancelConfirmDialog = false
+                        onCancel(task)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.confirm_cancel_action))
+                }
+            },
         )
     }
 
@@ -317,7 +371,7 @@ fun ActiveDownloadCard(
                 Spacer(modifier = Modifier.width(4.dp))
 
                 IconButton(
-                    onClick = { onCancel(task) },
+                    onClick = { showCancelConfirmDialog = true },
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(

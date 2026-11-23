@@ -53,6 +53,11 @@
     <string name="confirm_delete_file_msg">File \"%s\" akan dihapus secara permanen dari penyimpanan perangkat dan galeri. Tindakan ini tidak dapat dibatalkan.\n\nApakah Anda yakin ingin melanjutkan?</string>
     <string name="confirm_delete_bulk_title">Hapus %d File Permanen?</string>
     <string name="confirm_delete_bulk_msg">Sebanyak %d file yang dipilih akan dihapus secara permanen dari penyimpanan perangkat dan galeri. Tindakan ini tidak dapat dibatalkan.\n\nApakah Anda yakin ingin melanjutkan?</string>
+    <string name="confirm_cancel_download_title">Batalkan Unduhan?</string>
+    <string name="confirm_cancel_download_msg">Progres unduhan untuk \"%1$s\" (%2$d%%) akan dihentikan dan berkas sementara akan dihapus.\n\nApakah Anda yakin ingin membatalkan?</string>
+    <string name="confirm_cancel_queued_download_msg">\"%1$s\" akan dihapus dari antrean unduhan.\n\nApakah Anda yakin ingin membatalkan?</string>
+    <string name="confirm_cancel_keep_downloading">Tetap Unduh</string>
+    <string name="confirm_cancel_action">Ya, Batalkan</string>
     <string name="action_delete_permanent">Hapus Permanen</string>
     <string name="delete_permission_denied">Izin penghapusan dibatalkan atau ditolak</string>
     <string name="delete_file_success">File dan riwayat berhasil dihapus</string>
