@@ -17,6 +17,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,6 +28,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -158,92 +161,532 @@ fun BrowserScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-
-    var currentUrl by remember { mutableStateOf(initialUrl) }
-    var inputUrlText by remember { mutableStateOf(initialUrl) }
-    var pageTitle by remember { mutableStateOf("") }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var isLoading by remember { mutableStateOf(true) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-
-    // Thread-safe holders untuk dibaca dari Chromium background thread (shouldInterceptRequest)
-    val activeUrlRef = remember { java.util.concurrent.atomic.AtomicReference(initialUrl) }
-    val activeTitleRef = remember { java.util.concurrent.atomic.AtomicReference("") }
-    val activePosterRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val adblockManager = remember { BraveAdblockManager.getInstance(context) }
     val userAgentRef = remember { java.util.concurrent.atomic.AtomicReference("") }
 
-    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    // Multi-Tab State
+    val tabs = remember { mutableStateListOf(BrowserTab(initialUrl = initialUrl)) }
+    var activeTabId by remember { mutableStateOf(tabs.first().id) }
+    val activeTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() ?: BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL)
+
+    var inputUrlText by remember { mutableStateOf(activeTab.url) }
     var showSnifferSheet by remember { mutableStateOf(false) }
+    var showTabSwitcherSheet by remember { mutableStateOf(false) }
 
-    val adblockManager = remember { BraveAdblockManager.getInstance(context) }
-    var blockedAdsCount by remember { mutableIntStateOf(0) }
-    val blockedCounter = remember { java.util.concurrent.atomic.AtomicInteger(0) }
-    val isBlockedUpdatePending = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    // Hybrid LRU Cache untuk maksimum 2 instance WebView aktif di memori
+    val liveWebViews = remember { mutableMapOf<String, WebView>() }
+    val liveTabLruList = remember { mutableListOf<String>() }
 
-    val detectedMediaList = remember { mutableStateListOf<SniffedMediaItem>() }
-    val sniffer = remember {
-        WebMediaSniffer(
-            onMediaDetected = { item ->
-                // Pastikan penambahan ke daftar Compose berjalan di main thread
+    // Sinkronisasi teks URL bar saat tab aktif berganti
+    androidx.compose.runtime.LaunchedEffect(activeTabId) {
+        inputUrlText = activeTab.url
+    }
+
+    fun captureThumbnail(wv: WebView): Bitmap? {
+        return try {
+            if (wv.width > 0 && wv.height > 0) {
+                val bmp = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                wv.draw(canvas)
+                val targetWidth = 180
+                val targetHeight = (wv.height * (180f / wv.width)).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(bmp, targetWidth, targetHeight, true)
+                if (scaled != bmp) bmp.recycle()
+                scaled
+            } else null
+        } catch (_: Throwable) { null }
+    }
+
+    fun evictOldestIfNeeded(excludeTabId: String) {
+        while (liveTabLruList.size > 2) {
+            val oldestId = liveTabLruList.firstOrNull { it != excludeTabId } ?: break
+            liveTabLruList.remove(oldestId)
+            val oldWv = liveWebViews.remove(oldestId) ?: continue
+            val oldTab = tabs.find { it.id == oldestId }
+            if (oldTab != null) {
+                val thumb = captureThumbnail(oldWv)
+                if (thumb != null) {
+                    oldTab.previewBitmap?.recycle()
+                    oldTab.previewBitmap = thumb
+                }
+                val b = Bundle()
+                oldWv.saveState(b)
+                oldTab.savedState = b
+            }
+            (oldWv.parent as? ViewGroup)?.removeView(oldWv)
+            oldWv.stopLoading()
+            oldWv.loadUrl("about:blank")
+            oldWv.clearHistory()
+            oldWv.removeAllViews()
+            oldWv.destroy()
+        }
+    }
+
+    fun openNewTab(url: String = BrowserActivity.DEFAULT_HOME_URL) {
+        val curWv = liveWebViews[activeTab.id]
+        if (curWv != null) {
+            val thumb = captureThumbnail(curWv)
+            if (thumb != null) {
+                activeTab.previewBitmap?.recycle()
+                activeTab.previewBitmap = thumb
+            }
+        }
+        val newTab = BrowserTab(initialUrl = url)
+        tabs.add(newTab)
+        activeTabId = newTab.id
+        inputUrlText = url
+    }
+
+    fun selectTab(tab: BrowserTab) {
+        if (tab.id != activeTabId) {
+            val curWv = liveWebViews[activeTab.id]
+            if (curWv != null) {
+                val thumb = captureThumbnail(curWv)
+                if (thumb != null) {
+                    activeTab.previewBitmap?.recycle()
+                    activeTab.previewBitmap = thumb
+                }
+            }
+            activeTabId = tab.id
+            inputUrlText = tab.url
+        }
+    }
+
+    fun closeTab(tabToClose: BrowserTab) {
+        liveTabLruList.remove(tabToClose.id)
+        val wv = liveWebViews.remove(tabToClose.id)
+        if (wv != null) {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.stopLoading()
+            wv.loadUrl("about:blank")
+            wv.clearHistory()
+            wv.removeAllViews()
+            wv.destroy()
+        }
+        tabToClose.previewBitmap?.recycle()
+        tabToClose.previewBitmap = null
+
+        val closedIdx = tabs.indexOfFirst { it.id == tabToClose.id }
+        tabs.remove(tabToClose)
+
+        if (tabs.isEmpty()) {
+            onClose()
+            return
+        }
+
+        if (activeTabId == tabToClose.id) {
+            val nextTab = if (closedIdx < tabs.size) tabs[closedIdx] else tabs.last()
+            activeTabId = nextTab.id
+            inputUrlText = nextTab.url
+        }
+    }
+
+    fun getOrCreateLiveWebView(tab: BrowserTab): WebView {
+        val existing = liveWebViews[tab.id]
+        if (existing != null) {
+            liveTabLruList.remove(tab.id)
+            liveTabLruList.add(tab.id)
+            return existing
+        }
+
+        val wv = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.WHITE)
+
+            @SuppressLint("SetJavaScriptEnabled")
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                userAgentString = userAgentString.replace("; wv", "")
+                userAgentRef.set(userAgentString)
+            }
+
+            addJavascriptInterface(
+                object {
+                    @android.webkit.JavascriptInterface
+                    fun getCosmeticPayload(url: String): String {
+                        val cosmetic = adblockManager.getCosmeticResources(url)
+                        return adblockManager.generateCosmeticScript(cosmetic)
+                    }
+                },
+                "SuzuShieldBridge"
+            )
+
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    this,
+                    BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
+                    setOf("*")
+                )
+            }
+
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+            setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
+                val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                val isAudio = mimeType?.startsWith("audio/", ignoreCase = true) == true
+                val pageUrl = tab.activeUrlRef.get().orEmpty()
+                val headersMap = mutableMapOf<String, String>()
+                val ua = userAgent ?: userAgentRef.get()
+                if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
+                if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
+
+                val quality = SnifferMetadataResolver.extractQualityFromText("$guessedFileName $downloadUrl")
+                val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
+
+                val detectedItem = SniffedMediaItem(
+                    url = downloadUrl,
+                    mimeType = mimeType,
+                    title = guessedFileName,
+                    pageUrl = pageUrl,
+                    headers = headersMap,
+                    isVideo = !isAudio,
+                    quality = quality,
+                    thumbnailUri = posterUri,
+                )
                 mainHandler.post {
-                    val norm = item.url.substringBefore('?').trimEnd('/')
-                    val existingIdx = detectedMediaList.indexOfFirst {
-                        it.url == item.url || it.url.substringBefore('?').trimEnd('/') == norm
+                    val norm = downloadUrl.substringBefore('?').trimEnd('/')
+                    val existingIdx = tab.detectedMediaList.indexOfFirst {
+                        it.url == downloadUrl ||
+                        it.url.substringBefore('?').trimEnd('/') == norm ||
+                        (it.url.contains("/d/") && downloadUrl.contains("/d/") &&
+                            it.url.substringAfter("/d/").substringBefore('/') == downloadUrl.substringAfter("/d/").substringBefore('/'))
                     }
                     val targetItem = if (existingIdx >= 0) {
-                        val existing = detectedMediaList[existingIdx]
-                        val merged = existing.copy(
-                            title = if (existing.title.length > item.title.length) existing.title else item.title,
-                            thumbnailUri = existing.thumbnailUri ?: item.thumbnailUri,
-                            quality = existing.quality ?: item.quality,
-                            sizeBytes = existing.sizeBytes ?: item.sizeBytes,
+                        val existing = tab.detectedMediaList[existingIdx]
+                        val updated = existing.copy(
+                            title = guessedFileName,
+                            mimeType = mimeType ?: existing.mimeType,
+                            headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
+                            isVideo = !isAudio,
+                            quality = quality ?: existing.quality,
+                            thumbnailUri = posterUri ?: existing.thumbnailUri,
                         )
-                        detectedMediaList[existingIdx] = merged
-                        merged
+                        tab.detectedMediaList[existingIdx] = updated
+                        updated
                     } else {
-                        detectedMediaList.add(0, item)
-                        item
+                        tab.detectedMediaList.add(0, detectedItem)
+                        detectedItem
                     }
+                    showSnifferSheet = true
 
-                    // Resolusi metadata lanjutan (Ukuran, Kualitas, Durasi, Thumbnail) di latar belakang
                     coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
                         if (resolved != targetItem) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val idx = detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
                                 if (idx >= 0) {
-                                    detectedMediaList[idx] = resolved
+                                    tab.detectedMediaList[idx] = resolved
                                 }
                             }
                         }
                     }
                 }
             }
-        )
+
+            val tabSniffer = WebMediaSniffer(
+                onMediaDetected = { item ->
+                    mainHandler.post {
+                        val norm = item.url.substringBefore('?').trimEnd('/')
+                        val existingIdx = tab.detectedMediaList.indexOfFirst {
+                            it.url == item.url || it.url.substringBefore('?').trimEnd('/') == norm
+                        }
+                        val targetItem = if (existingIdx >= 0) {
+                            val existing = tab.detectedMediaList[existingIdx]
+                            val merged = existing.copy(
+                                title = if (existing.title.length > item.title.length) existing.title else item.title,
+                                thumbnailUri = existing.thumbnailUri ?: item.thumbnailUri,
+                                quality = existing.quality ?: item.quality,
+                                sizeBytes = existing.sizeBytes ?: item.sizeBytes,
+                            )
+                            tab.detectedMediaList[existingIdx] = merged
+                            merged
+                        } else {
+                            tab.detectedMediaList.add(0, item)
+                            item
+                        }
+
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                            if (resolved != targetItem) {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                    if (idx >= 0) {
+                                        tab.detectedMediaList[idx] = resolved
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    tab.progress = newProgress / 100f
+                    tab.isLoading = newProgress < 100
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    super.onReceivedTitle(view, title)
+                    if (!title.isNullOrBlank()) {
+                        tab.title = title
+                        tab.activeTitleRef.set(title)
+                    }
+                }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    // Tolak popup otomatis yang tidak berasal dari sentuhan user
+                    if (!isUserGesture) {
+                        mainHandler.post { tab.blockedAdsCount++ }
+                        return false
+                    }
+
+                    val hitTest = view?.hitTestResult
+                    val targetUrl = hitTest?.extra
+                    val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                        hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+
+                    // Jika user menyentuh tautan asli dan bukan iklan, buka di Tab Baru
+                    if (isRealLink && !targetUrl.isNullOrBlank() &&
+                        (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
+                    ) {
+                        val isAd = adblockManager.shouldBlockRequest(
+                            url = targetUrl,
+                            sourceUrl = tab.activeUrlRef.get().orEmpty(),
+                            requestType = "main_frame",
+                            method = "GET"
+                        )
+                        if (!isAd) {
+                            mainHandler.post { openNewTab(targetUrl) }
+                            return false
+                        }
+                    }
+
+                    // Pop-under / click-hijack diblokir
+                    mainHandler.post { tab.blockedAdsCount++ }
+                    return false
+                }
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString() ?: return false
+
+                    // Blokir skema eksternal/iklan
+                    if (url.startsWith("intent://") || url.startsWith("market://") ||
+                        (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))
+                    ) {
+                        return true
+                    }
+
+                    // Cegat redirect iklan/tracker pada frame utama
+                    if (request.isForMainFrame) {
+                        val sourcePage = tab.activeUrlRef.get().orEmpty()
+                        if (adblockManager.shouldBlockRequest(url = url, sourceUrl = sourcePage, requestType = "main_frame", method = request.method ?: "GET")) {
+                            mainHandler.post { tab.blockedAdsCount++ }
+                            return true
+                        }
+                    }
+                    return false
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    tab.isLoading = true
+                    if (!url.isNullOrBlank()) {
+                        tab.url = url
+                        tab.activeUrlRef.set(url)
+                        if (tab.id == activeTabId) {
+                            inputUrlText = url
+                        }
+                    }
+                    tab.canGoBack = view?.canGoBack() ?: false
+                    tab.canGoForward = view?.canGoForward() ?: false
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    tab.isLoading = false
+                    if (!url.isNullOrBlank()) {
+                        tab.url = url
+                        tab.activeUrlRef.set(url)
+                        if (tab.id == activeTabId) {
+                            inputUrlText = url
+                        }
+
+                        // Ekstrak poster video atau OpenGraph image
+                        view?.evaluateJavascript(
+                            """(function() {
+                                var og = document.querySelector('meta[property="og:image"]');
+                                if (og && og.content) return og.content;
+                                var v = document.querySelector('video');
+                                if (v && v.poster) return v.poster;
+                                return '';
+                            })()"""
+                        ) { res ->
+                            val clean = res?.trim('"', ' ', '\'').orEmpty()
+                            if (clean.isNotBlank() && clean != "null" && (clean.startsWith("http://") || clean.startsWith("https://"))) {
+                                tab.activePosterRef.set(clean)
+                            }
+                        }
+
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                            try {
+                                val cosmetic = adblockManager.getCosmeticResources(url)
+                                val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                if (cosmeticScript.isNotBlank()) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        view?.evaluateJavascript(cosmeticScript, null)
+                                    }
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                    tab.canGoBack = view?.canGoBack() ?: false
+                    tab.canGoForward = view?.canGoForward() ?: false
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    if (request != null) {
+                        val reqUrl = request.url?.toString().orEmpty()
+                        if (request.isForMainFrame && reqUrl.isNotBlank()) {
+                            tab.activeUrlRef.set(reqUrl)
+                        }
+                        val headers = request.requestHeaders.orEmpty()
+                        val referer = headers["Referer"] ?: headers["referer"]
+                        val page = when {
+                            request.isForMainFrame -> reqUrl
+                            !referer.isNullOrBlank() -> referer
+                            else -> tab.activeUrlRef.get().orEmpty()
+                        }
+                        val method = request.method ?: "GET"
+
+                        val secFetchDest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"]
+                        val acceptHeader = headers["Accept"] ?: headers["accept"] ?: ""
+                        val lower = reqUrl.lowercase()
+
+                        val reqType = when {
+                            request.isForMainFrame -> "main_frame"
+                            secFetchDest == "iframe" || secFetchDest == "frame" -> "sub_frame"
+                            secFetchDest == "script" || lower.endsWith(".js") || lower.contains(".js?") -> "script"
+                            secFetchDest == "style" || acceptHeader.contains("text/css") || lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
+                            secFetchDest == "image" || acceptHeader.contains("image/") || lower.matches(Regex(".*\\.(jpg|jpeg|png|gif|webp|svg|ico)(\\?.*)?$")) -> "image"
+                            secFetchDest == "video" || secFetchDest == "audio" || lower.matches(Regex(".*\\.(mp4|m3u8|mpd|ts|webm|mp3)(\\?.*)?$")) -> "media"
+                            secFetchDest == "empty" || acceptHeader.contains("application/json") -> "xmlhttprequest"
+                            else -> "other"
+                        }
+
+                        // 1. Cek apakah request diblokir oleh Brave Adblock Engine
+                        if (adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)) {
+                            mainHandler.post { tab.blockedAdsCount++ }
+                            return WebResourceResponse(
+                                "text/plain",
+                                "UTF-8",
+                                ByteArrayInputStream(ByteArray(0)),
+                            )
+                        }
+
+                        // 2. Teruskan request non-iklan ke Video Sniffer
+                        val title = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
+                        val ua = headers["User-Agent"]
+                            ?: headers["user-agent"]
+                            ?: userAgentRef.get()
+                        val poster = tab.activePosterRef.get().takeIf { it.isNotBlank() }
+                        tabSniffer.interceptRequest(request, page, title, ua, poster)
+
+                        // 3. Gunakan OkHttp DoH untuk menembus sensor ISP
+                        if (method.equals("GET", ignoreCase = true) &&
+                            (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
+                        ) {
+                            val dohResponse = executeWithOkHttp(reqUrl, request)
+                            if (dohResponse != null) {
+                                return dohResponse
+                            }
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
+                override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                    handler?.proceed()
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    Toast.makeText(
+                        context,
+                        "Halaman dimuat ulang karena memori renderer penuh",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    view?.reload()
+                    return true
+                }
+            }
+
+            if (tab.savedState != null) {
+                restoreState(tab.savedState!!)
+            } else {
+                loadUrl(tab.url)
+            }
+        }
+
+        liveWebViews[tab.id] = wv
+        liveTabLruList.remove(tab.id)
+        liveTabLruList.add(tab.id)
+        evictOldestIfNeeded(tab.id)
+        return wv
     }
 
     BackHandler {
-        if (showSnifferSheet) {
+        if (showTabSwitcherSheet) {
+            showTabSwitcherSheet = false
+        } else if (showSnifferSheet) {
             showSnifferSheet = false
-        } else if (webViewInstance?.canGoBack() == true) {
-            webViewInstance?.goBack()
         } else {
-            onClose()
+            val activeWv = liveWebViews[activeTab.id]
+            if (activeWv?.canGoBack() == true) {
+                activeWv.goBack()
+            } else if (tabs.size > 1) {
+                closeTab(activeTab)
+            } else {
+                onClose()
+            }
         }
     }
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
-            webViewInstance?.apply {
-                stopLoading()
-                loadUrl("about:blank")
-                clearHistory()
-                removeAllViews()
-                destroy()
+            liveWebViews.values.forEach { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                wv.removeAllViews()
+                wv.destroy()
             }
-            webViewInstance = null
+            liveWebViews.clear()
+            liveTabLruList.clear()
+            tabs.forEach { tab ->
+                tab.previewBitmap?.recycle()
+                tab.previewBitmap = null
+            }
         }
     }
 
@@ -294,7 +737,8 @@ fun BrowserScreen(
                                         trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
                                         else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
                                     }
-                                    webViewInstance?.loadUrl(targetUrl)
+                                    activeTab.url = targetUrl
+                                    liveWebViews[activeTab.id]?.loadUrl(targetUrl)
                                 }
                             ),
                             trailingIcon = {
@@ -323,19 +767,19 @@ fun BrowserScreen(
                         IconButton(onClick = {
                             Toast.makeText(
                                 context,
-                                context.getString(R.string.brave_shields_status, blockedAdsCount),
+                                context.getString(R.string.brave_shields_status, activeTab.blockedAdsCount),
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }) {
                             BadgedBox(
                                 badge = {
-                                    if (blockedAdsCount > 0) {
+                                    if (activeTab.blockedAdsCount > 0) {
                                         Badge(
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary,
                                         ) {
                                             Text(
-                                                text = blockedAdsCount.toString(),
+                                                text = activeTab.blockedAdsCount.toString(),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             )
                                         }
@@ -345,13 +789,13 @@ fun BrowserScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Security,
                                     contentDescription = stringResource(R.string.brave_shields_title),
-                                    tint = if (blockedAdsCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (activeTab.blockedAdsCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
                         }
 
-                        IconButton(onClick = { webViewInstance?.reload() }) {
+                        IconButton(onClick = { liveWebViews[activeTab.id]?.reload() }) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = stringResource(R.string.browser_refresh),
@@ -359,9 +803,9 @@ fun BrowserScreen(
                         }
                     }
 
-                    if (isLoading) {
+                    if (activeTab.isLoading) {
                         LinearProgressIndicator(
-                            progress = { progress },
+                            progress = { activeTab.progress },
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -382,31 +826,32 @@ fun BrowserScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
-                        onClick = { webViewInstance?.goBack() },
-                        enabled = canGoBack,
+                        onClick = { liveWebViews[activeTab.id]?.goBack() },
+                        enabled = activeTab.canGoBack,
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.browser_back),
-                            tint = if (canGoBack) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                            tint = if (activeTab.canGoBack) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                         )
                     }
 
                     IconButton(
-                        onClick = { webViewInstance?.goForward() },
-                        enabled = canGoForward,
+                        onClick = { liveWebViews[activeTab.id]?.goForward() },
+                        enabled = activeTab.canGoForward,
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = stringResource(R.string.browser_forward),
-                            tint = if (canGoForward) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                            tint = if (activeTab.canGoForward) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                         )
                     }
 
                     IconButton(
                         onClick = {
                             inputUrlText = BrowserActivity.DEFAULT_HOME_URL
-                            webViewInstance?.loadUrl(BrowserActivity.DEFAULT_HOME_URL)
+                            activeTab.url = BrowserActivity.DEFAULT_HOME_URL
+                            liveWebViews[activeTab.id]?.loadUrl(BrowserActivity.DEFAULT_HOME_URL)
                         }
                     ) {
                         Icon(
@@ -415,18 +860,47 @@ fun BrowserScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    // Tab Switcher Button (Square Box dengan jumlah tab aktif)
+                    Surface(
+                        onClick = {
+                            val curWv = liveWebViews[activeTab.id]
+                            if (curWv != null) {
+                                val thumb = captureThumbnail(curWv)
+                                if (thumb != null) {
+                                    activeTab.previewBitmap?.recycle()
+                                    activeTab.previewBitmap = thumb
+                                }
+                            }
+                            showTabSwitcherSheet = true
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)),
+                        color = Color.Transparent,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = tabs.size.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.weight(1f))
 
                     // Media Sniffer Pill / Trigger Button
                     BadgedBox(
                         badge = {
-                            if (detectedMediaList.isNotEmpty()) {
+                            if (activeTab.detectedMediaList.isNotEmpty()) {
                                 Badge(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ) {
                                     Text(
-                                        text = detectedMediaList.size.toString(),
+                                        text = activeTab.detectedMediaList.size.toString(),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     )
                                 }
@@ -435,8 +909,8 @@ fun BrowserScreen(
                     ) {
                         ExtendedFloatingActionButton(
                             onClick = { showSnifferSheet = true },
-                            containerColor = if (detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerColor = if (activeTab.detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (activeTab.detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.height(44.dp),
                             icon = {
@@ -448,8 +922,8 @@ fun BrowserScreen(
                             },
                             text = {
                                 Text(
-                                    text = if (detectedMediaList.isNotEmpty()) {
-                                        stringResource(R.string.sniffer_media_found, detectedMediaList.size)
+                                    text = if (activeTab.detectedMediaList.isNotEmpty()) {
+                                        stringResource(R.string.sniffer_media_found, activeTab.detectedMediaList.size)
                                     } else {
                                         stringResource(R.string.sniffer_sniff)
                                     },
@@ -470,351 +944,60 @@ fun BrowserScreen(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
+                    FrameLayout(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        setBackgroundColor(android.graphics.Color.WHITE)
-
-                        @SuppressLint("SetJavaScriptEnabled")
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            // Anti-Popup Ad Guard: Tangani window baru lewat WebChromeClient.onCreateWindow
-                            setSupportMultipleWindows(true)
-                            javaScriptCanOpenWindowsAutomatically = false
-                            cacheMode = WebSettings.LOAD_DEFAULT
-                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            // Gunakan UA bawaan tanpa token '; wv'
-                            userAgentString = userAgentString.replace("; wv", "")
-                            userAgentRef.set(userAgentString)
-                        }
-
-                        // Tambahkan JavascriptInterface untuk injeksi cepat saat document_start
-                        addJavascriptInterface(
-                            object {
-                                @android.webkit.JavascriptInterface
-                                fun getCosmeticPayload(url: String): String {
-                                    val cosmetic = adblockManager.getCosmeticResources(url)
-                                    return adblockManager.generateCosmeticScript(cosmetic)
-                                }
-                            },
-                            "SuzuShieldBridge"
-                        )
-
-                        // Aktifkan injeksi JS sebelum DOM selesai dimuat
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                            WebViewCompat.addDocumentStartJavaScript(
-                                this,
-                                BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
-                                setOf("*")
-                            )
-                        }
-
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                        // Tangani klik tombol download pada halaman web (misal tombol "Download Now")
-                        setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
-                            val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
-                            val isAudio = mimeType?.startsWith("audio/", ignoreCase = true) == true
-                            val pageUrl = activeUrlRef.get().orEmpty()
-                            val headersMap = mutableMapOf<String, String>()
-                            val ua = userAgent ?: userAgentRef.get()
-                            if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
-                            if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
-
-                            val quality = SnifferMetadataResolver.extractQualityFromText("$guessedFileName $downloadUrl")
-                            val posterUri = activePosterRef.get().takeIf { it.isNotBlank() }
-
-                            val detectedItem = SniffedMediaItem(
-                                url = downloadUrl,
-                                mimeType = mimeType,
-                                title = guessedFileName,
-                                pageUrl = pageUrl,
-                                headers = headersMap,
-                                isVideo = !isAudio,
-                                quality = quality,
-                                thumbnailUri = posterUri,
-                            )
-                            mainHandler.post {
-                                val norm = downloadUrl.substringBefore('?').trimEnd('/')
-                                val existingIdx = detectedMediaList.indexOfFirst {
-                                    it.url == downloadUrl ||
-                                    it.url.substringBefore('?').trimEnd('/') == norm ||
-                                    (it.url.contains("/d/") && downloadUrl.contains("/d/") &&
-                                        it.url.substringAfter("/d/").substringBefore('/') == downloadUrl.substringAfter("/d/").substringBefore('/'))
-                                }
-                                val targetItem = if (existingIdx >= 0) {
-                                    val existing = detectedMediaList[existingIdx]
-                                    val updated = existing.copy(
-                                        title = guessedFileName,
-                                        mimeType = mimeType ?: existing.mimeType,
-                                        headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
-                                        isVideo = !isAudio,
-                                        quality = quality ?: existing.quality,
-                                        thumbnailUri = posterUri ?: existing.thumbnailUri,
-                                    )
-                                    detectedMediaList[existingIdx] = updated
-                                    updated
-                                } else {
-                                    detectedMediaList.add(0, detectedItem)
-                                    detectedItem
-                                }
-                                showSnifferSheet = true
-
-                                // Resolusi ukuran dan metadata lanjutan secara asinkron
-                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                                    if (resolved != targetItem) {
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                            val idx = detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                                            if (idx >= 0) {
-                                                detectedMediaList[idx] = resolved
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                progress = newProgress / 100f
-                                isLoading = newProgress < 100
-                            }
-
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                super.onReceivedTitle(view, title)
-                                if (!title.isNullOrBlank()) {
-                                    pageTitle = title
-                                    activeTitleRef.set(title)
-                                }
-                            }
-
-                            override fun onCreateWindow(
-                                view: WebView?,
-                                isDialog: Boolean,
-                                isUserGesture: Boolean,
-                                resultMsg: android.os.Message?
-                            ): Boolean {
-                                // Tolak popup otomatis yang tidak berasal dari sentuhan user
-                                if (!isUserGesture) {
-                                    blockedCounter.incrementAndGet()
-                                    blockedAdsCount = blockedCounter.get()
-                                    return false
-                                }
-
-                                val hitTest = view?.hitTestResult
-                                val targetUrl = hitTest?.extra
-                                val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                                    hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-
-                                // Hanya izinkan navigasi jika user benar-benar mengetuk tag <a> asli dan bukan URL iklan
-                                if (isRealLink && !targetUrl.isNullOrBlank() &&
-                                    (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
-                                ) {
-                                    val isAd = adblockManager.shouldBlockRequest(
-                                        url = targetUrl,
-                                        sourceUrl = activeUrlRef.get().orEmpty(),
-                                        requestType = "main_frame",
-                                        method = "GET"
-                                    )
-                                    if (!isAd) {
-                                        view.loadUrl(targetUrl)
-                                        return false
-                                    }
-                                }
-
-                                // Pop-under / overlay click-hijack diblokir tanpa meninggalkan halaman aktif
-                                blockedCounter.incrementAndGet()
-                                blockedAdsCount = blockedCounter.get()
-                                return false
-                            }
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val url = request?.url?.toString() ?: return false
-
-                                // Blokir skema eksternal/iklan
-                                if (url.startsWith("intent://") || url.startsWith("market://") ||
-                                    (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))
-                                ) {
-                                    return true
-                                }
-
-                                // Cegat redirect iklan/tracker pada frame utama sebelum WebView meninggalkan halaman saat ini
-                                if (request.isForMainFrame) {
-                                    val sourcePage = activeUrlRef.get().orEmpty()
-                                    if (adblockManager.shouldBlockRequest(url = url, sourceUrl = sourcePage, requestType = "main_frame", method = request.method ?: "GET")) {
-                                        blockedCounter.incrementAndGet()
-                                        blockedAdsCount = blockedCounter.get()
-                                        return true
-                                    }
-                                }
-                                return false
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                isLoading = true
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    inputUrlText = url
-                                    activeUrlRef.set(url)
-                                }
-                                canGoBack = view?.canGoBack() ?: false
-                                canGoForward = view?.canGoForward() ?: false
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                isLoading = false
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    inputUrlText = url
-                                    activeUrlRef.set(url)
-
-                                    // Ekstrak poster video atau OpenGraph image untuk thumbnail preview sniffer
-                                    view?.evaluateJavascript(
-                                        """(function() {
-                                            var og = document.querySelector('meta[property="og:image"]');
-                                            if (og && og.content) return og.content;
-                                            var v = document.querySelector('video');
-                                            if (v && v.poster) return v.poster;
-                                            return '';
-                                        })()"""
-                                    ) { res ->
-                                        val clean = res?.trim('"', ' ', '\'').orEmpty()
-                                        if (clean.isNotBlank() && clean != "null" && (clean.startsWith("http://") || clean.startsWith("https://"))) {
-                                            activePosterRef.set(clean)
-                                        }
-                                    }
-
-                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                        try {
-                                            val cosmetic = adblockManager.getCosmeticResources(url)
-                                            val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
-                                            if (cosmeticScript.isNotBlank()) {
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    view?.evaluateJavascript(cosmeticScript, null)
-                                                }
-                                            }
-                                        } catch (_: Throwable) {}
-                                    }
-                                }
-                                canGoBack = view?.canGoBack() ?: false
-                                canGoForward = view?.canGoForward() ?: false
-                            }
-
-                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                if (request != null) {
-                                    val reqUrl = request.url?.toString().orEmpty()
-                                    if (request.isForMainFrame && reqUrl.isNotBlank()) {
-                                        activeUrlRef.set(reqUrl)
-                                    }
-                                    val headers = request.requestHeaders.orEmpty()
-                                    val referer = headers["Referer"] ?: headers["referer"]
-                                    val page = when {
-                                        request.isForMainFrame -> reqUrl
-                                        !referer.isNullOrBlank() -> referer
-                                        else -> activeUrlRef.get().orEmpty()
-                                    }
-                                    val method = request.method ?: "GET"
-
-                                    val secFetchDest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"]
-                                    val acceptHeader = headers["Accept"] ?: headers["accept"] ?: ""
-                                    val lower = reqUrl.lowercase()
-
-                                    val reqType = when {
-                                        request.isForMainFrame -> "main_frame"
-                                        secFetchDest == "iframe" || secFetchDest == "frame" -> "sub_frame"
-                                        secFetchDest == "script" || lower.endsWith(".js") || lower.contains(".js?") -> "script"
-                                        secFetchDest == "style" || acceptHeader.contains("text/css") || lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
-                                        secFetchDest == "image" || acceptHeader.contains("image/") || lower.matches(Regex(".*\\.(jpg|jpeg|png|gif|webp|svg|ico)(\\?.*)?$")) -> "image"
-                                        secFetchDest == "video" || secFetchDest == "audio" || lower.matches(Regex(".*\\.(mp4|m3u8|mpd|ts|webm|mp3)(\\?.*)?$")) -> "media"
-                                        secFetchDest == "empty" || acceptHeader.contains("application/json") -> "xmlhttprequest"
-                                        else -> "other"
-                                    }
-
-                                    // 1. Cek apakah request diblokir oleh Brave Adblock Engine (sub-millisecond)
-                                    if (adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)) {
-                                        blockedCounter.incrementAndGet()
-                                        if (!isBlockedUpdatePending.getAndSet(true)) {
-                                            mainHandler.postDelayed({
-                                                blockedAdsCount = blockedCounter.get()
-                                                isBlockedUpdatePending.set(false)
-                                            }, 300)
-                                        }
-                                        return WebResourceResponse(
-                                            "text/plain",
-                                            "UTF-8",
-                                            ByteArrayInputStream(ByteArray(0)),
-                                        )
-                                    }
-
-                                    // 2. Teruskan request non-iklan ke Video Sniffer (tanpa memanggil method WebView pada background thread)
-                                    val title = activeTitleRef.get().takeIf { it.isNotBlank() }
-                                    val ua = headers["User-Agent"]
-                                        ?: headers["user-agent"]
-                                        ?: userAgentRef.get()
-                                    val poster = activePosterRef.get().takeIf { it.isNotBlank() }
-                                    sniffer.interceptRequest(request, page, title, ua, poster)
-
-                                    // 3. Gunakan OkHttp DoH untuk menembus sensor ISP (baik main_frame maupun sub-resource CSS, JS, Gambar)
-                                    if (method.equals("GET", ignoreCase = true) &&
-                                        (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
-                                    ) {
-                                        val dohResponse = executeWithOkHttp(reqUrl, request)
-                                        if (dohResponse != null) {
-                                            return dohResponse
-                                        }
-                                    }
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-
-                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                handler?.proceed()
-                            }
-
-                            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                                Toast.makeText(
-                                    context,
-                                    "Halaman dimuat ulang karena memori renderer penuh",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                view?.reload()
-                                return true
-                            }
-                        }
-
-                        loadUrl(initialUrl)
-                        webViewInstance = this
                     }
                 },
-                update = { /* Jangan re-assign webViewInstance di sini untuk menghindari loop recomposition */ },
+                update = { container ->
+                    val activeWv = getOrCreateLiveWebView(activeTab)
+                    if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
+                        (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                        container.removeAllViews()
+                        container.addView(
+                            activeWv,
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
     }
 
+    if (showTabSwitcherSheet) {
+        TabSwitcherBottomSheet(
+            tabs = tabs,
+            activeTabId = activeTabId,
+            onSelectTab = { selected ->
+                selectTab(selected)
+                showTabSwitcherSheet = false
+            },
+            onCloseTab = { toClose ->
+                closeTab(toClose)
+            },
+            onNewTab = {
+                openNewTab()
+                showTabSwitcherSheet = false
+            },
+            onDismiss = { showTabSwitcherSheet = false },
+        )
+    }
+
     if (showSnifferSheet) {
         SnifferBottomSheet(
-            items = detectedMediaList,
+            items = activeTab.detectedMediaList,
             onDismiss = { showSnifferSheet = false },
             onClearAll = {
-                detectedMediaList.clear()
-                sniffer.clear()
+                activeTab.detectedMediaList.clear()
             },
             onDeleteItem = { item ->
-                detectedMediaList.remove(item)
-                sniffer.removeItem(item)
+                activeTab.detectedMediaList.remove(item)
             },
             onDownload = { item, saveToVault ->
                 coroutineScope.launch {

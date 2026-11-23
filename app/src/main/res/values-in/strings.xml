@@ -439,6 +439,10 @@
     <string name="browser_forward">Maju</string>
     <string name="browser_home">Beranda</string>
     <string name="browser_refresh">Muat Ulang</string>
+    <string name="browser_tabs_title">Tab Terbuka (%1$d)</string>
+    <string name="browser_new_tab">Tab Baru</string>
+    <string name="browser_close_tab">Tutup Tab</string>
+    <string name="browser_close_all_tabs">Tutup Semua Tab</string>
     <string name="sniffer_title">Pencegat Media (Sniffer)</string>
     <string name="sniffer_detected_count">%1$d media terdeteksi</string>
     <string name="sniffer_clear">Bersihkan Daftar</string>

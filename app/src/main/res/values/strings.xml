@@ -439,6 +439,10 @@
     <string name="browser_forward">Forward</string>
     <string name="browser_home">Home</string>
     <string name="browser_refresh">Refresh</string>
+    <string name="browser_tabs_title">Open Tabs (%1$d)</string>
+    <string name="browser_new_tab">New Tab</string>
+    <string name="browser_close_tab">Close Tab</string>
+    <string name="browser_close_all_tabs">Close All Tabs</string>
     <string name="sniffer_title">Media Sniffer</string>
     <string name="sniffer_detected_count">%1$d media found</string>
     <string name="sniffer_clear">Clear List</string>
