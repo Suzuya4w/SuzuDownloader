@@ -150,6 +150,7 @@ class DownloadWorker(
         val configuredThreads = com.suzu.downloader.data.preferences.UserPreferencesRepository.getDownloadThreadsSync(applicationContext)
         val downloadEngine = MultiThreadDownloadEngine()
         val hlsEngine = com.suzu.downloader.downloader.HlsDownloadEngine(cacheDir = applicationContext.cacheDir)
+        val dashEngine = com.suzu.downloader.downloader.DashDownloadEngine(cacheDir = applicationContext.cacheDir)
 
         // 2. Dapatkan MediaItem (langsung dari directMediaUrl jika tersedia, atau ekstrak via Scraper)
         val rawMediaItem = if (!directMediaUrl.isNullOrBlank()) {
@@ -274,6 +275,50 @@ class DownloadWorker(
             processedMediaItem
         }
 
+        // Helper untuk Auto-Refresh jika signed URL dari CDN kadaluwarsa (HTTP 403 Forbidden / 410 Gone)
+        suspend fun refreshExpiredUrl(
+            oldExpiredUrl: String,
+            currentMediaItem: com.suzu.downloader.data.model.MediaItem,
+        ): Pair<String?, com.suzu.downloader.data.model.MediaItem> {
+            if (targetUrl.isBlank()) return Pair(null, currentMediaItem)
+            val rePlatform = PlatformDetector.detectPlatform(targetUrl)
+            if (rePlatform == SupportedPlatform.UNKNOWN) return Pair(null, currentMediaItem)
+
+            val scraper = ScraperFactory.getScraper(rePlatform)
+            val scrapeResult = scraper.extract(targetUrl)
+            if (scrapeResult.isFailure) return Pair(null, currentMediaItem)
+
+            val freshItem = scrapeResult.getOrNull() ?: return Pair(null, currentMediaItem)
+            val freshAdjusted = if (!preferredQuality.isNullOrBlank() && freshItem.formatOptions.isNotEmpty()) {
+                val matched = freshItem.formatOptions.firstOrNull {
+                    it.id.equals(preferredQuality, ignoreCase = true) ||
+                    it.qualityLabel.equals(preferredQuality, ignoreCase = true) ||
+                    it.label.contains(preferredQuality, ignoreCase = true)
+                }
+                if (matched != null) {
+                    val isAudio = matched.ext in listOf("mp3", "m4a", "ogg") || !matched.isVideo
+                    freshItem.copy(
+                        downloadUrls = listOf(matched.downloadUrl),
+                        isVideo = !isAudio,
+                    )
+                } else freshItem
+            } else freshItem
+
+            val newDirectUrl = if (isAudioOnly && !freshAdjusted.audioUrl.isNullOrBlank()) {
+                freshAdjusted.audioUrl
+            } else {
+                freshAdjusted.downloadUrls.firstOrNull()
+            }
+
+            if (!newDirectUrl.isNullOrBlank()) {
+                if (taskId > 0L) {
+                    repository.updateMediaUrls(taskId, newDirectUrl, freshAdjusted.audioUrl)
+                }
+            }
+
+            return Pair(newDirectUrl, freshAdjusted)
+        }
+
         var lastSavedUri: String? = null
         var lastDisplayName: String = mediaItem.title
         var lastIsVideo: Boolean = mediaItem.isVideo
@@ -316,142 +361,155 @@ class DownloadWorker(
             // Staging di cache privat aplikasi (Seksi 9.2)
             val tempFile = mediaStoreManager.createStagingTempFile(displayName)
             var lastProgressPercent = 10
+            var currentDirectUrl = directUrl
+            var activeMediaItem = mediaItem
 
-            val isHls = directUrl.contains(".m3u8", ignoreCase = true)
-            try {
-                if (isHls) {
-                    val hlsRes = hlsEngine.download(
-                        url = directUrl,
-                        destinationFile = tempFile,
-                        onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
-                            if (totalBytes > 0) {
-                                val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
-                                lastProgressPercent = percent
-                                val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
-                                val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
-                                val statusMsg = if (speedText.isNotBlank()) {
-                                    localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
-                                } else {
-                                    localizedContext.getString(R.string.status_downloading_percent, percent)
-                                }
-
-                                DownloadNotificationManager.showActiveNotification(
-                                    context = applicationContext,
-                                    notificationId = activeNotificationId,
-                                    title = displayName,
-                                    progress = percent,
-                                    isIndeterminate = false,
-                                    cancelWorkId = id.toString(),
-                                    speed = speedText,
-                                    sizeText = sizeText,
-                                )
-                                setProgressAsync(
-                                    workDataOf(
-                                        KEY_PROGRESS to percent,
-                                        KEY_STATUS to statusMsg,
-                                        KEY_TITLE to displayName,
-                                        KEY_SPEED to speedText,
-                                        KEY_URL to targetUrl,
-                                        KEY_AUDIO_ONLY to isAudioOnly,
-                                        KEY_PLATFORM to platform.displayName,
-                                        KEY_DOWNLOADED_BYTES to bytesRead,
-                                        KEY_TOTAL_BYTES to totalBytes,
-                                    )
-                                )
-                            }
-                        },
-                    )
-                    hlsRes.getOrThrow()
-                } else {
-                    // Jalankan Universal Multi-Threaded Engine dengan kalkulasi Speed & Resume Checkpoint
-                    downloadEngine.download(
-                        url = directUrl,
-                        destinationFile = tempFile,
-                        maxDirectThreads = configuredThreads,
-                        onProgress = { bytesRead, totalBytes, speedBytesPerSec ->
-                            if (totalBytes > 0) {
-                                val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
-                                lastProgressPercent = percent
-                                val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
-                                val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
-                                val statusMsg = if (speedText.isNotBlank()) {
-                                    localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
-                                } else {
-                                    localizedContext.getString(R.string.status_downloading_percent, percent)
-                                }
-
-                                DownloadNotificationManager.showActiveNotification(
-                                    context = applicationContext,
-                                    notificationId = activeNotificationId,
-                                    title = displayName,
-                                    progress = percent,
-                                    isIndeterminate = false,
-                                    cancelWorkId = id.toString(),
-                                    speed = speedText,
-                                    sizeText = sizeText,
-                                )
-                                setProgressAsync(
-                                    workDataOf(
-                                        KEY_PROGRESS to percent,
-                                        KEY_STATUS to statusMsg,
-                                        KEY_TITLE to displayName,
-                                        KEY_SPEED to speedText,
-                                        KEY_URL to targetUrl,
-                                        KEY_AUDIO_ONLY to isAudioOnly,
-                                        KEY_PLATFORM to platform.displayName,
-                                        KEY_DOWNLOADED_BYTES to bytesRead,
-                                        KEY_TOTAL_BYTES to totalBytes,
-                                    )
-                                )
-                            }
-                        },
-                    )
+            val refreshCallback: suspend (String) -> String? = { expiredUrl ->
+                val (refreshedUrl, freshItem) = refreshExpiredUrl(expiredUrl, activeMediaItem)
+                if (!refreshedUrl.isNullOrBlank()) {
+                    currentDirectUrl = refreshedUrl
+                    activeMediaItem = freshItem
                 }
-            } catch (e: IOException) {
-                // Jeda unduhan tanpa menghapus file temp agar dapat di-resume saat koneksi internet aktif kembali
-                val pausedLabel = localizedContext.getString(R.string.status_paused)
-                val waitingLabel = localizedContext.getString(R.string.status_waiting_network)
-                DownloadNotificationManager.showActiveNotification(
-                    context = applicationContext,
-                    notificationId = activeNotificationId,
-                    title = "$displayName ($pausedLabel)",
-                    progress = lastProgressPercent,
-                    isIndeterminate = false,
-                    cancelWorkId = id.toString(),
-                    speed = waitingLabel,
-                )
-                setProgressAsync(
-                    workDataOf(
-                        KEY_PROGRESS to lastProgressPercent,
-                        KEY_STATUS to "$pausedLabel • $waitingLabel",
-                        KEY_TITLE to displayName,
-                        KEY_SPEED to waitingLabel,
-                        KEY_URL to targetUrl,
-                        KEY_AUDIO_ONLY to isAudioOnly,
-                        KEY_PLATFORM to platform.displayName,
+                refreshedUrl
+            }
+
+            var downloadSuccess = false
+            var downloadAttempts = 0
+            val maxDownloadAttempts = 3
+
+            while (!downloadSuccess && downloadAttempts < maxDownloadAttempts) {
+                downloadAttempts++
+                val isHls = currentDirectUrl.contains(".m3u8", ignoreCase = true)
+                val isDash = currentDirectUrl.contains(".mpd", ignoreCase = true)
+
+                val onProgressUpdate: (Long, Long, Long) -> Unit = { bytesRead, totalBytes, speedBytesPerSec ->
+                    if (totalBytes > 0) {
+                        val percent = ((bytesRead * 100) / totalBytes).toInt().coerceIn(10, 90)
+                        lastProgressPercent = percent
+                        val speedText = DownloadFormatUtils.formatSpeed(speedBytesPerSec)
+                        val sizeText = "${DownloadFormatUtils.formatBytes(bytesRead)} / ${DownloadFormatUtils.formatBytes(totalBytes)}"
+                        val statusMsg = if (speedText.isNotBlank()) {
+                            localizedContext.getString(R.string.status_downloading_with_speed, percent, speedText)
+                        } else {
+                            localizedContext.getString(R.string.status_downloading_percent, percent)
+                        }
+
+                        DownloadNotificationManager.showActiveNotification(
+                            context = applicationContext,
+                            notificationId = activeNotificationId,
+                            title = displayName,
+                            progress = percent,
+                            isIndeterminate = false,
+                            cancelWorkId = id.toString(),
+                            speed = speedText,
+                            sizeText = sizeText,
+                        )
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_PROGRESS to percent,
+                                KEY_STATUS to statusMsg,
+                                KEY_TITLE to displayName,
+                                KEY_SPEED to speedText,
+                                KEY_URL to targetUrl,
+                                KEY_AUDIO_ONLY to isAudioOnly,
+                                KEY_PLATFORM to platform.displayName,
+                                KEY_DOWNLOADED_BYTES to bytesRead,
+                                KEY_TOTAL_BYTES to totalBytes,
+                            )
+                        )
+                    }
+                }
+
+                try {
+                    if (isHls) {
+                        val hlsRes = hlsEngine.download(
+                            url = currentDirectUrl,
+                            destinationFile = tempFile,
+                            onProgress = onProgressUpdate,
+                            onRefreshUrl = refreshCallback,
+                        )
+                        hlsRes.getOrThrow()
+                    } else if (isDash) {
+                        val dashRes = dashEngine.download(
+                            url = currentDirectUrl,
+                            destinationFile = tempFile,
+                            audioOnly = isAudioOnly,
+                            onProgress = onProgressUpdate,
+                            onRefreshUrl = refreshCallback,
+                        )
+                        dashRes.getOrThrow()
+                    } else {
+                        // Jalankan Universal Multi-Threaded Engine dengan kalkulasi Speed & Resume Checkpoint
+                        downloadEngine.download(
+                            url = currentDirectUrl,
+                            destinationFile = tempFile,
+                            maxDirectThreads = configuredThreads,
+                            onProgress = onProgressUpdate,
+                            onRefreshUrl = refreshCallback,
+                        )
+                    }
+                    downloadSuccess = true
+                } catch (e: com.suzu.downloader.downloader.ExpiredUrlException) {
+                    val (refreshedUrl, freshItem) = refreshExpiredUrl(e.expiredUrl ?: currentDirectUrl, activeMediaItem)
+                    if (!refreshedUrl.isNullOrBlank() && refreshedUrl != currentDirectUrl && downloadAttempts < maxDownloadAttempts) {
+                        currentDirectUrl = refreshedUrl
+                        activeMediaItem = freshItem
+                        continue
+                    } else {
+                        tempFile.delete()
+                        MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                        DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                        val msg = "Tautan CDN kadaluwarsa (HTTP ${e.statusCode}) dan tidak dapat diperbarui: ${e.message}"
+                        recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                        showToast(msg)
+                        return Result.failure(workDataOf(KEY_ERROR to msg))
+                    }
+                } catch (e: IOException) {
+                    // Jeda unduhan tanpa menghapus file temp agar dapat di-resume saat koneksi internet aktif kembali
+                    val pausedLabel = localizedContext.getString(R.string.status_paused)
+                    val waitingLabel = localizedContext.getString(R.string.status_waiting_network)
+                    DownloadNotificationManager.showActiveNotification(
+                        context = applicationContext,
+                        notificationId = activeNotificationId,
+                        title = "$displayName ($pausedLabel)",
+                        progress = lastProgressPercent,
+                        isIndeterminate = false,
+                        cancelWorkId = id.toString(),
+                        speed = waitingLabel,
                     )
-                )
-                return Result.retry()
-            } catch (e: CancellationException) {
-                val isExplicitlyPaused = DownloadWorkManager.isPaused(id.toString())
-                if (isExplicitlyPaused) {
-                    DownloadWorkManager.unmarkPaused(id.toString())
-                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                } else {
+                    setProgressAsync(
+                        workDataOf(
+                            KEY_PROGRESS to lastProgressPercent,
+                            KEY_STATUS to "$pausedLabel • $waitingLabel",
+                            KEY_TITLE to displayName,
+                            KEY_SPEED to waitingLabel,
+                            KEY_URL to targetUrl,
+                            KEY_AUDIO_ONLY to isAudioOnly,
+                            KEY_PLATFORM to platform.displayName,
+                        )
+                    )
+                    return Result.retry()
+                } catch (e: CancellationException) {
+                    val isExplicitlyPaused = DownloadWorkManager.isPaused(id.toString())
+                    if (isExplicitlyPaused) {
+                        DownloadWorkManager.unmarkPaused(id.toString())
+                        DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    } else {
+                        tempFile.delete()
+                        MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                        DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    }
+                    QueueOrchestrator.dispatchNext(applicationContext)
+                    throw e
+                } catch (e: Exception) {
                     tempFile.delete()
                     MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    val msg = e.localizedMessage ?: "Download error"
+                    recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                    showToast("Gagal mengunduh: $msg")
+                    return Result.failure(workDataOf(KEY_ERROR to msg))
                 }
-                QueueOrchestrator.dispatchNext(applicationContext)
-                throw e
-            } catch (e: Exception) {
-                tempFile.delete()
-                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
-                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = e.localizedMessage ?: "Download error"
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, targetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
-                showToast("Gagal mengunduh: $msg")
-                return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
             // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML (302 bytes redirect)
@@ -554,6 +612,10 @@ class DownloadWorker(
                         url = audioUrlToMux,
                         destinationFile = tempAudioFile,
                         maxDirectThreads = configuredThreads,
+                        onRefreshUrl = { expiredAudioUrl ->
+                            val (_, freshItem) = refreshExpiredUrl(expiredAudioUrl, activeMediaItem)
+                            freshItem.audioUrl
+                        },
                         onProgress = { aBytes, aTotal, aSpeed ->
                             if (aTotal > 0) {
                                 val aPercent = ((aBytes * 100) / aTotal).toInt().coerceIn(0, 100)

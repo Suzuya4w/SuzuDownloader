@@ -37,6 +37,10 @@ class DownloadRepository(
 
     suspend fun updateTimestamp(id: Long, timestamp: Long): Int = dao.updateTimestamp(id, timestamp)
 
+    suspend fun updateDirectMediaUrl(id: Long, directMediaUrl: String): Int = dao.updateDirectMediaUrl(id, directMediaUrl)
+
+    suspend fun updateMediaUrls(id: Long, directMediaUrl: String, audioUrl: String?): Int = dao.updateMediaUrls(id, directMediaUrl, audioUrl)
+
     suspend fun getById(id: Long): DownloadHistoryEntity? = dao.getById(id)
 
     suspend fun getByWorkId(workId: String): DownloadHistoryEntity? = dao.getByWorkId(workId)

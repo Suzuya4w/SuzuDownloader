@@ -149,94 +149,116 @@ class HlsDownloadEngine(
         url: String,
         destinationFile: File,
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit = { _, _, _ -> },
+        onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
         val baseStaging = cacheDir ?: destinationFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
         val stagingDir = File(baseStaging, "hls_stage_${System.currentTimeMillis()}").apply { mkdirs() }
 
+        var currentPlaylistUrl = url
+        var refreshAttempts = 0
+        val maxRefreshAttempts = 3
+
         try {
-            // 1. Unduh teks playlist awal
-            val playlistText = fetchText(url)
-            val isMaster = playlistText.contains("#EXT-X-STREAM-INF")
+            while (true) {
+                try {
+                    // 1. Unduh teks playlist awal
+                    val playlistText = fetchText(currentPlaylistUrl)
+                    val isMaster = playlistText.contains("#EXT-X-STREAM-INF")
 
-            val (mediaPlaylistUrl, separateAudioUrl) = if (isMaster) {
-                val master = parseMasterPlaylist(playlistText, url)
-                val bestVariant = selectBestVariant(master)
-                    ?: throw IOException("Tidak ditemukan varian stream video dalam Master Playlist HLS.")
-                val audioUrl = if (!bestVariant.audioGroupId.isNullOrBlank()) {
-                    master.audioPlaylists[bestVariant.audioGroupId]
-                } else null
-                bestVariant.url to audioUrl
-            } else {
-                url to null
-            }
+                    val (mediaPlaylistUrl, separateAudioUrl) = if (isMaster) {
+                        val master = parseMasterPlaylist(playlistText, currentPlaylistUrl)
+                        val bestVariant = selectBestVariant(master)
+                            ?: throw IOException("Tidak ditemukan varian stream video dalam Master Playlist HLS.")
+                        val audioUrl = if (!bestVariant.audioGroupId.isNullOrBlank()) {
+                            master.audioPlaylists[bestVariant.audioGroupId]
+                        } else null
+                        bestVariant.url to audioUrl
+                    } else {
+                        currentPlaylistUrl to null
+                    }
 
-            // 2. Unduh dan parse Media Playlist Video
-            val videoMediaPlaylistText = if (mediaPlaylistUrl == url) playlistText else fetchText(mediaPlaylistUrl)
-            val videoMediaPlaylist = parseMediaPlaylist(videoMediaPlaylistText, mediaPlaylistUrl)
+                    // 2. Unduh dan parse Media Playlist Video
+                    val videoMediaPlaylistText = if (mediaPlaylistUrl == currentPlaylistUrl) playlistText else fetchText(mediaPlaylistUrl)
+                    val videoMediaPlaylist = parseMediaPlaylist(videoMediaPlaylistText, mediaPlaylistUrl)
 
-            if (videoMediaPlaylist.segments.isEmpty()) {
-                throw IOException("Media playlist HLS tidak memuat segmen video.")
-            }
+                    if (videoMediaPlaylist.segments.isEmpty()) {
+                        throw IOException("Media playlist HLS tidak memuat segmen video.")
+                    }
 
-            // 3. Unduh segmen video ke folder staging
-            val videoDir = File(stagingDir, "video").apply { mkdirs() }
-            val rawVideoCombined = downloadAndCombineSegments(
-                playlist = videoMediaPlaylist,
-                targetDir = videoDir,
-                progressPrefix = 0L,
-                totalProgressTarget = if (separateAudioUrl != null) 80 else 100,
-                onProgress = onProgress,
-            )
-
-            // 4. Jika ada track audio terpisah (#EXT-X-MEDIA:TYPE=AUDIO)
-            if (!separateAudioUrl.isNullOrBlank()) {
-                val audioDir = File(stagingDir, "audio").apply { mkdirs() }
-                val audioMediaPlaylistText = fetchText(separateAudioUrl)
-                val audioMediaPlaylist = parseMediaPlaylist(audioMediaPlaylistText, separateAudioUrl)
-
-                if (audioMediaPlaylist.segments.isNotEmpty()) {
-                    val rawAudioCombined = downloadAndCombineSegments(
-                        playlist = audioMediaPlaylist,
-                        targetDir = audioDir,
-                        progressPrefix = 80L,
-                        totalProgressTarget = 100,
+                    // 3. Unduh segmen video ke folder staging
+                    val videoDir = File(stagingDir, "video").apply { mkdirs() }
+                    val rawVideoCombined = downloadAndCombineSegments(
+                        playlist = videoMediaPlaylist,
+                        targetDir = videoDir,
+                        progressPrefix = 0L,
+                        totalProgressTarget = if (separateAudioUrl != null) 80 else 100,
                         onProgress = onProgress,
                     )
 
-                    // Gabungkan stream video dan audio terpisah menggunakan AudioExtractor
-                    val muxResult = AudioExtractor.muxVideoAndAudio(
-                        sourceVideo = rawVideoCombined,
-                        sourceAudio = rawAudioCombined,
-                        outputFile = destinationFile,
-                    )
+                    // 4. Jika ada track audio terpisah (#EXT-X-MEDIA:TYPE=AUDIO)
+                    if (!separateAudioUrl.isNullOrBlank()) {
+                        val audioDir = File(stagingDir, "audio").apply { mkdirs() }
+                        val audioMediaPlaylistText = fetchText(separateAudioUrl)
+                        val audioMediaPlaylist = parseMediaPlaylist(audioMediaPlaylistText, separateAudioUrl)
 
-                    if (muxResult.isSuccess) {
-                        return@withContext Result.success(destinationFile)
+                        if (audioMediaPlaylist.segments.isNotEmpty()) {
+                            val rawAudioCombined = downloadAndCombineSegments(
+                                playlist = audioMediaPlaylist,
+                                targetDir = audioDir,
+                                progressPrefix = 80L,
+                                totalProgressTarget = 100,
+                                onProgress = onProgress,
+                            )
+
+                            // Gabungkan stream video dan audio terpisah menggunakan AudioExtractor
+                            val muxResult = AudioExtractor.muxVideoAndAudio(
+                                sourceVideo = rawVideoCombined,
+                                sourceAudio = rawAudioCombined,
+                                outputFile = destinationFile,
+                            )
+
+                            if (muxResult.isSuccess) {
+                                return@withContext Result.success(destinationFile)
+                            }
+                        }
                     }
+
+                    // 5. Jika video berupa TS, remux ke MP4 standar untuk MediaStore
+                    if (!videoMediaPlaylist.isFmp4) {
+                        val remuxResult = remuxTsToMp4(rawVideoCombined, destinationFile)
+                        if (remuxResult.isSuccess) {
+                            return@withContext Result.success(destinationFile)
+                        }
+                    }
+
+                    // Fallback: Jika fMP4 sudah utuh atau remuxing tidak diperlukan
+                    if (rawVideoCombined.exists() && rawVideoCombined.length() > 0) {
+                        rawVideoCombined.copyTo(destinationFile, overwrite = true)
+                        return@withContext Result.success(destinationFile)
+                    } else {
+                        return@withContext Result.failure(IOException("Gagal menyusun berkas media dari stream HLS."))
+                    }
+                } catch (e: ExpiredUrlException) {
+                    if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
+                        refreshAttempts++
+                        val newUrl = onRefreshUrl(e.expiredUrl ?: currentPlaylistUrl)
+                        if (!newUrl.isNullOrBlank() && newUrl != currentPlaylistUrl) {
+                            currentPlaylistUrl = newUrl
+                            continue
+                        }
+                    }
+                    destinationFile.delete()
+                    return@withContext Result.failure(e)
+                } catch (e: Exception) {
+                    destinationFile.delete()
+                    return@withContext Result.failure(e)
                 }
             }
-
-            // 5. Jika video berupa TS, remux ke MP4 standar untuk MediaStore
-            if (!videoMediaPlaylist.isFmp4) {
-                val remuxResult = remuxTsToMp4(rawVideoCombined, destinationFile)
-                if (remuxResult.isSuccess) {
-                    return@withContext Result.success(destinationFile)
-                }
-            }
-
-            // Fallback: Jika fMP4 sudah utuh atau remuxing tidak diperlukan
-            if (rawVideoCombined.exists() && rawVideoCombined.length() > 0) {
-                rawVideoCombined.copyTo(destinationFile, overwrite = true)
-                Result.success(destinationFile)
-            } else {
-                Result.failure(IOException("Gagal menyusun berkas media dari stream HLS."))
-            }
-        } catch (e: Exception) {
-            destinationFile.delete()
-            Result.failure(e)
         } finally {
             stagingDir.deleteRecursively()
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
     }
 
     /**
@@ -454,6 +476,14 @@ class HlsDownloadEngine(
 
         playlist.segments.mapIndexed { index, seg ->
             async(Dispatchers.IO) {
+                val segFile = File(targetDir, "seg_%05d.tmp".format(index))
+                if (segFile.exists() && segFile.length() > 0) {
+                    val existingBytes = segFile.length()
+                    downloadedCount.incrementAndGet()
+                    totalBytesDownloaded.addAndGet(existingBytes)
+                    return@async
+                }
+
                 semaphore.withPermit {
                     val rawBytes = fetchBytesWithByteRange(
                         url = seg.url,
@@ -470,7 +500,6 @@ class HlsDownloadEngine(
                         rawBytes
                     }
 
-                    val segFile = File(targetDir, "seg_%05d.tmp".format(index))
                     segFile.writeBytes(finalBytes)
 
                     val count = downloadedCount.incrementAndGet()
@@ -628,6 +657,9 @@ class HlsDownloadEngine(
             .header("User-Agent", DEFAULT_USER_AGENT)
             .build()
         client.newCall(req).execute().use { resp ->
+            if (resp.code == 403 || resp.code == 410) {
+                throw ExpiredUrlException(resp.code, "Teks playlist HLS kadaluwarsa (HTTP ${resp.code})", url)
+            }
             if (!resp.isSuccessful) {
                 throw IOException("Gagal mengunduh teks playlist HLS (HTTP ${resp.code}): $url")
             }
@@ -641,6 +673,9 @@ class HlsDownloadEngine(
             .header("User-Agent", DEFAULT_USER_AGENT)
             .build()
         client.newCall(req).execute().use { resp ->
+            if (resp.code == 403 || resp.code == 410) {
+                throw ExpiredUrlException(resp.code, "Biner HLS kadaluwarsa (HTTP ${resp.code})", url)
+            }
             if (!resp.isSuccessful) {
                 throw IOException("Gagal mengunduh biner HLS (HTTP ${resp.code}): $url")
             }
@@ -668,6 +703,9 @@ class HlsDownloadEngine(
         reqBuilder.header("User-Agent", DEFAULT_USER_AGENT)
 
         client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (resp.code == 403 || resp.code == 410) {
+                throw ExpiredUrlException(resp.code, "Segmen HLS kadaluwarsa (HTTP ${resp.code})", url)
+            }
             if (!resp.isSuccessful) {
                 throw IOException("Gagal mengunduh data segmen HLS (HTTP ${resp.code}): $url")
             }

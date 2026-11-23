@@ -136,6 +136,26 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return 0
     }
 
+    override suspend fun updateDirectMediaUrl(id: Long, directMediaUrl: String): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(directMediaUrl = directMediaUrl)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
+    override suspend fun updateMediaUrls(id: Long, directMediaUrl: String, audioUrl: String?): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(directMediaUrl = directMediaUrl, audioUrl = audioUrl)
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
     override suspend fun getById(id: Long): DownloadHistoryEntity? {
         return items.find { it.id == id }
     }

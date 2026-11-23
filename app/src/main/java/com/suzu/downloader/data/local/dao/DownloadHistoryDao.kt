@@ -54,6 +54,12 @@ interface DownloadHistoryDao {
     @Query("UPDATE download_history SET timestamp = :timestamp WHERE id = :id")
     suspend fun updateTimestamp(id: Long, timestamp: Long): Int
 
+    @Query("UPDATE download_history SET directMediaUrl = :directMediaUrl WHERE id = :id")
+    suspend fun updateDirectMediaUrl(id: Long, directMediaUrl: String): Int
+
+    @Query("UPDATE download_history SET directMediaUrl = :directMediaUrl, audioUrl = :audioUrl WHERE id = :id")
+    suspend fun updateMediaUrls(id: Long, directMediaUrl: String, audioUrl: String?): Int
+
     @Query("SELECT * FROM download_history WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): DownloadHistoryEntity?
 

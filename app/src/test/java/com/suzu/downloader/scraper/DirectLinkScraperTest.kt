@@ -2,6 +2,10 @@ package com.suzu.downloader.scraper
 
 import com.suzu.downloader.data.model.SupportedPlatform
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +38,82 @@ class DirectLinkScraperTest {
         assertEquals("document_archive.zip", media.title)
         assertFalse(media.isVideo)
         assertEquals("DirectLink", media.sourcePlatform)
+    }
+
+    @Test
+    fun extract_dashMpdUrl_extractsTitleAndVideoType() = runBlocking {
+        val url = "https://example.com/streams/presentation.mpd"
+        val result = scraper.extract(url)
+
+        assertTrue(result.isSuccess)
+        val media = result.getOrThrow()
+        assertEquals("presentation.mp4", media.title)
+        assertTrue(media.isVideo)
+        assertEquals("DirectLink", media.sourcePlatform)
+    }
+
+    @Test
+    fun parseContentDisposition_standardAndRfc5987_extractsAccurately() {
+        assertEquals(
+            "report_2026.pdf",
+            DirectLinkScraper.parseContentDisposition("attachment; filename=\"report_2026.pdf\"")
+        )
+
+        assertEquals(
+            "Quarterly Report 2026.xlsx",
+            DirectLinkScraper.parseContentDisposition("attachment; filename=\"Quarterly Report 2026.xlsx\"")
+        )
+
+        assertEquals(
+            "document test.pdf",
+            DirectLinkScraper.parseContentDisposition("attachment; filename*=UTF-8''document%20test.pdf")
+        )
+
+        assertEquals(
+            "priority.pdf",
+            DirectLinkScraper.parseContentDisposition("attachment; filename=\"fallback.txt\"; filename*=UTF-8''priority.pdf")
+        )
+
+        assertEquals(
+            "secret.txt",
+            DirectLinkScraper.parseContentDisposition("attachment; filename=\"../../../../secret.txt\"")
+        )
+    }
+
+    @Test
+    fun detectExtensionFromContentType_knownMimes_returnsExtensions() {
+        assertEquals("pdf", DirectLinkScraper.detectExtensionFromContentType("application/pdf"))
+        assertEquals("mp4", DirectLinkScraper.detectExtensionFromContentType("video/mp4; charset=binary"))
+        assertEquals("zip", DirectLinkScraper.detectExtensionFromContentType("application/zip"))
+        assertEquals("mpd", DirectLinkScraper.detectExtensionFromContentType("application/dash+xml"))
+        assertEquals("m3u8", DirectLinkScraper.detectExtensionFromContentType("application/vnd.apple.mpegurl"))
+    }
+
+    @Test
+    fun extract_dynamicUrlWithContentDisposition_extractsFileNameFromHeader() {
+        runBlocking {
+            val mockClient = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Disposition", "attachment; filename=\"annual_report_2026.pdf\"")
+                        .header("Content-Type", "application/pdf")
+                        .body("".toResponseBody())
+                        .build()
+                }
+                .build()
+
+            val customScraper = DirectLinkScraper(client = mockClient)
+            val result = customScraper.extract("https://example.com/download.php?id=8921")
+
+            assertTrue(result.isSuccess)
+            val media = result.getOrThrow()
+            assertEquals("annual_report_2026.pdf", media.title)
+            assertFalse(media.isVideo)
+        }
     }
 
     @Test

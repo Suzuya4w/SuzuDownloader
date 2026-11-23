@@ -184,14 +184,50 @@ class MultiThreadDownloadEngine(
 
     /**
      * Menjalankan proses pengunduhan ke file tujuan di App Cache (Staging).
-     * Mendukung pemulihan (Resume) dan kalkulasi metrik kecepatan internet secara real-time.
+     * Mendukung pemulihan (Resume), auto-refresh token CDN kadaluwarsa (HTTP 403/410),
+     * dan kalkulasi metrik kecepatan internet secara real-time.
      */
     suspend fun download(
         url: String,
         destinationFile: File,
         maxDirectThreads: Int = MAX_DIRECT_THREADS,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
+        onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
+        var currentUrl = url
+        var refreshAttempts = 0
+        val maxRefreshAttempts = 3
+
+        while (true) {
+            try {
+                return@withContext executeDownload(
+                    url = currentUrl,
+                    destinationFile = destinationFile,
+                    maxDirectThreads = maxDirectThreads,
+                    onProgress = onProgress,
+                )
+            } catch (e: ExpiredUrlException) {
+                if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
+                    refreshAttempts++
+                    val newUrl = onRefreshUrl(e.expiredUrl ?: currentUrl)
+                    if (!newUrl.isNullOrBlank() && newUrl != currentUrl) {
+                        currentUrl = newUrl
+                        continue
+                    }
+                }
+                throw e
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
+    }
+
+    private suspend fun executeDownload(
+        url: String,
+        destinationFile: File,
+        maxDirectThreads: Int = MAX_DIRECT_THREADS,
+        onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
+    ): DownloadResult {
         destinationFile.parentFile?.mkdirs()
 
         // 1. Periksa kapabilitas server via HTTP HEAD Request
@@ -201,12 +237,17 @@ class MultiThreadDownloadEngine(
         try {
             val headRequest = Request.Builder().url(url).head().build()
             client.newCall(headRequest).execute().use { response ->
+                if (response.code == 403 || response.code == 410) {
+                    throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+                }
                 if (response.isSuccessful) {
                     contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
                     val rangesHeader = response.header("Accept-Ranges")
                     acceptRanges = rangesHeader?.equals("bytes", ignoreCase = true) == true
                 }
             }
+        } catch (e: ExpiredUrlException) {
+            throw e
         } catch (_: Exception) {
             // Jika HEAD gagal (misal server menolak method HEAD), biarkan lanjut ke fallback
         }
@@ -219,6 +260,9 @@ class MultiThreadDownloadEngine(
                     .header("Range", "bytes=0-0")
                     .build()
                 client.newCall(probeRequest).execute().use { response ->
+                    if (response.code == 403 || response.code == 410) {
+                        throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+                    }
                     if (response.code == 206) {
                         acceptRanges = true
                         val contentRange = response.header("Content-Range")
@@ -230,6 +274,8 @@ class MultiThreadDownloadEngine(
                         }
                     }
                 }
+            } catch (e: ExpiredUrlException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -244,7 +290,7 @@ class MultiThreadDownloadEngine(
 
         val useMultiThread = chunks.size > 1
 
-        if (useMultiThread) {
+        return if (useMultiThread) {
             val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress)
             DownloadResult(
                 success = true,
@@ -276,11 +322,16 @@ class MultiThreadDownloadEngine(
         var metadata = ResumeMetadata.loadFromFile(metaFile)
 
         val canResume = metadata != null &&
-            metadata.url == url &&
+            (metadata.url == url || (metadata.totalBytes == totalBytes && metadata.chunks.size == chunks.size)) &&
             metadata.totalBytes == totalBytes &&
             metadata.chunks.size == chunks.size &&
             destinationFile.exists() &&
             destinationFile.length() == totalBytes
+
+        if (canResume && metadata!!.url != url) {
+            metadata = metadata!!.copy(url = url)
+            metadata!!.saveToFile(metaFile)
+        }
 
         if (!canResume) {
             cleanupResumeMeta(destinationFile)
@@ -379,6 +430,9 @@ class MultiThreadDownloadEngine(
 
         try {
             client.newCall(request).execute().use { response ->
+                if (response.code == 403 || response.code == 410) {
+                    throw ExpiredUrlException(response.code, "Segmen CDN kadaluwarsa (HTTP ${response.code})", url)
+                }
                 if (response.code != 206) {
                     throw IOException("Server tidak merespons Range dengan HTTP 206 Partial Content (kode: ${response.code})")
                 }
@@ -438,6 +492,9 @@ class MultiThreadDownloadEngine(
 
         val request = requestBuilder.build()
         client.newCall(request).execute().use { response ->
+            if (response.code == 403 || response.code == 410) {
+                throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+            }
             if (!response.isSuccessful) {
                 throw IOException("Gagal mengunduh file, HTTP kode: ${response.code}")
             }

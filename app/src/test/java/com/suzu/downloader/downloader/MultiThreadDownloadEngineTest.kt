@@ -1,5 +1,7 @@
 package com.suzu.downloader.downloader
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -122,5 +124,88 @@ class MultiThreadDownloadEngineTest {
         MultiThreadDownloadEngine.cleanupResumeMeta(dummyDest)
         org.junit.Assert.assertFalse(metaFile.exists())
         tempFolder.deleteRecursively()
+    }
+
+    @Test
+    fun download_onExpiredUrl403_triggersOnRefreshUrlCallback() {
+        kotlinx.coroutines.runBlocking {
+            val oldUrl = "https://cdn.example.com/expired_video.mp4"
+            val freshUrl = "https://cdn.example.com/fresh_video.mp4"
+            val sampleData = "SuzuDownloader_Sample_Video_Content_Data_Stream_12345678901234567890".toByteArray(Charsets.UTF_8)
+
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.url.toString() == oldUrl) {
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(403)
+                            .message("Forbidden - Token Expired")
+                            .body("".toResponseBody())
+                            .build()
+                    } else {
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Length", sampleData.size.toString())
+                            .header("Accept-Ranges", "bytes")
+                            .body(sampleData.toResponseBody("video/mp4".toMediaType()))
+                            .build()
+                    }
+                }
+                .build()
+
+            val tempFolder = java.nio.file.Files.createTempDirectory("suzu_refresh_test").toFile()
+            val destFile = java.io.File(tempFolder, "output.mp4")
+
+            val customEngine = MultiThreadDownloadEngine(client = mockClient)
+            var refreshedCount = 0
+
+            val result = customEngine.download(
+                url = oldUrl,
+                destinationFile = destFile,
+                onRefreshUrl = { expUrl ->
+                    assertEquals(oldUrl, expUrl)
+                    refreshedCount++
+                    freshUrl
+                }
+            )
+
+            assertTrue(result.success)
+            assertEquals(1, refreshedCount)
+            assertEquals(sampleData.size.toLong(), destFile.length())
+            tempFolder.deleteRecursively()
+        }
+    }
+
+    @Test(expected = ExpiredUrlException::class)
+    fun download_onExpiredUrl410_throwsExpiredUrlExceptionWhenNoRefresh() {
+        kotlinx.coroutines.runBlocking {
+            val expiredUrl = "https://cdn.example.com/expired_video.mp4"
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(410)
+                        .message("Gone - Expired")
+                        .body("".toResponseBody())
+                        .build()
+                }
+                .build()
+
+            val tempFolder = java.nio.file.Files.createTempDirectory("suzu_expired_test").toFile()
+            val destFile = java.io.File(tempFolder, "output.mp4")
+            val customEngine = MultiThreadDownloadEngine(client = mockClient)
+
+            try {
+                customEngine.download(url = expiredUrl, destinationFile = destFile)
+            } finally {
+                tempFolder.deleteRecursively()
+            }
+        }
     }
 }
