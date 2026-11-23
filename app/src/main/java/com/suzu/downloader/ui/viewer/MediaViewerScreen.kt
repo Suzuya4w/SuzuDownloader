@@ -37,8 +37,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -903,47 +905,13 @@ fun VideoPlayerSlide(
 
         // Speed Selection Dialog
         if (showSpeedDialog) {
-            val speedOptions = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-            AlertDialog(
-                onDismissRequest = { showSpeedDialog = false },
-                title = { Text(stringResource(R.string.player_speed_title)) },
-                text = {
-                    Column {
-                        speedOptions.forEach { spd ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        playbackSpeed = spd
-                                        exoPlayer.setPlaybackSpeed(spd)
-                                        showSpeedDialog = false
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                RadioButton(
-                                    selected = playbackSpeed == spd,
-                                    onClick = {
-                                        playbackSpeed = spd
-                                        exoPlayer.setPlaybackSpeed(spd)
-                                        showSpeedDialog = false
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "${spd}x" + if (spd == 1.0f) " (Normal)" else "",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
+            PlaybackSpeedDialog(
+                playbackSpeed = playbackSpeed,
+                onSpeedSelected = { spd ->
+                    playbackSpeed = spd
+                    exoPlayer.setPlaybackSpeed(spd)
                 },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showSpeedDialog = false }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
+                onDismissRequest = { showSpeedDialog = false },
             )
         }
     }
@@ -1443,48 +1411,130 @@ fun AudioPlayerSlide(
 
         // Speed Selection Dialog
         if (showSpeedDialog) {
-            val speedOptions = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-            AlertDialog(
-                onDismissRequest = { showSpeedDialog = false },
-                title = { Text(stringResource(R.string.player_speed_title)) },
-                text = {
-                    Column {
-                        speedOptions.forEach { spd ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        playbackSpeed = spd
-                                        PlaybackService.activePlayer?.setPlaybackSpeed(spd)
-                                        showSpeedDialog = false
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                RadioButton(
-                                    selected = playbackSpeed == spd,
-                                    onClick = {
-                                        playbackSpeed = spd
-                                        PlaybackService.activePlayer?.setPlaybackSpeed(spd)
-                                        showSpeedDialog = false
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "${spd}x" + if (spd == 1.0f) " (Normal)" else "",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
+            PlaybackSpeedDialog(
+                playbackSpeed = playbackSpeed,
+                onSpeedSelected = { spd ->
+                    playbackSpeed = spd
+                    PlaybackService.activePlayer?.setPlaybackSpeed(spd)
                 },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showSpeedDialog = false }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
+                onDismissRequest = { showSpeedDialog = false },
             )
         }
+    }
+}
+
+@Composable
+private fun PlaybackSpeedDialog(
+    playbackSpeed: Float,
+    onSpeedSelected: (Float) -> Unit,
+    onDismissRequest: () -> Unit,
+    speedOptions: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f),
+) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            Text(
+                text = stringResource(R.string.player_speed_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            if (isLandscape) {
+                val half = (speedOptions.size + 1) / 2
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        speedOptions.take(half).forEach { spd ->
+                            SpeedOptionItem(
+                                speed = spd,
+                                isSelected = playbackSpeed == spd,
+                                onClick = {
+                                    onSpeedSelected(spd)
+                                    onDismissRequest()
+                                },
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        speedOptions.drop(half).forEach { spd ->
+                            SpeedOptionItem(
+                                speed = spd,
+                                isSelected = playbackSpeed == spd,
+                                onClick = {
+                                    onSpeedSelected(spd)
+                                    onDismissRequest()
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    speedOptions.forEach { spd ->
+                        SpeedOptionItem(
+                            speed = spd,
+                            isSelected = playbackSpeed == spd,
+                            onClick = {
+                                onSpeedSelected(spd)
+                                onDismissRequest()
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SpeedOptionItem(
+    speed: Float,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        RadioButton(
+            selected = isSelected,
+            onClick = null,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "${speed}x" + if (speed == 1.0f) " (Normal)" else "",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
     }
 }

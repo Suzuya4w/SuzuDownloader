@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -65,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -104,7 +106,9 @@ data class MediaFileInfo(
 fun FileInfoBottomSheet(
     item: DownloadHistoryItem,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -132,7 +136,9 @@ fun FileInfoBottomSheet(
 fun FileInfoBottomSheet(
     slide: MediaSlide,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -169,7 +175,9 @@ fun FileInfoBottomSheet(
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
