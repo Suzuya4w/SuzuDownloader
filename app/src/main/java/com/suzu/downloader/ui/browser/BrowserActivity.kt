@@ -100,6 +100,7 @@ import com.suzu.downloader.adblock.BraveAdblockManager
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.SnifferMetadataResolver
 import com.suzu.downloader.sniffer.WebMediaSniffer
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.launch
@@ -169,6 +170,7 @@ fun BrowserScreen(
     // Thread-safe holders untuk dibaca dari Chromium background thread (shouldInterceptRequest)
     val activeUrlRef = remember { java.util.concurrent.atomic.AtomicReference(initialUrl) }
     val activeTitleRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    val activePosterRef = remember { java.util.concurrent.atomic.AtomicReference("") }
     val userAgentRef = remember { java.util.concurrent.atomic.AtomicReference("") }
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -185,9 +187,37 @@ fun BrowserScreen(
         WebMediaSniffer(
             onMediaDetected = { item ->
                 // Pastikan penambahan ke daftar Compose berjalan di main thread
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    if (detectedMediaList.none { it.url == item.url }) {
+                mainHandler.post {
+                    val norm = item.url.substringBefore('?').trimEnd('/')
+                    val existingIdx = detectedMediaList.indexOfFirst {
+                        it.url == item.url || it.url.substringBefore('?').trimEnd('/') == norm
+                    }
+                    val targetItem = if (existingIdx >= 0) {
+                        val existing = detectedMediaList[existingIdx]
+                        val merged = existing.copy(
+                            title = if (existing.title.length > item.title.length) existing.title else item.title,
+                            thumbnailUri = existing.thumbnailUri ?: item.thumbnailUri,
+                            quality = existing.quality ?: item.quality,
+                            sizeBytes = existing.sizeBytes ?: item.sizeBytes,
+                        )
+                        detectedMediaList[existingIdx] = merged
+                        merged
+                    } else {
                         detectedMediaList.add(0, item)
+                        item
+                    }
+
+                    // Resolusi metadata lanjutan (Ukuran, Kualitas, Durasi, Thumbnail) di latar belakang
+                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                        if (resolved != targetItem) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                val idx = detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                if (idx >= 0) {
+                                    detectedMediaList[idx] = resolved
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -498,6 +528,9 @@ fun BrowserScreen(
                             if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
                             if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
 
+                            val quality = SnifferMetadataResolver.extractQualityFromText("$guessedFileName $downloadUrl")
+                            val posterUri = activePosterRef.get().takeIf { it.isNotBlank() }
+
                             val detectedItem = SniffedMediaItem(
                                 url = downloadUrl,
                                 mimeType = mimeType,
@@ -505,6 +538,8 @@ fun BrowserScreen(
                                 pageUrl = pageUrl,
                                 headers = headersMap,
                                 isVideo = !isAudio,
+                                quality = quality,
+                                thumbnailUri = posterUri,
                             )
                             mainHandler.post {
                                 val norm = downloadUrl.substringBefore('?').trimEnd('/')
@@ -514,18 +549,36 @@ fun BrowserScreen(
                                     (it.url.contains("/d/") && downloadUrl.contains("/d/") &&
                                         it.url.substringAfter("/d/").substringBefore('/') == downloadUrl.substringAfter("/d/").substringBefore('/'))
                                 }
-                                if (existingIdx >= 0) {
+                                val targetItem = if (existingIdx >= 0) {
                                     val existing = detectedMediaList[existingIdx]
-                                    detectedMediaList[existingIdx] = existing.copy(
+                                    val updated = existing.copy(
                                         title = guessedFileName,
                                         mimeType = mimeType ?: existing.mimeType,
                                         headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
                                         isVideo = !isAudio,
+                                        quality = quality ?: existing.quality,
+                                        thumbnailUri = posterUri ?: existing.thumbnailUri,
                                     )
+                                    detectedMediaList[existingIdx] = updated
+                                    updated
                                 } else {
                                     detectedMediaList.add(0, detectedItem)
+                                    detectedItem
                                 }
                                 showSnifferSheet = true
+
+                                // Resolusi ukuran dan metadata lanjutan secara asinkron
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                                    if (resolved != targetItem) {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            val idx = detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                            if (idx >= 0) {
+                                                detectedMediaList[idx] = resolved
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -627,6 +680,22 @@ fun BrowserScreen(
                                     inputUrlText = url
                                     activeUrlRef.set(url)
 
+                                    // Ekstrak poster video atau OpenGraph image untuk thumbnail preview sniffer
+                                    view?.evaluateJavascript(
+                                        """(function() {
+                                            var og = document.querySelector('meta[property="og:image"]');
+                                            if (og && og.content) return og.content;
+                                            var v = document.querySelector('video');
+                                            if (v && v.poster) return v.poster;
+                                            return '';
+                                        })()"""
+                                    ) { res ->
+                                        val clean = res?.trim('"', ' ', '\'').orEmpty()
+                                        if (clean.isNotBlank() && clean != "null" && (clean.startsWith("http://") || clean.startsWith("https://"))) {
+                                            activePosterRef.set(clean)
+                                        }
+                                    }
+
                                     coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                                         try {
                                             val cosmetic = adblockManager.getCosmeticResources(url)
@@ -694,7 +763,8 @@ fun BrowserScreen(
                                     val ua = headers["User-Agent"]
                                         ?: headers["user-agent"]
                                         ?: userAgentRef.get()
-                                    sniffer.interceptRequest(request, page, title, ua)
+                                    val poster = activePosterRef.get().takeIf { it.isNotBlank() }
+                                    sniffer.interceptRequest(request, page, title, ua, poster)
 
                                     // 3. Gunakan OkHttp DoH untuk menembus sensor ISP (baik main_frame maupun sub-resource CSS, JS, Gambar)
                                     if (method.equals("GET", ignoreCase = true) &&
@@ -755,6 +825,8 @@ fun BrowserScreen(
                             isAudioOnly = !item.isVideo,
                             customTitle = item.title,
                             directMediaUrl = item.url,
+                            thumbnailUri = item.thumbnailUri,
+                            preferredQuality = item.quality,
                             isVault = saveToVault,
                             headersJson = item.headersJson,
                         )

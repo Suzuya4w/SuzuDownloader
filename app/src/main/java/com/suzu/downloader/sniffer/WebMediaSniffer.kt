@@ -133,6 +133,7 @@ class WebMediaSniffer(
         pageUrl: String,
         pageTitle: String?,
         customUserAgent: String? = null,
+        initialThumbnailUri: String? = null,
     ): SniffedMediaItem? {
         if (request == null) return null
         val url = request.url?.toString()?.trim().orEmpty()
@@ -187,6 +188,8 @@ class WebMediaSniffer(
 
         val title = deriveTitleFromUrl(url, pageTitle)
 
+        val quality = SnifferMetadataResolver.extractQualityFromText("$title $url")
+
         val item = SniffedMediaItem(
             url = url,
             mimeType = if (isHls) "application/x-mpegURL" else if (isDash) "application/dash+xml" else if (isAudioOnly) "audio/*" else "video/mp4",
@@ -196,6 +199,8 @@ class WebMediaSniffer(
             isHls = isHls,
             isDash = isDash,
             isVideo = !isAudioOnly,
+            quality = quality,
+            thumbnailUri = initialThumbnailUri,
         )
 
         detectedItems.add(item)

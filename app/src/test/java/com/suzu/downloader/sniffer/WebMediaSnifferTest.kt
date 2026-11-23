@@ -70,4 +70,26 @@ class WebMediaSnifferTest {
         assertTrue(json.contains("\"Referer\":\"https://example.com\"") || json.contains("\"Referer\": \"https://example.com\""))
         assertTrue(json.contains("\"User-Agent\":\"CustomUA\"") || json.contains("\"User-Agent\": \"CustomUA\""))
     }
+
+    @Test
+    fun snifferMetadataResolver_extractQualityFromText_identifiesResolutions() {
+        assertEquals("1080p FHD", SnifferMetadataResolver.extractQualityFromText("My_Movie_1080p_BluRay.mp4"))
+        assertEquals("1080p FHD", SnifferMetadataResolver.extractQualityFromText("stream_1920x1080.m3u8"))
+        assertEquals("720p HD", SnifferMetadataResolver.extractQualityFromText("anime_ep01_720p.mkv"))
+        assertEquals("4K UHD", SnifferMetadataResolver.extractQualityFromText("nature_demo_4k.mp4"))
+        assertEquals("480p SD", SnifferMetadataResolver.extractQualityFromText("low_res_480p.mp4"))
+    }
+
+    @Test
+    fun sniffedMediaItem_formattedSizeAndDuration() {
+        val item = SniffedMediaItem(
+            url = "https://example.com/video.mp4",
+            title = "Video",
+            pageUrl = "https://example.com",
+            sizeBytes = 250 * 1024 * 1024L, // 250 MB
+            durationMs = 125_000L,          // 2 min 5 sec -> 02:05
+        )
+        assertEquals("250.0 MB", item.formattedSize)
+        assertEquals("02:05", item.formattedDuration)
+    }
 }
