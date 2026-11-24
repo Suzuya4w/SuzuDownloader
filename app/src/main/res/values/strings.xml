@@ -544,4 +544,6 @@
     <string name="sniffer_confirm_clear_title">Clear All Media?</string>
     <string name="sniffer_confirm_clear_message">All %d detected media in this tab will be removed from the sniffer list. Continue?</string>
     <string name="sniffer_confirm_clear_btn">Clear All</string>
+    <string name="player_open_with_label">Suzu Player</string>
+    <string name="open_local_video">Open Local Media</string>
 </resources>

@@ -17,6 +17,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.SearchOff
@@ -197,6 +202,20 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
+
+    val openLocalMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            MediaViewerActivity.startExternal(context, uri)
+        }
+    }
 
     var isShowingVaultBottomSheet by remember { mutableStateOf(false) }
     var itemToDeleteFromVault by remember { mutableStateOf<DownloadHistoryItem?>(null) }
@@ -564,6 +583,18 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
+                            IconButton(
+                                onClick = {
+                                    openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = stringResource(R.string.open_local_video),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
@@ -1156,6 +1187,9 @@ fun HomeScreen(
                 is HomeUiState.Empty -> {
                     EmptyHistoryState(
                         modifier = Modifier.fillMaxSize(),
+                        onOpenLocalMedia = {
+                            openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                        },
                     )
                 }
 
@@ -1163,6 +1197,9 @@ fun HomeScreen(
                     if (uiState.history.isEmpty()) {
                         EmptyHistoryState(
                             modifier = Modifier.fillMaxSize(),
+                            onOpenLocalMedia = {
+                                openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                            },
                         )
                     } else if (filteredHistory.isEmpty()) {
                         Column(

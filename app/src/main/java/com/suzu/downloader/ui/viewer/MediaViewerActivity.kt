@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -110,21 +111,92 @@ class MediaViewerActivity : ComponentActivity() {
             }
             context.startActivity(intent)
         }
+
+        fun startExternal(context: Context, uri: Uri) {
+            val mimeType = try {
+                context.contentResolver.getType(uri) ?: "video/*"
+            } catch (_: Exception) {
+                "video/*"
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                setClass(context, MediaViewerActivity::class.java)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
-        val fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
-        val mediaUri = intent.getStringExtra(EXTRA_MEDIA_URI).orEmpty()
-        val isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
-        val sourcePlatform = intent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
-        val sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
+        var itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
+        var fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
+        var mediaUri = intent.getStringExtra(EXTRA_MEDIA_URI).orEmpty()
+        var isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
+        var sourcePlatform = intent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
+        var sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
         val thumbnailUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
-        val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
-        val fileSize = intent.getLongExtra(EXTRA_FILE_SIZE, 0L)
-        val isStreaming = intent.getBooleanExtra(EXTRA_IS_STREAMING, false)
+        var timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
+        var fileSize = intent.getLongExtra(EXTRA_FILE_SIZE, 0L)
+        var isStreaming = intent.getBooleanExtra(EXTRA_IS_STREAMING, false)
+
+        val incomingUri: Uri? = intent.data
+        if (mediaUri.isBlank() && incomingUri != null) {
+            mediaUri = incomingUri.toString()
+            val scheme = incomingUri.scheme.orEmpty().lowercase()
+            isStreaming = scheme == "http" || scheme == "https"
+            if (itemId == 0L) {
+                itemId = incomingUri.hashCode().toLong()
+            }
+            if (timestamp == 0L) {
+                timestamp = System.currentTimeMillis()
+            }
+            if (sourcePlatform.isBlank()) {
+                sourcePlatform = if (isStreaming) "Online" else "Lokal"
+            }
+
+            val mimeType = intent.type ?: try {
+                contentResolver.getType(incomingUri)
+            } catch (_: Exception) {
+                null
+            }
+            val isAudioMime = mimeType?.startsWith("audio", ignoreCase = true) == true
+            val isVideoMime = mimeType?.startsWith("video", ignoreCase = true) == true
+
+            if (scheme == "content") {
+                try {
+                    contentResolver.query(incomingUri, null, null, null, null)?.use { cursor ->
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (cursor.moveToFirst()) {
+                            if (nameIndex != -1 && fileName.isBlank()) {
+                                fileName = cursor.getString(nameIndex).orEmpty()
+                            }
+                            if (sizeIndex != -1 && fileSize == 0L) {
+                                fileSize = cursor.getLong(sizeIndex)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (fileName.isBlank()) {
+                fileName = incomingUri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                    ?: if (isAudioMime) "Audio_Lokal" else "Video_Lokal"
+            }
+
+            if (isVideoMime) {
+                isVideo = true
+            } else if (isAudioMime) {
+                isVideo = false
+            } else {
+                val ext = fileName.substringAfterLast('.', "").lowercase()
+                val audioExts = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+                isVideo = ext !in audioExts
+            }
+        }
+
         isStreamingActive = isStreaming
         val isPlaylistMode = intent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
         val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
