@@ -521,4 +521,9 @@
     <string name="player_skip_custom_label">Detik (1 - 300)</string>
     <string name="apply">Terapkan</string>
     <string name="select_by_group">Pilih per Grup</string>
+    <string name="undo">Urungkan</string>
+    <string name="sniffer_item_deleted">Media dihapus dari daftar sniffer</string>
+    <string name="sniffer_confirm_clear_title">Bersihkan Semua Media?</string>
+    <string name="sniffer_confirm_clear_message">Semua %d media yang terdeteksi di tab ini akan dihapus dari daftar sniffer. Lanjutkan?</string>
+    <string name="sniffer_confirm_clear_btn">Bersihkan Semua</string>
 </resources>

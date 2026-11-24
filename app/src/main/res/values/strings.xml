@@ -539,4 +539,9 @@
     <string name="player_skip_custom_label">Seconds (1 - 300)</string>
     <string name="apply">Apply</string>
     <string name="select_by_group">Select by Group</string>
+    <string name="undo">Undo</string>
+    <string name="sniffer_item_deleted">Media removed from sniffer list</string>
+    <string name="sniffer_confirm_clear_title">Clear All Media?</string>
+    <string name="sniffer_confirm_clear_message">All %d detected media in this tab will be removed from the sniffer list. Continue?</string>
+    <string name="sniffer_confirm_clear_btn">Clear All</string>
 </resources>

@@ -1004,6 +1004,10 @@ fun BrowserScreen(
             onDeleteItem = { item ->
                 activeTab.detectedMediaList.remove(item)
             },
+            onRestoreItem = { index, item ->
+                val target = index.coerceIn(0, activeTab.detectedMediaList.size)
+                activeTab.detectedMediaList.add(target, item)
+            },
             onDownload = { item, saveToVault ->
                 coroutineScope.launch {
                     try {
