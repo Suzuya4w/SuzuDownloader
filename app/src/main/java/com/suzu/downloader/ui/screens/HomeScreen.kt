@@ -1625,7 +1625,7 @@ fun HomeScreen(
     if (showSortBottomSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSortBottomSheet = false },
-            sheetState = rememberModalBottomSheetState(),
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             Column(
                 modifier = Modifier
