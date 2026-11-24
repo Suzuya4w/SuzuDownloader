@@ -9,9 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -481,6 +483,7 @@ class HlsDownloadEngine(
 
         playlist.segments.mapIndexed { index, seg ->
             async(Dispatchers.IO) {
+                coroutineContext.ensureActive()
                 val segFile = File(targetDir, "seg_%05d.tmp".format(index))
                 if (segFile.exists() && segFile.length() > 0) {
                     val existingBytes = segFile.length()
@@ -701,6 +704,7 @@ class HlsDownloadEngine(
                 val buffer = ByteArray(16384)
                 var bytesRead: Int
                 while (input.read(buffer).also { bytesRead = it } != -1) {
+                    coroutineContext.ensureActive()
                     BandwidthLimiter.global.acquire(bytesRead)
                     output.write(buffer, 0, bytesRead)
                 }
@@ -741,6 +745,7 @@ class HlsDownloadEngine(
                 val buffer = ByteArray(16384)
                 var bytesRead: Int
                 while (input.read(buffer).also { bytesRead = it } != -1) {
+                    coroutineContext.ensureActive()
                     BandwidthLimiter.global.acquire(bytesRead)
                     output.write(buffer, 0, bytesRead)
                 }

@@ -240,6 +240,7 @@
     <string name="section_network_advanced">Network &amp; Privacy (DoH, Proxy, Speed)</string>
     <string name="doh_title">DNS-over-HTTPS (DoH)</string>
     <string name="doh_desc">Bypass ISP DNS blocks (TrustPositif / Internet Sehat) safely</string>
+    <string name="doh_custom_label">Custom DoH URL</string>
     <string name="custom_doh_hint">https://example.com/dns-query</string>
     <string name="proxy_title">Proxy (Tor / SOCKS5 / HTTP)</string>
     <string name="proxy_desc">Route traffic through proxy or Orbot (Tor) for restricted networks and privacy</string>
@@ -467,8 +468,74 @@
     <string name="sniffer_sniff">Sniff Media</string>
     <string name="sniffer_download_enqueued">Download added to queue</string>
     <string name="sniffer_download_enqueued_vault">Download queued to Private Vault</string>
+    <string name="sniffer_stream_now">Play / Stream</string>
+    <string name="sniffer_add_to_queue">+ Watch Queue</string>
+    <string name="sniffer_in_queue">In Queue</string>
+    <string name="sniffer_play_queue">Play Queue (%1$d)</string>
+    <string name="sniffer_queue_added">Added to Watch Queue</string>
+    <string name="sniffer_queue_removed">Removed from Watch Queue</string>
 
     <!-- Brave Adblock Shields -->
     <string name="brave_shields_title">Brave Shields</string>
     <string name="brave_shields_status">Brave Shields active: %1$d ads &amp; trackers blocked</string>
+    <string name="adblock_filter_title">Update Adblock Filters</string>
+    <string name="adblock_filter_desc">Download latest EasyList, uBlock Filters, and ABPindo (%s)</string>
+    <string name="adblock_filter_updating">Updating...</string>
+    <string name="adblock_filter_update_btn">Update</string>
+    <string name="adblock_filter_never_updated">Never updated</string>
+    <string name="adblock_filter_last_updated">Last updated: %s</string>
+
+    <!-- Player Skip Duration, Watch Queue, and Stream Action -->
+    <string name="player_skip_duration_title">Player Skip Duration</string>
+    <string name="player_skip_duration_dialog_title">Select Skip Duration</string>
+    <string name="player_skip_seconds_format">%1$d seconds</string>
+    <string name="watch_queue_indicator">Watch Queue: %1$d videos</string>
+    <string name="watch_queue_play">Play</string>
+    <string name="watch_queue_clear">Clear</string>
+    <string name="sniffer_open_source_page">Open Source Page</string>
+    <string name="player_open_source_page">Open Source Page</string>
+    <string name="player_error_token_expired">Streaming link expired (HTTP 403/410). Open source page to refresh token.</string>
+    <string name="player_error_playback_failed">Failed to play online media.</string>
+    <string name="action_stream">Stream</string>
+    <string name="action_stream_desc">Stream directly online</string>
+
+    <!-- Watch Queue BottomSheet & Smart Stream Resolver -->
+    <string name="watch_queue_sheet_title">Streaming Playlist</string>
+    <string name="watch_queue_sheet_subtitle">%1$d videos queued</string>
+    <string name="watch_queue_sheet_trigger_title">Streaming Playlist</string>
+    <string name="watch_queue_add_input_hint">Paste stream or social media link…</string>
+    <string name="watch_queue_add_btn">Add to Queue</string>
+    <string name="watch_queue_empty_title">Streaming Queue is Empty</string>
+    <string name="watch_queue_empty_desc">Paste a stream link above or add media from the in-app browser.</string>
+    <string name="watch_queue_play_all">Play All</string>
+    <string name="watch_queue_item_added">Added to Streaming Playlist</string>
+    <string name="watch_queue_resolving">Extracting streaming media…</string>
+    <string name="error_live_stream_not_supported">Live streams are not supported</string>
+    <string name="error_stream_image_content">This link contains images, not video. Please use the Download button.</string>
+    <string name="error_stream_extraction_failed">Failed to extract video stream</string>
+    <string name="error_stream_no_video_url">No playable video stream found</string>
+
+    <!-- Watch Queue Enhancements -->
+    <string name="watch_queue_confirm_clear_title">Clear Streaming Queue?</string>
+    <string name="watch_queue_confirm_clear_message">All %1$d queued videos will be removed. Do you want to continue?</string>
+    <string name="watch_queue_confirm_clear_btn">Clear All</string>
+    <string name="watch_queue_tip_title">Session &amp; Token Notice</string>
+    <string name="watch_queue_tip_desc">Third-party streams often rely on temporary session tokens and anti-hotlinking. Adding episodes via the In-App Browser preserves these sessions properly.</string>
+    <string name="watch_queue_move_up">Move Up</string>
+    <string name="watch_queue_move_down">Move Down</string>
+    <string name="watch_queue_download">Download</string>
+    <string name="watch_queue_item_swiped">Removed from streaming queue</string>
+
+    <!-- Player Enhancements & Dual-Boost -->
+    <string name="dual_boost_dialog_title">Dual-Boost (Dual-Network Acceleration)</string>
+    <string name="dual_boost_dialog_status_active">Status: Currently Active</string>
+    <string name="dual_boost_dialog_desc">Dual-Boost is currently active, bonding Wi-Fi and Cellular data (Network Bonding) to accelerate your stream.\n\nWhen playback buffer is healthy (> 5s), data is pulled exclusively via Wi-Fi to save cellular quota. If the buffer drops below 5s, cellular data is temporarily accelerated in parallel to prevent buffering stutter.</string>
+    <string name="dual_boost_dialog_btn">Got it</string>
+    <string name="stream_share_link">Share Stream Link</string>
+    <string name="stream_external_unsupported_warning">This stream uses session tokens and anti-hotlinking headers, so it cannot be played in external apps.</string>
+    <string name="more_options">More Options</string>
+    <string name="section_media_player">Media Player</string>
+    <string name="player_skip_custom">Custom…</string>
+    <string name="player_skip_custom_label">Seconds (1 - 300)</string>
+    <string name="apply">Apply</string>
 </resources>

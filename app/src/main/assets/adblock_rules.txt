@@ -154847,3 +154847,53 @@ gamcore.com##li.d-md-block > a[rel]
 @@||xhwide5.com^$script,~third-party
 @@://xhamster.$script,~third-party
 @@||milfzr.com^$generichide
+
+
+! ------------------------------------------------------------------------------
+! ABPindo & uBlock Filters - Indonesian Streaming & Video Embed Hosts
+! ------------------------------------------------------------------------------
+nekopoi.care##.nk-ad-mobile-top
+nekopoi.care##.nk-ad-mobile-bottom
+nekopoi.care##.nk-ad-pagenav
+nekopoi.care##.nk-ad-mobile-floating
+nekopoi.care##.nk-ad-left
+nekopoi.care##.nk-ad-right
+nekopoi.care##.nk-floating-ads
+nekopoi.care##.floating-banner
+nekopoi.care##.floating-ads
+nekopoi.care##.popunder
+nekopoi.care###popup
+nekopoi.care##div[class*="ad-mobile"]
+nekopoi.care##div[class*="ads-mobile"]
+nekopoi.care##div[class*="floating"]
+nekopoi.care##div[id*="popup"]
+nekopoi.care##div[class*="modal"][style*="z-index"]
+nekopoi.care##div[class*="overlay"][style*="z-index"]
+nekopoi.care##+js(set, canRunAds, true)
+nekopoi.care##+js(set, isAdBlocked, false)
+nekopoi.care##+js(nowo)
+nekopoi.care##+js(nobab)
+nekopoi.care##+js(prevent-popunder)
+||nekopoi.care/*/ads/*$image,script,subdocument
+||nekopoi.care/ads/*$image,script,subdocument
+
+playmogo.com##.ad-banner
+playmogo.com##.floating-ad
+playmogo.com##div[id^="ad_"]
+playmogo.com##div[class*="advertisement"]
+playmogo.com##div[style*="z-index: 2147483647"]
+playmogo.com##div[style*="z-index: 9999999"]
+playmogo.com##+js(nowo)
+playmogo.com##+js(prevent-popunder)
+playmogo.com##+js(set, canRunAds, true)
+
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##.floating-ads
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##.banner-floating
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##div[id^="ad-"]
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##div[class^="ad-"]
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##+js(nowo)
+otakudesu.*,samehadaku.*,kuramanime.*,lk21.*,rebahin.*,idlix.*##+js(prevent-popunder)
+||popads.net^$popup
+||propellerads.com^$popup
+||adsterra.com^$popup
+||monetag.com^$popup

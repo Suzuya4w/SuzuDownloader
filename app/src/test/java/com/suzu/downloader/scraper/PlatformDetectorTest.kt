@@ -287,4 +287,18 @@ class PlatformDetectorTest {
             assertFalse("Bukan Social CDN: $url", PlatformDetector.isSocialCdn(url))
         }
     }
+
+    @Test
+    fun isLiveStreamUrl_detectsLiveUrlsCorrectly() {
+        assertTrue(PlatformDetector.isLiveStreamUrl("https://www.youtube.com/live/abcdefghijk"))
+        assertTrue(PlatformDetector.isLiveStreamUrl("https://youtube.com/user/live"))
+        assertTrue(PlatformDetector.isLiveStreamUrl("https://www.tiktok.com/@user/live"))
+        assertTrue(PlatformDetector.isLiveStreamUrl("https://www.instagram.com/channel/live/"))
+        assertTrue(PlatformDetector.isLiveStreamUrl("https://twitch.tv/ninja"))
+
+        assertFalse(PlatformDetector.isLiveStreamUrl("https://www.youtube.com/watch?v=abcdefghijk"))
+        assertFalse(PlatformDetector.isLiveStreamUrl("https://www.tiktok.com/@user/video/1234567890"))
+        assertFalse(PlatformDetector.isLiveStreamUrl("https://www.instagram.com/p/C0AbCdE/"))
+        assertFalse(PlatformDetector.isLiveStreamUrl("https://example.com/video.mp4"))
+    }
 }

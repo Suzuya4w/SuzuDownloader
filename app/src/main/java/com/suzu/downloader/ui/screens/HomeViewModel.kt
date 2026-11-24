@@ -501,11 +501,13 @@ class HomeViewModel(
 
                     if (item.sourceUrl.isNullOrBlank()) {
                         val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                            ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
                         if (restoredUrl != null) {
                             downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
                         }
                     } else if (!item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
                         val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                            ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
                         downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
                     }
                 }
@@ -525,6 +527,7 @@ class HomeViewModel(
                         val norm = file.fileName.lowercase().trim()
                         if (!seenFileNames.contains(norm) && !downloadRepository.existsByFileName(file.fileName)) {
                             val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
+                                ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
                             val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
                             seenFileNames.add(norm)
                             downloadRepository.insert(fileToInsert)
@@ -554,7 +557,8 @@ class HomeViewModel(
         val app = application ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }

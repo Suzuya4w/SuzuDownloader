@@ -92,4 +92,33 @@ class WebMediaSnifferTest {
         assertEquals("250.0 MB", item.formattedSize)
         assertEquals("02:05", item.formattedDuration)
     }
+
+    @Test
+    fun sniffedMediaItem_displayExt_resolvesFromMimeType() {
+        val hlsItem = SniffedMediaItem(
+            url = "https://playmogo.com/stream/v_12345",
+            mimeType = "application/x-mpegURL",
+            title = "Episode 1",
+            pageUrl = "https://nekopoi.care",
+            isHls = true,
+        )
+        assertEquals("HLS", hlsItem.displayExt)
+
+        val mp4Item = SniffedMediaItem(
+            url = "https://playmogo.com/stream/obfuscated_token",
+            mimeType = "video/mp4",
+            title = "Episode 2",
+            pageUrl = "https://nekopoi.care",
+            isHls = false,
+        )
+        assertEquals("MP4", mp4Item.displayExt)
+
+        val webmItem = SniffedMediaItem(
+            url = "https://example.com/stream/asset",
+            mimeType = "video/webm",
+            title = "Episode 3",
+            pageUrl = "https://example.com",
+        )
+        assertEquals("WebM", webmItem.displayExt)
+    }
 }

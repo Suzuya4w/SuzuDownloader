@@ -2,6 +2,7 @@ package com.suzu.downloader.ui.viewer
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
@@ -40,43 +41,67 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay5
+import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.browser.BrowserActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,10 +110,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.suzu.downloader.data.network.BoundNetworks
+import com.suzu.downloader.data.network.DualNetworkBinder
+import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,6 +163,8 @@ fun MediaViewerScreen(
     onShare: (MediaSlide) -> Unit,
     modifier: Modifier = Modifier,
     onOpenSourceUrl: ((String) -> Unit)? = null,
+    isStreaming: Boolean = false,
+    headersMap: Map<String, Map<String, String>> = emptyMap(),
 ) {
     if (slides.isEmpty()) {
         Box(
@@ -141,6 +177,84 @@ fun MediaViewerScreen(
                 text = stringResource(R.string.viewer_error_load),
                 color = Color.White,
             )
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val bufferedDurationMs = remember { AtomicLong(0L) }
+    var boundNetworks by remember { mutableStateOf<BoundNetworks?>(null) }
+    val dataSourceFactory = remember(isStreaming) {
+        if (isStreaming) {
+            DualNetworkDataSourceFactory(
+                wifiClient = NetworkClientProvider.defaultClient,
+                cellularClient = null,
+                bufferedDurationMs = bufferedDurationMs,
+                initialHeadersMap = headersMap,
+            )
+        } else null
+    }
+
+    LaunchedEffect(isStreaming) {
+        if (isStreaming) {
+            val isDualEnabled = UserPreferencesRepository.isExperimentalDualNetworkSync(context)
+            if (isDualEnabled) {
+                val networks = DualNetworkBinder.acquireWifiAndCellular(context)
+                if (networks != null) {
+                    boundNetworks = networks
+                    val cellularClient = NetworkClientProvider.buildBoundDownloadClient(networks.cellularNetwork)
+                    dataSourceFactory?.attachCellularClient(cellularClient)
+                }
+            }
+        }
+    }
+
+    DisposableEffect(boundNetworks) {
+        onDispose {
+            try {
+                boundNetworks?.cleanup?.invoke()
+            } catch (_: Exception) {}
+        }
+    }
+
+    if (isStreaming) {
+        var showFileInfo by remember { mutableStateOf(false) }
+        val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+        var activeSlide by remember { mutableStateOf(slides.getOrElse(safeInitialIndex) { slides[0] }) }
+
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            VideoPlayerSlide(
+                slides = slides,
+                initialIndex = safeInitialIndex,
+                isInPiP = isInPiP,
+                onBackPressed = onBackPressed,
+                onPipRequested = onPipRequested,
+                onOpenExternal = { s -> onOpenExternal(s) },
+                onShare = { s -> onShare(s) },
+                onInfoRequested = { s ->
+                    activeSlide = s
+                    showFileInfo = true
+                },
+                isStreaming = true,
+                dataSourceFactory = dataSourceFactory,
+                bufferedDurationMs = bufferedDurationMs,
+                isDualBoostActive = boundNetworks != null,
+                onSlideChanged = { s -> activeSlide = s },
+            )
+
+            if (showFileInfo) {
+                FileInfoBottomSheet(
+                    slide = activeSlide,
+                    onDismiss = { showFileInfo = false },
+                    onOpenUrl = { url ->
+                        onOpenSourceUrl?.invoke(url)
+                    },
+                )
+            }
         }
         return
     }
@@ -233,7 +347,7 @@ fun MediaViewerScreen(
     }
 }
 
-enum class VideoAspectRatio(val resizeMode: Int, @StringRes val labelRes: Int) {
+enum class VideoAspectRatio(val resizeMode: Int, @get:StringRes val labelRes: Int) {
     FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, R.string.player_aspect_fit),
     STRETCH(AspectRatioFrameLayout.RESIZE_MODE_FILL, R.string.player_aspect_stretch),
     ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, R.string.player_aspect_zoom),
@@ -252,11 +366,55 @@ fun VideoPlayerSlide(
     onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    VideoPlayerSlide(
+        slides = listOf(slide),
+        initialIndex = 0,
+        isInPiP = isInPiP,
+        onBackPressed = onBackPressed,
+        onPipRequested = onPipRequested,
+        onOpenExternal = { onOpenExternal() },
+        onShare = { onShare() },
+        onInfoRequested = { onInfoRequested() },
+        forcePause = forcePause,
+        onPlayRequested = onPlayRequested,
+        modifier = modifier,
+        isStreaming = false,
+        dataSourceFactory = null,
+    )
+}
+
+@Composable
+fun VideoPlayerSlide(
+    slides: List<MediaSlide>,
+    initialIndex: Int = 0,
+    isInPiP: Boolean,
+    onBackPressed: () -> Unit,
+    onPipRequested: () -> Unit,
+    onOpenExternal: (MediaSlide) -> Unit,
+    onShare: (MediaSlide) -> Unit,
+    onInfoRequested: (MediaSlide) -> Unit = {},
+    forcePause: Boolean = false,
+    onPlayRequested: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    isStreaming: Boolean = false,
+    dataSourceFactory: DualNetworkDataSourceFactory? = null,
+    bufferedDurationMs: AtomicLong = remember { AtomicLong(0L) },
+    isDualBoostActive: Boolean = false,
+    onSlideChanged: (MediaSlide) -> Unit = {},
+) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = context as? Activity
     var isLandscapeVideo by remember { mutableStateOf(false) }
+
+    val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+    var currentSlideIndex by remember { mutableIntStateOf(safeInitialIndex) }
+    val currentSlide = slides.getOrElse(currentSlideIndex) { slides[0] }
+
+    LaunchedEffect(currentSlideIndex) {
+        onSlideChanged(currentSlide)
+    }
 
     fun toggleFullscreenOrientation() {
         if (activity != null) {
@@ -284,6 +442,9 @@ fun VideoPlayerSlide(
     var aspectRatioMode by remember { mutableStateOf(VideoAspectRatio.FIT) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    var showDualBoostDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showSkipDurationDialog by remember { mutableStateOf(false) }
 
     var brightnessOverlay by remember { mutableStateOf<Int?>(null) }
     var volumeOverlay by remember { mutableStateOf<Int?>(null) }
@@ -310,7 +471,7 @@ fun VideoPlayerSlide(
         }
     }
 
-    LaunchedEffect(slide.mediaUri) {
+    LaunchedEffect(currentSlide.mediaUri) {
         videoScale = 1f
         videoOffset = Offset.Zero
     }
@@ -343,14 +504,61 @@ fun VideoPlayerSlide(
         }
     }
 
-    val exoPlayer = remember(slide.mediaUri) {
-        ExoPlayer.Builder(context).build().apply {
-            val uri = Uri.parse(slide.mediaUri)
-            val mediaItem = MediaItem.fromUri(uri)
-            setMediaItem(mediaItem)
-            repeatMode = Player.REPEAT_MODE_ONE
+    var skipDurationMs by remember {
+        mutableLongStateOf(UserPreferencesRepository.getPlayerSkipDurationMsSync(context))
+    }
+    val skipSeconds = (skipDurationMs / 1000).toInt().coerceAtLeast(1)
+    var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    val exoPlayer = remember {
+        val builder = ExoPlayer.Builder(context)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekBackIncrementMs(skipDurationMs)
+            .setSeekForwardIncrementMs(skipDurationMs)
+        if (isStreaming && dataSourceFactory != null) {
+            val mediaSourceFactory = DefaultMediaSourceFactory(context)
+                .setDataSourceFactory(dataSourceFactory)
+            builder.setMediaSourceFactory(mediaSourceFactory)
+        }
+        builder.build().apply {
+            setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            if (slides.isNotEmpty()) {
+                val mediaItems = slides.map { s ->
+                    val uri = Uri.parse(s.mediaUri)
+                    val item = MediaItem.Builder()
+                        .setUri(uri)
+                        .setMediaId(s.id.toString())
+
+                    val lower = s.mediaUri.lowercase()
+                    when {
+                        lower.contains(".m3u8") || s.platform?.contains("HLS", ignoreCase = true) == true -> {
+                            item.setMimeType(MimeTypes.APPLICATION_M3U8)
+                        }
+                        lower.contains(".mpd") || s.platform?.contains("DASH", ignoreCase = true) == true -> {
+                            item.setMimeType(MimeTypes.APPLICATION_MPD)
+                        }
+                    }
+                    item.build()
+                }
+                setMediaItems(mediaItems, safeInitialIndex, 0L)
+                repeatMode = if (mediaItems.size > 1) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+            }
             prepare()
             playWhenReady = true
+        }
+    }
+
+    var isBoostDisabledState by remember { mutableStateOf(false) }
+
+    // Thread-Safe Buffer Tracking: update AtomicLong setiap 500ms dari Main Thread
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            val buf = exoPlayer.totalBufferedDuration.coerceAtLeast(0L)
+            bufferedDurationMs.set(buf)
+            if (dataSourceFactory?.isBoostDisabled?.get() == true && !isBoostDisabledState) {
+                isBoostDisabledState = true
+            }
+            delay(500)
         }
     }
 
@@ -360,16 +568,47 @@ fun VideoPlayerSlide(
         }
     }
 
+    var hasPrevious by remember { mutableStateOf(false) }
+    var hasNext by remember { mutableStateOf(false) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing) {
+                    playbackErrorMessage = null
+                }
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    playbackErrorMessage = null
                 }
+                hasPrevious = exoPlayer.hasPreviousMediaItem()
+                hasNext = exoPlayer.hasNextMediaItem()
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                val msg = error.message.orEmpty()
+                val cause = error.cause
+                val isHttpTokenError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                    || (cause is HttpDataSource.InvalidResponseCodeException && (cause.responseCode == 403 || cause.responseCode == 410))
+                    || msg.contains("403") || msg.contains("410")
+
+                playbackErrorMessage = if (isHttpTokenError) {
+                    context.getString(R.string.player_error_token_expired)
+                } else {
+                    context.getString(R.string.player_error_playback_failed)
+                }
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val newIndex = exoPlayer.currentMediaItemIndex
+                if (newIndex in slides.indices) {
+                    currentSlideIndex = newIndex
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+                hasPrevious = exoPlayer.hasPreviousMediaItem()
+                hasNext = exoPlayer.hasNextMediaItem()
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -460,13 +699,13 @@ fun VideoPlayerSlide(
                             } else {
                                 val isLeft = offset.x < size.width / 2
                                 if (isLeft) {
-                                    val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
+                                    val newPos = (exoPlayer.currentPosition - skipDurationMs).coerceAtLeast(0L)
                                     exoPlayer.seekTo(newPos)
                                     currentPositionMs = newPos
                                     doubleTapSeekBackward = true
                                 } else {
                                     val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-                                    val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
+                                    val newPos = (exoPlayer.currentPosition + skipDurationMs).coerceAtMost(maxPos)
                                     exoPlayer.seekTo(newPos)
                                     currentPositionMs = newPos
                                     doubleTapSeekForward = true
@@ -571,7 +810,7 @@ fun VideoPlayerSlide(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.VolumeUp,
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(24.dp)
@@ -586,7 +825,7 @@ fun VideoPlayerSlide(
             }
         }
 
-        // Double Tap Feedback Left (-10s)
+        // Double Tap Feedback Left
         if (doubleTapSeekBackward && !isInPiP) {
             Box(
                 modifier = Modifier
@@ -598,14 +837,19 @@ fun VideoPlayerSlide(
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Default.Replay10, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    val replayIcon = when (skipSeconds) {
+                        5 -> Icons.Default.Replay5
+                        30 -> Icons.Default.Replay30
+                        else -> Icons.Default.Replay10
+                    }
+                    Icon(imageVector = replayIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.player_seek_backward), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("-$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Double Tap Feedback Right (+10s)
+        // Double Tap Feedback Right
         if (doubleTapSeekForward && !isInPiP) {
             Box(
                 modifier = Modifier
@@ -617,9 +861,14 @@ fun VideoPlayerSlide(
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.player_seek_forward), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("+$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Forward10, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    val forwardIcon = when (skipSeconds) {
+                        5 -> Icons.Default.Forward5
+                        30 -> Icons.Default.Forward30
+                        else -> Icons.Default.Forward10
+                    }
+                    Icon(imageVector = forwardIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
                 }
             }
         }
@@ -661,8 +910,14 @@ fun VideoPlayerSlide(
                             )
                         }
 
+                        val titleText = if (slides.size > 1) {
+                            "(${currentSlideIndex + 1}/${slides.size}) ${currentSlide.fileName}"
+                        } else {
+                            currentSlide.fileName
+                        }
+
                         Text(
-                            text = slide.fileName,
+                            text = titleText,
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
@@ -672,6 +927,36 @@ fun VideoPlayerSlide(
                                 .weight(1f)
                                 .padding(horizontal = 8.dp),
                         )
+
+                        if (isDualBoostActive && !isBoostDisabledState && dataSourceFactory?.isBoostDisabled?.get() == false) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showDualBoostDialog = true },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bolt,
+                                        contentDescription = "Smart Buffer Boost",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "Dual-Boost",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
 
                         // Aspect Ratio Toggle
                         IconButton(onClick = {
@@ -701,46 +986,106 @@ fun VideoPlayerSlide(
                             )
                         }
 
-                        // Playback Speed Toggle
-                        IconButton(onClick = { showSpeedDialog = true }) {
-                            Text(
-                                text = "${playbackSpeed}x",
-                                color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                            )
-                        }
+                        // Menu Titik Tiga (Overflow Menu) untuk opsi sekunder agar rapi dan tidak terhimpit
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.more_options),
+                                    tint = Color.White,
+                                )
+                            }
 
-                        IconButton(onClick = onPipRequested) {
-                            Icon(
-                                imageVector = Icons.Default.PictureInPictureAlt,
-                                contentDescription = stringResource(R.string.action_pip),
-                                tint = Color.White,
-                            )
-                        }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Kecepatan (${playbackSpeed}x)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Speed,
+                                            contentDescription = null,
+                                            tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showSpeedDialog = true
+                                    },
+                                )
 
-                        IconButton(onClick = onShare) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = stringResource(R.string.action_share),
-                                tint = Color.White,
-                            )
-                        }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.player_skip_duration_title) + " (${skipDurationMs / 1000}s)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.FastForward,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showSkipDurationDialog = true
+                                    },
+                                )
 
-                        IconButton(onClick = onInfoRequested) {
-                            Icon(
-                                imageVector = Icons.Outlined.Info,
-                                contentDescription = stringResource(R.string.action_file_info),
-                                tint = Color.White,
-                            )
-                        }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_pip)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.PictureInPictureAlt,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onPipRequested()
+                                    },
+                                )
 
-                        IconButton(onClick = onOpenExternal) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = stringResource(R.string.action_open_external),
-                                tint = Color.White,
-                            )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_file_info)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onInfoRequested(currentSlide)
+                                    },
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_share)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onShare(currentSlide)
+                                    },
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_open_external)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenExternal(currentSlide)
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -767,15 +1112,36 @@ fun VideoPlayerSlide(
                         }
                     }
 
-                    // Center Play / Pause / Replay / Forward Controls
+                    // Center Play / Pause / Replay / Forward / Next / Previous Controls
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (slides.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    if (exoPlayer.hasPreviousMediaItem()) {
+                                        exoPlayer.seekToPreviousMediaItem()
+                                    }
+                                },
+                                enabled = hasPrevious,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SkipPrevious,
+                                    contentDescription = "Episode Sebelumnya",
+                                    tint = if (hasPrevious) Color.White else Color.White.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = {
-                                val newPos = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
+                                val newPos = (exoPlayer.currentPosition - skipDurationMs).coerceAtLeast(0L)
                                 exoPlayer.seekTo(newPos)
                                 currentPositionMs = newPos
                             },
@@ -783,9 +1149,14 @@ fun VideoPlayerSlide(
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                         ) {
+                            val replayIcon = when (skipSeconds) {
+                                5 -> Icons.Default.Replay5
+                                30 -> Icons.Default.Replay30
+                                else -> Icons.Default.Replay10
+                            }
                             Icon(
-                                imageVector = Icons.Default.Replay10,
-                                contentDescription = "Mundur 10 Detik",
+                                imageVector = replayIcon,
+                                contentDescription = "Mundur $skipSeconds Detik",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -815,7 +1186,7 @@ fun VideoPlayerSlide(
                         IconButton(
                             onClick = {
                                 val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-                                val newPos = (exoPlayer.currentPosition + 10000L).coerceAtMost(maxPos)
+                                val newPos = (exoPlayer.currentPosition + skipDurationMs).coerceAtMost(maxPos)
                                 exoPlayer.seekTo(newPos)
                                 currentPositionMs = newPos
                             },
@@ -823,12 +1194,38 @@ fun VideoPlayerSlide(
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                         ) {
+                            val forwardIcon = when (skipSeconds) {
+                                5 -> Icons.Default.Forward5
+                                30 -> Icons.Default.Forward30
+                                else -> Icons.Default.Forward10
+                            }
                             Icon(
-                                imageVector = Icons.Default.Forward10,
-                                contentDescription = "Maju 10 Detik",
+                                imageVector = forwardIcon,
+                                contentDescription = "Maju $skipSeconds Detik",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
                             )
+                        }
+
+                        if (slides.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    if (exoPlayer.hasNextMediaItem()) {
+                                        exoPlayer.seekToNextMediaItem()
+                                    }
+                                },
+                                enabled = hasNext,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SkipNext,
+                                    contentDescription = "Episode Berikutnya",
+                                    tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
                         }
                     }
 
@@ -903,6 +1300,83 @@ fun VideoPlayerSlide(
             }
         }
 
+        // Error Playback / Token Expired Overlay
+        if (playbackErrorMessage != null && !isInPiP) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Card(
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .fillMaxWidth(0.88f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = playbackErrorMessage ?: "",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val sourcePage = currentSlide.sourceUrl
+                            if (!sourcePage.isNullOrBlank()) {
+                                Button(
+                                    onClick = {
+                                        val intent = BrowserActivity.createIntent(context, sourcePage).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.player_open_source_page),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    playbackErrorMessage = null
+                                    exoPlayer.prepare()
+                                    exoPlayer.play()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_retry),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Speed Selection Dialog
         if (showSpeedDialog) {
             PlaybackSpeedDialog(
@@ -912,6 +1386,186 @@ fun VideoPlayerSlide(
                     exoPlayer.setPlaybackSpeed(spd)
                 },
                 onDismissRequest = { showSpeedDialog = false },
+            )
+        }
+
+        // Dual-Boost Information Dialog (muncul saat badge Dual-Boost ditekan)
+        if (showDualBoostDialog) {
+            AlertDialog(
+                onDismissRequest = { showDualBoostDialog = false },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                },
+                title = {
+                    Text(
+                        text = stringResource(R.string.dual_boost_dialog_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.dual_boost_dialog_status_active),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.dual_boost_dialog_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            lineHeight = 20.sp,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showDualBoostDialog = false },
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(stringResource(R.string.dual_boost_dialog_btn))
+                    }
+                },
+            )
+        }
+
+        // Dialog Pemilihan Durasi Lewati (Skip Duration)
+        if (showSkipDurationDialog) {
+            val skipOptions = listOf(5000L, 10000L, 15000L, 30000L)
+            val isCustomSelected = skipDurationMs !in skipOptions
+            var showCustomInput by remember { mutableStateOf(isCustomSelected) }
+            var customInputText by remember {
+                mutableStateOf(if (isCustomSelected) (skipDurationMs / 1000).toString() else "")
+            }
+
+            AlertDialog(
+                onDismissRequest = { showSkipDurationDialog = false },
+                title = { Text(stringResource(R.string.player_skip_duration_dialog_title)) },
+                text = {
+                    Column {
+                        skipOptions.forEach { durationMs ->
+                            val sec = (durationMs / 1000).toInt()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        skipDurationMs = durationMs
+                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
+                                        showSkipDurationDialog = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                RadioButton(
+                                    selected = (skipDurationMs == durationMs && !showCustomInput),
+                                    onClick = {
+                                        skipDurationMs = durationMs
+                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
+                                        showSkipDurationDialog = false
+                                    },
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.player_skip_seconds_format, sec),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        }
+
+                        // Opsi Kustom
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showCustomInput = true
+                                    if (customInputText.isEmpty()) {
+                                        customInputText = (skipDurationMs / 1000).toString()
+                                    }
+                                }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            RadioButton(
+                                selected = isCustomSelected || showCustomInput,
+                                onClick = {
+                                    showCustomInput = true
+                                    if (customInputText.isEmpty()) {
+                                        customInputText = (skipDurationMs / 1000).toString()
+                                    }
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isCustomSelected && !showCustomInput) {
+                                    "${stringResource(R.string.player_skip_custom)} (${skipDurationMs / 1000}s)"
+                                } else {
+                                    stringResource(R.string.player_skip_custom)
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+
+                        if (showCustomInput) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = customInputText,
+                                    onValueChange = { newText ->
+                                        if (newText.all { it.isDigit() } && newText.length <= 4) {
+                                            customInputText = newText
+                                        }
+                                    },
+                                    label = { Text(stringResource(R.string.player_skip_custom_label)) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        val sec = customInputText.toLongOrNull() ?: 10L
+                                        val validSec = sec.coerceIn(1L, 300L)
+                                        val finalMs = validSec * 1000L
+                                        skipDurationMs = finalMs
+                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, finalMs)
+                                        showSkipDurationDialog = false
+                                    },
+                                    enabled = customInputText.isNotBlank() && (customInputText.toLongOrNull() ?: 0L) > 0,
+                                ) {
+                                    Text(stringResource(R.string.apply))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSkipDurationDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
             )
         }
     }
@@ -1336,10 +1990,13 @@ fun AudioPlayerSlide(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val audioSkipMs = remember { UserPreferencesRepository.getPlayerSkipDurationMsSync(context) }
+            val audioSkipSec = (audioSkipMs / 1000).toInt().coerceAtLeast(1)
+
             IconButton(
                 onClick = {
                     PlaybackService.activePlayer?.let { player ->
-                        val newPos = (player.currentPosition - 10000L).coerceAtLeast(0L)
+                        val newPos = (player.currentPosition - audioSkipMs).coerceAtLeast(0L)
                         player.seekTo(newPos)
                         currentPositionMs = newPos
                     }
@@ -1348,9 +2005,14 @@ fun AudioPlayerSlide(
                     .size(48.dp)
                     .background(Color.White.copy(alpha = 0.1f), CircleShape),
             ) {
+                val replayIcon = when (audioSkipSec) {
+                    5 -> Icons.Default.Replay5
+                    30 -> Icons.Default.Replay30
+                    else -> Icons.Default.Replay10
+                }
                 Icon(
-                    imageVector = Icons.Default.Replay10,
-                    contentDescription = "Mundur 10 Detik",
+                    imageVector = replayIcon,
+                    contentDescription = "Mundur $audioSkipSec Detik",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -1391,7 +2053,7 @@ fun AudioPlayerSlide(
                 onClick = {
                     PlaybackService.activePlayer?.let { player ->
                         val maxPos = if (durationMs > 0) durationMs else player.duration
-                        val newPos = (player.currentPosition + 10000L).coerceAtMost(maxPos)
+                        val newPos = (player.currentPosition + audioSkipMs).coerceAtMost(maxPos)
                         player.seekTo(newPos)
                         currentPositionMs = newPos
                     }
@@ -1400,9 +2062,14 @@ fun AudioPlayerSlide(
                     .size(48.dp)
                     .background(Color.White.copy(alpha = 0.1f), CircleShape),
             ) {
+                val forwardIcon = when (audioSkipSec) {
+                    5 -> Icons.Default.Forward5
+                    30 -> Icons.Default.Forward30
+                    else -> Icons.Default.Forward10
+                }
                 Icon(
-                    imageVector = Icons.Default.Forward10,
-                    contentDescription = "Maju 10 Detik",
+                    imageVector = forwardIcon,
+                    contentDescription = "Maju $audioSkipSec Detik",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )

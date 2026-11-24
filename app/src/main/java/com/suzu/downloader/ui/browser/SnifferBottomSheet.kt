@@ -5,9 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,12 +23,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -46,6 +52,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
+import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.ui.viewer.MediaViewerActivity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +85,7 @@ fun SnifferBottomSheet(
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
+    val queuedItems by StreamPlaylistRepository.playlist.collectAsState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -94,7 +104,10 @@ fun SnifferBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -124,13 +137,42 @@ fun SnifferBottomSheet(
                     }
                 }
 
-                if (items.isNotEmpty()) {
-                    IconButton(onClick = onClearAll) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = stringResource(R.string.sniffer_clear),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (queuedItems.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                MediaViewerActivity.startPlaylist(context)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.sniffer_play_queue, queuedItems.size),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+
+                    if (items.isNotEmpty()) {
+                        IconButton(onClick = onClearAll) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = stringResource(R.string.sniffer_clear),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -171,8 +213,10 @@ fun SnifferBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(items, key = { it.id }) { item ->
+                        val isQueued = queuedItems.any { it.url == item.url }
                         SniffedItemCard(
                             item = item,
+                            isQueued = isQueued,
                             onDownload = { saveToVault ->
                                 onDownload(item, saveToVault)
                             },
@@ -195,10 +239,12 @@ fun SnifferBottomSheet(
 @Composable
 private fun SniffedItemCard(
     item: SniffedMediaItem,
+    isQueued: Boolean = false,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var saveToVault by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
 
@@ -214,56 +260,51 @@ private fun SniffedItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Visual Preview: Thumbnail jika tersedia, atau Icon fallback
-                if (!item.thumbnailUri.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 68.dp, height = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                // Visual Preview: Box thumbnail dengan fallback icon dan duration badge
+                val previewWidth = if (item.isVideo) 68.dp else 48.dp
+                Box(
+                    modifier = Modifier
+                        .size(width = previewWidth, height = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (item.isVideo) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (item.isVideo) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = if (item.isVideo) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                               else MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp),
+                    )
+
+                    if (!item.thumbnailUri.isNullOrBlank()) {
                         AsyncImage(
                             model = item.thumbnailUri,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
                         )
-                        if (!item.formattedDuration.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = Color.Black.copy(alpha = 0.75f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(2.dp),
-                            ) {
-                                Text(
-                                    text = item.formattedDuration!!,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (item.isVideo) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.secondaryContainer
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (item.isVideo) Icons.Default.Videocam else Icons.Default.Audiotrack,
-                            contentDescription = null,
-                            tint = if (item.isVideo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(22.dp),
-                        )
+
+                    if (!item.formattedDuration.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color.Black.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(2.dp),
+                        ) {
+                            Text(
+                                text = item.formattedDuration!!,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                 }
 
@@ -341,7 +382,7 @@ private fun SniffedItemCard(
                         text = item.title,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -351,6 +392,34 @@ private fun SniffedItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (item.pageUrl.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                }
+                                .padding(vertical = 2.dp, horizontal = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.sniffer_open_source_page),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -393,7 +462,65 @@ private fun SniffedItemCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Action Buttons
+            // Streaming / Watch Playlist Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        MediaViewerActivity.startOnlineStream(context, item)
+                    },
+                    modifier = Modifier.weight(1.1f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.sniffer_stream_now),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (isQueued) {
+                            StreamPlaylistRepository.removeItem(item.id)
+                            Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
+                        } else {
+                            StreamPlaylistRepository.addItem(item)
+                            Toast.makeText(context, context.getString(R.string.sniffer_queue_added), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isQueued) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (isQueued) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(if (isQueued) R.string.sniffer_in_queue else R.string.sniffer_add_to_queue),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Download & Copy URL Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -423,7 +550,7 @@ private fun SniffedItemCard(
                         }
                     },
                     enabled = !isSubmitting,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(1.1f),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

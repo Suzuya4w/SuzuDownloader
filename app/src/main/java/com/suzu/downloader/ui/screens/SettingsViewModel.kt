@@ -51,6 +51,10 @@ data class SettingsUiState(
     val downloadThreads: Int = 4,
     val groupByPlatform: Boolean = false,
     val fileNameTemplate: String = com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
+    val experimentalDualNetwork: Boolean = false,
+    val isUpdatingAdblock: Boolean = false,
+    val lastAdblockUpdateTimestamp: Long = 0L,
+    val playerSkipDurationMs: Long = 10000L,
 )
 
 sealed interface SettingsUiEvent {
@@ -69,6 +73,10 @@ class SettingsViewModel(
     private val _isCheckingUpdate = MutableStateFlow(false)
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
     private val _stagingCacheBytes = MutableStateFlow(0L)
+    private val _isUpdatingAdblock = MutableStateFlow(false)
+    private val _lastAdblockUpdateTimestamp = MutableStateFlow(
+        application?.let { UserPreferencesRepository.getLastAdblockUpdateTimestampSync(it) } ?: 0L
+    )
 
     init {
         refreshCacheSize()
@@ -107,6 +115,10 @@ class SettingsViewModel(
         preferencesRepository.downloadThreads,
         preferencesRepository.fileNameTemplate,
         preferencesRepository.autoDetectClipboardEnabled,
+        preferencesRepository.experimentalDualNetwork,
+        _isUpdatingAdblock,
+        _lastAdblockUpdateTimestamp,
+        preferencesRepository.playerSkipDurationMs,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         val igCookie = args[8] as? String
@@ -116,6 +128,10 @@ class SettingsViewModel(
         val threads = args[12] as? Int ?: 4
         val namingTmpl = args[13] as? String ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE
         val autoDetect = args[14] as? Boolean ?: true
+        val dualNet = args[15] as? Boolean ?: false
+        val isUpdatingAdblock = args[16] as? Boolean ?: false
+        val lastAdblockUpdate = args[17] as? Long ?: 0L
+        val skipMs = args[18] as? Long ?: 10000L
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -133,6 +149,10 @@ class SettingsViewModel(
             groupByPlatform = groupByPlat,
             downloadThreads = threads,
             fileNameTemplate = namingTmpl,
+            experimentalDualNetwork = dualNet,
+            isUpdatingAdblock = isUpdatingAdblock,
+            lastAdblockUpdateTimestamp = lastAdblockUpdate,
+            playerSkipDurationMs = skipMs,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -148,6 +168,10 @@ class SettingsViewModel(
             downloadThreads = application?.let { UserPreferencesRepository.getDownloadThreadsSync(it) } ?: 4,
             fileNameTemplate = application?.let { UserPreferencesRepository.getFileNameTemplateSync(it) } ?: com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
             autoDetectClipboardEnabled = application?.let { UserPreferencesRepository.isAutoDetectClipboardSync(it) } ?: true,
+            experimentalDualNetwork = application?.let { UserPreferencesRepository.isExperimentalDualNetworkSync(it) } ?: false,
+            isUpdatingAdblock = false,
+            lastAdblockUpdateTimestamp = application?.let { UserPreferencesRepository.getLastAdblockUpdateTimestampSync(it) } ?: 0L,
+            playerSkipDurationMs = application?.let { UserPreferencesRepository.getPlayerSkipDurationMsSync(it) } ?: 10000L,
         ),
     )
 
@@ -178,6 +202,12 @@ class SettingsViewModel(
     fun setAutoDetectClipboardEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setAutoDetectClipboardEnabled(enabled)
+        }
+    }
+
+    fun setExperimentalDualNetwork(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setExperimentalDualNetwork(enabled)
         }
     }
 
@@ -218,6 +248,28 @@ class SettingsViewModel(
         }
     }
 
+    fun updateAdblockFilters() {
+        viewModelScope.launch {
+            if (_isUpdatingAdblock.value) return@launch
+            _isUpdatingAdblock.value = true
+            try {
+                val app = application ?: return@launch
+                val result = com.suzu.downloader.adblock.BraveAdblockManager.getInstance(app).updateFilterLists(app)
+                if (result.isSuccess) {
+                    val count = result.getOrNull() ?: 0
+                    val now = System.currentTimeMillis()
+                    _lastAdblockUpdateTimestamp.value = now
+                    _uiEvent.emit(SettingsUiEvent.ShowToast("Filter Adblock berhasil diperbarui ($count aturan)"))
+                } else {
+                    val msg = result.exceptionOrNull()?.message ?: "Gagal memperbarui filter"
+                    _uiEvent.emit(SettingsUiEvent.ShowToast("Gagal memperbarui filter: $msg"))
+                }
+            } finally {
+                _isUpdatingAdblock.value = false
+            }
+        }
+    }
+
     fun setDownloadOnlyWifi(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setDownloadOnlyWifi(enabled)
@@ -243,6 +295,7 @@ class SettingsViewModel(
             for (file in existingOnDisk) {
                 if (!downloadRepository.existsByFileName(file.fileName)) {
                     val restoredUrl = DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
+                        ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
                     val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
                     downloadRepository.insert(fileToInsert)
                     restoredCount++
@@ -401,6 +454,12 @@ class SettingsViewModel(
             }.onFailure {
                 _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.restore_failed))
             }
+        }
+    }
+
+    fun setPlayerSkipDurationMs(durationMs: Long) {
+        viewModelScope.launch {
+            preferencesRepository.setPlayerSkipDurationMs(durationMs)
         }
     }
 

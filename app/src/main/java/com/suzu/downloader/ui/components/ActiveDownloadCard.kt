@@ -267,11 +267,16 @@ fun ActiveDownloadCard(
                         else -> null
                     }
 
+                    val speedText = task.speed?.takeIf { it.isNotBlank() }
                     val statusText = when {
                         task.isScheduled -> task.status
                         task.isQueued -> task.status
                         task.isPaused -> if (sizeText != null) "${task.status} • $sizeText" else task.status
-                        sizeText != null -> "${stringResource(R.string.notification_downloading)} $sizeText"
+                        sizeText != null -> {
+                            val base = "${stringResource(R.string.notification_downloading)} $sizeText"
+                            if (speedText != null) "$base • $speedText" else base
+                        }
+                        speedText != null -> "${task.status} • $speedText"
                         else -> task.status
                     }
 

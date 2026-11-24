@@ -36,6 +36,8 @@ class MediaViewerActivity : ComponentActivity() {
     private var wasInPiP = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
+    private var isStreamingActive = false
+    private val streamHeadersMap = mutableMapOf<String, Map<String, String>>()
 
     companion object {
         const val EXTRA_ITEM_ID = "extra_item_id"
@@ -47,6 +49,10 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_THUMBNAIL_URI = "extra_thumbnail_uri"
         const val EXTRA_TIMESTAMP = "extra_timestamp"
         const val EXTRA_FILE_SIZE = "extra_file_size"
+        const val EXTRA_IS_STREAMING = "extra_is_streaming"
+        const val EXTRA_STREAM_HEADERS_JSON = "extra_stream_headers_json"
+        const val EXTRA_PLAYLIST_MODE = "extra_playlist_mode"
+        const val EXTRA_INITIAL_PLAYLIST_INDEX = "extra_initial_playlist_index"
 
         fun start(context: Context, item: DownloadHistoryItem) {
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
@@ -59,6 +65,47 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_THUMBNAIL_URI, item.thumbnailUri)
                 putExtra(EXTRA_TIMESTAMP, item.timestamp)
                 putExtra(EXTRA_FILE_SIZE, item.totalBytes)
+                putExtra(EXTRA_IS_STREAMING, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+
+        fun startOnlineStream(context: Context, item: com.suzu.downloader.sniffer.SniffedMediaItem) {
+            val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM_ID, item.id.hashCode().toLong())
+                putExtra(EXTRA_FILE_NAME, item.title)
+                putExtra(EXTRA_MEDIA_URI, item.url)
+                putExtra(EXTRA_IS_VIDEO, item.isVideo)
+                putExtra(EXTRA_SOURCE_PLATFORM, item.displayExt)
+                putExtra(EXTRA_SOURCE_URL, item.pageUrl)
+                putExtra(EXTRA_THUMBNAIL_URI, item.thumbnailUri)
+                putExtra(EXTRA_TIMESTAMP, item.timestamp)
+                putExtra(EXTRA_FILE_SIZE, item.sizeBytes ?: 0L)
+                putExtra(EXTRA_IS_STREAMING, true)
+                putExtra(EXTRA_STREAM_HEADERS_JSON, item.headersJson)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+
+        fun startPlaylist(context: Context, initialIndex: Int = 0) {
+            val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
+            if (playlist.isEmpty()) return
+            val initialItem = playlist.getOrNull(initialIndex) ?: playlist.first()
+            val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM_ID, initialItem.id.hashCode().toLong())
+                putExtra(EXTRA_FILE_NAME, initialItem.title)
+                putExtra(EXTRA_MEDIA_URI, initialItem.url)
+                putExtra(EXTRA_IS_VIDEO, initialItem.isVideo)
+                putExtra(EXTRA_SOURCE_PLATFORM, initialItem.displayExt)
+                putExtra(EXTRA_SOURCE_URL, initialItem.pageUrl)
+                putExtra(EXTRA_THUMBNAIL_URI, initialItem.thumbnailUri)
+                putExtra(EXTRA_TIMESTAMP, initialItem.timestamp)
+                putExtra(EXTRA_FILE_SIZE, initialItem.sizeBytes ?: 0L)
+                putExtra(EXTRA_IS_STREAMING, true)
+                putExtra(EXTRA_PLAYLIST_MODE, true)
+                putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, initialIndex)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -77,6 +124,12 @@ class MediaViewerActivity : ComponentActivity() {
         val thumbnailUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
         val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
         val fileSize = intent.getLongExtra(EXTRA_FILE_SIZE, 0L)
+        val isStreaming = intent.getBooleanExtra(EXTRA_IS_STREAMING, false)
+        isStreamingActive = isStreaming
+        val isPlaylistMode = intent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
+        val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
+        val initialPlaylistIndex = intent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
+        streamHeadersMap.clear()
 
         isVideoSlide = isVideo
 
@@ -95,78 +148,108 @@ class MediaViewerActivity : ComponentActivity() {
         slidesState = listOf(fallbackSlide)
         initialIndexState = 0
 
-        val clickedMime = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
-        val isClickedAudio = !isVideo && clickedMime.startsWith("audio")
-
-        // Ambil slide saudara jika berasal dari postingan carousel yang sama.
-        // HANYA kelompokkan file yang sejenis (gambar dengan gambar, atau video dengan video).
-        // File audio TIDAK BOLEH dicampur ke dalam carousel slide gambar/video!
-        if (!isClickedAudio) {
-            lifecycleScope.launch {
-                val siblings = withContext(Dispatchers.IO) {
-                    try {
-                        val dao = AppDatabase.getInstance(applicationContext).downloadHistoryDao()
-                        val fromUrl = if (!sourceUrl.isNullOrBlank()) {
-                            dao.getCompletedBySourceUrl(sourceUrl)
-                        } else emptyList()
-
-                        if (fromUrl.size > 1) {
-                            fromUrl
-                        } else {
-                            // Cek pola nama file carousel jika sourceUrl null (misal pasca reinstall)
-                            val nameWithoutExt = fileName.substringBeforeLast('.')
-                            val carouselRegex = Regex("""^(.*)_(?:slide_)?\d+$""", RegexOption.IGNORE_CASE)
-                            val match = carouselRegex.find(nameWithoutExt)
-                            if (match != null) {
-                                val basePrefix = match.groupValues[1]
-                                dao.getAllHistoryList().filter { entity ->
-                                    entity.status == "COMPLETED" &&
-                                    entity.fileName.substringBeforeLast('.').startsWith(basePrefix, ignoreCase = true)
-                                }
-                            } else {
-                                fromUrl
-                            }
-                        }
-                    } catch (_: Exception) {
-                        emptyList()
+        if (isPlaylistMode) {
+            val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
+            if (playlist.isNotEmpty()) {
+                val slideList = playlist.map { sniffed ->
+                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
+                    if (hMap.isNotEmpty()) {
+                        streamHeadersMap[sniffed.url] = hMap
                     }
+                    MediaSlide(
+                        id = sniffed.id.hashCode().toLong(),
+                        fileName = sniffed.title,
+                        mediaUri = sniffed.url,
+                        isVideo = sniffed.isVideo,
+                        thumbnailUri = sniffed.thumbnailUri,
+                        platform = sniffed.displayExt,
+                        sourceUrl = sniffed.pageUrl,
+                        timestamp = sniffed.timestamp,
+                        fileSize = sniffed.sizeBytes ?: 0L,
+                    )
                 }
+                slidesState = slideList
+                initialIndexState = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
+            }
+        } else if (isStreaming) {
+            val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(streamHeadersJson)
+            if (hMap.isNotEmpty()) {
+                streamHeadersMap[mediaUri] = hMap
+            }
+        } else {
+            val clickedMime = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
+            val isClickedAudio = !isVideo && clickedMime.startsWith("audio")
 
-                // Filter agar hanya menyertakan jenis media yang sama persis dengan yang sedang dibuka
-                val matchingSiblings = siblings.filter { entity ->
-                    val entityMime = DownloadFormatUtils.resolveMimeType(entity.fileName, entity.isVideo)
-                    val isEntityAudio = !entity.isVideo && entityMime.startsWith("audio")
-                    if (isVideo) {
-                        entity.isVideo
-                    } else {
-                        // Gambar: bukan video dan bukan file audio
-                        !entity.isVideo && !isEntityAudio
-                    }
-                }.sortedWith(compareBy { entity ->
-                    val nameWithoutExt = entity.fileName.substringBeforeLast('.')
-                    val regex = Regex("""\d+$""")
-                    regex.find(nameWithoutExt)?.value?.toIntOrNull() ?: 0
-                })
+            // Ambil slide saudara jika berasal dari postingan carousel yang sama.
+            // HANYA kelompokkan file yang sejenis (gambar dengan gambar, atau video dengan video).
+            // File audio TIDAK BOLEH dicampur ke dalam carousel slide gambar/video!
+            if (!isClickedAudio) {
+                lifecycleScope.launch {
+                    val siblings = withContext(Dispatchers.IO) {
+                        try {
+                            val dao = AppDatabase.getInstance(applicationContext).downloadHistoryDao()
+                            val fromUrl = if (!sourceUrl.isNullOrBlank()) {
+                                dao.getCompletedBySourceUrl(sourceUrl)
+                            } else emptyList()
 
-                if (matchingSiblings.size > 1) {
-                    val slideList = matchingSiblings.map { entity ->
-                        MediaSlide(
-                            id = entity.id,
-                            fileName = entity.fileName,
-                            mediaUri = entity.mediaUri,
-                            isVideo = entity.isVideo,
-                            thumbnailUri = entity.thumbnailUri,
-                            platform = entity.platform,
-                            sourceUrl = entity.sourceUrl,
-                            timestamp = entity.timestamp,
-                            fileSize = entity.totalBytes,
-                        )
+                            if (fromUrl.size > 1) {
+                                fromUrl
+                            } else {
+                                // Cek pola nama file carousel jika sourceUrl null (misal pasca reinstall)
+                                val nameWithoutExt = fileName.substringBeforeLast('.')
+                                val carouselRegex = Regex("""^(.*)_(?:slide_)?\d+$""", RegexOption.IGNORE_CASE)
+                                val match = carouselRegex.find(nameWithoutExt)
+                                if (match != null) {
+                                    val basePrefix = match.groupValues[1]
+                                    dao.getAllHistoryList().filter { entity ->
+                                        entity.status == "COMPLETED" &&
+                                        entity.fileName.substringBeforeLast('.').startsWith(basePrefix, ignoreCase = true)
+                                    }
+                                } else {
+                                    fromUrl
+                                }
+                            }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
                     }
-                    val foundIndex = slideList.indexOfFirst {
-                        it.id == itemId || it.fileName.equals(fileName, ignoreCase = true)
-                    }.coerceAtLeast(0)
-                    slidesState = slideList
-                    initialIndexState = foundIndex
+
+                    // Filter agar hanya menyertakan jenis media yang sama persis dengan yang sedang dibuka
+                    val matchingSiblings = siblings.filter { entity ->
+                        val entityMime = DownloadFormatUtils.resolveMimeType(entity.fileName, entity.isVideo)
+                        val isEntityAudio = !entity.isVideo && entityMime.startsWith("audio")
+                        if (isVideo) {
+                            entity.isVideo
+                        } else {
+                            // Gambar: bukan video dan bukan file audio
+                            !entity.isVideo && !isEntityAudio
+                        }
+                    }.sortedWith(compareBy { entity ->
+                        val nameWithoutExt = entity.fileName.substringBeforeLast('.')
+                        val regex = Regex("""\d+$""")
+                        regex.find(nameWithoutExt)?.value?.toIntOrNull() ?: 0
+                    })
+
+                    if (matchingSiblings.size > 1) {
+                        val slideList = matchingSiblings.map { entity ->
+                            MediaSlide(
+                                id = entity.id,
+                                fileName = entity.fileName,
+                                mediaUri = entity.mediaUri,
+                                isVideo = entity.isVideo,
+                                thumbnailUri = entity.thumbnailUri,
+                                platform = entity.platform,
+                                sourceUrl = entity.sourceUrl,
+                                timestamp = entity.timestamp,
+                                fileSize = entity.totalBytes,
+                            )
+                        }
+                        val foundIndex = slideList.indexOfFirst {
+                            it.id == itemId || it.fileName.equals(fileName, ignoreCase = true)
+                        }.coerceAtLeast(0)
+                        slidesState = slideList
+                        initialIndexState = foundIndex
+                    }
                 }
             }
         }
@@ -182,6 +265,8 @@ class MediaViewerActivity : ComponentActivity() {
                     onOpenExternal = { slide -> openInExternalApp(slide) },
                     onShare = { slide -> shareMedia(slide) },
                     onOpenSourceUrl = { url -> openSourceUrl(url) },
+                    isStreaming = isStreaming,
+                    headersMap = streamHeadersMap,
                 )
             }
         }
@@ -230,7 +315,7 @@ class MediaViewerActivity : ComponentActivity() {
         if (url.isBlank()) return
         try {
             isNavigatingAway = true
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = com.suzu.downloader.ui.browser.BrowserActivity.createIntent(this, url).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
@@ -265,6 +350,21 @@ class MediaViewerActivity : ComponentActivity() {
             return
         }
 
+        val isHttp = slide.mediaUri.startsWith("http://", ignoreCase = true) ||
+                slide.mediaUri.startsWith("https://", ignoreCase = true)
+
+        // Pengaman: Tautan streaming bertoken/anti-hotlink CDN tidak dapat diputar di pemutar eksternal
+        if (isStreamingActive || isHttp) {
+            val lower = slide.mediaUri.lowercase()
+            val hasTokenOrCdn = lower.contains("token=") || lower.contains("expiry=") ||
+                    lower.contains("cloudatacdn") || lower.contains("nekopoi") ||
+                    streamHeadersMap.isNotEmpty()
+            if (hasTokenOrCdn) {
+                Toast.makeText(this, locContext.getString(R.string.stream_external_unsupported_warning), Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+
         try {
             isNavigatingAway = true
             val rawUri = Uri.parse(slide.mediaUri)
@@ -292,25 +392,45 @@ class MediaViewerActivity : ComponentActivity() {
         val locContext = LocaleHelper.getLocalizedContext(this)
         if (slide.mediaUri.isBlank()) return
 
+        val isHttp = slide.mediaUri.startsWith("http://", ignoreCase = true) ||
+                slide.mediaUri.startsWith("https://", ignoreCase = true)
+
         try {
             isNavigatingAway = true
-            val rawUri = Uri.parse(slide.mediaUri)
-            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
-                val file = File(rawUri.path.orEmpty())
-                if (file.exists()) {
-                    FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            if (isHttp || isStreamingActive) {
+                // Pengaman mode streaming: bagikan sebagai URL teks agar tidak crash / ditolak intent
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, slide.fileName)
+                    val shareText = if (slide.fileName.isNotBlank()) {
+                        "${slide.fileName}\n${slide.mediaUri}"
+                    } else {
+                        slide.mediaUri
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                startActivity(
+                    Intent.createChooser(shareIntent, locContext.getString(R.string.stream_share_link))
+                )
+            } else {
+                val rawUri = Uri.parse(slide.mediaUri)
+                val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                    val file = File(rawUri.path.orEmpty())
+                    if (file.exists()) {
+                        FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                    } else rawUri
                 } else rawUri
-            } else rawUri
 
-            val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(
+                    Intent.createChooser(shareIntent, locContext.getString(R.string.share_media))
+                )
             }
-            startActivity(
-                Intent.createChooser(shareIntent, locContext.getString(R.string.share_media))
-            )
         } catch (_: Exception) {
             isNavigatingAway = false
             Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()

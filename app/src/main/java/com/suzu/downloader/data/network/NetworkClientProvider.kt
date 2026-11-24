@@ -161,4 +161,27 @@ object NetworkClientProvider {
             null
         }
     }
+
+    /**
+     * Membangun OkHttpClient yang terikat secara eksklusif ke suatu antarmuka jaringan fisik
+     * (misal Wi-Fi atau Seluler) untuk mendukung Multi-Channel Bonding / Dual Network Acceleration.
+     */
+    fun buildBoundDownloadClient(network: android.net.Network): OkHttpClient {
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(20L, TimeUnit.SECONDS)
+            .readTimeout(60L, TimeUnit.SECONDS)
+            .writeTimeout(60L, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .cookieJar(cookieJar)
+            .socketFactory(network.socketFactory)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    return network.getAllByName(hostname).toList()
+                }
+            })
+            .addInterceptor(UserAgentInterceptor())
+
+        return builder.build()
+    }
 }

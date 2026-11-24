@@ -20,8 +20,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -41,6 +44,8 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -56,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -65,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -73,6 +80,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +98,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
@@ -101,6 +110,13 @@ import com.suzu.downloader.data.model.getFileSizeBytes
 import com.suzu.downloader.data.model.mediaTypeCategory
 import com.suzu.downloader.data.preferences.HistorySortMode
 import com.suzu.downloader.data.preferences.HistoryViewMode
+import com.suzu.downloader.data.repository.StreamPlaylistRepository
+import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.StreamUrlResolver
+import com.suzu.downloader.sniffer.WebMediaSniffer
+import com.suzu.downloader.ui.browser.BrowserActivity
 import com.suzu.downloader.ui.components.ActiveDownloadCard
 import com.suzu.downloader.ui.components.BatchDownloadDialog
 import com.suzu.downloader.ui.components.DateGroupHeader
@@ -110,17 +126,20 @@ import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
-import com.suzu.downloader.ui.browser.BrowserActivity
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
 import com.suzu.downloader.ui.components.SpotlightHistoryItemDialog
 import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
+import com.suzu.downloader.ui.components.WatchQueueBottomSheet
+import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import com.suzu.downloader.util.BiometricHelper
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.DateFormatter
+import kotlinx.coroutines.launch
 
 enum class HistoryGroupMode {
     DATE,
@@ -191,6 +210,9 @@ fun HomeScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var isShowingWatchQueueSheet by remember { mutableStateOf(false) }
+    var isStreamResolving by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -467,19 +489,130 @@ fun HomeScreen(
                 UrlInputSection(
                     urlText = urlText,
                     onUrlChange = { urlText = it },
+                    onOpenWatchQueue = { isShowingWatchQueueSheet = true },
                     onDownloadClick = { url, isAudioOnly ->
                         val urls = com.suzu.downloader.util.UrlExtractor.extractUrls(url).ifEmpty { listOf(url) }
-                        onPreparePreview(urls, isAudioOnly, false)
+                        if (urls.any { PlatformDetector.isLiveStreamUrl(it) }) {
+                            Toast.makeText(context, context.getString(R.string.error_live_stream_not_supported), Toast.LENGTH_LONG).show()
+                        } else {
+                            onPreparePreview(urls, isAudioOnly, false)
+                        }
                     },
                     onBatchDownloadClick = { urls, isAudioOnly ->
-                        onPreparePreview(urls, isAudioOnly, false)
+                        if (urls.any { PlatformDetector.isLiveStreamUrl(it) }) {
+                            Toast.makeText(context, context.getString(R.string.error_live_stream_not_supported), Toast.LENGTH_LONG).show()
+                        } else {
+                            onPreparePreview(urls, isAudioOnly, false)
+                        }
                     },
                     onScheduleClick = { urls, isAudioOnly ->
-                        onPreparePreview(urls, isAudioOnly, true)
+                        if (urls.any { PlatformDetector.isLiveStreamUrl(it) }) {
+                            Toast.makeText(context, context.getString(R.string.error_live_stream_not_supported), Toast.LENGTH_LONG).show()
+                        } else {
+                            onPreparePreview(urls, isAudioOnly, true)
+                        }
+                    },
+                    onStreamClick = { streamUrl ->
+                        coroutineScope.launch {
+                            isStreamResolving = true
+                            when (val res = StreamUrlResolver.resolveStreamItem(context, streamUrl)) {
+                                is StreamUrlResolver.ResolveResult.Success -> {
+                                    MediaViewerActivity.startOnlineStream(context, res.sniffedItem)
+                                }
+                                is StreamUrlResolver.ResolveResult.LiveNotSupported -> {
+                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                }
+                                is StreamUrlResolver.ResolveResult.ImageContent -> {
+                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                }
+                                is StreamUrlResolver.ResolveResult.Error -> {
+                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            isStreamResolving = false
+                        }
                     },
                 )
 
-                if (isExtracting) {
+                val watchQueue by StreamPlaylistRepository.playlist.collectAsState()
+                if (watchQueue.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { isShowingWatchQueueSheet = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f, fill = false),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.watch_queue_indicator, watchQueue.size),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        MediaViewerActivity.startPlaylist(context, 0)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.watch_queue_play),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        StreamPlaylistRepository.clearPlaylist()
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.watch_queue_clear),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isExtracting || isStreamResolving) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -494,7 +627,11 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = stringResource(R.string.checking_media_info),
+                            text = if (isStreamResolving) {
+                                stringResource(R.string.watch_queue_resolving)
+                            } else {
+                                stringResource(R.string.checking_media_info)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1419,6 +1556,12 @@ fun HomeScreen(
                 onOpenExternal(item)
                 spotlightHistoryItem = null
             },
+        )
+    }
+
+    if (isShowingWatchQueueSheet) {
+        WatchQueueBottomSheet(
+            onDismissRequest = { isShowingWatchQueueSheet = false },
         )
     }
 }

@@ -94,12 +94,16 @@ object SnifferMetadataResolver {
         }
 
         // 3. Jika berkas video biner langsung (.mp4, .mkv, .webm), gunakan MediaMetadataRetriever berbatas waktu
-        if (item.isVideo && !item.isHls && !item.isDash && (quality == null || thumbnailUri.isNullOrBlank() || durationMs == null)) {
+        val hasLocalThumbnail = !thumbnailUri.isNullOrBlank() &&
+                !thumbnailUri.startsWith("http://", ignoreCase = true) &&
+                !thumbnailUri.startsWith("https://", ignoreCase = true)
+
+        if (item.isVideo && !item.isHls && !item.isDash && (quality == null || !hasLocalThumbnail || durationMs == null)) {
             val probed = probeMediaMetadataRetriever(context, item)
             if (probed != null) {
                 if (quality == null && probed.quality != null) quality = probed.quality
                 if (durationMs == null && probed.durationMs != null) durationMs = probed.durationMs
-                if (thumbnailUri.isNullOrBlank() && probed.thumbnailUri != null) thumbnailUri = probed.thumbnailUri
+                if (probed.thumbnailUri != null) thumbnailUri = probed.thumbnailUri
             }
         }
 
@@ -200,7 +204,13 @@ object SnifferMetadataResolver {
             } else null
 
             var thumbPath: String? = null
-            val bitmap = retriever.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val bitmap = try {
+                retriever.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime()
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+            } catch (_: Throwable) {
+                null
+            }
             if (bitmap != null) {
                 val stagingDir = File(context.externalCacheDir ?: context.cacheDir, "staging").apply {
                     if (!exists()) mkdirs()

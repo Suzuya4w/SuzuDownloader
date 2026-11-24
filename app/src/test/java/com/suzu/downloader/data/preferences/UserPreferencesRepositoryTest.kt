@@ -31,4 +31,9 @@ class UserPreferencesRepositoryTest {
     fun defaultFileNameTemplate_isSuzuPlatformTitleTimestamp() {
         assertEquals("Suzu_{platform}_{title}_{timestamp}", UserPreferencesRepository.DEFAULT_FILE_NAME_TEMPLATE)
     }
+
+    @Test
+    fun defaultPlayerSkipDurationMs_is10Seconds() {
+        assertEquals(10000L, UserPreferencesRepository.DEFAULT_PLAYER_SKIP_DURATION_MS)
+    }
 }

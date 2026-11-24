@@ -61,6 +61,59 @@ class UserPreferencesRepository(
         const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
         private const val KEY_GROUP_BY_PLATFORM = "group_by_platform"
         private const val KEY_AUTO_DETECT_CLIPBOARD = "auto_detect_clipboard"
+        private const val KEY_EXPERIMENTAL_DUAL_NETWORK = "experimental_dual_network"
+        private const val KEY_LAST_ADBLOCK_UPDATE = "last_adblock_update_timestamp"
+        private const val KEY_PLAYER_SKIP_DURATION_MS = "player_skip_duration_ms"
+        const val DEFAULT_PLAYER_SKIP_DURATION_MS = 10000L
+
+        fun getPlayerSkipDurationMsSync(context: Context): Long {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getLong(KEY_PLAYER_SKIP_DURATION_MS, DEFAULT_PLAYER_SKIP_DURATION_MS)
+            } catch (_: Exception) {
+                DEFAULT_PLAYER_SKIP_DURATION_MS
+            }
+        }
+
+        fun savePlayerSkipDurationMsSync(context: Context, durationMs: Long) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_PLAYER_SKIP_DURATION_MS, durationMs).apply()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun getLastAdblockUpdateTimestampSync(context: Context): Long {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getLong(KEY_LAST_ADBLOCK_UPDATE, 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+
+        fun saveLastAdblockUpdateTimestampSync(context: Context, timestamp: Long) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_LAST_ADBLOCK_UPDATE, timestamp).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isExperimentalDualNetworkSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_EXPERIMENTAL_DUAL_NETWORK, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveExperimentalDualNetworkSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_EXPERIMENTAL_DUAL_NETWORK, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun isAutoDetectClipboardSync(context: Context): Boolean {
             return try {
@@ -338,6 +391,8 @@ class UserPreferencesRepository(
         val DOWNLOAD_THREADS = intPreferencesKey("download_threads")
         val GROUP_BY_PLATFORM = booleanPreferencesKey("group_by_platform")
         val FILE_NAME_TEMPLATE = stringPreferencesKey("file_name_template")
+        val EXPERIMENTAL_DUAL_NETWORK = booleanPreferencesKey("experimental_dual_network")
+        val PLAYER_SKIP_DURATION_MS = longPreferencesKey("player_skip_duration_ms")
     }
 
     val themeMode: Flow<AppThemeMode> = dataStore.data
@@ -642,6 +697,46 @@ class UserPreferencesRepository(
         context?.let { saveFileNameTemplateSync(it, sanitized) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.FILE_NAME_TEMPLATE] = sanitized
+        }
+    }
+
+    val experimentalDualNetwork: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.EXPERIMENTAL_DUAL_NETWORK]
+                ?: (context?.let { isExperimentalDualNetworkSync(it) } ?: false)
+        }
+
+    suspend fun setExperimentalDualNetwork(enabled: Boolean) {
+        context?.let { saveExperimentalDualNetworkSync(it, enabled) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EXPERIMENTAL_DUAL_NETWORK] = enabled
+        }
+    }
+
+    val playerSkipDurationMs: Flow<Long> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.PLAYER_SKIP_DURATION_MS]
+                ?: (context?.let { getPlayerSkipDurationMsSync(it) } ?: DEFAULT_PLAYER_SKIP_DURATION_MS)
+        }
+
+    suspend fun setPlayerSkipDurationMs(durationMs: Long) {
+        context?.let { savePlayerSkipDurationMsSync(it, durationMs) }
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.PLAYER_SKIP_DURATION_MS] = durationMs
         }
     }
 }

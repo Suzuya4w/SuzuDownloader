@@ -5,9 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -495,6 +497,7 @@ class DashDownloadEngine(
 
         rep.segments.mapIndexed { index, seg ->
             async(Dispatchers.IO) {
+                coroutineContext.ensureActive()
                 val segFile = File(targetDir, "seg_%05d.tmp".format(index))
                 // Jika segmen sudah terunduh pada iterasi checkpoint sebelumnya, lanjutkan tanpa re-download
                 if (segFile.exists() && segFile.length() > 0) {
@@ -589,6 +592,7 @@ class DashDownloadEngine(
                 val buffer = ByteArray(16384)
                 var bytesRead: Int
                 while (input.read(buffer).also { bytesRead = it } != -1) {
+                    coroutineContext.ensureActive()
                     BandwidthLimiter.global.acquire(bytesRead)
                     output.write(buffer, 0, bytesRead)
                 }

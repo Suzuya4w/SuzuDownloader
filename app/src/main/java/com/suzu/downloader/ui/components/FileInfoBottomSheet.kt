@@ -184,8 +184,18 @@ fun FileInfoBottomSheet(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var fileInfo by remember(fileName, mediaUri) { mutableStateOf<MediaFileInfo?>(null) }
-    var isLoading by remember(fileName, mediaUri) { mutableStateOf(true) }
+    var fileInfo by remember(fileName, mediaUri) {
+        mutableStateOf(
+            getInitialMediaFileInfo(
+                context = context,
+                fileName = fileName,
+                mediaUri = mediaUri,
+                isVideo = isVideo,
+                timestamp = timestamp,
+                totalBytes = totalBytes,
+            )
+        )
+    }
 
     var checksumResult by remember(fileName, mediaUri) { mutableStateOf<ChecksumResult?>(null) }
     var isCalculatingChecksum by remember(fileName, mediaUri) { mutableStateOf(false) }
@@ -196,8 +206,7 @@ fun FileInfoBottomSheet(
     var showMoveToVaultConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
 
     LaunchedEffect(fileName, mediaUri) {
-        isLoading = true
-        fileInfo = extractMediaFileInfo(
+        val updated = extractMediaFileInfo(
             context = context,
             fileName = fileName,
             mediaUri = mediaUri,
@@ -205,7 +214,7 @@ fun FileInfoBottomSheet(
             timestamp = timestamp,
             totalBytes = totalBytes,
         )
-        isLoading = false
+        fileInfo = updated
     }
 
     ModalBottomSheet(
@@ -305,15 +314,13 @@ fun FileInfoBottomSheet(
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (fileInfo != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = fileInfo!!.formattedSize,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = fileInfo.formattedSize,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -322,20 +329,10 @@ fun FileInfoBottomSheet(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
-                }
-            } else if (fileInfo != null) {
-                val info = fileInfo!!
+            val info = fileInfo
 
-                // Details List
-                Column(
+            // Details List
+            Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -383,6 +380,7 @@ fun FileInfoBottomSheet(
                         sourceUrl
                     } else {
                         DownloadFormatUtils.resolveUrlFromFileName(fileName)
+                            ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(fileName)
                     }
 
                     if (!effectiveSourceUrl.isNullOrBlank()) {
@@ -542,7 +540,6 @@ fun FileInfoBottomSheet(
                 }
             }
         }
-    }
 
     if (showExportConfirmDialog) {
         AlertDialog(
@@ -880,6 +877,34 @@ private fun InfoItemRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
+}
+
+fun getInitialMediaFileInfo(
+    context: Context,
+    fileName: String,
+    mediaUri: String,
+    isVideo: Boolean,
+    timestamp: Long,
+    totalBytes: Long,
+): MediaFileInfo {
+    val mimeType = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
+    val formattedDate = if (timestamp > 0) {
+        val locale = LocaleHelper.getLocale(UserPreferencesRepository.getAppLanguageSync(context))
+        SimpleDateFormat("d MMMM yyyy, HH:mm", locale).format(Date(timestamp))
+    } else null
+    val storagePath = if (mediaUri.startsWith("content://com.android.externalstorage.documents/")) {
+        UserPreferencesRepository.getReadablePathFromTreeUri(mediaUri)
+    } else {
+        MediaStoreManager.resolveRelativeSubDir(fileName, isVideo) + "/" + fileName
+    }
+    return MediaFileInfo(
+        formattedSize = DownloadFormatUtils.formatBytes(totalBytes),
+        mimeType = mimeType,
+        resolution = null,
+        duration = null,
+        storagePath = storagePath,
+        formattedDate = formattedDate,
+    )
 }
 
 suspend fun extractMediaFileInfo(

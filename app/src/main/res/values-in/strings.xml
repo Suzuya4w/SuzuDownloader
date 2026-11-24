@@ -240,6 +240,7 @@
     <string name="section_network_advanced">Jaringan Lanjutan &amp; Privasi (DoH, Proxy, Kecepatan)</string>
     <string name="doh_title">DNS-over-HTTPS (DoH)</string>
     <string name="doh_desc">Tembus pemblokiran DNS ISP (TrustPositif / Internet Sehat) secara terenkripsi</string>
+    <string name="doh_custom_label">URL DoH Kustom</string>
     <string name="custom_doh_hint">https://example.com/dns-query</string>
     <string name="proxy_title">Proxy (Tor / SOCKS5 / HTTP)</string>
     <string name="proxy_desc">Salurkan unduhan lewat Proxy atau Orbot (Tor) untuk jaringan kampus/kantor &amp; sensor SNI</string>
@@ -253,7 +254,7 @@
     <string name="speed_limiter_title">Speed Limiter (Batas Kecepatan Unduh)</string>
     <string name="speed_limiter_desc">Batasi kecepatan unduhan agar kuota hemat dan ping game/streaming stabil</string>
     <string name="speed_unlimited">Tanpa Batas (Kecepatan Maksimal)</string>
-    <string name="speed_custom">Custom...</string>
+    <string name="speed_custom">Kustom…</string>
     <string name="speed_custom_label">Batas Kecepatan</string>
     <string name="speed_custom_hint">Misal: 2.5</string>
     <string name="speed_unit_label">Satuan:</string>
@@ -467,8 +468,74 @@
     <string name="sniffer_sniff">Cari Media</string>
     <string name="sniffer_download_enqueued">Unduhan ditambahkan ke antrean</string>
     <string name="sniffer_download_enqueued_vault">Unduhan masuk antrean Brankas Pribadi</string>
+    <string name="sniffer_stream_now">Putar / Stream</string>
+    <string name="sniffer_add_to_queue">+ Antrian Tonton</string>
+    <string name="sniffer_in_queue">Dalam Antrian</string>
+    <string name="sniffer_play_queue">Putar Antrian (%1$d)</string>
+    <string name="sniffer_queue_added">Ditambahkan ke antrian tonton</string>
+    <string name="sniffer_queue_removed">Dihapus dari antrian tonton</string>
 
     <!-- Brave Adblock Shields -->
     <string name="brave_shields_title">Brave Shields</string>
     <string name="brave_shields_status">Brave Shields aktif: %1$d iklan &amp; pelacak diblokir</string>
+    <string name="adblock_filter_title">Perbarui Filter Adblock</string>
+    <string name="adblock_filter_desc">Unduh aturan filter terbaru EasyList, uBlock Filters, dan ABPindo (%s)</string>
+    <string name="adblock_filter_updating">Memperbarui...</string>
+    <string name="adblock_filter_update_btn">Perbarui</string>
+    <string name="adblock_filter_never_updated">Belum pernah diperbarui</string>
+    <string name="adblock_filter_last_updated">Terakhir diperbarui: %s</string>
+
+    <!-- Player Skip Duration, Watch Queue, and Stream Action -->
+    <string name="player_skip_duration_title">Durasi Lompat Pemutar</string>
+    <string name="player_skip_duration_dialog_title">Pilih Durasi Lompat</string>
+    <string name="player_skip_seconds_format">%1$d detik</string>
+    <string name="watch_queue_indicator">Antrian Tonton: %1$d video</string>
+    <string name="watch_queue_play">Putar</string>
+    <string name="watch_queue_clear">Hapus</string>
+    <string name="sniffer_open_source_page">Buka Halaman Asal</string>
+    <string name="player_open_source_page">Buka Halaman Asal</string>
+    <string name="player_error_token_expired">Tautan streaming kedaluwarsa (HTTP 403/410). Buka halaman asal untuk memperbarui token.</string>
+    <string name="player_error_playback_failed">Gagal memutar media online.</string>
+    <string name="action_stream">Stream</string>
+    <string name="action_stream_desc">Putar streaming langsung online</string>
+
+    <!-- Watch Queue BottomSheet & Smart Stream Resolver -->
+    <string name="watch_queue_sheet_title">Daftar Streaming</string>
+    <string name="watch_queue_sheet_subtitle">%1$d video mengantri</string>
+    <string name="watch_queue_sheet_trigger_title">Daftar Streaming</string>
+    <string name="watch_queue_add_input_hint">Tempel tautan stream atau media sosial…</string>
+    <string name="watch_queue_add_btn">Tambah</string>
+    <string name="watch_queue_empty_title">Antrian Streaming Masih Kosong</string>
+    <string name="watch_queue_empty_desc">Tempel tautan video di atas atau tambahkan saat browsing di peramban.</string>
+    <string name="watch_queue_play_all">Putar Semua</string>
+    <string name="watch_queue_item_added">Ditambahkan ke daftar streaming</string>
+    <string name="watch_queue_resolving">Mengekstrak media streaming…</string>
+    <string name="error_live_stream_not_supported">Siaran langsung (Live) belum didukung</string>
+    <string name="error_stream_image_content">Tautan ini berisi gambar/foto, bukan video. Silakan gunakan tombol Unduh.</string>
+    <string name="error_stream_extraction_failed">Gagal mengekstrak tautan streaming</string>
+    <string name="error_stream_no_video_url">Tidak ditemukan tautan video yang dapat diputar</string>
+
+    <!-- Watch Queue Enhancements -->
+    <string name="watch_queue_confirm_clear_title">Bersihkan Antrian Streaming?</string>
+    <string name="watch_queue_confirm_clear_message">Semua %1$d video dalam antrian streaming akan dihapus. Lanjutkan?</string>
+    <string name="watch_queue_confirm_clear_btn">Hapus Semua</string>
+    <string name="watch_queue_tip_title">Informasi Sesi &amp; Token CDN</string>
+    <string name="watch_queue_tip_desc">Tautan pihak ketiga sering kali dilindungi token sesi sementara dan anti-hotlink. Disarankan menambah episode langsung melalui Peramban internal agar sesi tersimpan utuh.</string>
+    <string name="watch_queue_move_up">Pindah ke Atas</string>
+    <string name="watch_queue_move_down">Pindah ke Bawah</string>
+    <string name="watch_queue_download">Unduh</string>
+    <string name="watch_queue_item_swiped">Episode dihapus dari antrian</string>
+
+    <!-- Player Enhancements & Dual-Boost -->
+    <string name="dual_boost_dialog_title">Dual-Boost (Akselerasi Jaringan Ganda)</string>
+    <string name="dual_boost_dialog_status_active">Status: Sedang Aktif</string>
+    <string name="dual_boost_dialog_desc">Fitur Dual-Boost sudah aktif menggabungkan jalur Wi-Fi dan Data Seluler (Network Bonding) untuk memperlancar pemutaran video Anda.\n\nSaat buffer video aman (> 5 detik), pemutar hanya menyedot data lewat Wi-Fi untuk menghemat kuota seluler. Namun jika buffer turun di bawah 5 detik (Wi-Fi melemah), data seluler otomatis dipacu secara paralel untuk mencegah video tersendat (buffering).</string>
+    <string name="dual_boost_dialog_btn">Mengerti</string>
+    <string name="stream_share_link">Bagikan Tautan Streaming</string>
+    <string name="stream_external_unsupported_warning">Tautan streaming ini dilindungi token sesi dan anti-hotlink, sehingga tidak dapat diputar di pemutar eksternal.</string>
+    <string name="more_options">Opsi Lainnya</string>
+    <string name="section_media_player">Pemutar Media</string>
+    <string name="player_skip_custom">Kustom…</string>
+    <string name="player_skip_custom_label">Detik (1 - 300)</string>
+    <string name="apply">Terapkan</string>
 </resources>

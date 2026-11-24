@@ -16,6 +16,7 @@ suzu-adblock-jni/target/
 /captures
 .externalNativeBuild
 .cxx
+.kotlin/
 local.properties
 suzu-adblock-jni/target/
 **/target/

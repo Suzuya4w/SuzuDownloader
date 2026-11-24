@@ -274,6 +274,23 @@ object QueueOrchestrator {
     }
 
     /**
+     * Membatalkan tugas unduhan berdasarkan workId WorkManager (misal dari notifikasi).
+     */
+    suspend fun cancelByWorkId(context: Context, workId: String) {
+        val database = AppDatabase.getInstance(context)
+        val dao = database.downloadHistoryDao()
+        val task = dao.getByWorkId(workId)
+        if (task != null) {
+            cancelTask(context, task.id)
+        } else {
+            try {
+                WorkManager.getInstance(context).cancelWorkById(UUID.fromString(workId))
+            } catch (_: Exception) {}
+            dispatchNext(context)
+        }
+    }
+
+    /**
      * Membatalkan tugas unduhan aktif atau terjadwal.
      */
     suspend fun cancelTask(context: Context, taskId: Long) {
@@ -284,6 +301,8 @@ object QueueOrchestrator {
         if (!task.workId.isNullOrBlank()) {
             try {
                 WorkManager.getInstance(context).cancelWorkById(UUID.fromString(task.workId))
+                val notifId = com.suzu.downloader.notification.DownloadNotificationManager.getActiveNotificationId(task.workId)
+                com.suzu.downloader.notification.DownloadNotificationManager.cancelNotification(context, notifId)
             } catch (_: Exception) {}
         }
 
@@ -318,13 +337,29 @@ object QueueOrchestrator {
         val dao = database.downloadHistoryDao()
         val task = dao.getById(taskId) ?: return
 
+        var dlBytes = task.downloadedBytes
+        var totBytes = task.totalBytes
+
         if (!task.workId.isNullOrBlank()) {
             com.suzu.downloader.worker.DownloadWorkManager.markAsPaused(task.workId)
+            try {
+                val workInfo = WorkManager.getInstance(context).getWorkInfoById(UUID.fromString(task.workId)).get()
+                if (workInfo != null) {
+                    val pDl = workInfo.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_DOWNLOADED_BYTES, 0L)
+                    val pTot = workInfo.progress.getLong(com.suzu.downloader.worker.DownloadWorker.KEY_TOTAL_BYTES, 0L)
+                    if (pDl > 0L) dlBytes = pDl
+                    if (pTot > 0L) totBytes = pTot
+                }
+            } catch (_: Exception) {}
+
             try {
                 WorkManager.getInstance(context).cancelWorkById(UUID.fromString(task.workId))
             } catch (_: Exception) {}
         }
 
+        if (dlBytes > 0L) {
+            dao.updateProgress(taskId, dlBytes, totBytes)
+        }
         dao.updateStatus(taskId, "PAUSED")
         dispatchNext(context)
     }

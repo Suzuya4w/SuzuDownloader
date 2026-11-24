@@ -91,18 +91,32 @@ class WebMediaSniffer(
                     cleanUrl.endsWith(".ogg") ||
                     cleanUrl.endsWith(".flac") ||
                     cleanUrl.endsWith(".opus") ||
-                    lowerUrl.contains(".m3u8?") ||
-                    lowerUrl.contains(".mpd?")
+                    lowerUrl.contains(".m3u8") ||
+                    lowerUrl.contains(".mpd") ||
+                    lowerUrl.contains(".mp4?") ||
+                    lowerUrl.contains(".mp4&")
         }
 
         fun deriveTitleFromUrl(url: String, pageTitle: String?): String {
+            val pathPart = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+            val hasMeaningfulPath = pathPart.isNotBlank() && pathPart.length >= 5 && pathPart.contains('.') && !pathPart.equals("video.mp4", ignoreCase = true)
+
             if (!pageTitle.isNullOrBlank() && pageTitle != "about:blank") {
                 val clean = pageTitle.trim()
                     .replace(Regex("""[\\/:*?"<>|]"""), "_")
                     .take(80)
-                if (clean.isNotBlank()) return clean
+                val low = clean.lowercase()
+                val isGenericSiteTitle = low.contains("mp4upload") ||
+                        low.contains("easy way to backup") ||
+                        low.contains("streamtape") ||
+                        low.contains("doodstream") ||
+                        low.contains("cloud storage") ||
+                        low.contains("file host")
+
+                if (clean.isNotBlank() && (!isGenericSiteTitle || !hasMeaningfulPath)) {
+                    return clean
+                }
             }
-            val pathPart = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
             return if (pathPart.isNotBlank() && pathPart.length >= 3) {
                 pathPart.replace(Regex("""[\\/:*?"<>|]"""), "_")
             } else {
@@ -145,10 +159,10 @@ class WebMediaSniffer(
             return null
         }
 
-        // Kumpulkan HTTP Request Headers dari WebView request
+        // Kumpulkan HTTP Request Headers dari WebView request (kecualikan Range)
         val headersMap = mutableMapOf<String, String>()
         request.requestHeaders?.forEach { (k, v) ->
-            if (!v.isNullOrBlank()) {
+            if (!v.isNullOrBlank() && !k.equals("Range", ignoreCase = true)) {
                 headersMap[k] = v
             }
         }
@@ -199,6 +213,118 @@ class WebMediaSniffer(
             isHls = isHls,
             isDash = isDash,
             isVideo = !isAudioOnly,
+            quality = quality,
+            thumbnailUri = initialThumbnailUri,
+        )
+
+        detectedItems.add(item)
+        onMediaDetected(item)
+        return item
+    }
+
+    /**
+     * Dipanggil dari OkHttp executeWithOkHttp ketika respons jaringan terbukti merupakan berkas/stream media
+     * berdasarkan header Content-Type, meskipun URL-nya tidak memiliki ekstensi eksplisit (misal PlayMogo / HLS embed).
+     */
+    fun interceptResponse(
+        finalUrl: String,
+        contentType: String,
+        request: WebResourceRequest,
+        pageUrl: String,
+        pageTitle: String?,
+        customUserAgent: String? = null,
+        initialThumbnailUri: String? = null,
+    ): SniffedMediaItem? {
+        val trimmed = finalUrl.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("blob:", ignoreCase = true) ||
+            trimmed.startsWith("data:", ignoreCase = true) ||
+            trimmed.startsWith("javascript:", ignoreCase = true)
+        ) {
+            return null
+        }
+
+        val lowerUrl = trimmed.lowercase()
+        // Abaikan domain iklan & analitik
+        if (AD_DOMAIN_KEYWORDS.any { lowerUrl.contains(it) }) {
+            return null
+        }
+
+        // Abaikan segment spam HLS/DASH dan file inisialisasi
+        if (SPAM_SEGMENT_REGEX.containsMatchIn(lowerUrl) || INIT_SEGMENT_REGEX.containsMatchIn(lowerUrl)) {
+            return null
+        }
+
+        // a. Deduplikasi seenUrlKeys berbasis URL tanpa query string (mencegah spam 206 Partial Content)
+        val dedupKey = trimmed.substringBefore('?').substringBefore('#')
+        if (!seenUrlKeys.add(dedupKey)) {
+            return null
+        }
+        seenUrlKeys.add(trimmed)
+
+        // b. Kumpulkan HTTP Request Headers dan KECUALIKAN header "Range"
+        val headersMap = mutableMapOf<String, String>()
+        request.requestHeaders?.forEach { (k, v) ->
+            if (!v.isNullOrBlank() && !k.equals("Range", ignoreCase = true)) {
+                headersMap[k] = v
+            }
+        }
+
+        // Lengkapi User-Agent
+        if (!headersMap.containsKey("User-Agent") && !customUserAgent.isNullOrBlank()) {
+            headersMap["User-Agent"] = customUserAgent
+        }
+
+        // Lengkapi Referer & Origin jika belum ada
+        if (!headersMap.containsKey("Referer") && pageUrl.isNotBlank()) {
+            headersMap["Referer"] = pageUrl
+        }
+        if (!headersMap.containsKey("Origin") && pageUrl.isNotBlank()) {
+            try {
+                val uri = URI(pageUrl)
+                val portStr = if (uri.port != -1 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+                headersMap["Origin"] = "${uri.scheme}://${uri.host}$portStr"
+            } catch (_: Exception) {}
+        }
+
+        // Ekstrak WebView session cookies
+        try {
+            val cookieManager = CookieManager.getInstance()
+            val cookies = cookieManager.getCookie(trimmed) ?: cookieManager.getCookie(pageUrl)
+            if (!cookies.isNullOrBlank()) {
+                headersMap["Cookie"] = cookies
+            }
+        } catch (_: Exception) {}
+
+        // c. Tentukan isHls, isDash, isVideo, dan displayExt berdasarkan contentType jika URL tidak memiliki ekstensi eksplisit
+        val lowerContent = contentType.lowercase()
+        val isHls = lowerContent.contains("mpegurl") || lowerUrl.contains(".m3u8")
+        val isDash = lowerContent.contains("dash+xml") || lowerUrl.contains(".mpd")
+        val isAudioOnly = (lowerContent.startsWith("audio/") && !lowerContent.contains("mpegurl")) ||
+                (!isHls && !isDash && (lowerUrl.contains(".mp3") || lowerUrl.contains(".m4a") || lowerUrl.contains(".aac") || lowerUrl.contains(".wav") || lowerUrl.contains(".flac") || lowerUrl.contains(".ogg")))
+        val isVideo = !isAudioOnly
+
+        val resolvedMimeType = when {
+            isHls -> "application/x-mpegURL"
+            isDash -> "application/dash+xml"
+            lowerContent.startsWith("video/") -> lowerContent.substringBefore(';').trim()
+            lowerContent.startsWith("audio/") -> lowerContent.substringBefore(';').trim()
+            isAudioOnly -> "audio/*"
+            else -> "video/mp4"
+        }
+
+        val title = deriveTitleFromUrl(trimmed, pageTitle)
+        val quality = SnifferMetadataResolver.extractQualityFromText("$title $trimmed")
+
+        val item = SniffedMediaItem(
+            url = trimmed,
+            mimeType = resolvedMimeType,
+            title = title,
+            pageUrl = pageUrl,
+            headers = headersMap,
+            isHls = isHls,
+            isDash = isDash,
+            isVideo = isVideo,
             quality = quality,
             thumbnailUri = initialThumbnailUri,
         )

@@ -357,17 +357,13 @@ fun BrowserScreen(
                     thumbnailUri = posterUri,
                 )
                 mainHandler.post {
-                    val norm = downloadUrl.substringBefore('?').trimEnd('/')
                     val existingIdx = tab.detectedMediaList.indexOfFirst {
-                        it.url == downloadUrl ||
-                        it.url.substringBefore('?').trimEnd('/') == norm ||
-                        (it.url.contains("/d/") && downloadUrl.contains("/d/") &&
-                            it.url.substringAfter("/d/").substringBefore('/') == downloadUrl.substringAfter("/d/").substringBefore('/'))
+                        isSameMediaUrl(it.url, downloadUrl)
                     }
                     val targetItem = if (existingIdx >= 0) {
                         val existing = tab.detectedMediaList[existingIdx]
                         val updated = existing.copy(
-                            title = guessedFileName,
+                            title = selectBetterMediaTitle(existing.title, guessedFileName),
                             mimeType = mimeType ?: existing.mimeType,
                             headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
                             isVideo = !isAudio,
@@ -399,14 +395,13 @@ fun BrowserScreen(
             val tabSniffer = WebMediaSniffer(
                 onMediaDetected = { item ->
                     mainHandler.post {
-                        val norm = item.url.substringBefore('?').trimEnd('/')
                         val existingIdx = tab.detectedMediaList.indexOfFirst {
-                            it.url == item.url || it.url.substringBefore('?').trimEnd('/') == norm
+                            isSameMediaUrl(it.url, item.url)
                         }
                         val targetItem = if (existingIdx >= 0) {
                             val existing = tab.detectedMediaList[existingIdx]
                             val merged = existing.copy(
-                                title = if (existing.title.length > item.title.length) existing.title else item.title,
+                                title = selectBetterMediaTitle(existing.title, item.title),
                                 thumbnailUri = existing.thumbnailUri ?: item.thumbnailUri,
                                 quality = existing.quality ?: item.quality,
                                 sizeBytes = existing.sizeBytes ?: item.sizeBytes,
@@ -610,13 +605,23 @@ fun BrowserScreen(
                             ?: headers["user-agent"]
                             ?: userAgentRef.get()
                         val poster = tab.activePosterRef.get().takeIf { it.isNotBlank() }
-                        tabSniffer.interceptRequest(request, page, title, ua, poster)
+                        // Utamakan URL halaman utama tab yang sedang dikunjungi user (misal halaman episode streaming)
+                        val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
+                        tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
 
                         // 3. Gunakan OkHttp DoH untuk menembus sensor ISP
                         if (method.equals("GET", ignoreCase = true) &&
                             (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
                         ) {
-                            val dohResponse = executeWithOkHttp(reqUrl, request)
+                            val dohResponse = executeWithOkHttp(
+                                url = reqUrl,
+                                request = request,
+                                sniffer = tabSniffer,
+                                pageUrl = userPageUrl,
+                                pageTitle = title,
+                                customUserAgent = ua,
+                                posterUri = poster,
+                            )
                             if (dohResponse != null) {
                                 return dohResponse
                             }
@@ -1033,7 +1038,15 @@ fun BrowserScreen(
  * Menjalankan request GET via NetworkClientProvider (OkHttp dengan DoH/Proxy)
  * untuk menembus sensor ISP dan DNS hijacking langsung dari aplikasi tanpa perlu konfigurasi HP.
  */
-private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebResourceResponse? {
+private fun executeWithOkHttp(
+    url: String,
+    request: WebResourceRequest,
+    sniffer: com.suzu.downloader.sniffer.WebMediaSniffer? = null,
+    pageUrl: String = "",
+    pageTitle: String? = null,
+    customUserAgent: String? = null,
+    posterUri: String? = null,
+): WebResourceResponse? {
     return try {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -1100,6 +1113,27 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
 
         val rawContentType = response.header("Content-Type") ?: "text/html; charset=utf-8"
         val mimeType = rawContentType.substringBefore(";").trim().ifBlank { "text/html" }
+
+        // Content-Type Media Sniffing: Tangkap stream media tersembunyi / PlayMogo HLS
+        if (response.isSuccessful && sniffer != null) {
+            val lowerMime = mimeType.lowercase()
+            if (lowerMime.startsWith("video/") ||
+                lowerMime.startsWith("audio/") ||
+                lowerMime.contains("mpegurl") ||
+                lowerMime.contains("dash+xml")
+            ) {
+                val finalUrl = response.request.url.toString()
+                sniffer.interceptResponse(
+                    finalUrl = finalUrl,
+                    contentType = mimeType,
+                    request = request,
+                    pageUrl = pageUrl,
+                    pageTitle = pageTitle,
+                    customUserAgent = customUserAgent,
+                    initialThumbnailUri = posterUri,
+                )
+            }
+        }
         val encoding = if (rawContentType.contains("charset=", ignoreCase = true)) {
             rawContentType.substringAfter("charset=", "").substringBefore(";").trim().ifBlank { "UTF-8" }
         } else {
@@ -1119,4 +1153,72 @@ private fun executeWithOkHttp(url: String, request: WebResourceRequest): WebReso
     } catch (_: Throwable) {
         null
     }
+}
+
+private fun isSameMediaUrl(url1: String, url2: String): Boolean {
+    if (url1.equals(url2, ignoreCase = true)) return true
+
+    val u1 = url1.substringBefore('?').substringBefore('#').trimEnd('/')
+    val u2 = url2.substringBefore('?').substringBefore('#').trimEnd('/')
+    if (u1.equals(u2, ignoreCase = true)) return true
+
+    // Cek pola /d/<token> (mp4upload, dll)
+    if (u1.contains("/d/") && u2.contains("/d/")) {
+        val id1 = u1.substringAfter("/d/").substringBefore('/')
+        val id2 = u2.substringAfter("/d/").substringBefore('/')
+        if (id1.isNotBlank() && id2.isNotBlank() && id1.equals(id2, ignoreCase = true)) {
+            return true
+        }
+    }
+
+    // Cek nama berkas jika pada host yang identik
+    val file1 = u1.substringAfterLast('/')
+    val file2 = u2.substringAfterLast('/')
+    if (file1.isNotBlank() && file1.contains('.') && file1.equals(file2, ignoreCase = true)) {
+        try {
+            val host1 = java.net.URI(u1).host?.removePrefix("www.")
+            val host2 = java.net.URI(u2).host?.removePrefix("www.")
+            if (host1 != null && host2 != null) {
+                val domain1 = host1.split('.').takeLast(2).joinToString(".")
+                val domain2 = host2.split('.').takeLast(2).joinToString(".")
+                if (domain1.equals(domain2, ignoreCase = true)) return true
+            }
+        } catch (_: Exception) {}
+    }
+    return false
+}
+
+private fun selectBetterMediaTitle(existingTitle: String, newTitle: String): String {
+    val t1 = existingTitle.trim()
+    val t2 = newTitle.trim()
+    if (t1.isBlank()) return t2
+    if (t2.isBlank()) return t1
+
+    fun isGenericSiteTitle(t: String): Boolean {
+        val low = t.lowercase()
+        return low.contains("mp4upload") ||
+                low.contains("easy way to backup") ||
+                low.contains("streamtape") ||
+                low.contains("doodstream") ||
+                low.contains("watch video") ||
+                low.contains("cloud storage") ||
+                low.contains("file host") ||
+                low.contains("download video") ||
+                low.startsWith("http://") ||
+                low.startsWith("https://") ||
+                low.startsWith("media_")
+    }
+
+    val t1Generic = isGenericSiteTitle(t1)
+    val t2Generic = isGenericSiteTitle(t2)
+
+    if (t1Generic && !t2Generic) return t2
+    if (!t1Generic && t2Generic) return t1
+
+    val t1HasTags = t1.contains('[') || t1.contains(']') || t1.contains(".mp4", ignoreCase = true) || t1.contains(" - ")
+    val t2HasTags = t2.contains('[') || t2.contains(']') || t2.contains(".mp4", ignoreCase = true) || t2.contains(" - ")
+    if (t2HasTags && !t1HasTags) return t2
+    if (t1HasTags && !t2HasTags) return t1
+
+    return if (t2.length > t1.length) t2 else t1
 }

@@ -2,11 +2,14 @@ package com.suzu.downloader.downloader
 
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.scraper.PlatformDetector
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -17,6 +20,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
+
+class SingleStreamResumeException(message: String) : Exception(message)
 
 /**
  * Universal Multi-Threaded Segmented Download Engine (HTTP Range: bytes).
@@ -221,6 +226,7 @@ class MultiThreadDownloadEngine(
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
         headers: Map<String, String>? = null,
+        secondaryClient: OkHttpClient? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         var currentUrl = url
         var refreshAttempts = 0
@@ -234,7 +240,10 @@ class MultiThreadDownloadEngine(
                     maxDirectThreads = maxDirectThreads,
                     onProgress = onProgress,
                     headers = headers,
+                    secondaryClient = secondaryClient,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ExpiredUrlException) {
                 if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
                     refreshAttempts++
@@ -257,6 +266,7 @@ class MultiThreadDownloadEngine(
         maxDirectThreads: Int = MAX_DIRECT_THREADS,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
         headers: Map<String, String>? = null,
+        secondaryClient: OkHttpClient? = null,
     ): DownloadResult {
         destinationFile.parentFile?.mkdirs()
 
@@ -307,6 +317,8 @@ class MultiThreadDownloadEngine(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ExpiredUrlException) {
                 throw e
             } catch (_: Exception) {
@@ -325,7 +337,7 @@ class MultiThreadDownloadEngine(
 
         return if (useMultiThread) {
             try {
-                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers)
+                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers, secondaryClient)
                 DownloadResult(
                     success = true,
                     totalBytes = contentLength,
@@ -333,8 +345,27 @@ class MultiThreadDownloadEngine(
                     isMultiThreaded = true,
                     isResumed = isResumed,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ExpiredUrlException) {
                 throw e
+            } catch (e: SingleStreamResumeException) {
+                // Melanjutkan unduhan single-stream yang sudah berjalan tanpa menghapus berkas parsial
+                val (singleBytes, singleResumed) = downloadSingleStream(
+                    url = url,
+                    destinationFile = destinationFile,
+                    knownLength = contentLength,
+                    acceptRanges = acceptRanges,
+                    onProgress = onProgress,
+                    headers = headers,
+                )
+                DownloadResult(
+                    success = true,
+                    totalBytes = singleBytes,
+                    outputFile = destinationFile,
+                    isMultiThreaded = false,
+                    isResumed = singleResumed,
+                )
             } catch (e: Exception) {
                 // Fallback otomatis ke single-thread stream jika server menolak koneksi chunk paralel (misal port custom atau limit_conn)
                 cleanupResumeMeta(destinationFile)
@@ -376,6 +407,7 @@ class MultiThreadDownloadEngine(
         chunks: List<Pair<Long, Long>>,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
         headers: Map<String, String>? = null,
+        secondaryClient: OkHttpClient? = null,
     ): Boolean = coroutineScope {
         val metaFile = getMetaFile(destinationFile)
         var metadata = ResumeMetadata.loadFromFile(metaFile)
@@ -393,6 +425,12 @@ class MultiThreadDownloadEngine(
         }
 
         if (!canResume) {
+            val existingPartial = destinationFile.exists() && destinationFile.length() > 0L && destinationFile.length() < totalBytes
+            if (existingPartial && (metadata == null || metadata?.chunks?.size == 1)) {
+                // Berkas sudah terunduh sebagian via single-stream, lanjutkan resume tanpa menghapus berkas parsial
+                throw SingleStreamResumeException("Lanjutkan unduhan yang telah berjalan via single-stream resume")
+            }
+
             cleanupResumeMeta(destinationFile)
             if (destinationFile.exists()) {
                 destinationFile.delete()
@@ -439,24 +477,55 @@ class MultiThreadDownloadEngine(
             notifyProgress(initialDownloaded, true)
         }
 
-        val deferreds = safeMetadata.chunks.map { chunk ->
+        val deferreds = safeMetadata.chunks.mapIndexed { index, chunk ->
             async(Dispatchers.IO) {
                 val startByte = chunk.start + chunk.downloaded
                 val endByte = chunk.end
                 if (startByte <= endByte) {
-                    downloadChunk(
-                        url = url,
-                        destinationFile = destinationFile,
-                        chunk = chunk,
-                        startByte = startByte,
-                        endByte = endByte,
-                        totalDownloaded = totalDownloaded,
-                        totalBytes = totalBytes,
-                        metaFile = metaFile,
-                        metadata = safeMetadata,
-                        onProgress = notifyProgress,
-                        headers = headers,
-                    )
+                    val useSecondary = secondaryClient != null && index == safeMetadata.chunks.lastIndex
+                    val chosenClient = if (useSecondary) secondaryClient else client
+
+                    try {
+                        downloadChunk(
+                            activeClient = chosenClient,
+                            url = url,
+                            destinationFile = destinationFile,
+                            chunk = chunk,
+                            startByte = startByte,
+                            endByte = endByte,
+                            totalDownloaded = totalDownloaded,
+                            totalBytes = totalBytes,
+                            metaFile = metaFile,
+                            metadata = safeMetadata,
+                            onProgress = notifyProgress,
+                            headers = headers,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Jika jalur seluler ditolak (403 IP-lock) atau putus, oper sisa byte ke Wi-Fi (client default)
+                        if (useSecondary) {
+                            val resumeStart = chunk.start + chunk.downloaded
+                            if (resumeStart <= endByte) {
+                                downloadChunk(
+                                    activeClient = client,
+                                    url = url,
+                                    destinationFile = destinationFile,
+                                    chunk = chunk,
+                                    startByte = resumeStart,
+                                    endByte = endByte,
+                                    totalDownloaded = totalDownloaded,
+                                    totalBytes = totalBytes,
+                                    metaFile = metaFile,
+                                    metadata = safeMetadata,
+                                    onProgress = notifyProgress,
+                                    headers = headers,
+                                )
+                            }
+                        } else {
+                            throw e
+                        }
+                    }
                 }
             }
         }
@@ -470,6 +539,7 @@ class MultiThreadDownloadEngine(
     }
 
     private suspend fun downloadChunk(
+        activeClient: OkHttpClient = client,
         url: String,
         destinationFile: File,
         chunk: ChunkRecord,
@@ -491,7 +561,7 @@ class MultiThreadDownloadEngine(
         var lastSaveTime = System.currentTimeMillis()
 
         try {
-            client.newCall(request).execute().use { response ->
+            activeClient.newCall(request).execute().use { response ->
                 if (response.code == 403 || response.code == 410) {
                     throw ExpiredUrlException(response.code, "Segmen CDN kadaluwarsa (HTTP ${response.code})", url)
                 }
@@ -511,6 +581,7 @@ class MultiThreadDownloadEngine(
                         val buffer = ByteArray(BUFFER_SIZE)
                         var bytesRead: Int
                         while (input.read(buffer).also { bytesRead = it } != -1) {
+                            coroutineContext.ensureActive()
                             BandwidthLimiter.global.acquire(bytesRead)
                             raf.write(buffer, 0, bytesRead)
                             chunk.downloaded += bytesRead
@@ -598,16 +669,32 @@ class MultiThreadDownloadEngine(
                 notifyProgress(totalRead, true)
             }
 
-            body.byteStream().use { input ->
-                FileOutputStream(destinationFile, appendMode).use { output ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        BandwidthLimiter.global.acquire(bytesRead)
-                        output.write(buffer, 0, bytesRead)
-                        totalRead += bytesRead
-                        notifyProgress(totalRead, false)
+            val metaFile = getMetaFile(destinationFile)
+            var lastSaveMetaTime = System.currentTimeMillis()
+
+            try {
+                body.byteStream().use { input ->
+                    FileOutputStream(destinationFile, appendMode).use { output ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            coroutineContext.ensureActive()
+                            BandwidthLimiter.global.acquire(bytesRead)
+                            output.write(buffer, 0, bytesRead)
+                            totalRead += bytesRead
+                            notifyProgress(totalRead, false)
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastSaveMetaTime >= 2000L && effectiveLength > 0L) {
+                                lastSaveMetaTime = now
+                                ResumeMetadata(url, effectiveLength, listOf(ChunkRecord(0, 0, effectiveLength - 1, totalRead))).saveToFile(metaFile)
+                            }
+                        }
                     }
+                }
+            } finally {
+                if (effectiveLength > 0L) {
+                    ResumeMetadata(url, effectiveLength, listOf(ChunkRecord(0, 0, effectiveLength - 1, totalRead))).saveToFile(metaFile)
                 }
             }
 

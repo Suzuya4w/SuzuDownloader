@@ -62,9 +62,18 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         val initialNetworkConfig = UserPreferencesRepository.getNetworkConfigSync(this)
         NetworkClientProvider.applyConfig(initialNetworkConfig)
 
+        // Inisialisasi StreamPlaylistRepository persisten
+        com.suzu.downloader.data.repository.StreamPlaylistRepository.init(this)
+
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {
             NewPipe.init(NewPipeDownloader(NetworkClientProvider.defaultClient))
+        } catch (_: Exception) {
+        }
+
+        // Jadwalkan pembaruan berkala filter Adblock (7 hari)
+        try {
+            com.suzu.downloader.worker.AdblockUpdateWorker.schedulePeriodic(this)
         } catch (_: Exception) {
         }
     }

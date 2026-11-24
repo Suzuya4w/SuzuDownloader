@@ -180,8 +180,14 @@ fun MainApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         // Segera pulihkan dan sinkronkan riwayat dengan penyimpanan saat izin telah diberikan
-        val anyGranted = permissions.values.any { it }
-        if (anyGranted) {
+        val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissions[Manifest.permission.READ_MEDIA_VIDEO] == true ||
+            permissions[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+            permissions[Manifest.permission.READ_MEDIA_AUDIO] == true
+        } else {
+            permissions[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+        }
+        if (storageGranted || permissions.values.any { it }) {
             homeViewModel.syncHistoryWithStorage(forceRestore = true)
         }
     }
@@ -555,6 +561,13 @@ fun MainApp(
                             onGroupByPlatformToggle = settingsViewModel::setGroupByPlatform,
                             fileNameTemplate = settingsUiState.fileNameTemplate,
                             onFileNameTemplateSelected = settingsViewModel::setFileNameTemplate,
+                            experimentalDualNetwork = settingsUiState.experimentalDualNetwork,
+                            onExperimentalDualNetworkToggle = settingsViewModel::setExperimentalDualNetwork,
+                            isUpdatingAdblock = settingsUiState.isUpdatingAdblock,
+                            lastAdblockUpdateTimestamp = settingsUiState.lastAdblockUpdateTimestamp,
+                            onUpdateAdblockFilters = settingsViewModel::updateAdblockFilters,
+                            playerSkipDurationMs = settingsUiState.playerSkipDurationMs,
+                            onPlayerSkipDurationChange = settingsViewModel::setPlayerSkipDurationMs,
                             onBackupHistory = {
                                 val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
                                 backupLauncher.launch("SuzuDownloader_Backup_$timeStamp.json")

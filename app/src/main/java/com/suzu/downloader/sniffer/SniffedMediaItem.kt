@@ -30,11 +30,11 @@ data class SniffedMediaItem(
         get() = when {
             isHls -> "HLS"
             isDash -> "DASH"
-            url.contains(".mp4", ignoreCase = true) -> "MP4"
-            url.contains(".webm", ignoreCase = true) -> "WebM"
-            url.contains(".mkv", ignoreCase = true) -> "MKV"
-            url.contains(".mp3", ignoreCase = true) -> "MP3"
-            url.contains(".m4a", ignoreCase = true) -> "M4A"
+            url.contains(".mp4", ignoreCase = true) || mimeType?.contains("mp4", ignoreCase = true) == true -> "MP4"
+            url.contains(".webm", ignoreCase = true) || mimeType?.contains("webm", ignoreCase = true) == true -> "WebM"
+            url.contains(".mkv", ignoreCase = true) || mimeType?.contains("matroska", ignoreCase = true) == true -> "MKV"
+            url.contains(".mp3", ignoreCase = true) || mimeType?.contains("mpeg", ignoreCase = true) == true -> "MP3"
+            url.contains(".m4a", ignoreCase = true) || mimeType?.contains("m4a", ignoreCase = true) == true || mimeType?.contains("aac", ignoreCase = true) == true -> "M4A"
             !isVideo -> "Audio"
             else -> "Video"
         }

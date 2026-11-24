@@ -10,10 +10,13 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.util.Log
+import com.suzu.downloader.data.local.PersistentHistoryIndex
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -36,6 +39,8 @@ sealed interface BulkDeleteResult {
 class MediaStoreManager(private val context: Context) {
 
     companion object {
+        const val COLUMN_DESCRIPTION = "description"
+
         fun resolveRelativeSubDir(
             displayName: String,
             isVideo: Boolean,
@@ -84,6 +89,11 @@ class MediaStoreManager(private val context: Context) {
         val restoredList = mutableListOf<DownloadHistoryEntity>()
         val seenFileNames = mutableSetOf<String>()
 
+        val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
+        val safHistoryMap = if (!customFolderUri.isNullOrBlank()) {
+            readSafHistoryIndex(customFolderUri)
+        } else emptyMap()
+
         // 1. Scan folder Video via MediaStore
         scanCollection(
             contentUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
@@ -91,6 +101,7 @@ class MediaStoreManager(private val context: Context) {
             folderName = "Movies/SuzuDownloader",
             into = restoredList,
             seenFileNames = seenFileNames,
+            safHistoryMap = safHistoryMap,
         )
 
         // 2. Scan folder Gambar via MediaStore
@@ -100,6 +111,7 @@ class MediaStoreManager(private val context: Context) {
             folderName = "Pictures/SuzuDownloader",
             into = restoredList,
             seenFileNames = seenFileNames,
+            safHistoryMap = safHistoryMap,
         )
 
         // 3. Scan folder Audio via MediaStore
@@ -109,6 +121,7 @@ class MediaStoreManager(private val context: Context) {
             folderName = "Music/SuzuDownloader",
             into = restoredList,
             seenFileNames = seenFileNames,
+            safHistoryMap = safHistoryMap,
         )
 
         // 4. Scan folder Download via MediaStore (Android 10+)
@@ -119,11 +132,17 @@ class MediaStoreManager(private val context: Context) {
                 folderName = "Download/SuzuDownloader",
                 into = restoredList,
                 seenFileNames = seenFileNames,
+                safHistoryMap = safHistoryMap,
             )
         }
 
         // 5. Fallback Direct Filesystem Scan (folder fisik Movies, Pictures, Music, Download)
-        scanDirectDirectories(into = restoredList, seenFileNames = seenFileNames)
+        scanDirectDirectories(into = restoredList, seenFileNames = seenFileNames, safHistoryMap = safHistoryMap)
+
+        // 6. Scan Custom Folder SAF jika aktif
+        if (!customFolderUri.isNullOrBlank()) {
+            scanCustomFolderSaf(customFolderUri, restoredList, seenFileNames, safHistoryMap)
+        }
 
         return restoredList
     }
@@ -134,6 +153,7 @@ class MediaStoreManager(private val context: Context) {
         folderName: String,
         into: MutableList<DownloadHistoryEntity>,
         seenFileNames: MutableSet<String>,
+        safHistoryMap: Map<String, String> = emptyMap(),
     ) {
         val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             arrayOf(
@@ -142,6 +162,7 @@ class MediaStoreManager(private val context: Context) {
                 MediaStore.MediaColumns.RELATIVE_PATH,
                 MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.SIZE,
+                COLUMN_DESCRIPTION,
             )
         } else {
             arrayOf(
@@ -150,6 +171,7 @@ class MediaStoreManager(private val context: Context) {
                 MediaStore.MediaColumns.DATA,
                 MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.SIZE,
+                COLUMN_DESCRIPTION,
             )
         }
 
@@ -172,6 +194,7 @@ class MediaStoreManager(private val context: Context) {
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val descCol = cursor.getColumnIndex(COLUMN_DESCRIPTION)
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
@@ -184,6 +207,16 @@ class MediaStoreManager(private val context: Context) {
                     val itemUri = ContentUris.withAppendedId(contentUri, mediaId)
                     val platform = resolvePlatformFromFileName(displayName)
 
+                    val description = if (descCol != -1) cursor.getString(descCol) else null
+                    val mediaStoreUrl = if (!description.isNullOrBlank() && description.startsWith("suzu_url:")) {
+                        description.removePrefix("suzu_url:").trim().takeIf { it.isNotBlank() }
+                    } else null
+
+                    val sourceUrl = mediaStoreUrl
+                        ?: safHistoryMap[normalizedKey]
+                        ?: DownloadFormatUtils.resolveUrlFromFileName(displayName)
+                        ?: PersistentHistoryIndex.lookupSourceUrl(displayName)
+
                     val entity = DownloadHistoryEntity(
                         fileName = displayName,
                         platform = platform,
@@ -193,6 +226,7 @@ class MediaStoreManager(private val context: Context) {
                         timestamp = dateAdded,
                         downloadedBytes = sizeBytes,
                         totalBytes = sizeBytes,
+                        sourceUrl = sourceUrl,
                     )
                     into.add(entity)
                 }
@@ -217,6 +251,7 @@ class MediaStoreManager(private val context: Context) {
     private fun scanDirectDirectories(
         into: MutableList<DownloadHistoryEntity>,
         seenFileNames: MutableSet<String>,
+        safHistoryMap: Map<String, String> = emptyMap(),
     ) {
         val targetDirs = listOf(
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SuzuDownloader"),
@@ -264,6 +299,9 @@ class MediaStoreManager(private val context: Context) {
 
                 val finalUri = resolvedUri ?: Uri.fromFile(file)
                 val platform = resolvePlatformFromFileName(name)
+                val sourceUrl = safHistoryMap[normalizedKey]
+                    ?: DownloadFormatUtils.resolveUrlFromFileName(name)
+                    ?: PersistentHistoryIndex.lookupSourceUrl(name)
 
                 into.add(
                     DownloadHistoryEntity(
@@ -275,10 +313,229 @@ class MediaStoreManager(private val context: Context) {
                         timestamp = file.lastModified(),
                         downloadedBytes = file.length(),
                         totalBytes = file.length(),
+                        sourceUrl = sourceUrl,
                     )
                 )
             }
         }
+    }
+
+    /**
+     * Memindai file yang tersimpan di dalam folder kustom SAF (Storage Access Framework) pengguna.
+     */
+    fun scanCustomFolderSaf(
+        treeUriString: String,
+        into: MutableList<DownloadHistoryEntity>,
+        seenFileNames: MutableSet<String>,
+        safHistoryMap: Map<String, String>,
+    ) {
+        if (treeUriString.isBlank()) return
+        try {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val dateCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+
+                if (idCol != -1 && nameCol != -1) {
+                    while (cursor.moveToNext()) {
+                        val displayName = cursor.getString(nameCol) ?: continue
+                        if (displayName.equals("suzu_history_auto.json", ignoreCase = true)) continue
+                        val normalizedKey = displayName.lowercase().trim()
+                        if (!seenFileNames.add(normalizedKey)) continue
+
+                        val childDocId = cursor.getString(idCol)
+                        val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
+                        val mimeType = if (mimeCol != -1) cursor.getString(mimeCol).orEmpty() else ""
+                        val isVideo = mimeType.startsWith("video/") || displayName.endsWith(".mp4", ignoreCase = true) || displayName.endsWith(".mkv", ignoreCase = true)
+                        val lastModified = if (dateCol != -1) cursor.getLong(dateCol) else System.currentTimeMillis()
+                        val size = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+
+                        val sourceUrl = safHistoryMap[normalizedKey]
+                            ?: DownloadFormatUtils.resolveUrlFromFileName(displayName)
+                            ?: PersistentHistoryIndex.lookupSourceUrl(displayName)
+
+                        val entity = DownloadHistoryEntity(
+                            fileName = displayName,
+                            platform = resolvePlatformFromFileName(displayName),
+                            thumbnailUri = itemUri.toString(),
+                            mediaUri = itemUri.toString(),
+                            isVideo = isVideo,
+                            timestamp = lastModified,
+                            downloadedBytes = size,
+                            totalBytes = size,
+                            sourceUrl = sourceUrl,
+                        )
+                        into.add(entity)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("MediaStoreManager", "Gagal memindai folder kustom SAF: ${e.message}")
+        }
+    }
+
+    /**
+     * Memperbarui suzu_history_auto.json di dalam folder SAF kustom tanpa menduplikasi file.
+     * Mencari keberadaan berkas terlebih dahulu menggunakan DocumentsContract.buildChildDocumentsUriUsingTree,
+     * jika ada ditimpa menggunakan mode "wt", jika belum ada baru dibuat.
+     */
+    fun recordSafDownloadHistory(
+        treeUriString: String,
+        fileName: String,
+        sourceUrl: String?,
+        platform: String = "Direct",
+    ) {
+        if (treeUriString.isBlank() || fileName.isBlank() || sourceUrl.isNullOrBlank()) return
+        try {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+
+            var existingFileUri: Uri? = null
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idCol != -1 && nameCol != -1) {
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameCol)
+                        if (name.equals("suzu_history_auto.json", ignoreCase = true)) {
+                            val childDocId = cursor.getString(idCol)
+                            existingFileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
+                            break
+                        }
+                    }
+                }
+            }
+
+            val rootJson = if (existingFileUri != null) {
+                try {
+                    resolver.openInputStream(existingFileUri!!)?.use { inputStream ->
+                        val text = inputStream.bufferedReader(Charsets.UTF_8).readText()
+                        if (text.isNotBlank()) JSONObject(text) else JSONObject()
+                    } ?: JSONObject()
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+            } else {
+                JSONObject()
+            }
+
+            val normKey = fileName.lowercase().trim()
+            val entry = JSONObject().apply {
+                put("sourceUrl", sourceUrl)
+                put("platform", platform)
+                put("timestamp", System.currentTimeMillis())
+            }
+            rootJson.put(normKey, entry)
+
+            val targetUri = existingFileUri ?: run {
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                DocumentsContract.createDocument(
+                    resolver,
+                    parentDocUri,
+                    "application/json",
+                    "suzu_history_auto.json"
+                )
+            } ?: return
+
+            resolver.openOutputStream(targetUri, "wt")?.use { outputStream ->
+                outputStream.writer(Charsets.UTF_8).use { writer ->
+                    writer.write(rootJson.toString(2))
+                    writer.flush()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("MediaStoreManager", "Gagal auto-mirroring riwayat ke SAF: ${e.message}")
+        }
+    }
+
+    /**
+     * Membaca suzu_history_auto.json dari folder SAF kustom untuk pemulihan riwayat link.
+     */
+    fun readSafHistoryIndex(treeUriString: String): Map<String, String> {
+        if (treeUriString.isBlank()) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        try {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+
+            var targetUri: Uri? = null
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idCol != -1 && nameCol != -1) {
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameCol)
+                        if (name.equals("suzu_history_auto.json", ignoreCase = true)) {
+                            val childDocId = cursor.getString(idCol)
+                            targetUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
+                            break
+                        }
+                    }
+                }
+            }
+
+            if (targetUri != null) {
+                resolver.openInputStream(targetUri!!)?.use { inputStream ->
+                    val text = inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    if (text.isNotBlank()) {
+                        val json = JSONObject(text)
+                        val keys = json.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val obj = json.optJSONObject(key)
+                            val url = obj?.optString("sourceUrl") ?: json.optString(key)
+                            if (!url.isNullOrBlank()) {
+                                result[key.lowercase().trim()] = url
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("MediaStoreManager", "Gagal membaca indeks riwayat SAF: ${e.message}")
+        }
+        return result
     }
 
     /**
@@ -729,6 +986,7 @@ class MediaStoreManager(private val context: Context) {
         isVideo: Boolean,
         customMimeType: String? = null,
         platform: String? = null,
+        sourceUrl: String? = null,
     ): Uri? {
         if (!tempFile.exists() || tempFile.length() == 0L) {
             return null
@@ -793,6 +1051,9 @@ class MediaStoreManager(private val context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            if (!sourceUrl.isNullOrBlank()) {
+                put(COLUMN_DESCRIPTION, "suzu_url:$sourceUrl")
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativeSubDir)
@@ -898,6 +1159,7 @@ class MediaStoreManager(private val context: Context) {
         customFolderUri: String? = null,
         customMimeType: String? = null,
         platform: String? = null,
+        sourceUrl: String? = null,
     ): Uri? {
         if (!customFolderUri.isNullOrBlank()) {
             val safUri = saveToCustomFolderSaf(
@@ -906,7 +1168,17 @@ class MediaStoreManager(private val context: Context) {
                 treeUriString = customFolderUri,
                 customMimeType = customMimeType,
             )
-            if (safUri != null) return safUri
+            if (safUri != null) {
+                if (!sourceUrl.isNullOrBlank()) {
+                    recordSafDownloadHistory(
+                        treeUriString = customFolderUri,
+                        fileName = displayName,
+                        sourceUrl = sourceUrl,
+                        platform = platform ?: "Direct",
+                    )
+                }
+                return safUri
+            }
         }
         return saveToMediaStore(
             tempFile = tempFile,
@@ -914,6 +1186,7 @@ class MediaStoreManager(private val context: Context) {
             isVideo = isVideo,
             customMimeType = customMimeType,
             platform = platform,
+            sourceUrl = sourceUrl,
         )
     }
 

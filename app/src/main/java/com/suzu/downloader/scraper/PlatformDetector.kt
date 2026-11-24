@@ -135,6 +135,20 @@ object PlatformDetector {
     }
 
     /**
+     * Mendeteksi apakah URL mengarah ke siaran langsung (Live Stream)
+     * seperti YouTube Live (/live), TikTok Live, Instagram Live, dsb.
+     */
+    fun isLiveStreamUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        if (lower.isBlank()) return false
+        return lower.contains("/live") ||
+               lower.contains("youtube.com/live/") ||
+               (lower.contains("tiktok.com/") && lower.contains("/live")) ||
+               (lower.contains("instagram.com/") && lower.contains("/live")) ||
+               (lower.contains("twitch.tv/") && !lower.contains("/videos/") && !lower.contains("/clip/"))
+    }
+
+    /**
      * Menentukan apakah suatu URL direct/raw berasal dari CDN media sosial / streaming
      * yang wajib dibatasi 1–2 thread guna mematuhi Thread Budget & Anti-Rate-Limit Policy (Section 8.3 & 12).
      */

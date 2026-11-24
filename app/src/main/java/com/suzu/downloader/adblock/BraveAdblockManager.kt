@@ -1,13 +1,18 @@
 package com.suzu.downloader.adblock
 
 import android.content.Context
+import android.util.Log
+import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 
@@ -22,7 +27,7 @@ class BraveAdblockManager private constructor(context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile
     private var enginePtr: Long = 0L
-    private val readySignal = CompletableDeferred<Boolean>()
+    private var readySignal = CompletableDeferred<Boolean>()
     private val lock = Any()
 
     init {
@@ -32,6 +37,7 @@ class BraveAdblockManager private constructor(context: Context) {
     }
 
     companion object {
+        const val DYNAMIC_RULES_FILE = "dynamic_adblock_rules.txt"
         private const val CACHE_FILE_NAME = "adblock_rules_v2.dat"
         private const val ASSETS_RULES_FILE = "adblock_rules.txt"
         private const val ASSETS_RESOURCES_FILE = "resources.json"
@@ -91,10 +97,18 @@ class BraveAdblockManager private constructor(context: Context) {
                 )
                 """
                 (function() {
-                    var style = document.createElement('style');
-                    style.type = 'text/css';
-                    style.textContent = $safeCssRule;
-                    (document.head || document.documentElement).appendChild(style);
+                    function injectStyle() {
+                        var target = document.head || document.documentElement;
+                        if (target) {
+                            var style = document.createElement('style');
+                            style.type = 'text/css';
+                            style.textContent = $safeCssRule;
+                            target.appendChild(style);
+                        } else {
+                            document.addEventListener('DOMContentLoaded', injectStyle, { once: true });
+                        }
+                    }
+                    injectStyle();
                 })();
                 """.trimIndent()
             } else ""
@@ -152,7 +166,14 @@ class BraveAdblockManager private constructor(context: Context) {
                     ""
                 }
 
+                val dynamicRulesFile = File(appContext.filesDir, DYNAMIC_RULES_FILE)
                 val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
+
+                // Jika berkas aturan dinamis lebih baru dari cache serialisasi, invalidate cache
+                if (cacheFile.exists() && dynamicRulesFile.exists() && dynamicRulesFile.lastModified() > cacheFile.lastModified()) {
+                    cacheFile.delete()
+                }
+
                 if (cacheFile.exists() && cacheFile.length() > 0) {
                     try {
                         val bytes = cacheFile.readBytes()
@@ -165,9 +186,14 @@ class BraveAdblockManager private constructor(context: Context) {
 
                 if (enginePtr == 0L) {
                     try {
-                        val rulesText = appContext.assets.open(ASSETS_RULES_FILE)
-                            .bufferedReader()
-                            .use { it.readText() }
+                        // Prioritaskan dynamic_adblock_rules.txt jika ada dan tidak kosong, fallback ke assets
+                        val rulesText = if (dynamicRulesFile.exists() && dynamicRulesFile.length() > 0) {
+                            dynamicRulesFile.readText(Charsets.UTF_8)
+                        } else {
+                            appContext.assets.open(ASSETS_RULES_FILE)
+                                .bufferedReader()
+                                .use { it.readText() }
+                        }
                         val ptr = BraveAdblockBridge.createEngineFromRules(rulesText, resourcesJson)
                         enginePtr = ptr
 
@@ -181,8 +207,99 @@ class BraveAdblockManager private constructor(context: Context) {
                 }
             }
         } finally {
-            readySignal.complete(enginePtr != 0L)
+            if (!readySignal.isCompleted) {
+                readySignal.complete(enginePtr != 0L)
+            }
         }
+    }
+
+    /**
+     * Mengunduh dan menggabungkan daftar filter terbaru dari EasyList, uBlock Filters, dan ABPindo.
+     * Disimpan sementara ke file .tmp lalu di-rename secara atomik ke dynamic_adblock_rules.txt,
+     * membersihkan cache .dat lama, dan menginisialisasi ulang engine Rust secara thread-safe.
+     */
+    suspend fun updateFilterLists(context: Context): Result<Int> = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val filterUrls = listOf(
+            "https://easylist.to/easylist/easylist.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+            "https://raw.githubusercontent.com/abpindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+        )
+        val client = NetworkClientProvider.defaultClient
+        val combinedRules = StringBuilder()
+        var downloadedCount = 0
+
+        for (url in filterUrls) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) SuzuDownloader/1.0")
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val body = response.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            combinedRules.append("\n! ----- Source: $url -----\n")
+                            combinedRules.append(body)
+                            combinedRules.append("\n")
+                            downloadedCount++
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("BraveAdblockManager", "Gagal mengunduh filter dari $url: ${e.message}")
+            }
+        }
+
+        if (downloadedCount == 0 || combinedRules.isBlank()) {
+            return@withContext Result.failure(Exception("Gagal mengunduh filter dari seluruh sumber"))
+        }
+
+        val rulesString = combinedRules.toString()
+        val totalValidRules = rulesString.lines().count { line ->
+            val trimmed = line.trim()
+            trimmed.isNotEmpty() && !trimmed.startsWith("!") && !trimmed.startsWith("[")
+        }
+
+        val tmpFile = File(appContext.filesDir, "$DYNAMIC_RULES_FILE.tmp")
+        val targetFile = File(appContext.filesDir, DYNAMIC_RULES_FILE)
+
+        try {
+            tmpFile.writeText(rulesString, Charsets.UTF_8)
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            return@withContext Result.failure(e)
+        }
+
+        // Hapus seluruh file cache adblock_rules*.dat lama
+        appContext.filesDir.listFiles { _, name ->
+            name.startsWith("adblock_rules") && name.endsWith(".dat")
+        }?.forEach { it.delete() }
+
+        // Inisialisasi ulang Rust Engine secara thread-safe
+        synchronized(lock) {
+            val oldPtr = enginePtr
+            enginePtr = 0L
+            if (oldPtr != 0L) {
+                try {
+                    BraveAdblockBridge.destroyEngine(oldPtr)
+                } catch (_: Throwable) {}
+            }
+            if (readySignal.isCompleted) {
+                readySignal = CompletableDeferred()
+            }
+            initEngine(appContext)
+        }
+
+        UserPreferencesRepository.saveLastAdblockUpdateTimestampSync(appContext, System.currentTimeMillis())
+        Result.success(totalValidRules)
     }
 
     private fun ensureEngineReady() {

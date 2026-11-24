@@ -1,6 +1,7 @@
 package com.suzu.downloader.data.media
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaStoreManagerTest {
@@ -55,5 +56,19 @@ class MediaStoreManagerTest {
             "Movies/SuzuDownloader",
             MediaStoreManager.resolveRelativeSubDir("video.mp4", isVideo = true, platform = "   ", groupByPlatform = true)
         )
+    }
+
+    @Test
+    fun columnDescription_matchesExpectedMediaProviderColumn() {
+        assertEquals("description", MediaStoreManager.COLUMN_DESCRIPTION)
+    }
+
+    @Test
+    fun descriptionPrefixExtraction_extractsUrlCorrectly() {
+        val sampleUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        val columnValue = "suzu_url:$sampleUrl"
+        assertTrue(columnValue.startsWith("suzu_url:"))
+        val extracted = columnValue.removePrefix("suzu_url:").trim()
+        assertEquals(sampleUrl, extracted)
     }
 }

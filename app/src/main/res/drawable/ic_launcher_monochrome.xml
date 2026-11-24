@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Center Download Arrow -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,26 C56.21,26 58,27.79 58,30 L58,52.5 L67.2,45.2 C68.4,44.2 70.2,44.4 71.2,45.6 C72.2,46.8 72.0,48.6 70.8,49.6 L55.9,64.8 C54.85,65.85 53.15,65.85 52.1,64.8 L37.2,49.6 C36.0,48.6 35.8,46.8 36.8,45.6 C37.8,44.4 39.6,44.2 40.8,45.2 L50,52.5 L50,30 C50,27.79 51.79,26 54,26 Z" />
+
+    <!-- Dual-Channel Dock Bar -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M36,72 L52,72 C52.55,72 53,72.45 53,73 L53,75.5 C53,76.05 52.55,76.5 52,76.5 L36,76.5 C34.76,76.5 33.75,75.49 33.75,74.25 C33.75,73.01 34.76,72 36,72 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M56,72 L72,72 C73.24,72 74.25,73.01 74.25,74.25 C74.25,75.49 73.24,76.5 72,76.5 L56,76.5 C55.45,76.5 55,76.05 55,75.5 L55,73 C55,72.45 55.45,72 56,72 Z" />
+</vector>

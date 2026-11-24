@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.ElectricBolt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
@@ -147,6 +150,13 @@ fun SettingsScreen(
     onGroupByPlatformToggle: (Boolean) -> Unit = {},
     fileNameTemplate: String = com.suzu.downloader.util.FileNameFormatter.DEFAULT_TEMPLATE,
     onFileNameTemplateSelected: (String) -> Unit = {},
+    experimentalDualNetwork: Boolean = false,
+    onExperimentalDualNetworkToggle: (Boolean) -> Unit = {},
+    isUpdatingAdblock: Boolean = false,
+    lastAdblockUpdateTimestamp: Long = 0L,
+    onUpdateAdblockFilters: () -> Unit = {},
+    playerSkipDurationMs: Long = 10000L,
+    onPlayerSkipDurationChange: (Long) -> Unit = {},
     onBackupHistory: () -> Unit = {},
     onRestoreHistory: () -> Unit = {},
 ) {
@@ -159,6 +169,7 @@ fun SettingsScreen(
     var showMaxConcurrentDialog by remember { mutableStateOf(false) }
     var showDownloadThreadsDialog by remember { mutableStateOf(false) }
     var showFileNamingDialog by remember { mutableStateOf(false) }
+    var showSkipDurationDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -311,8 +322,9 @@ fun SettingsScreen(
                 )
             }
             item {
+                val dohCustomLabel = stringResource(R.string.doh_custom_label)
                 val dohLabel = when (networkConfig.dohMode) {
-                    DohMode.CUSTOM -> networkConfig.customDohUrl.ifBlank { networkConfig.dohMode.displayName }
+                    DohMode.CUSTOM -> networkConfig.customDohUrl.ifBlank { dohCustomLabel }
                     else -> networkConfig.dohMode.displayName
                 }
                 ListItem(
@@ -380,6 +392,98 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showSpeedLimitDialog = true
+                    },
+                )
+            }
+            item {
+                val dualNetworkDisabled = downloadOnlyWifi
+                ListItem(
+                    headlineContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Akselerasi Dual Jaringan")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = MaterialTheme.shapes.extraSmall,
+                            ) {
+                                Text(
+                                    text = "Eksperimental",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    },
+                    supportingContent = {
+                        Text(
+                            text = if (dualNetworkDisabled) {
+                                "Dinonaktifkan karena opsi 'Hanya Unduh via Wi-Fi' sedang aktif."
+                            } else {
+                                "Mengunduh segmen file direct secara paralel via Wi-Fi & Seluler 4G/5G. Menggunakan kuota data dan baterai lebih intensif."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.ElectricBolt,
+                            contentDescription = null,
+                            tint = if (experimentalDualNetwork && !dualNetworkDisabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = experimentalDualNetwork && !dualNetworkDisabled,
+                            onCheckedChange = onExperimentalDualNetworkToggle,
+                            enabled = !dualNetworkDisabled,
+                        )
+                    },
+                    modifier = Modifier.clickable(enabled = !dualNetworkDisabled) {
+                        onExperimentalDualNetworkToggle(!experimentalDualNetwork)
+                    },
+                )
+            }
+
+            item {
+                val lastUpdatedText = if (lastAdblockUpdateTimestamp > 0L) {
+                    val formattedDate = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(lastAdblockUpdateTimestamp))
+                    stringResource(R.string.adblock_filter_last_updated, formattedDate)
+                } else {
+                    stringResource(R.string.adblock_filter_never_updated)
+                }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.adblock_filter_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.adblock_filter_desc, lastUpdatedText))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        if (isUpdatingAdblock) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            FilledTonalButton(
+                                onClick = onUpdateAdblockFilters,
+                            ) {
+                                Text(stringResource(R.string.adblock_filter_update_btn))
+                            }
+                        }
+                    },
+                    modifier = Modifier.clickable(enabled = !isUpdatingAdblock) {
+                        onUpdateAdblockFilters()
                     },
                 )
             }
@@ -595,6 +699,34 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showLanguageDialog = true
+                    },
+                )
+            }
+
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section: Pemutar Media
+            item {
+                SectionHeader(title = stringResource(R.string.section_media_player))
+            }
+            item {
+                val skipSec = (playerSkipDurationMs / 1000).toInt()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.player_skip_duration_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.player_skip_seconds_format, skipSec))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.FastForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showSkipDurationDialog = true
                     },
                 )
             }
@@ -945,6 +1077,121 @@ fun SettingsScreen(
         )
     }
 
+    if (showSkipDurationDialog) {
+        val standardOptions = listOf(5000L, 10000L, 15000L, 30000L)
+        val isCustomSelected = playerSkipDurationMs !in standardOptions
+        var showCustomInput by remember { mutableStateOf(isCustomSelected) }
+        var customInputText by remember {
+            mutableStateOf(if (isCustomSelected) (playerSkipDurationMs / 1000).toString() else "")
+        }
+
+        AlertDialog(
+            onDismissRequest = { showSkipDurationDialog = false },
+            title = { Text(stringResource(R.string.player_skip_duration_dialog_title)) },
+            text = {
+                Column {
+                    standardOptions.forEach { durationMs ->
+                        val sec = (durationMs / 1000).toInt()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onPlayerSkipDurationChange(durationMs)
+                                    showSkipDurationDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            RadioButton(
+                                selected = (playerSkipDurationMs == durationMs && !showCustomInput),
+                                onClick = {
+                                    onPlayerSkipDurationChange(durationMs)
+                                    showSkipDurationDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.player_skip_seconds_format, sec),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+
+                    // Opsi Kustom
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showCustomInput = true
+                                if (customInputText.isEmpty()) {
+                                    customInputText = (playerSkipDurationMs / 1000).toString()
+                                }
+                            }
+                            .padding(vertical = 6.dp),
+                    ) {
+                        RadioButton(
+                            selected = isCustomSelected || showCustomInput,
+                            onClick = {
+                                showCustomInput = true
+                                if (customInputText.isEmpty()) {
+                                    customInputText = (playerSkipDurationMs / 1000).toString()
+                                }
+                            },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isCustomSelected && !showCustomInput) {
+                                "${stringResource(R.string.player_skip_custom)} (${playerSkipDurationMs / 1000}s)"
+                            } else {
+                                stringResource(R.string.player_skip_custom)
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+
+                    if (showCustomInput) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedTextField(
+                                value = customInputText,
+                                onValueChange = { newText ->
+                                    if (newText.all { it.isDigit() } && newText.length <= 4) {
+                                        customInputText = newText
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.player_skip_custom_label)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    val sec = customInputText.toLongOrNull() ?: 10L
+                                    val validSec = sec.coerceIn(1L, 300L)
+                                    onPlayerSkipDurationChange(validSec * 1000L)
+                                    showSkipDurationDialog = false
+                                },
+                                enabled = customInputText.isNotBlank() && (customInputText.toLongOrNull() ?: 0L) > 0,
+                            ) {
+                                Text(stringResource(R.string.apply))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSkipDurationDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
     // Dialog Konfirmasi Hapus Semua Riwayat
     if (showClearHistoryDialog) {
         AlertDialog(
@@ -1002,7 +1249,8 @@ fun SettingsScreen(
                                 onClick = { selectedMode = mode },
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = mode.displayName, style = MaterialTheme.typography.bodyMedium)
+                            val modeLabel = if (mode == DohMode.CUSTOM) stringResource(R.string.doh_custom_label) else mode.displayName
+                            Text(text = modeLabel, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                     if (selectedMode == DohMode.CUSTOM) {
@@ -1010,7 +1258,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = customUrlInput,
                             onValueChange = { customUrlInput = it },
-                            label = { Text("Custom DoH URL") },
+                            label = { Text(stringResource(R.string.doh_custom_label)) },
                             placeholder = { Text(stringResource(R.string.custom_doh_hint)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),

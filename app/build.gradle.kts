@@ -84,10 +84,13 @@ dependencies {
     // YouTube Extractor (NewPipeExtractor)
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
 
-    // Jetpack Media3 (ExoPlayer, UI, MediaSession)
+    // Jetpack Media3 (ExoPlayer, UI, MediaSession, HLS, DASH, OkHttp DataSource)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.exoplayer.dash)
 
     // Biometric Authentication
     implementation(libs.androidx.biometric)

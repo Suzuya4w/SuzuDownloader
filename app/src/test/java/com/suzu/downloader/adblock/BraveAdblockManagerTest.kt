@@ -1,5 +1,6 @@
 package com.suzu.downloader.adblock
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,5 +29,10 @@ class BraveAdblockManagerTest {
         assertTrue(js.contains("__suzu_doc_start_installed"))
         assertTrue(js.contains("SuzuShieldBridge.getCosmeticPayload"))
         assertTrue(js.contains("window.open = function"))
+    }
+
+    @Test
+    fun dynamicRulesFileName_matchesExpected() {
+        assertEquals("dynamic_adblock_rules.txt", BraveAdblockManager.DYNAMIC_RULES_FILE)
     }
 }

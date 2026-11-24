@@ -8,6 +8,9 @@ import androidx.core.app.NotificationManagerCompat
 import com.suzu.downloader.R
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.worker.DownloadWorkManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
@@ -25,16 +28,24 @@ class CancelDownloadReceiver : BroadcastReceiver() {
         val workIdStr = intent.getStringExtra(EXTRA_WORK_ID)
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
 
-        if (!workIdStr.isNullOrBlank()) {
-            try {
-                val workId = UUID.fromString(workIdStr)
-                DownloadWorkManager.cancelDownload(context, workId)
-            } catch (_: Exception) {
-            }
-        }
-
         if (notificationId != -1) {
             NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+
+        if (!workIdStr.isNullOrBlank()) {
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    com.suzu.downloader.orchestrator.QueueOrchestrator.cancelByWorkId(context, workIdStr)
+                } catch (_: Exception) {
+                    try {
+                        val workId = UUID.fromString(workIdStr)
+                        DownloadWorkManager.cancelDownload(context, workId)
+                    } catch (_: Exception) {}
+                } finally {
+                    pendingResult.finish()
+                }
+            }
         }
 
         val localizedContext = LocaleHelper.getLocalizedContext(context)
