@@ -52,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -110,21 +111,29 @@ fun SnifferBottomSheet(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun performDeleteItem(index: Int, item: SniffedMediaItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onDeleteItem(item)
         if (onRestoreItem != null) {
-            coroutineScope.launch {
+            undoJob?.cancel()
+            undoJob = coroutineScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                val result = snackbarHostState.showSnackbar(
-                    message = context.getString(R.string.sniffer_item_deleted),
-                    actionLabel = context.getString(R.string.undo),
-                    duration = SnackbarDuration.Short,
-                )
-                if (result == SnackbarResult.ActionPerformed) {
-                    onRestoreItem(index, item)
+                val snackbarTask = launch {
+                    val result = snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.sniffer_item_deleted),
+                        actionLabel = context.getString(R.string.undo),
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        onRestoreItem(index, item)
+                    }
                 }
+                // Otomatis hilang cepat dalam 3 detik agar tidak mengganggu tampilan
+                kotlinx.coroutines.delay(3000L)
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarTask.cancel()
             }
         }
     }
@@ -425,12 +434,31 @@ fun SnifferBottomSheet(
                 }
             }
 
-            // Snackbar Host ditempatkan mengambang di bawah bottom sheet
+            // Snackbar Host ditempatkan mengambang di bawah bottom sheet (dapat di-swipe untuk langsung dibuang)
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp, start = 16.dp, end = 16.dp),
+                snackbar = { data ->
+                    @Suppress("DEPRECATION")
+                    SwipeToDismissBox(
+                        state = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                if (value != SwipeToDismissBoxValue.Settled) {
+                                    data.dismiss()
+                                    true
+                                } else false
+                            }
+                        ),
+                        backgroundContent = {},
+                    ) {
+                        Snackbar(
+                            snackbarData = data,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                },
             )
         }
     }
