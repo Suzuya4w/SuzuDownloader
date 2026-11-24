@@ -108,9 +108,7 @@ data class MediaFileInfo(
 fun FileInfoBottomSheet(
     item: DownloadHistoryItem,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    ),
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -138,9 +136,7 @@ fun FileInfoBottomSheet(
 fun FileInfoBottomSheet(
     slide: MediaSlide,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    ),
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -177,9 +173,7 @@ fun FileInfoBottomSheet(
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    ),
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
