@@ -266,28 +266,6 @@ fun UrlInputSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             ) {
-                if (onStreamClick != null) {
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            val target = if (validUrls.isNotEmpty()) validUrls.first() else urlText.trim()
-                            if (target.isNotBlank()) {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                onStreamClick(target)
-                            }
-                        },
-                        enabled = urlText.isNotBlank(),
-                        label = { Text(stringResource(R.string.action_stream)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                    )
-                }
                 FilterChip(
                     selected = !isAudioOnly,
                     onClick = {
@@ -326,6 +304,28 @@ fun UrlInputSection(
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
+                if (onStreamClick != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val target = if (validUrls.isNotEmpty()) validUrls.first() else urlText.trim()
+                            if (target.isNotBlank()) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                onStreamClick(target)
+                            }
+                        },
+                        enabled = urlText.isNotBlank(),
+                        label = { Text(stringResource(R.string.action_stream)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )

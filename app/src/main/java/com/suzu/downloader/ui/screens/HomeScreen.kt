@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -229,6 +230,7 @@ fun HomeScreen(
     // Multi-select & Bulk Delete state
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
+    var showGroupSelectMenu by remember { mutableStateOf(false) }
     var singleItemToDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var itemForDoubleConfirmDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
@@ -310,6 +312,170 @@ fun HomeScreen(
                     },
                     actions = {
                         val isAllSelected = filteredHistory.isNotEmpty() && selectedIds.size == filteredHistory.size
+
+                        // Menu Seleksi Berdasarkan Grup (Video, Gambar, Audio, Hari Ini, Kemarin)
+                        Box {
+                            IconButton(onClick = { showGroupSelectMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Category,
+                                    contentDescription = stringResource(R.string.select_by_group),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showGroupSelectMenu,
+                                onDismissRequest = { showGroupSelectMenu = false },
+                            ) {
+                                val videoItems = remember(filteredHistory) {
+                                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.VIDEO }
+                                }
+                                val imageItems = remember(filteredHistory) {
+                                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.IMAGE }
+                                }
+                                val audioItems = remember(filteredHistory) {
+                                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.AUDIO }
+                                }
+                                val todayItems = remember(filteredHistory) {
+                                    val todayHeader = DateFormatter.getDateGroupHeader(System.currentTimeMillis(), context)
+                                    filteredHistory.filter { DateFormatter.getDateGroupHeader(it.timestamp, context) == todayHeader }
+                                }
+                                val yesterdayItems = remember(filteredHistory) {
+                                    val yesterdayHeader = DateFormatter.getDateGroupHeader(System.currentTimeMillis() - 86400000L, context)
+                                    filteredHistory.filter { DateFormatter.getDateGroupHeader(it.timestamp, context) == yesterdayHeader }
+                                }
+
+                                if (videoItems.isNotEmpty()) {
+                                    val ids = videoItems.map { it.id }.toSet()
+                                    val allSel = ids.all { selectedIds.contains(it) }
+                                    DropdownMenuItem(
+                                        text = { Text("${stringResource(R.string.filter_video)} (${videoItems.size})") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Movie,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = allSel,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                            if (selectedIds.isEmpty()) isSelectionMode = false
+                                            showGroupSelectMenu = false
+                                        },
+                                    )
+                                }
+                                if (imageItems.isNotEmpty()) {
+                                    val ids = imageItems.map { it.id }.toSet()
+                                    val allSel = ids.all { selectedIds.contains(it) }
+                                    DropdownMenuItem(
+                                        text = { Text("${stringResource(R.string.filter_image)} (${imageItems.size})") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Image,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = allSel,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                            if (selectedIds.isEmpty()) isSelectionMode = false
+                                            showGroupSelectMenu = false
+                                        },
+                                    )
+                                }
+                                if (audioItems.isNotEmpty()) {
+                                    val ids = audioItems.map { it.id }.toSet()
+                                    val allSel = ids.all { selectedIds.contains(it) }
+                                    DropdownMenuItem(
+                                        text = { Text("${stringResource(R.string.filter_audio)} (${audioItems.size})") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Audiotrack,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = allSel,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                            if (selectedIds.isEmpty()) isSelectionMode = false
+                                            showGroupSelectMenu = false
+                                        },
+                                    )
+                                }
+                                if (todayItems.isNotEmpty()) {
+                                    val ids = todayItems.map { it.id }.toSet()
+                                    val allSel = ids.all { selectedIds.contains(it) }
+                                    DropdownMenuItem(
+                                        text = { Text("${DateFormatter.getDateGroupHeader(System.currentTimeMillis(), context)} (${todayItems.size})") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.CalendarToday,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = allSel,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                            if (selectedIds.isEmpty()) isSelectionMode = false
+                                            showGroupSelectMenu = false
+                                        },
+                                    )
+                                }
+                                if (yesterdayItems.isNotEmpty()) {
+                                    val ids = yesterdayItems.map { it.id }.toSet()
+                                    val allSel = ids.all { selectedIds.contains(it) }
+                                    DropdownMenuItem(
+                                        text = { Text("${DateFormatter.getDateGroupHeader(System.currentTimeMillis() - 86400000L, context)} (${yesterdayItems.size})") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.CalendarToday,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = allSel,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                            if (selectedIds.isEmpty()) isSelectionMode = false
+                                            showGroupSelectMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
                         IconButton(
                             onClick = {
                                 selectedIds = if (isAllSelected) {
@@ -684,13 +850,152 @@ fun HomeScreen(
                 "DIRECT" to stringResource(R.string.platform_direct),
             )
 
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-            ) {
+            if (isSelectionMode) {
+                // Baris Seleksi Cepat per Grup saat mode multi-select aktif
+                val videoItems = remember(filteredHistory) {
+                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.VIDEO }
+                }
+                val imageItems = remember(filteredHistory) {
+                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.IMAGE }
+                }
+                val audioItems = remember(filteredHistory) {
+                    filteredHistory.filter { it.mediaTypeCategory == MediaTypeCategory.AUDIO }
+                }
+                val todayItems = remember(filteredHistory) {
+                    val todayHeader = DateFormatter.getDateGroupHeader(System.currentTimeMillis(), context)
+                    filteredHistory.filter { DateFormatter.getDateGroupHeader(it.timestamp, context) == todayHeader }
+                }
+                val yesterdayItems = remember(filteredHistory) {
+                    val yesterdayHeader = DateFormatter.getDateGroupHeader(System.currentTimeMillis() - 86400000L, context)
+                    filteredHistory.filter { DateFormatter.getDateGroupHeader(it.timestamp, context) == yesterdayHeader }
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    if (videoItems.isNotEmpty()) {
+                        val ids = videoItems.map { it.id }.toSet()
+                        val allSel = ids.all { selectedIds.contains(it) }
+                        item {
+                            FilterChip(
+                                selected = allSel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                },
+                                label = { Text("${stringResource(R.string.filter_video)} (${videoItems.size})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Movie,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (imageItems.isNotEmpty()) {
+                        val ids = imageItems.map { it.id }.toSet()
+                        val allSel = ids.all { selectedIds.contains(it) }
+                        item {
+                            FilterChip(
+                                selected = allSel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                },
+                                label = { Text("${stringResource(R.string.filter_image)} (${imageItems.size})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Image,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (audioItems.isNotEmpty()) {
+                        val ids = audioItems.map { it.id }.toSet()
+                        val allSel = ids.all { selectedIds.contains(it) }
+                        item {
+                            FilterChip(
+                                selected = allSel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                },
+                                label = { Text("${stringResource(R.string.filter_audio)} (${audioItems.size})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Audiotrack,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (todayItems.isNotEmpty()) {
+                        val ids = todayItems.map { it.id }.toSet()
+                        val allSel = ids.all { selectedIds.contains(it) }
+                        item {
+                            FilterChip(
+                                selected = allSel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                },
+                                label = { Text("${DateFormatter.getDateGroupHeader(System.currentTimeMillis(), context)} (${todayItems.size})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarToday,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (yesterdayItems.isNotEmpty()) {
+                        val ids = yesterdayItems.map { it.id }.toSet()
+                        val allSel = ids.all { selectedIds.contains(it) }
+                        item {
+                            FilterChip(
+                                selected = allSel,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (allSel) selectedIds - ids else selectedIds + ids
+                                    if (selectedIds.isEmpty()) isSelectionMode = false
+                                },
+                                label = { Text("${DateFormatter.getDateGroupHeader(System.currentTimeMillis() - 86400000L, context)} (${yesterdayItems.size})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarToday,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
                 // Tombol "Urutkan" (FDM Style)
                 item {
                     val sortLabel = when (sortMode) {
@@ -835,6 +1140,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
 
             // Content Area: LazyVerticalGrid yang mendukung Mode Grid (2 kolom) & Mode List (1 kolom)
             when (uiState) {
@@ -1029,10 +1335,28 @@ fun HomeScreen(
                                         key = "header_$groupTitle",
                                         span = { GridItemSpan(maxLineSpan) },
                                     ) {
+                                        val groupItemIds = remember(itemsInGroup) { itemsInGroup.map { it.id }.toSet() }
+                                        val isGroupSelected = groupItemIds.isNotEmpty() && groupItemIds.all { selectedIds.contains(it) }
+                                        val isGroupPartial = !isGroupSelected && groupItemIds.any { selectedIds.contains(it) }
+
                                         DateGroupHeader(
                                             title = groupTitle,
                                             count = itemsInGroup.size,
                                             icon = headerIcon,
+                                            isSelectionMode = isSelectionMode,
+                                            isGroupSelected = isGroupSelected,
+                                            isGroupPartial = isGroupPartial,
+                                            onToggleGroupSelect = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedIds = if (isGroupSelected) {
+                                                    selectedIds - groupItemIds
+                                                } else {
+                                                    selectedIds + groupItemIds
+                                                }
+                                                if (selectedIds.isEmpty()) {
+                                                    isSelectionMode = false
+                                                }
+                                            },
                                         )
                                     }
 

@@ -520,4 +520,5 @@
     <string name="player_skip_custom">Kustom…</string>
     <string name="player_skip_custom_label">Detik (1 - 300)</string>
     <string name="apply">Terapkan</string>
+    <string name="select_by_group">Pilih per Grup</string>
 </resources>

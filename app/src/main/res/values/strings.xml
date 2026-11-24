@@ -538,4 +538,5 @@
     <string name="player_skip_custom">Custom…</string>
     <string name="player_skip_custom_label">Seconds (1 - 300)</string>
     <string name="apply">Apply</string>
+    <string name="select_by_group">Select by Group</string>
 </resources>

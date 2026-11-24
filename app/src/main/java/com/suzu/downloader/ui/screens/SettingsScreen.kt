@@ -1089,7 +1089,7 @@ fun SettingsScreen(
             onDismissRequest = { showSkipDurationDialog = false },
             title = { Text(stringResource(R.string.player_skip_duration_dialog_title)) },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     standardOptions.forEach { durationMs ->
                         val sec = (durationMs / 1000).toInt()
                         Row(

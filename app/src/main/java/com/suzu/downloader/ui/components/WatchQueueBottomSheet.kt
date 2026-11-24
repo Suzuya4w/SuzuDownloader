@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -80,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -480,26 +482,36 @@ fun WatchQueueBottomSheet(
                                     Toast.makeText(context, context.getString(R.string.watch_queue_item_swiped), Toast.LENGTH_SHORT).show()
                                     true
                                 } else false
-                            }
+                            },
+                            positionalThreshold = { totalDistance -> totalDistance * 0.65f },
                         )
 
+                        val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+                        val isSwiping = isPastThreshold || dismissState.progress > 0.05f
+
                         // Haptic feedback saat swipe melewati threshold batas hapus
-                        LaunchedEffect(dismissState.targetValue) {
-                            if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                        LaunchedEffect(isPastThreshold) {
+                            if (isPastThreshold) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
                         }
 
-                        val isSwiping = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart || dismissState.progress > 0.05f
-
                         // Animasi pegas (Spring Physics Animation) bouncer pada ikon tempat sampah
                         val iconScale by animateFloatAsState(
-                            targetValue = if (isSwiping) 1.15f else 0.4f,
+                            targetValue = if (isPastThreshold) 1.25f else if (isSwiping) 0.95f else 0.4f,
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessLow,
                             ),
                             label = "trash_scale",
+                        )
+                        val iconRotation by animateFloatAsState(
+                            targetValue = if (isPastThreshold) -12f else 0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "trash_rot",
                         )
                         val iconAlpha by animateFloatAsState(
                             targetValue = if (isSwiping) 1f else 0f,
@@ -510,13 +522,30 @@ fun WatchQueueBottomSheet(
                             label = "trash_alpha",
                         )
 
+                        // Predictive Back gesture animation (sensasi ketarik / elastis dengan spring physics)
+                        val cardScale by animateFloatAsState(
+                            targetValue = if (isPastThreshold) 0.90f else (1f - (dismissState.progress * 0.08f)).coerceIn(0.92f, 1f),
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "card_predictive_scale",
+                        )
+                        val cardCornerRadius by animateDpAsState(
+                            targetValue = if (isSwiping) 20.dp else 12.dp,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "card_corner",
+                        )
+
                         SwipeToDismissBox(
                             state = dismissState,
                             enableDismissFromStartToEnd = false,
                             enableDismissFromEndToStart = true,
                             backgroundContent = {
-                                val color = if (isSwiping) {
+                                val color = if (isPastThreshold) {
                                     MaterialTheme.colorScheme.errorContainer
+                                } else if (isSwiping) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = (dismissState.progress * 0.6f).coerceIn(0.2f, 0.7f))
                                 } else {
                                     Color.Transparent
                                 }
@@ -533,63 +562,76 @@ fun WatchQueueBottomSheet(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = stringResource(R.string.delete_history_item),
                                             tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
-                                            modifier = Modifier.scale(iconScale),
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                                rotationZ = iconRotation
+                                            },
                                         )
                                     }
                                 }
                             },
                         ) {
-                            WatchQueueItemCard(
-                                index = index,
-                                totalCount = queuedItems.size,
-                                item = item,
-                                onPlayItem = {
-                                    MediaViewerActivity.startPlaylist(context, initialIndex = index)
-                                    onDismissRequest()
-                                },
-                                onRemoveItem = {
-                                    StreamPlaylistRepository.removeItem(item.id)
-                                    Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
-                                },
-                                onMoveUp = {
-                                    StreamPlaylistRepository.moveUp(index)
-                                },
-                                onMoveDown = {
-                                    StreamPlaylistRepository.moveDown(index)
-                                },
-                                onDownloadItem = {
-                                    coroutineScope.launch {
-                                        try {
-                                            QueueOrchestrator.enqueue(
-                                                context = context,
-                                                url = item.pageUrl.ifBlank { item.url },
-                                                isAudioOnly = !item.isVideo,
-                                                customTitle = item.title,
-                                                directMediaUrl = item.url,
-                                                thumbnailUri = item.thumbnailUri,
-                                                preferredQuality = item.quality,
-                                                headersJson = item.headersJson,
-                                            )
-                                            Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
-                                        } catch (e: Exception) {
-                                            Toast.makeText(context, "Gagal mengunduh: ${e.message}", Toast.LENGTH_SHORT).show()
+                            Box(
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = cardScale
+                                    scaleY = cardScale
+                                    clip = true
+                                    shape = RoundedCornerShape(cardCornerRadius)
+                                }
+                            ) {
+                                WatchQueueItemCard(
+                                    index = index,
+                                    totalCount = queuedItems.size,
+                                    item = item,
+                                    onPlayItem = {
+                                        MediaViewerActivity.startPlaylist(context, initialIndex = index)
+                                        onDismissRequest()
+                                    },
+                                    onRemoveItem = {
+                                        StreamPlaylistRepository.removeItem(item.id)
+                                        Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
+                                    },
+                                    onMoveUp = {
+                                        StreamPlaylistRepository.moveUp(index)
+                                    },
+                                    onMoveDown = {
+                                        StreamPlaylistRepository.moveDown(index)
+                                    },
+                                    onDownloadItem = {
+                                        coroutineScope.launch {
+                                            try {
+                                                QueueOrchestrator.enqueue(
+                                                    context = context,
+                                                    url = item.pageUrl.ifBlank { item.url },
+                                                    isAudioOnly = !item.isVideo,
+                                                    customTitle = item.title,
+                                                    directMediaUrl = item.url,
+                                                    thumbnailUri = item.thumbnailUri,
+                                                    preferredQuality = item.quality,
+                                                    headersJson = item.headersJson,
+                                                )
+                                                Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Gagal mengunduh: ${e.message}", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    }
-                                },
-                                onOpenSourcePage = {
-                                    if (item.pageUrl.isNotBlank()) {
-                                        val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                    onOpenSourcePage = {
+                                        if (item.pageUrl.isNotBlank()) {
+                                            val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
                                         }
-                                        context.startActivity(intent)
-                                    }
-                                },
-                                onCopyUrl = {
-                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cb?.setPrimaryClip(ClipData.newPlainText("Stream URL", item.url))
-                                    Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
-                                },
-                            )
+                                    },
+                                    onCopyUrl = {
+                                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cb?.setPrimaryClip(ClipData.newPlainText("Stream URL", item.url))
+                                        Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                    },
+                                )
+                            }
                         }
                     }
                 }

@@ -96,6 +96,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -511,7 +512,14 @@ fun VideoPlayerSlide(
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
 
     val exoPlayer = remember {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBackBuffer(
+                /* backBufferDurationMs = */ 30_000,
+                /* retainBackBufferFromKeyframe = */ true
+            )
+            .build()
         val builder = ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(skipDurationMs)
             .setSeekForwardIncrementMs(skipDurationMs)
@@ -1451,121 +1459,13 @@ fun VideoPlayerSlide(
 
         // Dialog Pemilihan Durasi Lewati (Skip Duration)
         if (showSkipDurationDialog) {
-            val skipOptions = listOf(5000L, 10000L, 15000L, 30000L)
-            val isCustomSelected = skipDurationMs !in skipOptions
-            var showCustomInput by remember { mutableStateOf(isCustomSelected) }
-            var customInputText by remember {
-                mutableStateOf(if (isCustomSelected) (skipDurationMs / 1000).toString() else "")
-            }
-
-            AlertDialog(
+            PlayerSkipDurationDialog(
+                currentSkipDurationMs = skipDurationMs,
+                onSkipDurationSelected = { durationMs ->
+                    skipDurationMs = durationMs
+                    UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
+                },
                 onDismissRequest = { showSkipDurationDialog = false },
-                title = { Text(stringResource(R.string.player_skip_duration_dialog_title)) },
-                text = {
-                    Column {
-                        skipOptions.forEach { durationMs ->
-                            val sec = (durationMs / 1000).toInt()
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        skipDurationMs = durationMs
-                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
-                                        showSkipDurationDialog = false
-                                    }
-                                    .padding(vertical = 6.dp),
-                            ) {
-                                RadioButton(
-                                    selected = (skipDurationMs == durationMs && !showCustomInput),
-                                    onClick = {
-                                        skipDurationMs = durationMs
-                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
-                                        showSkipDurationDialog = false
-                                    },
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.player_skip_seconds_format, sec),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                            }
-                        }
-
-                        // Opsi Kustom
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showCustomInput = true
-                                    if (customInputText.isEmpty()) {
-                                        customInputText = (skipDurationMs / 1000).toString()
-                                    }
-                                }
-                                .padding(vertical = 6.dp),
-                        ) {
-                            RadioButton(
-                                selected = isCustomSelected || showCustomInput,
-                                onClick = {
-                                    showCustomInput = true
-                                    if (customInputText.isEmpty()) {
-                                        customInputText = (skipDurationMs / 1000).toString()
-                                    }
-                                },
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isCustomSelected && !showCustomInput) {
-                                    "${stringResource(R.string.player_skip_custom)} (${skipDurationMs / 1000}s)"
-                                } else {
-                                    stringResource(R.string.player_skip_custom)
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-
-                        if (showCustomInput) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                OutlinedTextField(
-                                    value = customInputText,
-                                    onValueChange = { newText ->
-                                        if (newText.all { it.isDigit() } && newText.length <= 4) {
-                                            customInputText = newText
-                                        }
-                                    },
-                                    label = { Text(stringResource(R.string.player_skip_custom_label)) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        val sec = customInputText.toLongOrNull() ?: 10L
-                                        val validSec = sec.coerceIn(1L, 300L)
-                                        val finalMs = validSec * 1000L
-                                        skipDurationMs = finalMs
-                                        UserPreferencesRepository.savePlayerSkipDurationMsSync(context, finalMs)
-                                        showSkipDurationDialog = false
-                                    },
-                                    enabled = customInputText.isNotBlank() && (customInputText.toLongOrNull() ?: 0L) > 0,
-                                ) {
-                                    Text(stringResource(R.string.apply))
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showSkipDurationDialog = false }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
             )
         }
     }
@@ -2198,6 +2098,196 @@ private fun SpeedOptionItem(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = "${speed}x" + if (speed == 1.0f) " (Normal)" else "",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlayerSkipDurationDialog(
+    currentSkipDurationMs: Long,
+    onSkipDurationSelected: (Long) -> Unit,
+    onDismissRequest: () -> Unit,
+    skipOptions: List<Long> = listOf(5000L, 10000L, 15000L, 30000L),
+) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isCustomSelected = currentSkipDurationMs !in skipOptions
+    var showCustomInput by remember { mutableStateOf(isCustomSelected) }
+    var customInputText by remember {
+        mutableStateOf(if (isCustomSelected) (currentSkipDurationMs / 1000).toString() else "")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            Text(
+                text = stringResource(R.string.player_skip_duration_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (isLandscape) {
+                    val half = (skipOptions.size + 1) / 2
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            skipOptions.take(half).forEach { durationMs ->
+                                SkipOptionItem(
+                                    durationMs = durationMs,
+                                    isSelected = currentSkipDurationMs == durationMs && !showCustomInput,
+                                    onClick = {
+                                        onSkipDurationSelected(durationMs)
+                                        onDismissRequest()
+                                    },
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            skipOptions.drop(half).forEach { durationMs ->
+                                SkipOptionItem(
+                                    durationMs = durationMs,
+                                    isSelected = currentSkipDurationMs == durationMs && !showCustomInput,
+                                    onClick = {
+                                        onSkipDurationSelected(durationMs)
+                                        onDismissRequest()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    skipOptions.forEach { durationMs ->
+                        SkipOptionItem(
+                            durationMs = durationMs,
+                            isSelected = currentSkipDurationMs == durationMs && !showCustomInput,
+                            onClick = {
+                                onSkipDurationSelected(durationMs)
+                                onDismissRequest()
+                            },
+                        )
+                    }
+                }
+
+                // Opsi Kustom
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            showCustomInput = true
+                            if (customInputText.isEmpty()) {
+                                customInputText = (currentSkipDurationMs / 1000).toString()
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    RadioButton(
+                        selected = isCustomSelected || showCustomInput,
+                        onClick = {
+                            showCustomInput = true
+                            if (customInputText.isEmpty()) {
+                                customInputText = (currentSkipDurationMs / 1000).toString()
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isCustomSelected && !showCustomInput) {
+                            "${stringResource(R.string.player_skip_custom)} (${currentSkipDurationMs / 1000}s)"
+                        } else {
+                            stringResource(R.string.player_skip_custom)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isCustomSelected || showCustomInput) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isCustomSelected || showCustomInput) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                if (showCustomInput) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = customInputText,
+                            onValueChange = { newText ->
+                                if (newText.all { it.isDigit() } && newText.length <= 4) {
+                                    customInputText = newText
+                                }
+                            },
+                            label = { Text(stringResource(R.string.player_skip_custom_label)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val sec = customInputText.toLongOrNull() ?: 10L
+                                val validSec = sec.coerceIn(1L, 300L)
+                                val finalMs = validSec * 1000L
+                                onSkipDurationSelected(finalMs)
+                                onDismissRequest()
+                            },
+                            enabled = customInputText.isNotBlank() && (customInputText.toLongOrNull() ?: 0L) > 0,
+                        ) {
+                            Text(stringResource(R.string.apply))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SkipOptionItem(
+    durationMs: Long,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val sec = (durationMs / 1000).toInt()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        RadioButton(
+            selected = isSelected,
+            onClick = null,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = stringResource(R.string.player_skip_seconds_format, sec),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
