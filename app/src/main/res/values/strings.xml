@@ -566,4 +566,6 @@
     <string name="local_folder_empty">No playable videos found in selected folder</string>
     <string name="local_zip_empty">No playable videos found inside selected .zip file</string>
     <string name="spotlight_eta_format">ETA ~%1$s</string>
+    <string name="player_episode_list_title">Episode List (%1$d)</string>
+    <string name="player_now_playing">Now Playing</string>
 </resources>

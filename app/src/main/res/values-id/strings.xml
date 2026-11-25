@@ -548,4 +548,6 @@
     <string name="local_folder_empty">Tidak ada video yang dapat diputar di folder tersebut</string>
     <string name="local_zip_empty">Tidak ada video yang dapat diputar di dalam arsip .zip tersebut</string>
     <string name="spotlight_eta_format">Sisa ~%1$s</string>
+    <string name="player_episode_list_title">Daftar Episode (%1$d)</string>
+    <string name="player_now_playing">Sedang Diputar</string>
 </resources>

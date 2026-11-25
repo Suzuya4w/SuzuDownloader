@@ -40,7 +40,7 @@ class MultiThreadDownloadEngine(
         const val MIN_CHUNK_SIZE = 1024 * 1024 * 2L // Ambang minimal 2 MB per chunk
         const val MAX_DIRECT_THREADS = 4            // 4 paralel threads untuk direct link umum
         const val MAX_SOCIAL_THREADS = 1            // 1 thread (single stream) untuk CDN sosmed anti HTTP 429
-        const val BUFFER_SIZE = 16384               // 16 KB buffer untuk throttling halus dan responsif
+        const val BUFFER_SIZE = 65536               // 64 KB buffer untuk throughput tinggi (50+ Mbps) dan overhead I/O rendah
         const val META_EXT = ".suzu_meta"
         private const val PROGRESS_THROTTLE_MS = 500L
 
