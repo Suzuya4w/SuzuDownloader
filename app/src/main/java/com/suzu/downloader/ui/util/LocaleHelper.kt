@@ -1,7 +1,10 @@
 package com.suzu.downloader.ui.util
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -36,6 +39,34 @@ object LocaleHelper {
         config.setLocale(locale)
         config.setLayoutDirection(locale)
         return context.createConfigurationContext(config)
+    }
+
+    fun wrapBaseContext(newBase: Context): Context {
+        val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
+        return applyLocale(newBase, appLanguage)
+    }
+
+    fun applyOverrideLocale(context: Context, overrideConfiguration: Configuration?) {
+        if (overrideConfiguration != null) {
+            val appLanguage = UserPreferencesRepository.getAppLanguageSync(context)
+            if (appLanguage != AppLanguage.SYSTEM) {
+                val locale = getLocale(appLanguage)
+                overrideConfiguration.setLocale(locale)
+                overrideConfiguration.setLayoutDirection(locale)
+            }
+        }
+    }
+
+    fun createLocalizedContextWrapper(context: Context, locale: Locale): Context {
+        val config = Configuration(context.resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        val configContext = context.createConfigurationContext(config)
+        return object : ContextWrapper(context) {
+            override fun getResources(): Resources = configContext.resources
+            override fun getAssets(): AssetManager = configContext.assets
+        }
     }
 
     fun getLocalizedContext(context: Context): Context {

@@ -1,5 +1,7 @@
 package com.suzu.downloader.worker
 
+import android.content.Context
+import com.suzu.downloader.R
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.util.FileNameFormatter
 import org.json.JSONObject
@@ -105,10 +107,11 @@ object DownloadPostProcessor {
      * Memvalidasi file hasil unduhan tidak kosong, tidak korup (< 1KB), dan bukan halaman web HTML.
      * Mengembalikan pesan error jika tidak valid, atau null jika file valid.
      */
-    fun validateDownloadedFile(tempFile: File): String? {
+    fun validateDownloadedFile(tempFile: File, context: Context? = null): String? {
         if (!tempFile.exists() || tempFile.length() < 1024) {
             val size = if (tempFile.exists()) tempFile.length() else 0L
-            return "File hasil unduhan tidak valid atau korup ($size B)"
+            return context?.getString(R.string.error_downloaded_file_corrupt, size)
+                ?: "Downloaded file is invalid or corrupt ($size B)"
         }
         val fileHeader = try {
             tempFile.inputStream().use { input ->
@@ -120,7 +123,8 @@ object DownloadPostProcessor {
             ""
         }
         if (fileHeader.contains("<html", ignoreCase = true) || fileHeader.contains("<!doctype", ignoreCase = true)) {
-            return "Konten yang diunduh berupa halaman web HTML, bukan media."
+            return context?.getString(R.string.error_downloaded_html_page)
+                ?: "Downloaded content is an HTML web page, not media."
         }
         return null
     }

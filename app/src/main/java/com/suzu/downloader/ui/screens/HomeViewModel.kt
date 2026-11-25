@@ -1243,7 +1243,9 @@ class HomeViewModel(
         val trimmed = url.trim()
         if (trimmed.isBlank()) {
             viewModelScope.launch {
-                _uiEvent.emit(HomeUiEvent.ShowToast("URL tidak boleh kosong"))
+                val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+                val msg = locContext?.getString(R.string.error_empty_url) ?: "URL cannot be empty"
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
             }
             return
         }
@@ -1258,7 +1260,7 @@ class HomeViewModel(
 
         viewModelScope.launch {
             if (application == null) {
-                _uiEvent.emit(HomeUiEvent.ShowToast("Memproses: $targetUrl"))
+                _uiEvent.emit(HomeUiEvent.ShowToast("Processing: $targetUrl"))
                 return@launch
             }
 
@@ -1325,7 +1327,10 @@ class HomeViewModel(
             } else {
                 // Auto-Prune instan saat diklik jika file fisik sudah hilang dan tidak ada tautan sumber
                 downloadRepository.deleteById(item.id)
-                _uiEvent.emit(HomeUiEvent.ShowToast("File fisik tidak ditemukan di perangkat, riwayat telah dibersihkan."))
+                val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+                val msg = locContext?.getString(R.string.error_file_missing_history_cleaned)
+                    ?: "Physical file not found on device; history has been cleaned."
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
             }
         }
     }
@@ -1444,7 +1449,10 @@ class HomeViewModel(
                 UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, true)
             }
             downloadRepository.clearAll()
-            _uiEvent.emit(HomeUiEvent.ShowToast("Semua riwayat berhasil dibersihkan"))
+            val locContext = application?.let { LocaleHelper.getLocalizedContext(it) }
+            val msg = locContext?.getString(R.string.all_history_cleared)
+                ?: "All history cleared successfully"
+            _uiEvent.emit(HomeUiEvent.ShowToast(msg))
         }
     }
 

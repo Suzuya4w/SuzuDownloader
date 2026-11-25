@@ -115,7 +115,7 @@ class DownloadWorker(
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            return Result.failure(workDataOf(KEY_ERROR to "URL tidak boleh kosong"))
+            return Result.failure(workDataOf(KEY_ERROR to localizedContext.getString(R.string.error_empty_url)))
         }
 
         // 1. Evaluasi jenis platform
@@ -123,7 +123,7 @@ class DownloadWorker(
         if (platform == SupportedPlatform.UNKNOWN && directMediaUrl.isNullOrBlank()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            return Result.failure(workDataOf(KEY_ERROR to "Tautan tidak valid"))
+            return Result.failure(workDataOf(KEY_ERROR to localizedContext.getString(R.string.error_invalid_url)))
         }
 
         val extractingTitle = if (isAudioOnly) {
@@ -185,7 +185,7 @@ class DownloadWorker(
 
             if (extractionResult.isFailure) {
                 val exception = extractionResult.exceptionOrNull()
-                val errorMsg = exception?.message ?: "Gagal mengekstrak media"
+                val errorMsg = exception?.message ?: localizedContext.getString(R.string.error_extract_media_failed)
                 if (errorMsg == "TIKTOK_MUSIC_PAGE") {
                     showToast(localizedContext.getString(R.string.error_tiktok_music_page))
                 } else if (platform == SupportedPlatform.YOUTUBE && errorMsg.isNotBlank()) {
@@ -204,8 +204,9 @@ class DownloadWorker(
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, effectiveTargetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo, taskId = taskId, isVault = isVault)
-            return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
+            val emptyMediaMsg = localizedContext.getString(R.string.error_empty_media_urls)
+            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, effectiveTargetUrl, emptyMediaMsg, isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo, taskId = taskId, isVault = isVault)
+            return Result.failure(workDataOf(KEY_ERROR to emptyMediaMsg))
         }
 
         val qualityAdjustedMediaItem = DownloadPostProcessor.applyPreferredQuality(
@@ -534,14 +535,19 @@ class DownloadWorker(
                         tempFile.delete()
                         MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                        val msg = "Tautan CDN kadaluwarsa (HTTP ${e.statusCode}) dan tidak dapat diperbarui: ${e.message}"
+                        val msg = localizedContext.getString(
+                            R.string.error_cdn_link_expired,
+                            e.statusCode,
+                            e.message ?: "",
+                        )
                         recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                         showToast(msg)
                         return Result.failure(workDataOf(KEY_ERROR to msg))
                     }
                 } catch (e: IOException) {
                     if (runAttemptCount >= 3) {
-                        val errorMsg = "Gagal mengunduh file setelah 3 percobaan: ${e.message ?: "Koneksi terputus"}"
+                        val reason = e.message ?: localizedContext.getString(R.string.error_connection_lost)
+                        val errorMsg = localizedContext.getString(R.string.error_download_retries_exhausted, reason)
                         recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, errorMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                         return Result.failure(workDataOf(KEY_ERROR to errorMsg))
                     }
@@ -582,19 +588,19 @@ class DownloadWorker(
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                     val msg = e.localizedMessage ?: "Download error"
                     recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
-                    showToast("Gagal mengunduh: $msg")
+                    showToast(localizedContext.getString(R.string.error_download_prefix, msg))
                     return Result.failure(workDataOf(KEY_ERROR to msg))
                 }
             }
 
             // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML
-            val validationError = DownloadPostProcessor.validateDownloadedFile(tempFile)
+            val validationError = DownloadPostProcessor.validateDownloadedFile(tempFile, localizedContext)
             if (validationError != null) {
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, validationError, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
-                showToast("Gagal: $validationError")
+                showToast(localizedContext.getString(R.string.error_generic_prefix, validationError))
                 return Result.failure(workDataOf(KEY_ERROR to validationError))
             }
 
@@ -844,7 +850,7 @@ class DownloadWorker(
             )
             if (singleResult == null) {
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = "Gagal menyimpan file ke penyimpanan perangkat"
+                val msg = localizedContext.getString(R.string.error_save_storage_failed)
                 recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId, isVault = isVault)
                 showToast(msg)
                 return Result.failure(workDataOf(KEY_ERROR to msg))

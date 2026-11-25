@@ -572,4 +572,43 @@
     <string name="ssl_error_dialog_title">Security Certificate Warning</string>
     <string name="ssl_error_dialog_message">The SSL/TLS certificate for \"%1$s\" is untrusted or invalid. Continuing may expose your connection to interception.\n\nDo you want to proceed anyway?</string>
     <string name="ssl_error_proceed">Proceed Anyway</string>
+
+    <!-- Localization Consistency Additions -->
+    <string name="action_back">Back</string>
+    <string name="login_isolated_session_subtitle">Isolated secure session</string>
+    <string name="login_load_error">Failed to load page. Check your internet connection.</string>
+    <string name="login_load_error_short">Failed to load page</string>
+    <string name="browser_renderer_reloaded">Page reloaded due to full renderer memory</string>
+    <string name="error_add_failed">Failed to add: %1$s</string>
+    <string name="error_read_file">Failed to read file: %1$s</string>
+    <string name="error_empty_url">URL cannot be empty</string>
+    <string name="status_processing_url">Processing: %1$s</string>
+    <string name="error_file_missing_history_cleaned">Physical file not found on device; history has been cleaned.</string>
+    <string name="all_history_cleared">All history cleared successfully</string>
+    <string name="adblock_update_success">Adblock filters updated (%1$d rules)</string>
+    <string name="adblock_update_failed_generic">Failed to update filters</string>
+    <string name="adblock_update_failed">Failed to update filters: %1$s</string>
+    <string name="scan_restore_success">%1$d downloads restored from storage</string>
+    <string name="scan_restore_up_to_date">Storage in sync (no new download files found)</string>
+    <string name="dual_network_title">Dual-Network Acceleration</string>
+    <string name="badge_experimental">Experimental</string>
+    <string name="dual_network_disabled_wifi_only">Disabled because \'Download via Wi-Fi only\' is enabled.</string>
+    <string name="dual_network_desc">Downloads direct file segments in parallel via Wi-Fi &amp; Cellular 4G/5G. Uses more mobile data and battery.</string>
+    <string name="error_extract_media_failed">Failed to extract media</string>
+    <string name="error_empty_media_urls">Media URL list is empty</string>
+    <string name="error_cdn_link_expired">CDN link expired (HTTP %1$d) and could not be refreshed: %2$s</string>
+    <string name="error_connection_lost">Connection lost</string>
+    <string name="error_download_retries_exhausted">Failed to download file after 3 attempts: %1$s</string>
+    <string name="error_download_prefix">Download failed: %1$s</string>
+    <string name="error_generic_prefix">Failed: %1$s</string>
+    <string name="error_save_storage_failed">Failed to save file to device storage</string>
+    <string name="error_downloaded_file_corrupt">Downloaded file is invalid or corrupt (%1$d B)</string>
+    <string name="error_downloaded_html_page">Downloaded content is an HTML web page, not media.</string>
+    <string name="watch_queue_item_exists">Item is already in the queue</string>
+    <string name="watch_queue_all_items_exist">All items are already in the queue</string>
+    <string name="player_speed_label">Speed (%1$sx)</string>
+    <string name="player_previous_episode">Previous Episode</string>
+    <string name="player_next_episode">Next Episode</string>
+    <string name="player_rewind_seconds">Rewind %1$d Seconds</string>
+    <string name="player_forward_seconds">Forward %1$d Seconds</string>
 </resources>

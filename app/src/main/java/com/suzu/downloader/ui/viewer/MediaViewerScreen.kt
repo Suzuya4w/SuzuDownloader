@@ -1061,7 +1061,7 @@ fun VideoPlayerSlide(
                         IconButton(onClick = onBackPressed) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Kembali",
+                                contentDescription = stringResource(R.string.action_back),
                                 tint = Color.White,
                             )
                         }
@@ -1177,7 +1177,7 @@ fun VideoPlayerSlide(
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Kecepatan (${playbackSpeed}x)") },
+                                    text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.Speed,
@@ -1309,7 +1309,7 @@ fun VideoPlayerSlide(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = "Episode Sebelumnya",
+                                    contentDescription = stringResource(R.string.player_previous_episode),
                                     tint = if (hasPrevious) Color.White else Color.White.copy(alpha = 0.35f),
                                     modifier = Modifier.size(28.dp),
                                 )
@@ -1333,7 +1333,7 @@ fun VideoPlayerSlide(
                             }
                             Icon(
                                 imageVector = replayIcon,
-                                contentDescription = "Mundur $skipSeconds Detik",
+                                contentDescription = stringResource(R.string.player_rewind_seconds, skipSeconds),
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -1354,7 +1354,9 @@ fun VideoPlayerSlide(
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Jeda" else "Putar",
+                                contentDescription = stringResource(
+                                    if (isPlaying) R.string.action_pause else R.string.watch_queue_play
+                                ),
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(36.dp),
                             )
@@ -1378,7 +1380,7 @@ fun VideoPlayerSlide(
                             }
                             Icon(
                                 imageVector = forwardIcon,
-                                contentDescription = "Maju $skipSeconds Detik",
+                                contentDescription = stringResource(R.string.player_forward_seconds, skipSeconds),
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -1398,7 +1400,7 @@ fun VideoPlayerSlide(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.SkipNext,
-                                    contentDescription = "Episode Berikutnya",
+                                    contentDescription = stringResource(R.string.player_next_episode),
                                     tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f),
                                     modifier = Modifier.size(28.dp),
                                 )
@@ -1877,7 +1879,7 @@ fun ImageCarouselSlide(
                     IconButton(onClick = onBackPressed) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali",
+                            contentDescription = stringResource(R.string.action_back),
                             tint = Color.White,
                         )
                     }
@@ -2099,7 +2101,7 @@ fun AudioPlayerSlide(
             IconButton(onClick = onBackPressed) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Kembali",
+                    contentDescription = stringResource(R.string.action_back),
                     tint = Color.White,
                 )
             }
@@ -2272,7 +2274,7 @@ fun AudioPlayerSlide(
                 }
                 Icon(
                     imageVector = replayIcon,
-                    contentDescription = "Mundur $audioSkipSec Detik",
+                    contentDescription = stringResource(R.string.player_rewind_seconds, audioSkipSec),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -2301,7 +2303,9 @@ fun AudioPlayerSlide(
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Jeda" else "Putar",
+                    contentDescription = stringResource(
+                        if (isPlaying) R.string.action_pause else R.string.watch_queue_play
+                    ),
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(36.dp),
                 )
@@ -2329,7 +2333,7 @@ fun AudioPlayerSlide(
                 }
                 Icon(
                     imageVector = forwardIcon,
-                    contentDescription = "Maju $audioSkipSec Detik",
+                    contentDescription = stringResource(R.string.player_forward_seconds, audioSkipSec),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )

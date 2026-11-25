@@ -16,10 +16,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.suzu.downloader.data.model.DownloadHistoryItem
-import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.theme.SuzuActivityTheme
+import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.launch
 
 class MediaViewerActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapBaseContext(newBase))
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        LocaleHelper.applyOverrideLocale(this, overrideConfiguration)
+        super.applyOverrideConfiguration(overrideConfiguration)
+    }
 
     private var isInPiPMode by mutableStateOf(false)
     private var isVideoSlide by mutableStateOf(false)
@@ -294,7 +304,7 @@ class MediaViewerActivity : ComponentActivity() {
         MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
 
         setContent {
-            SuzuDownloaderTheme {
+            SuzuActivityTheme(syncSystemBars = false) {
                 MediaViewerScreen(
                     slides = slidesState,
                     initialIndex = initialIndexState,

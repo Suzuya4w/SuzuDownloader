@@ -554,4 +554,43 @@
     <string name="ssl_error_dialog_title">Peringatan Sertifikat Keamanan</string>
     <string name="ssl_error_dialog_message">Sertifikat SSL/TLS untuk \"%1$s\" tidak tepercaya atau tidak valid. Melanjutkan dapat membuat koneksi rentan disadap.\n\nTetap lanjutkan?</string>
     <string name="ssl_error_proceed">Tetap Lanjutkan</string>
+
+    <!-- Localization Consistency Additions -->
+    <string name="action_back">Kembali</string>
+    <string name="login_isolated_session_subtitle">Sesi aman terisolasi</string>
+    <string name="login_load_error">Gagal memuat halaman. Periksa koneksi internet Anda.</string>
+    <string name="login_load_error_short">Gagal memuat halaman</string>
+    <string name="browser_renderer_reloaded">Halaman dimuat ulang karena memori renderer penuh</string>
+    <string name="error_add_failed">Gagal menambahkan: %1$s</string>
+    <string name="error_read_file">Gagal membaca file: %1$s</string>
+    <string name="error_empty_url">URL tidak boleh kosong</string>
+    <string name="status_processing_url">Memproses: %1$s</string>
+    <string name="error_file_missing_history_cleaned">File fisik tidak ditemukan di perangkat, riwayat telah dibersihkan.</string>
+    <string name="all_history_cleared">Semua riwayat berhasil dibersihkan</string>
+    <string name="adblock_update_success">Filter Adblock berhasil diperbarui (%1$d aturan)</string>
+    <string name="adblock_update_failed_generic">Gagal memperbarui filter</string>
+    <string name="adblock_update_failed">Gagal memperbarui filter: %1$s</string>
+    <string name="scan_restore_success">%1$d unduhan berhasil dipulihkan dari penyimpanan</string>
+    <string name="scan_restore_up_to_date">Penyimpanan sinkron (tidak ada file unduhan baru yang ditemukan)</string>
+    <string name="dual_network_title">Akselerasi Dual Jaringan</string>
+    <string name="badge_experimental">Eksperimental</string>
+    <string name="dual_network_disabled_wifi_only">Dinonaktifkan karena opsi \'Hanya unduh lewat Wi-Fi\' sedang aktif.</string>
+    <string name="dual_network_desc">Mengunduh segmen file direct secara paralel via Wi-Fi &amp; Seluler 4G/5G. Menggunakan kuota data dan baterai lebih intensif.</string>
+    <string name="error_extract_media_failed">Gagal mengekstrak media</string>
+    <string name="error_empty_media_urls">Daftar URL media kosong</string>
+    <string name="error_cdn_link_expired">Tautan CDN kadaluwarsa (HTTP %1$d) dan tidak dapat diperbarui: %2$s</string>
+    <string name="error_connection_lost">Koneksi terputus</string>
+    <string name="error_download_retries_exhausted">Gagal mengunduh file setelah 3 percobaan: %1$s</string>
+    <string name="error_download_prefix">Gagal mengunduh: %1$s</string>
+    <string name="error_generic_prefix">Gagal: %1$s</string>
+    <string name="error_save_storage_failed">Gagal menyimpan file ke penyimpanan perangkat</string>
+    <string name="error_downloaded_file_corrupt">File hasil unduhan tidak valid atau korup (%1$d B)</string>
+    <string name="error_downloaded_html_page">Konten yang diunduh berupa halaman web HTML, bukan media.</string>
+    <string name="watch_queue_item_exists">Item sudah ada di antrian</string>
+    <string name="watch_queue_all_items_exist">Semua item sudah ada di antrian</string>
+    <string name="player_speed_label">Kecepatan (%1$sx)</string>
+    <string name="player_previous_episode">Episode Sebelumnya</string>
+    <string name="player_next_episode">Episode Berikutnya</string>
+    <string name="player_rewind_seconds">Mundur %1$d Detik</string>
+    <string name="player_forward_seconds">Maju %1$d Detik</string>
 </resources>

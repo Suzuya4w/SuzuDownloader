@@ -3,6 +3,7 @@ package com.suzu.downloader.ui.browser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Bundle
@@ -121,12 +122,22 @@ import com.suzu.downloader.ui.browser.BrowserMediaUtils.isWafChallengeUrl
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.openInCustomTabsOrExternal
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.resolveDownloadFileName
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.selectBetterMediaTitle
-import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.theme.SuzuActivityTheme
+import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 class BrowserActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapBaseContext(newBase))
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        LocaleHelper.applyOverrideLocale(this, overrideConfiguration)
+        super.applyOverrideConfiguration(overrideConfiguration)
+    }
 
     companion object {
         const val EXTRA_INITIAL_URL = "extra_initial_url"
@@ -157,7 +168,7 @@ class BrowserActivity : ComponentActivity() {
         }
 
         setContent {
-            SuzuDownloaderTheme {
+            SuzuActivityTheme {
                 BrowserScreen(
                     initialUrl = initialUrl,
                     onClose = { finish() },
@@ -967,7 +978,7 @@ fun BrowserScreen(
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                     Toast.makeText(
                         context,
-                        "Halaman dimuat ulang karena memori renderer penuh",
+                        context.getString(R.string.browser_renderer_reloaded),
                         Toast.LENGTH_SHORT
                     ).show()
                     view?.reload()
@@ -1400,7 +1411,11 @@ fun BrowserScreen(
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
-                        Toast.makeText(context, "Gagal menambahkan: ${e.message}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.error_add_failed, e.message ?: ""),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
                 showSnifferSheet = false

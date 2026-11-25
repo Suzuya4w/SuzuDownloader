@@ -4,12 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.LocaleManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.AssetManager
 import android.content.res.Configuration
-import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -102,20 +99,11 @@ enum class Screen {
 class MainActivity : FragmentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
-        val appLanguage = UserPreferencesRepository.getAppLanguageSync(newBase)
-        val context = LocaleHelper.applyLocale(newBase, appLanguage)
-        super.attachBaseContext(context)
+        super.attachBaseContext(LocaleHelper.wrapBaseContext(newBase))
     }
 
     override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
-        if (overrideConfiguration != null) {
-            val appLanguage = UserPreferencesRepository.getAppLanguageSync(this)
-            if (appLanguage != AppLanguage.SYSTEM) {
-                val locale = LocaleHelper.getLocale(appLanguage)
-                overrideConfiguration.setLocale(locale)
-                overrideConfiguration.setLayoutDirection(locale)
-            }
-        }
+        LocaleHelper.applyOverrideLocale(this, overrideConfiguration)
         super.applyOverrideConfiguration(overrideConfiguration)
     }
 
@@ -484,7 +472,12 @@ fun MainApp(
                     settingsViewModel.importCookiesFromContent(content, "Instagram")
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, "Gagal membaca file: ${e.message}", Toast.LENGTH_SHORT).show()
+                val locContext = LocaleHelper.getLocalizedContext(context)
+                Toast.makeText(
+                    context,
+                    locContext.getString(R.string.error_read_file, e.message ?: ""),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -618,15 +611,7 @@ fun MainApp(
     }
 
     val localizedContext = remember(context, currentLocale) {
-        val config = Configuration(context.resources.configuration).apply {
-            setLocale(currentLocale)
-            setLayoutDirection(currentLocale)
-        }
-        val configContext = context.createConfigurationContext(config)
-        object : ContextWrapper(context) {
-            override fun getResources(): Resources = configContext.resources
-            override fun getAssets(): AssetManager = configContext.assets
-        }
+        LocaleHelper.createLocalizedContextWrapper(context, currentLocale)
     }
 
     val activityResultRegistryOwner = LocalActivityResultRegistryOwner.current
@@ -636,6 +621,10 @@ fun MainApp(
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
+    }
+
+    LaunchedEffect(settingsUiState.themeMode) {
+        UserPreferencesRepository.saveThemeModeSync(context, settingsUiState.themeMode)
     }
 
     val localProviders = remember(localizedConfiguration, localizedContext, activityResultRegistryOwner) {

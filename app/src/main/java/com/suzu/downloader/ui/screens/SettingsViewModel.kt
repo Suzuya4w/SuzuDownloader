@@ -259,10 +259,14 @@ class SettingsViewModel(
                     val count = result.getOrNull() ?: 0
                     val now = System.currentTimeMillis()
                     _lastAdblockUpdateTimestamp.value = now
-                    _uiEvent.emit(SettingsUiEvent.ShowToast("Filter Adblock berhasil diperbarui ($count aturan)"))
+                    _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.adblock_update_success, listOf(count)))
                 } else {
-                    val msg = result.exceptionOrNull()?.message ?: "Gagal memperbarui filter"
-                    _uiEvent.emit(SettingsUiEvent.ShowToast("Gagal memperbarui filter: $msg"))
+                    val errMsg = result.exceptionOrNull()?.message
+                    if (errMsg.isNullOrBlank()) {
+                        _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.adblock_update_failed_generic))
+                    } else {
+                        _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.adblock_update_failed, listOf(errMsg)))
+                    }
                 }
             } finally {
                 _isUpdatingAdblock.value = false
@@ -307,12 +311,11 @@ class SettingsViewModel(
             val restoredCount = itemsToInsert.size
             UserPreferencesRepository.setInitialScanDoneSync(application, true)
             UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
-            val msg = if (restoredCount > 0) {
-                "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
+            if (restoredCount > 0) {
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.scan_restore_success, listOf(restoredCount)))
             } else {
-                "Penyimpanan sinkron (tidak ada file unduhan baru yang ditemukan)"
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.scan_restore_up_to_date))
             }
-            _uiEvent.emit(SettingsUiEvent.ShowToast(msg))
         }
     }
 

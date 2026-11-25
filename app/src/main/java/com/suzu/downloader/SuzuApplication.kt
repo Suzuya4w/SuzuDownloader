@@ -31,6 +31,9 @@ class SuzuApplication : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
+    val containerOrNull: AppContainer?
+        get() = if (::container.isInitialized) container else null
+
     val database: AppDatabase
         get() = container.database
 

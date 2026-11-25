@@ -400,14 +400,14 @@ fun SettingsScreen(
                 ListItem(
                     headlineContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Akselerasi Dual Jaringan")
+                            Text(stringResource(R.string.dual_network_title))
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 shape = MaterialTheme.shapes.extraSmall,
                             ) {
                                 Text(
-                                    text = "Eksperimental",
+                                    text = stringResource(R.string.badge_experimental),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -417,11 +417,13 @@ fun SettingsScreen(
                     },
                     supportingContent = {
                         Text(
-                            text = if (dualNetworkDisabled) {
-                                "Dinonaktifkan karena opsi 'Hanya Unduh via Wi-Fi' sedang aktif."
-                            } else {
-                                "Mengunduh segmen file direct secara paralel via Wi-Fi & Seluler 4G/5G. Menggunakan kuota data dan baterai lebih intensif."
-                            },
+                            text = stringResource(
+                                if (dualNetworkDisabled) {
+                                    R.string.dual_network_disabled_wifi_only
+                                } else {
+                                    R.string.dual_network_desc
+                                }
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     },

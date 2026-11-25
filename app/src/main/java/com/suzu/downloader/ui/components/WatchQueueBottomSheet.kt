@@ -157,7 +157,7 @@ fun WatchQueueBottomSheet(
                             Toast.makeText(context, context.getString(R.string.watch_queue_item_added), Toast.LENGTH_SHORT).show()
                             inputUrlText = ""
                         } else {
-                            Toast.makeText(context, "Item sudah ada di antrian", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.watch_queue_item_exists), Toast.LENGTH_SHORT).show()
                         }
                     } else {
                         val beforeCount = StreamPlaylistRepository.size()
@@ -166,7 +166,7 @@ fun WatchQueueBottomSheet(
                         val msg = if (addedCount > 0) {
                             context.getString(R.string.watch_queue_items_added, addedCount)
                         } else {
-                            "Semua item sudah ada di antrian"
+                            context.getString(R.string.watch_queue_all_items_exist)
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         inputUrlText = ""
@@ -776,7 +776,11 @@ fun WatchQueueBottomSheet(
                                                     )
                                                     Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
                                                 } catch (e: Exception) {
-                                                    Toast.makeText(context, "Gagal mengunduh: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.error_download_prefix, e.message ?: ""),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 }
                                             }
                                         },

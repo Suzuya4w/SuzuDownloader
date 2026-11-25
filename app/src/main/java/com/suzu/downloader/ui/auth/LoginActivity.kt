@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Bundle
@@ -60,7 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.suzu.downloader.R
-import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import com.suzu.downloader.ui.theme.SuzuActivityTheme
+import com.suzu.downloader.ui.util.LocaleHelper
 
 /**
  * Aktivitas login terisolasi dalam proses independen (android:process=":auth").
@@ -72,6 +74,15 @@ class LoginActivity : ComponentActivity() {
 
     private var isTerminating = false
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapBaseContext(newBase))
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        LocaleHelper.applyOverrideLocale(this, overrideConfiguration)
+        super.applyOverrideConfiguration(overrideConfiguration)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,7 +91,7 @@ class LoginActivity : ComponentActivity() {
         val loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL) ?: "https://www.instagram.com/"
 
         setContent {
-            SuzuDownloaderTheme {
+            SuzuActivityTheme {
                 LoginScreen(
                     platform = platform,
                     initialUrl = loginUrl,
@@ -166,7 +177,7 @@ private fun LoginScreen(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
-                            text = "Sesi aman terisolasi",
+                            text = stringResource(R.string.login_isolated_session_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -184,7 +195,7 @@ private fun LoginScreen(
                     IconButton(onClick = { webViewInstance?.reload() }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "Muat Ulang",
+                            contentDescription = stringResource(R.string.browser_refresh),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -247,13 +258,13 @@ private fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = errorMessage ?: "Gagal memuat halaman. Periksa koneksi internet Anda.",
+                            text = errorMessage ?: stringResource(R.string.login_load_error),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = { webViewInstance?.reload() }) {
-                            Text("Coba Lagi", color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.action_retry), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -325,7 +336,8 @@ private fun LoginScreen(
                                 if (request?.isForMainFrame == true) {
                                     isLoading = false
                                     hasError = true
-                                    errorMessage = error?.description?.toString() ?: "Gagal memuat halaman"
+                                    errorMessage = error?.description?.toString()
+                                        ?: context.getString(R.string.login_load_error_short)
                                 }
                             }
 

@@ -43,6 +43,7 @@ class UserPreferencesRepository(
 ) {
     companion object {
         private const val PREFS_NAME = "suzu_user_preferences"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_APP_LANG = "app_language"
         private const val KEY_DOWNLOAD_ONLY_WIFI = "download_only_wifi"
         private const val KEY_CUSTOM_DOWNLOAD_FOLDER = "custom_download_folder_uri"
@@ -292,6 +293,27 @@ class UserPreferencesRepository(
             } catch (_: Exception) {}
         }
 
+        fun getThemeModeSync(context: Context): AppThemeMode {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val modeName = prefs.getString(KEY_THEME_MODE, null)
+                if (modeName.isNullOrBlank()) {
+                    AppThemeMode.SYSTEM
+                } else {
+                    AppThemeMode.valueOf(modeName)
+                }
+            } catch (_: Exception) {
+                AppThemeMode.SYSTEM
+            }
+        }
+
+        fun saveThemeModeSync(context: Context, mode: AppThemeMode) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
         fun getAppLanguageSync(context: Context): AppLanguage {
             return try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -416,7 +438,9 @@ class UserPreferencesRepository(
             }
         }
         .map { preferences ->
-            val modeName = preferences[PreferencesKeys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
+            val modeName = preferences[PreferencesKeys.THEME_MODE]
+                ?: context?.let { getThemeModeSync(it).name }
+                ?: AppThemeMode.SYSTEM.name
             try {
                 AppThemeMode.valueOf(modeName)
             } catch (e: IllegalArgumentException) {
@@ -542,6 +566,7 @@ class UserPreferencesRepository(
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
+        context?.let { saveThemeModeSync(it, mode) }
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.THEME_MODE] = mode.name
         }
