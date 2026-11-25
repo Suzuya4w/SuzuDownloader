@@ -152,4 +152,61 @@ class WebMediaSnifferTest {
             )
         )
     }
+
+    @Test
+    fun shouldProbeForMediaContentType_probesRangeAndExtensionlessStreamsButSkipsStaticAndChallenge() {
+        // Range request pada URL tanpa ekstensi (seperti cloudatacdn) harus di-probe
+        assertTrue(
+            WebMediaSniffer.shouldProbeForMediaContentType(
+                url = "https://cl581wo.cloudatacdn.com/u5kj72rpklplsdgge5j3klymjec3",
+                method = "GET",
+                isForMainFrame = false,
+                secFetchDest = null,
+                acceptHeader = "*/*",
+                hasRangeHeader = true,
+            )
+        )
+        // XHR manifest tanpa ekstensi (PlayMogo HLS) harus di-probe
+        assertTrue(
+            WebMediaSniffer.shouldProbeForMediaContentType(
+                url = "https://playmogo.com/stream/v_98765",
+                method = "GET",
+                isForMainFrame = false,
+                secFetchDest = "empty",
+                acceptHeader = "*/*",
+                hasRangeHeader = false,
+            )
+        )
+        // Harus melewati jalur challenge Cloudflare, main_frame, JSON API, dan aset statis
+        assertFalse(
+            WebMediaSniffer.shouldProbeForMediaContentType(
+                url = "https://example.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_api",
+                method = "GET",
+                isForMainFrame = false,
+                secFetchDest = "empty",
+                acceptHeader = "*/*",
+                hasRangeHeader = false,
+            )
+        )
+        assertFalse(
+            WebMediaSniffer.shouldProbeForMediaContentType(
+                url = "https://example.com/api/data",
+                method = "GET",
+                isForMainFrame = false,
+                secFetchDest = "empty",
+                acceptHeader = "application/json",
+                hasRangeHeader = false,
+            )
+        )
+        assertFalse(
+            WebMediaSniffer.shouldProbeForMediaContentType(
+                url = "https://example.com/app.js",
+                method = "GET",
+                isForMainFrame = false,
+                secFetchDest = "script",
+                acceptHeader = "*/*",
+                hasRangeHeader = false,
+            )
+        )
+    }
 }

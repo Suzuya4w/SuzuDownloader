@@ -101,7 +101,10 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.suzu.downloader.R
 import com.suzu.downloader.adblock.BraveAdblockManager
@@ -363,6 +366,46 @@ fun BrowserScreen(
                 } catch (_: Throwable) {}
             }
 
+            // Defuser & CSS dasar pada document_start (tanpa SuzuShieldBridge / window.open override, dan melewati URL challenge)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        this,
+                        BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
+                        setOf("*"),
+                    )
+                } catch (_: Throwable) {}
+            }
+
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+            ) {
+                try {
+                    ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                        object : ServiceWorkerClientCompat() {
+                            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                                val swUrl = request.url?.toString().orEmpty()
+                                val swHeaders = request.requestHeaders.orEmpty()
+                                val swRef = swHeaders["Referer"] ?: swHeaders["referer"] ?: ""
+                                if (!BraveAdblockManager.isChallengeUrl(swUrl) &&
+                                    !BraveAdblockManager.isChallengeUrl(swRef) &&
+                                    adblockManager.shouldBlockRequest(
+                                        url = swUrl,
+                                        sourceUrl = swRef.ifBlank { tab.activeUrlRef.get().orEmpty() },
+                                        requestType = "other",
+                                        method = request.method ?: "GET",
+                                    )
+                                ) {
+                                    mainHandler.post { tab.blockedAdsCount++ }
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                return null
+                            }
+                        }
+                    )
+                } catch (_: Throwable) {}
+            }
+
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -550,6 +593,23 @@ fun BrowserScreen(
                     tab.canGoForward = view?.canGoForward() ?: false
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (!url.isNullOrBlank() && !isWafChallengeUrl(url)) {
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                            try {
+                                val cosmetic = adblockManager.getCosmeticResources(url)
+                                val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                if (cosmeticScript.isNotBlank()) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        view?.evaluateJavascript(cosmeticScript, null)
+                                    }
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     tab.isLoading = false
@@ -560,20 +620,61 @@ fun BrowserScreen(
                             inputUrlText = url
                         }
 
-                        // Ekstrak poster video atau OpenGraph image
+                        // Ekstrak poster video atau OpenGraph image serta URL <video>/<source> langsung dari DOM
                         view?.evaluateJavascript(
                             """(function() {
+                                var poster = '';
                                 var og = document.querySelector('meta[property="og:image"]');
-                                if (og && og.content) return og.content;
-                                var v = document.querySelector('video');
-                                if (v && v.poster) return v.poster;
-                                return '';
+                                if (og && og.content) poster = og.content;
+                                if (!poster) {
+                                    var v = document.querySelector('video');
+                                    if (v && v.poster) poster = v.poster;
+                                }
+                                var mediaUrls = [];
+                                var els = document.querySelectorAll('video, video source, audio, audio source');
+                                for (var i = 0; i < els.length; i++) {
+                                    var src = els[i].currentSrc || els[i].src || '';
+                                    if (src && (src.indexOf('http://') === 0 || src.indexOf('https://') === 0)) {
+                                        if (mediaUrls.indexOf(src) === -1) mediaUrls.push(src);
+                                    }
+                                }
+                                return JSON.stringify({ poster: poster, media: mediaUrls });
                             })()"""
                         ) { res ->
-                            val clean = res?.trim('"', ' ', '\'').orEmpty()
-                            if (clean.isNotBlank() && clean != "null" && (clean.startsWith("http://") || clean.startsWith("https://"))) {
-                                tab.activePosterRef.set(clean)
-                            }
+                            try {
+                                val cleanJson = res?.trim()
+                                    ?.removeSurrounding("\"")
+                                    ?.replace("\\\"", "\"")
+                                    ?.replace("\\\\", "\\")
+                                    .orEmpty()
+                                if (cleanJson.startsWith("{")) {
+                                    val obj = org.json.JSONObject(cleanJson)
+                                    val cleanPoster = obj.optString("poster").trim()
+                                    if (cleanPoster.isNotBlank() && cleanPoster != "null" &&
+                                        (cleanPoster.startsWith("http://") || cleanPoster.startsWith("https://"))
+                                    ) {
+                                        tab.activePosterRef.set(cleanPoster)
+                                    }
+                                    val mediaArr = obj.optJSONArray("media")
+                                    if (mediaArr != null) {
+                                        val pageTitle = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
+                                        val ua = userAgentRef.get()
+                                        val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
+                                        for (i in 0 until mediaArr.length()) {
+                                            val mUrl = mediaArr.optString(i).trim()
+                                            if (mUrl.isNotBlank()) {
+                                                tabSniffer.reportDirectMediaUrl(
+                                                    url = mUrl,
+                                                    pageUrl = url,
+                                                    pageTitle = pageTitle,
+                                                    customUserAgent = ua,
+                                                    initialThumbnailUri = posterUri,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (_: Throwable) {}
                         }
 
                         if (!isWafChallengeUrl(url)) {
@@ -584,6 +685,13 @@ fun BrowserScreen(
                                     if (cosmeticScript.isNotBlank()) {
                                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                             view?.evaluateJavascript(cosmeticScript, null)
+                                        }
+                                        // Terapkan ulang setelah 1 detik untuk menangkap overlay iklan yang dimuat dinamis oleh JS
+                                        kotlinx.coroutines.delay(1000L)
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            if (tab.activeUrlRef.get() == url) {
+                                                view?.evaluateJavascript(cosmeticScript, null)
+                                            }
                                         }
                                     }
                                 } catch (_: Throwable) {}
@@ -638,7 +746,7 @@ fun BrowserScreen(
                             )
                         }
 
-                        // 2. Teruskan request non-iklan ke Video Sniffer (termasuk stream tanpa ekstensi via Sec-Fetch-Dest)
+                        // 2. Teruskan request non-iklan ke Video Sniffer (langsung + probe Content-Type pasif untuk stream tanpa ekstensi)
                         val title = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
                         val ua = headers["User-Agent"]
                             ?: headers["user-agent"]
@@ -646,7 +754,18 @@ fun BrowserScreen(
                         val poster = tab.activePosterRef.get().takeIf { it.isNotBlank() }
                         // Utamakan URL halaman utama tab yang sedang dikunjungi user (misal halaman episode streaming)
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
-                        tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
+                        val directDetected = tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
+                        if (directDetected == null && !isChallengePath) {
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                tabSniffer.probeCandidateInBackground(
+                                    request = request,
+                                    pageUrl = userPageUrl,
+                                    pageTitle = title,
+                                    customUserAgent = ua,
+                                    initialThumbnailUri = poster,
+                                )
+                            }
+                        }
                     }
                     // Biarkan Chromium native menjalankan seluruh GET & POST dengan TLS BoringSSL asli (melalui LocalDohProxyServer bila aktif)
                     return super.shouldInterceptRequest(view, request)

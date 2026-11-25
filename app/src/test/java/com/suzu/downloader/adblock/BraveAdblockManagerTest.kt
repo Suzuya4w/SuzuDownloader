@@ -25,12 +25,13 @@ class BraveAdblockManagerTest {
     }
 
     @Test
-    fun documentStartBootstrapJs_skipsChallengeAndAvoidsWindowOpenTampering() {
+    fun documentStartBootstrapJs_skipsChallengeAndAvoidsBridgeOrWindowOpenTampering() {
         val js = BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS
         assertTrue(js.contains("__suzu_doc_start_installed"))
-        assertTrue(js.contains("SuzuShieldBridge.getCosmeticPayload"))
         assertTrue(js.contains("/cdn-cgi/"))
         assertTrue(js.contains("challenges.cloudflare.com"))
+        assertTrue(js.contains("suzu-base-ad-css"))
+        assertFalse(js.contains("SuzuShieldBridge"))
         assertFalse(js.contains("window.open ="))
     }
 

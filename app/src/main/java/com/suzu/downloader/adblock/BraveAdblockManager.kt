@@ -56,14 +56,29 @@ class BraveAdblockManager private constructor(context: Context) {
     if (window.__suzu_doc_start_installed) return;
     window.__suzu_doc_start_installed = true;
 
-    // Suntikkan CSS hide & scriptlet domain sebelum DOM selesai diparsing
+    // Anti-adblock defuser stubs + generic ad container CSS di document_start (murni lokal tanpa bridge atau override)
     try {
-        if (window.SuzuShieldBridge && location.href && location.href.startsWith('http')) {
-            var payload = window.SuzuShieldBridge.getCosmeticPayload(location.href);
-            if (payload) {
-                (new Function(payload))();
+        window.fuckadblock = undefined;
+        window.BlockAdBlock = undefined;
+        window.canRunAds = true;
+        window.isAdBlocked = function() { return false; };
+    } catch (e) {}
+
+    try {
+        function injectBaseAdCss() {
+            var target = document.head || document.documentElement;
+            if (!target) {
+                document.addEventListener('DOMContentLoaded', injectBaseAdCss, { once: true });
+                return;
             }
+            if (document.getElementById('suzu-base-ad-css')) return;
+            var style = document.createElement('style');
+            style.id = 'suzu-base-ad-css';
+            style.type = 'text/css';
+            style.textContent = 'ins.adsbygoogle, [id^="google_ads_"], [id^="div-gpt-ad"], iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="adsterra"], iframe[src*="exoclick"], .ad-overlay, .adsbox { display: none !important; visibility: hidden !important; height: 0 !important; width: 0 !important; pointer-events: none !important; }';
+            target.appendChild(style);
         }
+        injectBaseAdCss();
     } catch (e) {}
 })();
 """
@@ -95,14 +110,16 @@ class BraveAdblockManager private constructor(context: Context) {
 
             val cssBlock = if (selectors.isNotEmpty()) {
                 val safeCssRule = JSONObject.quote(
-                    "${selectors.joinToString(", ")} { display: none !important; visibility: hidden !important; height: 0 !important; width: 0 !important; }"
+                    "${selectors.joinToString(", ")} { display: none !important; visibility: hidden !important; height: 0 !important; width: 0 !important; pointer-events: none !important; }"
                 )
                 """
                 (function() {
                     function injectStyle() {
                         var target = document.head || document.documentElement;
                         if (target) {
+                            if (document.getElementById('suzu-shield-style')) return;
                             var style = document.createElement('style');
+                            style.id = 'suzu-shield-style';
                             style.type = 'text/css';
                             style.textContent = $safeCssRule;
                             target.appendChild(style);
@@ -117,9 +134,12 @@ class BraveAdblockManager private constructor(context: Context) {
 
             val scriptletBlock = if (scriptlet.isNotBlank()) {
                 """
-                try {
-                    $scriptlet
-                } catch(e) {}
+                if (!window.__suzu_scriptlet_injected) {
+                    window.__suzu_scriptlet_injected = true;
+                    try {
+                        $scriptlet
+                    } catch(e) {}
+                }
                 """.trimIndent()
             } else ""
 
@@ -137,8 +157,6 @@ class BraveAdblockManager private constructor(context: Context) {
 
             return """
             (function() {
-                if (window.__suzu_brave_shield_injected) return;
-                window.__suzu_brave_shield_injected = true;
                 $defuserBlock
                 $cssBlock
                 $scriptletBlock
