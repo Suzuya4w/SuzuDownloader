@@ -31,13 +31,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -466,6 +473,7 @@ fun VideoPlayerSlide(
     var doubleTapSeekForward by remember { mutableStateOf(false) }
     var doubleTapSeekBackward by remember { mutableStateOf(false) }
     var dragStartX by remember { mutableFloatStateOf(0f) }
+    var isDragInSystemEdgeZone by remember { mutableStateOf(false) }
     var volumeAccumulator by remember { mutableFloatStateOf(0f) }
 
     var videoScale by remember { mutableFloatStateOf(1f) }
@@ -668,6 +676,13 @@ fun VideoPlayerSlide(
         }
     }
 
+    // Pastikan playback ikut terjeda jika PiP ditutup dari layar Home meski urutan callback OS berbeda
+    LaunchedEffect(isInPiP, lifecycleOwner) {
+        if (!isInPiP && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            exoPlayer.pause()
+        }
+    }
+
     // Pemulihan otomatis jika frame pertama tertahan di 00:00 (misal offset PTS awal / keyframe gap)
     LaunchedEffect(exoPlayer, currentSlideIndex, isBuffering, hasRenderedFirstFrame, playbackErrorMessage) {
         if (!isBuffering && !hasRenderedFirstFrame && playbackErrorMessage == null &&
@@ -800,18 +815,25 @@ fun VideoPlayerSlide(
                 }
                 .pointerInput(isInPiP, videoScale) {
                     if (isInPiP || videoScale > 1.05f) return@pointerInput
+                    val edgeExclusionPx = 56.dp.toPx()
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
                             dragStartX = offset.x
                             volumeAccumulator = 0f
+                            // Abaikan drag yang dimulai di tepi atas/bawah agar tidak bentrok dengan gestur sistem
+                            isDragInSystemEdgeZone =
+                                offset.y < edgeExclusionPx || offset.y > (size.height - edgeExclusionPx)
                         },
                         onDragEnd = {
                             volumeAccumulator = 0f
+                            isDragInSystemEdgeZone = false
                         },
                         onDragCancel = {
                             volumeAccumulator = 0f
+                            isDragInSystemEdgeZone = false
                         },
                         onVerticalDrag = { change, dragAmount ->
+                            if (isDragInSystemEdgeZone) return@detectVerticalDragGestures
                             change.consume()
                             val isLeft = dragStartX < size.width / 2
                             if (isLeft) {
@@ -1000,6 +1022,11 @@ fun VideoPlayerSlide(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                )
+                            )
                             .padding(horizontal = 8.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1217,6 +1244,7 @@ fun VideoPlayerSlide(
                             color = Color.Black.copy(alpha = 0.75f),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
+                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                                 .padding(top = 58.dp)
                                 .clickable {
                                     videoScale = 1f
@@ -1355,6 +1383,11 @@ fun VideoPlayerSlide(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                )
+                            )
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                     ) {
                         Row(
@@ -1802,6 +1835,11 @@ fun ImageCarouselSlide(
                             colors = listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent),
                         )
                     )
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                        )
+                    )
                     .padding(horizontal = 8.dp, vertical = 12.dp),
             ) {
                 Row(
@@ -1876,6 +1914,11 @@ fun ImageCarouselSlide(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                        )
+                    )
                     .padding(bottom = 24.dp)
                     .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -2015,7 +2058,8 @@ fun AudioPlayerSlide(
                         Color(0xFF0F0F17),
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
     ) {
         // Top App Bar
         Row(

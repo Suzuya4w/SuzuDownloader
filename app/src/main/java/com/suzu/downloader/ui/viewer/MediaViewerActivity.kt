@@ -4,18 +4,25 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Rational
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
@@ -34,7 +41,6 @@ class MediaViewerActivity : ComponentActivity() {
     private var isInPiPMode by mutableStateOf(false)
     private var isVideoSlide by mutableStateOf(false)
     private var isNavigatingAway = false
-    private var wasInPiP = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
     private var isStreamingActive = false
@@ -155,6 +161,17 @@ class MediaViewerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         var itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
         var fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
@@ -360,6 +377,8 @@ class MediaViewerActivity : ComponentActivity() {
             }
         }
 
+        applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+
         setContent {
             SuzuDownloaderTheme {
                 MediaViewerScreen(
@@ -381,7 +400,14 @@ class MediaViewerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isNavigatingAway = false
-        wasInPiP = false
+        applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -397,23 +423,17 @@ class MediaViewerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPiPMode = isInPictureInPictureMode
-        if (isInPictureInPictureMode) {
-            wasInPiP = true
-        } else {
-            // Jika keluar dari PiP dan activity tidak di-resume (misal di-dismiss / ditutup jendelanya oleh user)
-            if (lifecycle.currentState <= androidx.lifecycle.Lifecycle.State.CREATED) {
-                wasInPiP = false
-                finish()
-            }
-        }
+        applyImmersiveSystemBars(isVideoSlide && !isInPictureInPictureMode)
     }
 
-    override fun onStop() {
-        super.onStop()
-        // Jika sebelumnya ada di PiP dan sekarang berhenti (user menutup/menghapus jendela PiP)
-        if (wasInPiP && !isInPiPMode) {
-            wasInPiP = false
-            finish()
+    private fun applyImmersiveSystemBars(immersive: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (immersive) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
