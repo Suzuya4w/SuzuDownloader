@@ -529,4 +529,22 @@
     <string name="player_open_with_label">Pemutar Video Suzu</string>
     <string name="open_local_video">Buka Video Lokal</string>
     <string name="sniffer_drag_reorder">Geser untuk mengurutkan</string>
+    <string name="sniffer_scanning">Memindai info…</string>
+    <string name="sniffer_scanning_btn">Memindai…</string>
+    <string name="unified_preview_action_watch_now">Putar</string>
+    <string name="unified_preview_action_add_queue">+ Antrian Tonton</string>
+    <string name="unified_preview_queue_added">%1$d video ditambahkan ke Daftar Streaming</string>
+    <string name="unified_preview_no_streamable">Tidak ada video atau audio yang dapat diputar</string>
+    <string name="unified_preview_preview_item">Pratinjau Video</string>
+    <string name="watch_queue_items_added">%1$d video ditambahkan ke Daftar Streaming</string>
+    <string name="error_archive_not_streamable">File arsip (.zip/.rar/.7z) tidak dapat diputar langsung. Silakan unduh dan ekstrak terlebih dahulu.</string>
+    <string name="error_gdrive_private_or_quota">Berkas Google Drive bersifat privat atau kuota unduh terlampaui. Pastikan tautan bersifat publik.</string>
+    <string name="error_hoster_extraction_failed">Gagal mengekstrak berkas dari %1$s</string>
+    <string name="local_media_dialog_title">Buka Media Lokal</string>
+    <string name="local_media_option_file">Pilih Berkas (Video / Audio / ZIP)</string>
+    <string name="local_media_option_file_desc">Putar 1 video/audio atau putar episode di dalam arsip .zip lokal</string>
+    <string name="local_media_option_folder">Nonton 1 Folder</string>
+    <string name="local_media_option_folder_desc">Pilih folder untuk memutar seluruh video secara berurutan</string>
+    <string name="local_folder_empty">Tidak ada video yang dapat diputar di folder tersebut</string>
+    <string name="local_zip_empty">Tidak ada video yang dapat diputar di dalam arsip .zip tersebut</string>
 </resources>

@@ -547,4 +547,22 @@
     <string name="player_open_with_label">Suzu Player</string>
     <string name="open_local_video">Open Local Media</string>
     <string name="sniffer_drag_reorder">Drag to reorder</string>
+    <string name="sniffer_scanning">Scanning info…</string>
+    <string name="sniffer_scanning_btn">Scanning…</string>
+    <string name="unified_preview_action_watch_now">Play</string>
+    <string name="unified_preview_action_add_queue">+ Watch Queue</string>
+    <string name="unified_preview_queue_added">%1$d video(s) added to Streaming Playlist</string>
+    <string name="unified_preview_no_streamable">No streamable video or audio selected</string>
+    <string name="unified_preview_preview_item">Preview Video</string>
+    <string name="watch_queue_items_added">%1$d videos added to Streaming Playlist</string>
+    <string name="error_archive_not_streamable">Archive files (.zip/.rar/.7z) cannot be streamed directly. Please download and extract first.</string>
+    <string name="error_gdrive_private_or_quota">Google Drive file is private or download quota exceeded. Make sure the link is public.</string>
+    <string name="error_hoster_extraction_failed">Failed to extract file from %1$s</string>
+    <string name="local_media_dialog_title">Open Local Media</string>
+    <string name="local_media_option_file">Pick File (Video / Audio / ZIP)</string>
+    <string name="local_media_option_file_desc">Play a single video/audio or stream episodes inside a local .zip</string>
+    <string name="local_media_option_folder">Watch Entire Folder</string>
+    <string name="local_media_option_folder_desc">Select a folder to play all videos sequentially</string>
+    <string name="local_folder_empty">No playable videos found in selected folder</string>
+    <string name="local_zip_empty">No playable videos found inside selected .zip file</string>
 </resources>

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Download
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -36,8 +38,10 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -82,6 +86,9 @@ fun UnifiedPreviewBottomSheet(
     onToggleSelect: (itemId: String) -> Unit,
     onSelectFormat: (itemId: String, format: MediaFormatOption) -> Unit,
     onToggleSaveToVault: (Boolean) -> Unit = {},
+    onWatchNowClick: () -> Unit = {},
+    onAddToWatchQueueClick: () -> Unit = {},
+    onPreviewItemClick: ((PreviewItemState) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     ModalBottomSheet(
@@ -153,6 +160,9 @@ fun UnifiedPreviewBottomSheet(
                         item = item,
                         onToggleSelect = { onToggleSelect(item.id) },
                         onSelectFormat = { opt -> onSelectFormat(item.id, opt) },
+                        onPreviewClick = if (onPreviewItemClick != null && item.isStreamable) {
+                            { onPreviewItemClick(item) }
+                        } else null,
                     )
                 }
             }
@@ -207,6 +217,55 @@ fun UnifiedPreviewBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            val hasStreamableSelected = state.items.any { it.isSelected && it.isStreamable }
+            if (hasStreamableSelected) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onWatchNowClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.unified_preview_action_watch_now),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onAddToWatchQueueClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.unified_preview_action_add_queue),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             // Baris Tombol Aksi: Jadwalkan vs Unduh Sekarang
             // Sesuai standar UI/UX Material 3: Aksi sekunder di sebelah kiri, aksi utama/primer di sebelah kanan
@@ -313,6 +372,7 @@ private fun UnifiedPreviewItemCard(
     item: PreviewItemState,
     onToggleSelect: () -> Unit,
     onSelectFormat: (MediaFormatOption) -> Unit,
+    onPreviewClick: (() -> Unit)? = null,
 ) {
     var expandedDropdown by remember { mutableStateOf(false) }
 
@@ -427,6 +487,21 @@ private fun UnifiedPreviewItemCard(
                             color = MaterialTheme.colorScheme.error,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (onPreviewClick != null) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = onPreviewClick,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = stringResource(R.string.unified_preview_preview_item),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }

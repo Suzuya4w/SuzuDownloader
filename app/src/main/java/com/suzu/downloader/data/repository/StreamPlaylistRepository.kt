@@ -138,7 +138,34 @@ object StreamPlaylistRepository {
         if (current.any { it.url == item.url || it.id == item.id }) {
             return false
         }
-        _playlist.value = current + item
+        _playlist.value = current + item.copy(isResolvingMetadata = false)
+        savePersistedPlaylist()
+        return true
+    }
+
+    @Synchronized
+    fun updateItem(updated: SniffedMediaItem): Boolean {
+        val current = _playlist.value
+        val index = current.indexOfFirst { it.id == updated.id || it.url == updated.url }
+        if (index < 0) return false
+        val existing = current[index]
+        val merged = existing.copy(
+            mimeType = updated.mimeType ?: existing.mimeType,
+            title = if (updated.title.isNotBlank()) updated.title else existing.title,
+            headers = if (updated.headers.isNotEmpty()) updated.headers else existing.headers,
+            isHls = updated.isHls,
+            isDash = updated.isDash,
+            isVideo = updated.isVideo,
+            sizeBytes = updated.sizeBytes?.takeIf { it > 0L } ?: existing.sizeBytes,
+            quality = updated.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
+            durationMs = updated.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
+            thumbnailUri = updated.thumbnailUri?.takeIf { it.isNotBlank() } ?: existing.thumbnailUri,
+            isResolvingMetadata = false,
+        )
+        if (merged == existing) return false
+        val mutable = current.toMutableList()
+        mutable[index] = merged
+        _playlist.value = mutable
         savePersistedPlaylist()
         return true
     }

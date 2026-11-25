@@ -431,6 +431,7 @@ fun BrowserScreen(
                     isVideo = !isAudio,
                     quality = quality,
                     thumbnailUri = posterUri,
+                    isResolvingMetadata = true,
                 )
                 mainHandler.post {
                     val existingIdx = tab.detectedMediaList.indexOfFirst {
@@ -445,6 +446,7 @@ fun BrowserScreen(
                             isVideo = !isAudio,
                             quality = quality ?: existing.quality,
                             thumbnailUri = posterUri ?: existing.thumbnailUri,
+                            isResolvingMetadata = true,
                         )
                         tab.detectedMediaList[existingIdx] = updated
                         updated
@@ -455,14 +457,18 @@ fun BrowserScreen(
                     showSnifferSheet = true
 
                     coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                        if (resolved != targetItem) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                                if (idx >= 0) {
-                                    tab.detectedMediaList[idx] = resolved
-                                }
+                        val resolved = try {
+                            SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                        } catch (_: Throwable) {
+                            targetItem
+                        }.copy(isResolvingMetadata = false)
+
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                            if (idx >= 0) {
+                                tab.detectedMediaList[idx] = resolved
                             }
+                            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                         }
                     }
                 }
@@ -485,18 +491,25 @@ fun BrowserScreen(
                             tab.detectedMediaList[existingIdx] = merged
                             merged
                         } else {
-                            tab.detectedMediaList.add(0, item)
-                            item
+                            val initial = item.copy(isResolvingMetadata = true)
+                            tab.detectedMediaList.add(0, initial)
+                            initial
                         }
 
-                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            val resolved = SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                            if (resolved != targetItem) {
+                        if (existingIdx < 0) {
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val resolved = try {
+                                    SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                                } catch (_: Throwable) {
+                                    targetItem
+                                }.copy(isResolvingMetadata = false)
+
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                     val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
                                     if (idx >= 0) {
                                         tab.detectedMediaList[idx] = resolved
                                     }
+                                    com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                                 }
                             }
                         }

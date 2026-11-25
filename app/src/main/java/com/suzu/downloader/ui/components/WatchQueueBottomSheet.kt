@@ -148,23 +148,31 @@ fun WatchQueueBottomSheet(
 
         coroutineScope.launch {
             isResolving = true
-            when (val result = StreamUrlResolver.resolveStreamItem(context, raw)) {
-                is StreamUrlResolver.ResolveResult.Success -> {
-                    val added = StreamPlaylistRepository.addItem(result.sniffedItem)
-                    if (added) {
-                        Toast.makeText(context, context.getString(R.string.watch_queue_item_added), Toast.LENGTH_SHORT).show()
-                        inputUrlText = ""
+            when (val result = StreamUrlResolver.resolveStreamItems(context, raw)) {
+                is StreamUrlResolver.BatchResolveResult.Success -> {
+                    val items = result.sniffedItems
+                    if (items.size == 1) {
+                        val added = StreamPlaylistRepository.addItem(items.first())
+                        if (added) {
+                            Toast.makeText(context, context.getString(R.string.watch_queue_item_added), Toast.LENGTH_SHORT).show()
+                            inputUrlText = ""
+                        } else {
+                            Toast.makeText(context, "Item sudah ada di antrian", Toast.LENGTH_SHORT).show()
+                        }
                     } else {
-                        Toast.makeText(context, "Item sudah ada di antrian", Toast.LENGTH_SHORT).show()
+                        val beforeCount = StreamPlaylistRepository.size()
+                        StreamPlaylistRepository.addItems(items)
+                        val addedCount = (StreamPlaylistRepository.size() - beforeCount).coerceAtLeast(0)
+                        val msg = if (addedCount > 0) {
+                            context.getString(R.string.watch_queue_items_added, addedCount)
+                        } else {
+                            "Semua item sudah ada di antrian"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        inputUrlText = ""
                     }
                 }
-                is StreamUrlResolver.ResolveResult.LiveNotSupported -> {
-                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                }
-                is StreamUrlResolver.ResolveResult.ImageContent -> {
-                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                }
-                is StreamUrlResolver.ResolveResult.Error -> {
+                is StreamUrlResolver.BatchResolveResult.Error -> {
                     Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                 }
             }

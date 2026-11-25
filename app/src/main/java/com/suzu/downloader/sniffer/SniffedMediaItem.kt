@@ -17,6 +17,7 @@ data class SniffedMediaItem(
     val quality: String? = null,
     val durationMs: Long? = null,
     val thumbnailUri: String? = null,
+    val isResolvingMetadata: Boolean = false,
 ) {
     val headersJson: String
         get() {

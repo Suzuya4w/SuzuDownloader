@@ -855,6 +855,97 @@ class DownloadWorker(
                 candidateUrl
             } else null
 
+            // Auto-ekstrak arsip .zip jika di dalamnya terdapat video/audio
+            if (finalDisplayName.endsWith(".zip", ignoreCase = true) && !isAudioOnly) {
+                val extractDir = File(
+                    applicationContext.cacheDir,
+                    "zip_extract_${System.currentTimeMillis()}"
+                )
+                val extractedMedia = try {
+                    com.suzu.downloader.util.ZipExtractorHelper.extractMediaFromZip(fileToSave, extractDir)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (extractedMedia.isNotEmpty()) {
+                    var firstSavedUri: Uri? = null
+                    var firstDisplayName: String? = null
+                    var firstIsVideo = true
+                    val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
+
+                    extractedMedia.forEachIndexed { idx, entry ->
+                        val epSavedUri: Uri?
+                        val epActualName: String
+                        val epSize = entry.file.length()
+
+                        if (isVault) {
+                            val vaultFile = com.suzu.downloader.data.vault.VaultManager.saveToVault(
+                                context = applicationContext,
+                                sourceFile = entry.file,
+                                desiredName = entry.displayName,
+                            )
+                            epSavedUri = Uri.fromFile(vaultFile)
+                            epActualName = vaultFile.name
+                        } else {
+                            val mUri = mediaStoreManager.saveDownloadedMedia(
+                                tempFile = entry.file,
+                                displayName = entry.displayName,
+                                isVideo = entry.isVideo,
+                                customFolderUri = customFolderUri,
+                                platform = mediaItem.sourcePlatform,
+                                sourceUrl = validSourceUrl,
+                            )
+                            epSavedUri = mUri
+                            epActualName = if (mUri != null) {
+                                mediaStoreManager.queryActualDisplayName(mUri) ?: entry.displayName
+                            } else {
+                                entry.displayName
+                            }
+                        }
+
+                        if (epSavedUri != null) {
+                            if (firstSavedUri == null) {
+                                firstSavedUri = epSavedUri
+                                firstDisplayName = epActualName
+                                firstIsVideo = entry.isVideo
+                            }
+                            val entity = DownloadHistoryEntity(
+                                id = if (idx == 0 && taskId > 0L) taskId else 0L,
+                                fileName = epActualName,
+                                platform = mediaItem.sourcePlatform,
+                                thumbnailUri = if (entry.isVideo) epSavedUri.toString() else mediaItem.thumbnailUri,
+                                mediaUri = epSavedUri.toString(),
+                                isVideo = entry.isVideo,
+                                timestamp = System.currentTimeMillis() + idx,
+                                status = "COMPLETED",
+                                sourceUrl = validSourceUrl,
+                                isAudioOnly = !entry.isVideo,
+                                downloadedBytes = epSize,
+                                totalBytes = epSize,
+                                isVault = isVault,
+                            )
+                            repository.insert(entity)
+                        } else {
+                            entry.file.delete()
+                        }
+                    }
+
+                    fileToSave.delete()
+                    MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                    extractDir.deleteRecursively()
+
+                    if (firstSavedUri != null && firstDisplayName != null) {
+                        lastSavedUri = firstSavedUri.toString()
+                        lastDisplayName = firstDisplayName!!
+                        lastIsVideo = firstIsVideo
+                        repository.deletePausedOrFailed(finalDisplayName, targetUrl)
+                        UserPreferencesRepository.setHistoryExplicitlyClearedSync(applicationContext, false)
+                        continue
+                    }
+                } else {
+                    extractDir.deleteRecursively()
+                }
+            }
+
             val actualDisplayName: String
 
             if (isVault) {

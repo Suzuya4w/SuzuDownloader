@@ -28,8 +28,11 @@ import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
+import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.util.UrlExtractor
 import com.suzu.downloader.orchestrator.QueueOrchestrator
@@ -708,7 +711,23 @@ class HomeViewModel(
         _isExtracting.value = true
 
         viewModelScope.launch {
-            val deferredItems = validUrls.map { targetUrl ->
+            val hosterResolver = FileHosterResolver()
+            val expandedUrls = withContext(Dispatchers.IO) {
+                validUrls.flatMap { url ->
+                    if (FileHosterResolver.isFolderUrl(url)) {
+                        try {
+                            val entries = hosterResolver.expandFolderIfNeeded(url).orEmpty()
+                            if (entries.isNotEmpty()) entries.map { it.url } else listOf(url)
+                        } catch (_: Exception) {
+                            listOf(url)
+                        }
+                    } else {
+                        listOf(url)
+                    }
+                }.distinct()
+            }
+
+            val deferredItems = expandedUrls.map { targetUrl ->
                 async(Dispatchers.IO) {
                     val platform = PlatformDetector.detectPlatform(targetUrl)
                     try {
@@ -717,6 +736,54 @@ class HomeViewModel(
                         if (extractionResult.isSuccess) {
                             val rawMediaItem = extractionResult.getOrThrow()
                             val mediaItem = rawMediaItem.copy(sourceUrl = targetUrl)
+
+                            val directZipUrl = mediaItem.downloadUrls.firstOrNull() ?: targetUrl
+                            val isZipArchive = mediaItem.title.endsWith(".zip", ignoreCase = true) ||
+                                directZipUrl.substringBefore('?').endsWith(".zip", ignoreCase = true)
+
+                            if (isZipArchive && !isAudioOnly) {
+                                val zipEntries = try {
+                                    RemoteZipReader.listRemoteMediaEntries(directZipUrl)
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                if (zipEntries.isNotEmpty()) {
+                                    return@async zipEntries.map { entry ->
+                                        val isEntryVideo = FileHosterResolver.inferIsVideo(entry.displayName)
+                                        val ext = FileHosterResolver.inferExtension(entry.displayName, fallbackIsVideo = isEntryVideo)
+                                        val streamUrl = LocalZipStreamServer.registerRemoteEntry(
+                                            zipUrl = directZipUrl,
+                                            entry = entry,
+                                        )
+                                        val modeBadge = if (entry.isStoredUncompressed) "ZIP Store" else "ZIP Deflate"
+                                        val opt = MediaFormatOption(
+                                            id = "zip_entry_${entry.localHeaderOffset}",
+                                            label = "${if (isEntryVideo) "Video" else "Audio"} ($ext • $modeBadge)",
+                                            downloadUrl = streamUrl,
+                                            isVideo = isEntryVideo,
+                                            qualityLabel = modeBadge,
+                                            fileSizeEstimate = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
+                                            ext = ext,
+                                        )
+                                        PreviewItemState(
+                                            sourceUrl = targetUrl,
+                                            platform = platform,
+                                            title = entry.displayName,
+                                            thumbnailUri = mediaItem.thumbnailUri,
+                                            isVideo = isEntryVideo,
+                                            formatOptions = listOf(opt),
+                                            selectedFormat = opt,
+                                            isAudioOnly = !isEntryVideo,
+                                            mediaItem = mediaItem.copy(
+                                                title = entry.displayName,
+                                                downloadUrls = listOf(streamUrl),
+                                                isVideo = isEntryVideo,
+                                                formatOptions = listOf(opt),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
 
                             val options = if (mediaItem.formatOptions.isNotEmpty()) {
                                 mediaItem.formatOptions
@@ -754,18 +821,20 @@ class HomeViewModel(
                                 options.firstOrNull { it.isVideo } ?: options.firstOrNull()
                             }
 
-                            PreviewItemState(
-                                sourceUrl = targetUrl,
-                                platform = platform,
-                                title = mediaItem.title,
-                                thumbnailUri = mediaItem.thumbnailUri,
-                                isVideo = mediaItem.isVideo,
-                                isCarousel = mediaItem.isCarousel,
-                                carouselCount = mediaItem.downloadUrls.size,
-                                formatOptions = options,
-                                selectedFormat = selectedOption,
-                                isAudioOnly = isAudioOnly || (selectedOption?.isVideo == false),
-                                mediaItem = mediaItem,
+                            listOf(
+                                PreviewItemState(
+                                    sourceUrl = targetUrl,
+                                    platform = platform,
+                                    title = mediaItem.title,
+                                    thumbnailUri = mediaItem.thumbnailUri,
+                                    isVideo = mediaItem.isVideo,
+                                    isCarousel = mediaItem.isCarousel,
+                                    carouselCount = mediaItem.downloadUrls.size,
+                                    formatOptions = options,
+                                    selectedFormat = selectedOption,
+                                    isAudioOnly = isAudioOnly || (selectedOption?.isVideo == false),
+                                    mediaItem = mediaItem,
+                                )
                             )
                         } else {
                             val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
@@ -774,16 +843,18 @@ class HomeViewModel(
                                 MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
                             )
                             val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
-                            PreviewItemState(
-                                sourceUrl = targetUrl,
-                                platform = platform,
-                                title = fallbackTitle,
-                                thumbnailUri = null,
-                                isVideo = !isAudioOnly,
-                                formatOptions = fallbackOptions,
-                                selectedFormat = sel,
-                                isAudioOnly = isAudioOnly,
-                                errorMessage = extractionResult.exceptionOrNull()?.message,
+                            listOf(
+                                PreviewItemState(
+                                    sourceUrl = targetUrl,
+                                    platform = platform,
+                                    title = fallbackTitle,
+                                    thumbnailUri = null,
+                                    isVideo = !isAudioOnly,
+                                    formatOptions = fallbackOptions,
+                                    selectedFormat = sel,
+                                    isAudioOnly = isAudioOnly,
+                                    errorMessage = extractionResult.exceptionOrNull()?.message,
+                                )
                             )
                         }
                     } catch (e: Exception) {
@@ -793,22 +864,24 @@ class HomeViewModel(
                             MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
                         )
                         val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
-                        PreviewItemState(
-                            sourceUrl = targetUrl,
-                            platform = platform,
-                            title = fallbackTitle,
-                            thumbnailUri = null,
-                            isVideo = !isAudioOnly,
-                            formatOptions = fallbackOptions,
-                            selectedFormat = sel,
-                            isAudioOnly = isAudioOnly,
-                            errorMessage = e.message,
+                        listOf(
+                            PreviewItemState(
+                                sourceUrl = targetUrl,
+                                platform = platform,
+                                title = fallbackTitle,
+                                thumbnailUri = null,
+                                isVideo = !isAudioOnly,
+                                formatOptions = fallbackOptions,
+                                selectedFormat = sel,
+                                isAudioOnly = isAudioOnly,
+                                errorMessage = e.message,
+                            )
                         )
                     }
                 }
             }
 
-            val extractedItems = deferredItems.awaitAll()
+            val extractedItems = deferredItems.awaitAll().flatten()
             _isExtracting.value = false
             _unifiedPreviewState.value = UnifiedPreviewSheetState(
                 items = extractedItems,

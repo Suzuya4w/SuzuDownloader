@@ -53,7 +53,10 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_IS_STREAMING = "extra_is_streaming"
         const val EXTRA_STREAM_HEADERS_JSON = "extra_stream_headers_json"
         const val EXTRA_PLAYLIST_MODE = "extra_playlist_mode"
+        const val EXTRA_LOCAL_PLAYLIST_MODE = "extra_local_playlist_mode"
         const val EXTRA_INITIAL_PLAYLIST_INDEX = "extra_initial_playlist_index"
+
+        private val pendingLocalPlaylistRef = java.util.concurrent.atomic.AtomicReference<List<MediaSlide>>(emptyList())
 
         fun start(context: Context, item: DownloadHistoryItem) {
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
@@ -108,6 +111,29 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, initialIndex)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+
+        fun startLocalPlaylist(context: Context, slides: List<MediaSlide>, initialIndex: Int = 0) {
+            if (slides.isEmpty()) return
+            pendingLocalPlaylistRef.set(slides)
+            val safeIdx = initialIndex.coerceIn(0, slides.lastIndex)
+            val initialSlide = slides[safeIdx]
+            val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM_ID, initialSlide.id)
+                putExtra(EXTRA_FILE_NAME, initialSlide.fileName)
+                putExtra(EXTRA_MEDIA_URI, initialSlide.mediaUri)
+                putExtra(EXTRA_IS_VIDEO, initialSlide.isVideo)
+                putExtra(EXTRA_SOURCE_PLATFORM, initialSlide.platform ?: "Lokal")
+                putExtra(EXTRA_SOURCE_URL, initialSlide.sourceUrl)
+                putExtra(EXTRA_THUMBNAIL_URI, initialSlide.thumbnailUri)
+                putExtra(EXTRA_TIMESTAMP, initialSlide.timestamp)
+                putExtra(EXTRA_FILE_SIZE, initialSlide.fileSize)
+                putExtra(EXTRA_IS_STREAMING, false)
+                putExtra(EXTRA_LOCAL_PLAYLIST_MODE, true)
+                putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, safeIdx)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)
         }
@@ -199,6 +225,7 @@ class MediaViewerActivity : ComponentActivity() {
 
         isStreamingActive = isStreaming
         val isPlaylistMode = intent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
+        val isLocalPlaylistMode = intent.getBooleanExtra(EXTRA_LOCAL_PLAYLIST_MODE, false)
         val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
         val initialPlaylistIndex = intent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
         streamHeadersMap.clear()
@@ -220,7 +247,14 @@ class MediaViewerActivity : ComponentActivity() {
         slidesState = listOf(fallbackSlide)
         initialIndexState = 0
 
-        if (isPlaylistMode) {
+        if (isLocalPlaylistMode) {
+            val localSlides = pendingLocalPlaylistRef.getAndSet(emptyList())
+            if (localSlides.isNotEmpty()) {
+                slidesState = localSlides
+                initialIndexState = initialPlaylistIndex.coerceIn(0, (localSlides.size - 1).coerceAtLeast(0))
+                isVideoSlide = localSlides[initialIndexState].isVideo
+            }
+        } else if (isPlaylistMode) {
             val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
             if (playlist.isNotEmpty()) {
                 val slideList = playlist.map { sniffed ->

@@ -127,8 +127,15 @@ class DirectLinkScraper(
     }
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
+        val trimmed = url.trim()
+        if (FileHosterResolver.isSupportedFileHoster(trimmed)) {
+            val hosterResult = FileHosterResolver(client).resolveSingleFile(trimmed)
+            if (hosterResult.isSuccess || hosterResult.exceptionOrNull() is FileHosterResolver.PrivateOrQuotaException) {
+                return@withContext hosterResult
+            }
+        }
+
         runCatching {
-            val trimmed = url.trim()
             val uri = try { URI(trimmed) } catch (_: Exception) { null }
             val path = uri?.path.orEmpty()
             val rawFileName = path.substringAfterLast('/').takeIf { it.isNotBlank() }

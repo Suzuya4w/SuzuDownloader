@@ -47,4 +47,32 @@ class StreamPlaylistRepositoryTest {
         StreamPlaylistRepository.clearPlaylist()
         assertEquals(0, StreamPlaylistRepository.size())
     }
+
+    @Test
+    fun updateItem_mergesResolvedMetadataCorrectly() {
+        val initial = SniffedMediaItem(
+            id = "ep2",
+            url = "https://cdn.example.com/ep2",
+            title = "Episode 2",
+            pageUrl = "https://example.com/ep2",
+            isResolvingMetadata = true,
+        )
+        assertTrue(StreamPlaylistRepository.addItem(initial))
+
+        val resolved = initial.copy(
+            quality = "720p HD",
+            sizeBytes = 112_200_000L,
+            durationMs = 936_000L,
+            thumbnailUri = "/cache/thumb.jpg",
+            isResolvingMetadata = false,
+        )
+        assertTrue(StreamPlaylistRepository.updateItem(resolved))
+
+        val stored = StreamPlaylistRepository.getPlaylist().first()
+        assertEquals("720p HD", stored.quality)
+        assertEquals(112_200_000L, stored.sizeBytes)
+        assertEquals(936_000L, stored.durationMs)
+        assertEquals("/cache/thumb.jpg", stored.thumbnailUri)
+        assertFalse(stored.isResolvingMetadata)
+    }
 }

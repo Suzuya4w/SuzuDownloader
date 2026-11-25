@@ -218,7 +218,7 @@ fun MediaViewerScreen(
         }
     }
 
-    if (isStreaming) {
+    if (isStreaming || (slides.size > 1 && slides.all { it.isVideo })) {
         var showFileInfo by remember { mutableStateOf(false) }
         val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
         var activeSlide by remember { mutableStateOf(slides.getOrElse(safeInitialIndex) { slides[0] }) }
@@ -240,10 +240,10 @@ fun MediaViewerScreen(
                     activeSlide = s
                     showFileInfo = true
                 },
-                isStreaming = true,
-                dataSourceFactory = dataSourceFactory,
+                isStreaming = isStreaming,
+                dataSourceFactory = if (isStreaming) dataSourceFactory else null,
                 bufferedDurationMs = bufferedDurationMs,
-                isDualBoostActive = boundNetworks != null,
+                isDualBoostActive = isStreaming && boundNetworks != null,
                 onSlideChanged = { s -> activeSlide = s },
             )
 

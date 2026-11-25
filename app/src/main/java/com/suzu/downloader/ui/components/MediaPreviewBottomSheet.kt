@@ -17,12 +17,14 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sd
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -53,6 +55,7 @@ fun MediaPreviewBottomSheet(
     onDismissRequest: () -> Unit,
     onFormatSelected: (MediaFormatOption) -> Unit,
     onDownloadAllCarousel: () -> Unit,
+    onStreamPreview: ((MediaFormatOption) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     ModalBottomSheet(
@@ -98,6 +101,32 @@ fun MediaPreviewBottomSheet(
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Tombol Pratinjau Video Online jika media berupa video
+            val previewOption = mediaItem.formatOptions.firstOrNull {
+                it.isVideo && !it.id.contains("_vo_") && !it.id.contains("video_only")
+            } ?: mediaItem.formatOptions.firstOrNull { it.isVideo }
+            if (mediaItem.isVideo && onStreamPreview != null && previewOption != null) {
+                FilledTonalButton(
+                    onClick = { onStreamPreview(previewOption) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.unified_preview_preview_item),
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

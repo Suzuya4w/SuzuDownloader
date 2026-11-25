@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
@@ -204,6 +205,10 @@ fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
 
+    val coroutineScope = rememberCoroutineScope()
+    var showLocalMediaOptionsDialog by remember { mutableStateOf(false) }
+    var isStreamResolving by remember { mutableStateOf(false) }
+
     val openLocalMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -214,7 +219,64 @@ fun HomeScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
-            MediaViewerActivity.startExternal(context, uri)
+
+            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+            var displayName = uri.lastPathSegment.orEmpty()
+            try {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (c.moveToFirst() && idx != -1) {
+                        displayName = c.getString(idx).orEmpty()
+                    }
+                }
+            } catch (_: Exception) {}
+
+            val isZip = mime.contains("zip") || displayName.endsWith(".zip", ignoreCase = true)
+            if (isZip) {
+                coroutineScope.launch {
+                    isStreamResolving = true
+                    val slides = try {
+                        com.suzu.downloader.util.ZipExtractorHelper.openLocalZipSlides(context, uri, displayName)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    isStreamResolving = false
+                    if (slides.isNotEmpty()) {
+                        MediaViewerActivity.startLocalPlaylist(context, slides, 0)
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.local_zip_empty), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                MediaViewerActivity.startExternal(context, uri)
+            }
+        }
+    }
+
+    val openLocalFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            coroutineScope.launch {
+                isStreamResolving = true
+                val slides = try {
+                    com.suzu.downloader.util.ZipExtractorHelper.scanLocalFolderSlides(context, treeUri)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                isStreamResolving = false
+                if (slides.isNotEmpty()) {
+                    MediaViewerActivity.startLocalPlaylist(context, slides, 0)
+                } else {
+                    Toast.makeText(context, context.getString(R.string.local_folder_empty), Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -232,8 +294,6 @@ fun HomeScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var isShowingWatchQueueSheet by remember { mutableStateOf(false) }
-    var isStreamResolving by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -607,7 +667,7 @@ fun HomeScreen(
                         ) {
                             IconButton(
                                 onClick = {
-                                    openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                    showLocalMediaOptionsDialog = true
                                 },
                                 modifier = Modifier.size(38.dp),
                             ) {
@@ -734,17 +794,22 @@ fun HomeScreen(
                     onStreamClick = { streamUrl ->
                         coroutineScope.launch {
                             isStreamResolving = true
-                            when (val res = StreamUrlResolver.resolveStreamItem(context, streamUrl)) {
-                                is StreamUrlResolver.ResolveResult.Success -> {
-                                    MediaViewerActivity.startOnlineStream(context, res.sniffedItem)
+                            when (val res = StreamUrlResolver.resolveStreamItems(context, streamUrl)) {
+                                is StreamUrlResolver.BatchResolveResult.Success -> {
+                                    val items = res.sniffedItems
+                                    if (items.size == 1) {
+                                        MediaViewerActivity.startOnlineStream(context, items.first())
+                                    } else {
+                                        StreamPlaylistRepository.addItems(items)
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.watch_queue_items_added, items.size),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        MediaViewerActivity.startPlaylist(context, 0)
+                                    }
                                 }
-                                is StreamUrlResolver.ResolveResult.LiveNotSupported -> {
-                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                                }
-                                is StreamUrlResolver.ResolveResult.ImageContent -> {
-                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                                }
-                                is StreamUrlResolver.ResolveResult.Error -> {
+                                is StreamUrlResolver.BatchResolveResult.Error -> {
                                     Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -1210,7 +1275,7 @@ fun HomeScreen(
                     EmptyHistoryState(
                         modifier = Modifier.fillMaxSize(),
                         onOpenLocalMedia = {
-                            openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                            showLocalMediaOptionsDialog = true
                         },
                     )
                 }
@@ -1220,7 +1285,7 @@ fun HomeScreen(
                         EmptyHistoryState(
                             modifier = Modifier.fillMaxSize(),
                             onOpenLocalMedia = {
-                                openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                showLocalMediaOptionsDialog = true
                             },
                         )
                     } else if (filteredHistory.isEmpty()) {
@@ -1759,6 +1824,50 @@ fun HomeScreen(
             onToggleSelect = onTogglePreviewSelect,
             onSelectFormat = onSelectPreviewFormat,
             onToggleSaveToVault = onToggleSaveToVault,
+            onWatchNowClick = {
+                val streamableItems = unifiedPreviewState.items
+                    .filter { it.isSelected }
+                    .mapNotNull { it.toSniffedMediaItem() }
+                if (streamableItems.isEmpty()) {
+                    Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+                } else if (streamableItems.size == 1) {
+                    onDismissUnifiedPreview()
+                    MediaViewerActivity.startOnlineStream(context, streamableItems.first())
+                } else {
+                    StreamPlaylistRepository.addItems(streamableItems)
+                    val firstUrl = streamableItems.first().url
+                    val startIdx = StreamPlaylistRepository.getPlaylist().indexOfFirst { it.url == firstUrl }.coerceAtLeast(0)
+                    onDismissUnifiedPreview()
+                    MediaViewerActivity.startPlaylist(context, initialIndex = startIdx)
+                }
+            },
+            onAddToWatchQueueClick = {
+                val streamableItems = unifiedPreviewState.items
+                    .filter { it.isSelected }
+                    .mapNotNull { it.toSniffedMediaItem() }
+                if (streamableItems.isEmpty()) {
+                    Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+                } else {
+                    val before = StreamPlaylistRepository.size()
+                    StreamPlaylistRepository.addItems(streamableItems)
+                    val addedCount = (StreamPlaylistRepository.size() - before).coerceAtLeast(0)
+                    val msg = if (addedCount > 0) {
+                        context.getString(R.string.unified_preview_queue_added, addedCount)
+                    } else {
+                        "Semua video sudah ada di antrian"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    onDismissUnifiedPreview()
+                }
+            },
+            onPreviewItemClick = { item ->
+                val sniffed = item.toSniffedMediaItem()
+                if (sniffed != null) {
+                    MediaViewerActivity.startOnlineStream(context, sniffed)
+                } else {
+                    Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+                }
+            },
         )
     }
 
@@ -1780,6 +1889,21 @@ fun HomeScreen(
             onDismissRequest = onDismissPreview,
             onFormatSelected = { onFormatSelected(previewMediaItem, it) },
             onDownloadAllCarousel = { onDownloadAllCarousel(previewMediaItem) },
+            onStreamPreview = { opt ->
+                val lowerUrl = opt.downloadUrl.lowercase()
+                val sniffed = com.suzu.downloader.sniffer.SniffedMediaItem(
+                    url = opt.downloadUrl,
+                    title = previewMediaItem.title,
+                    pageUrl = previewMediaItem.sourceUrl ?: opt.downloadUrl,
+                    thumbnailUri = previewMediaItem.thumbnailUri,
+                    quality = opt.qualityLabel,
+                    sizeBytes = opt.fileSizeEstimate,
+                    isHls = lowerUrl.contains(".m3u8"),
+                    isDash = lowerUrl.contains(".mpd"),
+                    isVideo = opt.isVideo,
+                )
+                MediaViewerActivity.startOnlineStream(context, sniffed)
+            },
         )
     }
 
@@ -1910,6 +2034,106 @@ fun HomeScreen(
                 onScheduleDownload(urlsToSchedule!!, timestamp, netReq, isScheduleAudioOnly)
                 urlsToSchedule = null
                 urlText = ""
+            },
+        )
+    }
+
+    if (showLocalMediaOptionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocalMediaOptionsDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.VideoLibrary,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.local_media_dialog_title),
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = {
+                            showLocalMediaOptionsDialog = false
+                            openLocalMediaLauncher.launch(
+                                arrayOf("video/*", "audio/*", "application/zip", "application/x-zip-compressed")
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Movie,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.local_media_option_file),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.local_media_option_file_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            showLocalMediaOptionsDialog = false
+                            openLocalFolderLauncher.launch(null)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.local_media_option_folder),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.local_media_option_folder_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showLocalMediaOptionsDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }
