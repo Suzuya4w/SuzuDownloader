@@ -31,12 +31,16 @@ data class SniffedMediaItem(
         get() = when {
             isHls -> "HLS"
             isDash -> "DASH"
+            url.contains(".rar", ignoreCase = true) || title.endsWith(".rar", ignoreCase = true) || mimeType?.contains("rar", ignoreCase = true) == true -> "RAR"
+            url.contains(".zip", ignoreCase = true) || title.endsWith(".zip", ignoreCase = true) || mimeType?.contains("zip", ignoreCase = true) == true -> "ZIP"
+            url.contains(".7z", ignoreCase = true) || title.endsWith(".7z", ignoreCase = true) || mimeType?.contains("7z", ignoreCase = true) == true -> "7Z"
             url.contains(".mp4", ignoreCase = true) || mimeType?.contains("mp4", ignoreCase = true) == true -> "MP4"
             url.contains(".webm", ignoreCase = true) || mimeType?.contains("webm", ignoreCase = true) == true -> "WebM"
             url.contains(".mkv", ignoreCase = true) || mimeType?.contains("matroska", ignoreCase = true) == true -> "MKV"
             url.contains(".mp3", ignoreCase = true) || mimeType?.contains("mpeg", ignoreCase = true) == true -> "MP3"
             url.contains(".m4a", ignoreCase = true) || mimeType?.contains("m4a", ignoreCase = true) == true || mimeType?.contains("aac", ignoreCase = true) == true -> "M4A"
-            !isVideo -> "Audio"
+            !isVideo && (mimeType?.startsWith("audio/", ignoreCase = true) == true) -> "Audio"
+            !isVideo -> "File"
             else -> "Video"
         }
 

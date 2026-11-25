@@ -410,17 +410,37 @@ fun BrowserScreen(
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(this, true)
 
-            setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
+            setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, contentLength ->
                 val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
-                val isAudio = mimeType?.startsWith("audio/", ignoreCase = true) == true
+                val lowerMime = mimeType?.lowercase().orEmpty()
+                val isAudio = lowerMime.startsWith("audio/") ||
+                    guessedFileName.endsWith(".mp3", ignoreCase = true) ||
+                    guessedFileName.endsWith(".m4a", ignoreCase = true) ||
+                    guessedFileName.endsWith(".aac", ignoreCase = true) ||
+                    guessedFileName.endsWith(".flac", ignoreCase = true) ||
+                    guessedFileName.endsWith(".ogg", ignoreCase = true)
+                val isArchiveOrBinary = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(guessedFileName) ||
+                    com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(downloadUrl) ||
+                    lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z") ||
+                    lowerMime.contains("pdf") || lowerMime.contains("android.package-archive")
+                val isVideoMedia = !isAudio && !isArchiveOrBinary
                 val pageUrl = tab.activeUrlRef.get().orEmpty()
                 val headersMap = mutableMapOf<String, String>()
                 val ua = userAgent ?: userAgentRef.get()
                 if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
                 if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
+                try {
+                    val dlCookies = cookieManager.getCookie(downloadUrl) ?: cookieManager.getCookie(pageUrl)
+                    if (!dlCookies.isNullOrBlank()) {
+                        headersMap["Cookie"] = dlCookies
+                    }
+                } catch (_: Exception) {}
 
-                val quality = SnifferMetadataResolver.extractQualityFromText("$guessedFileName $downloadUrl")
-                val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
+                val quality = if (isVideoMedia) {
+                    SnifferMetadataResolver.extractQualityFromText("$guessedFileName $downloadUrl")
+                } else null
+                val posterUri = if (isVideoMedia) tab.activePosterRef.get().takeIf { it.isNotBlank() } else null
+                val initialSize = contentLength.takeIf { it > 0L }
 
                 val detectedItem = SniffedMediaItem(
                     url = downloadUrl,
@@ -428,10 +448,11 @@ fun BrowserScreen(
                     title = guessedFileName,
                     pageUrl = pageUrl,
                     headers = headersMap,
-                    isVideo = !isAudio,
+                    isVideo = isVideoMedia,
+                    sizeBytes = initialSize,
                     quality = quality,
                     thumbnailUri = posterUri,
-                    isResolvingMetadata = true,
+                    isResolvingMetadata = isVideoMedia,
                 )
                 mainHandler.post {
                     val existingIdx = tab.detectedMediaList.indexOfFirst {
@@ -443,10 +464,11 @@ fun BrowserScreen(
                             title = selectBetterMediaTitle(existing.title, guessedFileName),
                             mimeType = mimeType ?: existing.mimeType,
                             headers = if (headersMap.isNotEmpty()) headersMap else existing.headers,
-                            isVideo = !isAudio,
+                            isVideo = isVideoMedia,
+                            sizeBytes = initialSize ?: existing.sizeBytes,
                             quality = quality ?: existing.quality,
                             thumbnailUri = posterUri ?: existing.thumbnailUri,
-                            isResolvingMetadata = true,
+                            isResolvingMetadata = isVideoMedia,
                         )
                         tab.detectedMediaList[existingIdx] = updated
                         updated
@@ -456,19 +478,21 @@ fun BrowserScreen(
                     }
                     showSnifferSheet = true
 
-                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                        val resolved = try {
-                            SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                        } catch (_: Throwable) {
-                            targetItem
-                        }.copy(isResolvingMetadata = false)
+                    if (isVideoMedia || initialSize == null) {
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val resolved = try {
+                                SnifferMetadataResolver.resolveMetadata(context, targetItem)
+                            } catch (_: Throwable) {
+                                targetItem
+                            }.copy(isResolvingMetadata = false)
 
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                            if (idx >= 0) {
-                                tab.detectedMediaList[idx] = resolved
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                if (idx >= 0) {
+                                    tab.detectedMediaList[idx] = resolved
+                                }
+                                com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                             }
-                            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                         }
                     }
                 }
@@ -562,6 +586,110 @@ fun BrowserScreen(
                             mainHandler.post { openNewTab(targetUrl) }
                             return false
                         }
+                        mainHandler.post { tab.blockedAdsCount++ }
+                        return false
+                    }
+
+                    // Tangani tombol JS / window.open / form target="_blank" yang dipicu gestur user (misal tombol Download Google Drive)
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                    if (transport != null) {
+                        val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
+                        val popupWebView = WebView(context).apply {
+                            @SuppressLint("SetJavaScriptEnabled")
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                            setDownloadListener { dlUrl, ua, cd, mime, len ->
+                                val guessedName = URLUtil.guessFileName(dlUrl, cd, mime)
+                                val lowerMime = mime?.lowercase().orEmpty()
+                                val isAud = lowerMime.startsWith("audio/")
+                                val isArch = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(guessedName) ||
+                                    com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(dlUrl) ||
+                                    lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z")
+                                val hMap = mutableMapOf<String, String>()
+                                val finalUa = ua ?: userAgentRef.get()
+                                if (!finalUa.isNullOrBlank()) hMap["User-Agent"] = finalUa
+                                if (sourcePageUrl.isNotBlank()) hMap["Referer"] = sourcePageUrl
+                                try {
+                                    val ck = cookieManager.getCookie(dlUrl) ?: cookieManager.getCookie(sourcePageUrl)
+                                    if (!ck.isNullOrBlank()) hMap["Cookie"] = ck
+                                } catch (_: Exception) {}
+
+                                val item = SniffedMediaItem(
+                                    url = dlUrl,
+                                    mimeType = mime,
+                                    title = guessedName,
+                                    pageUrl = sourcePageUrl,
+                                    headers = hMap,
+                                    isVideo = !isAud && !isArch,
+                                    sizeBytes = len.takeIf { it > 0L },
+                                    isResolvingMetadata = false,
+                                )
+                                mainHandler.post {
+                                    if (tab.detectedMediaList.none { isSameMediaUrl(it.url, dlUrl) }) {
+                                        tab.detectedMediaList.add(0, item)
+                                    }
+                                    showSnifferSheet = true
+                                    stopLoading()
+                                    destroy()
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(wv: WebView?, req: WebResourceRequest?): Boolean {
+                                    val popupUrl = req?.url?.toString().orEmpty()
+                                    if (!popupUrl.startsWith("http://", ignoreCase = true) &&
+                                        !popupUrl.startsWith("https://", ignoreCase = true)
+                                    ) {
+                                        wv?.destroy()
+                                        return true
+                                    }
+                                    val isAd = adblockManager.shouldBlockRequest(
+                                        url = popupUrl,
+                                        sourceUrl = sourcePageUrl,
+                                        requestType = "main_frame",
+                                        method = req?.method ?: "GET",
+                                    )
+                                    if (isAd) {
+                                        mainHandler.post { tab.blockedAdsCount++ }
+                                        wv?.destroy()
+                                        return true
+                                    }
+                                    if ((req?.method ?: "GET").equals("GET", ignoreCase = true)) {
+                                        mainHandler.post {
+                                            openNewTab(popupUrl)
+                                            wv?.stopLoading()
+                                            wv?.destroy()
+                                        }
+                                        return true
+                                    }
+                                    return false
+                                }
+
+                                override fun onPageStarted(wv: WebView?, popupUrl: String?, favicon: Bitmap?) {
+                                    if (popupUrl.isNullOrBlank() || popupUrl == "about:blank") return
+                                    val isAd = adblockManager.shouldBlockRequest(
+                                        url = popupUrl,
+                                        sourceUrl = sourcePageUrl,
+                                        requestType = "main_frame",
+                                        method = "GET",
+                                    )
+                                    mainHandler.post {
+                                        if (isAd) {
+                                            tab.blockedAdsCount++
+                                        } else if (popupUrl.startsWith("http://", ignoreCase = true) ||
+                                            popupUrl.startsWith("https://", ignoreCase = true)
+                                        ) {
+                                            openNewTab(popupUrl)
+                                        }
+                                        wv?.stopLoading()
+                                        wv?.destroy()
+                                    }
+                                }
+                            }
+                        }
+                        transport.webView = popupWebView
+                        resultMsg.sendToTarget()
+                        return true
                     }
 
                     // Pop-under / click-hijack diblokir

@@ -923,11 +923,15 @@ private fun SniffedItemCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Streaming / Watch Playlist Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            // Streaming / Watch Playlist Actions (sembunyikan untuk berkas arsip/dokumen non-media)
+            val isArchiveItem = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) ||
+                com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) ||
+                item.displayExt in setOf("RAR", "ZIP", "7Z", "File")
+            if (!isArchiveItem) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                 Button(
                     onClick = {
                         MediaViewerActivity.startOnlineStream(context, item)
@@ -993,9 +997,9 @@ private fun SniffedItemCard(
                         )
                     }
                 }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             // Download & Copy URL Actions
             Row(

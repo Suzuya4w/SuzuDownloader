@@ -133,7 +133,11 @@ object SnifferMetadataResolver {
                 !thumbnailUri.startsWith("http://", ignoreCase = true) &&
                 !thumbnailUri.startsWith("https://", ignoreCase = true)
 
-        if (isVideo && !isHls && !isDash && (quality == null || !hasLocalThumbnail || durationMs == null)) {
+        if (isVideo && !isHls && !isDash &&
+            !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) &&
+            !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) &&
+            (quality == null || !hasLocalThumbnail || durationMs == null)
+        ) {
             val probed = probeMediaMetadataRetriever(context, item)
             if (probed != null) {
                 if (quality == null && probed.quality != null) quality = probed.quality
