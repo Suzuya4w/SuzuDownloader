@@ -1,6 +1,7 @@
 package com.suzu.downloader.adblock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,11 +25,21 @@ class BraveAdblockManagerTest {
     }
 
     @Test
-    fun documentStartBootstrapJs_containsBridgeCallAndWindowOpenGuard() {
+    fun documentStartBootstrapJs_skipsChallengeAndAvoidsWindowOpenTampering() {
         val js = BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS
         assertTrue(js.contains("__suzu_doc_start_installed"))
         assertTrue(js.contains("SuzuShieldBridge.getCosmeticPayload"))
-        assertTrue(js.contains("window.open = function"))
+        assertTrue(js.contains("/cdn-cgi/"))
+        assertTrue(js.contains("challenges.cloudflare.com"))
+        assertFalse(js.contains("window.open ="))
+    }
+
+    @Test
+    fun isChallengeUrl_matchesCloudflareAndDdosGuardEndpoints() {
+        assertTrue(BraveAdblockManager.isChallengeUrl("https://example.com/cdn-cgi/bm/cv/result"))
+        assertTrue(BraveAdblockManager.isChallengeUrl("https://challenges.cloudflare.com/turnstile/v0/api.js"))
+        assertTrue(BraveAdblockManager.isChallengeUrl("https://example.com/.well-known/ddos-guard/check"))
+        assertFalse(BraveAdblockManager.isChallengeUrl("https://example.com/ads/banner.js"))
     }
 
     @Test

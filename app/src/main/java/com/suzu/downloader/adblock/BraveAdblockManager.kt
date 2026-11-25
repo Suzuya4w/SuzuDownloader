@@ -44,16 +44,19 @@ class BraveAdblockManager private constructor(context: Context) {
 
         const val DOCUMENT_START_BOOTSTRAP_JS = """
 (function() {
-    if (window.__suzu_doc_start_installed) return;
-    window.__suzu_doc_start_installed = true;
     try {
         var href = location.href || '';
-        if (href.indexOf('/cdn-cgi/') !== -1 || location.hostname === 'challenges.cloudflare.com') {
+        if (href.indexOf('/cdn-cgi/') !== -1 ||
+            location.hostname === 'challenges.cloudflare.com' ||
+            href.indexOf('/.well-known/ddos-guard') !== -1) {
             return;
         }
     } catch (e) {}
 
-    // 1. Suntikkan CSS hide & scriptlet domain sebelum DOM selesai diparsing
+    if (window.__suzu_doc_start_installed) return;
+    window.__suzu_doc_start_installed = true;
+
+    // Suntikkan CSS hide & scriptlet domain sebelum DOM selesai diparsing
     try {
         if (window.SuzuShieldBridge && location.href && location.href.startsWith('http')) {
             var payload = window.SuzuShieldBridge.getCosmeticPayload(location.href);
@@ -62,26 +65,19 @@ class BraveAdblockManager private constructor(context: Context) {
             }
         }
     } catch (e) {}
-
-    // 2. Blokir window.open() ke domain eksternal / ad network
-    var origOpen = window.open;
-    window.open = function(url, target, features) {
-        try {
-            if (!url || url === 'about:blank') return null;
-            var resolved = new URL(url, location.href);
-            if (resolved.hostname !== location.hostname) {
-                return null;
-            }
-        } catch (e) {
-            return null;
-        }
-        return origOpen.apply(this, arguments);
-    };
 })();
 """
 
         @Volatile
         private var INSTANCE: BraveAdblockManager? = null
+
+        fun isChallengeUrl(url: String): Boolean {
+            if (url.isBlank()) return false
+            val lower = url.lowercase()
+            return lower.contains("/cdn-cgi/") ||
+                lower.contains("challenges.cloudflare.com") ||
+                lower.contains("/.well-known/ddos-guard")
+        }
 
         fun getInstance(context: Context): BraveAdblockManager {
             return INSTANCE ?: synchronized(this) {
@@ -330,6 +326,8 @@ class BraveAdblockManager private constructor(context: Context) {
         method: String = "GET",
     ): Boolean {
         if (url.isBlank()) return false
+        // Jangan blokir endpoint verifikasi bot / CAPTCHA (Cloudflare / DDoS-Guard)
+        if (isChallengeUrl(url) || isChallengeUrl(sourceUrl)) return false
         ensureEngineReady()
         val safeSource = if (sourceUrl.isBlank()) url else sourceUrl
         return synchronized(lock) {
@@ -353,7 +351,7 @@ class BraveAdblockManager private constructor(context: Context) {
      * untuk halaman target.
      */
     fun getCosmeticResources(url: String): CosmeticResources? {
-        if (url.isBlank()) return null
+        if (url.isBlank() || isChallengeUrl(url)) return null
         ensureEngineReady()
         val jsonStr = synchronized(lock) {
             if (enginePtr == 0L) return@synchronized null

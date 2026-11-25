@@ -50,6 +50,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -841,10 +842,37 @@ fun BrowserScreen(
                             }
                         }
 
-                        IconButton(onClick = { liveWebViews[activeTab.id]?.reload() }) {
+                        IconButton(
+                            onClick = { liveWebViews[activeTab.id]?.reload() },
+                            modifier = Modifier.size(38.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = stringResource(R.string.browser_refresh),
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val targetUrl = activeTab.url.ifBlank { inputUrlText.trim() }
+                                if (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true)) {
+                                    try {
+                                        val externalIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(externalIntent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = stringResource(R.string.action_open_in_browser),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -1251,13 +1279,7 @@ private fun executeWithOkHttp(
     }
 }
 
-private fun isWafChallengeUrl(url: String): Boolean {
-    if (url.isBlank()) return false
-    val lower = url.lowercase()
-    return lower.contains("/cdn-cgi/") ||
-        lower.contains("challenges.cloudflare.com") ||
-        lower.contains("/.well-known/ddos-guard")
-}
+private fun isWafChallengeUrl(url: String): Boolean = BraveAdblockManager.isChallengeUrl(url)
 
 private fun isSameMediaUrl(url1: String, url2: String): Boolean {
     if (url1.equals(url2, ignoreCase = true)) return true
