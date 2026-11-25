@@ -162,6 +162,7 @@ fun HomeScreen(
     activeDownloads: List<ActiveDownloadTask> = emptyList(),
     viewMode: HistoryViewMode = HistoryViewMode.GRID,
     sortMode: HistorySortMode = HistorySortMode.NEWEST,
+    thumbnailReloadKey: Int = 0,
     onToggleViewMode: () -> Unit = {},
     onSortModeChange: (HistorySortMode) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
@@ -1309,6 +1310,7 @@ fun HomeScreen(
                                             item = item,
                                             isSelected = isSelected,
                                             isSelectionMode = isSelectionMode,
+                                            thumbnailReloadKey = thumbnailReloadKey,
                                             onClick = {
                                                 if (isSelectionMode) {
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
@@ -1344,6 +1346,7 @@ fun HomeScreen(
                                             item = item,
                                             isSelected = isSelected,
                                             isSelectionMode = isSelectionMode,
+                                            thumbnailReloadKey = thumbnailReloadKey,
                                             onClick = {
                                                 if (isSelectionMode) {
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
@@ -1429,6 +1432,7 @@ fun HomeScreen(
                                                 item = item,
                                                 isSelected = isSelected,
                                                 isSelectionMode = isSelectionMode,
+                                                thumbnailReloadKey = thumbnailReloadKey,
                                                 onClick = {
                                                     if (isSelectionMode) {
                                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
@@ -1464,6 +1468,7 @@ fun HomeScreen(
                                                 item = item,
                                                 isSelected = isSelected,
                                                 isSelectionMode = isSelectionMode,
+                                                thumbnailReloadKey = thumbnailReloadKey,
                                                 onClick = {
                                                     if (isSelectionMode) {
                                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id

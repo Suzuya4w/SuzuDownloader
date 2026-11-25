@@ -68,6 +68,7 @@ fun DownloadHistoryListItem(
     onLongClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onShareClick: () -> Unit,
+    thumbnailReloadKey: Int = 0,
     onRetryClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -141,6 +142,7 @@ fun DownloadHistoryListItem(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(thumbnailSource)
+                            .setParameter("perm_epoch", thumbnailReloadKey)
                             .apply {
                                 if (item.isVideo) {
                                     videoFrameMicros(1_000_000L)

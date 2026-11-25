@@ -180,16 +180,21 @@ fun MainApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         // Segera pulihkan dan sinkronkan riwayat dengan penyimpanan saat izin telah diberikan
-        val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            permissions[Manifest.permission.READ_MEDIA_VIDEO] == true ||
+            permissions[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+            permissions[Manifest.permission.READ_MEDIA_AUDIO] == true ||
+            permissions[Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED] == true
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions[Manifest.permission.READ_MEDIA_VIDEO] == true ||
             permissions[Manifest.permission.READ_MEDIA_IMAGES] == true ||
             permissions[Manifest.permission.READ_MEDIA_AUDIO] == true
         } else {
             permissions[Manifest.permission.READ_EXTERNAL_STORAGE] == true
         }
-        if (storageGranted || permissions.values.any { it }) {
-            homeViewModel.syncHistoryWithStorage(forceRestore = true)
-        }
+        homeViewModel.onStoragePermissionStateChanged(
+            forceRestoreIfGranted = storageGranted || permissions.values.any { it }
+        )
     }
 
     val openFolderLauncher = rememberLauncherForActivityResult(
@@ -270,7 +275,7 @@ fun MainApp(
         if (hasMissingPermission) {
             permissionLauncher.launch(permissionsToRequest)
         } else {
-            homeViewModel.syncHistoryWithStorage()
+            homeViewModel.onStoragePermissionStateChanged(forceRestoreIfGranted = false)
         }
     }
 
@@ -278,7 +283,7 @@ fun MainApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                homeViewModel.syncHistoryWithStorage()
+                homeViewModel.onStoragePermissionStateChanged(forceRestoreIfGranted = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -411,6 +416,7 @@ fun MainApp(
                 val unifiedPreviewState by homeViewModel.unifiedPreviewState.collectAsState()
                 val isExtracting by homeViewModel.isExtracting.collectAsState()
                 val vaultItems by homeViewModel.vaultItems.collectAsState()
+                val storagePermissionEpoch by homeViewModel.storagePermissionEpoch.collectAsState()
 
                 HomeScreen(
                     modifier = Modifier.fillMaxSize(),
@@ -418,6 +424,7 @@ fun MainApp(
                     activeDownloads = activeDownloads,
                     viewMode = homeViewMode,
                     sortMode = homeSortMode,
+                    thumbnailReloadKey = storagePermissionEpoch,
                     previewMediaItem = previewMediaItem,
                     isExtracting = isExtracting,
                     vaultItems = vaultItems,

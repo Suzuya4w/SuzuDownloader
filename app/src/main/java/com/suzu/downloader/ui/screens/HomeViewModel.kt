@@ -80,13 +80,82 @@ data class ActiveDownloadTask(
     val totalQueued: Int = 0,
 )
 
+/**
+ * Menggabungkan permintaan sinkronisasi penyimpanan yang masuk bersamaan agar panggilan
+ * `forceRestore = true` (misalnya saat pengguna langsung menekan Izinkan) tidak terbuang.
+ */
+internal class HistorySyncCoordinator(
+    initialHasPermission: Boolean = false,
+) {
+    private val lock = Any()
+    private var running = false
+    private var pendingRequested = false
+    private var pendingForceRestore = false
+    private var lastKnownPermission = initialHasPermission
+    private var restoredAfterGrant = initialHasPermission
+
+    fun enqueueSync(forceRestore: Boolean): Boolean = synchronized(lock) {
+        if (forceRestore) {
+            pendingForceRestore = true
+        }
+        pendingRequested = true
+        if (running) {
+            false
+        } else {
+            running = true
+            true
+        }
+    }
+
+    fun nextPassOrFinish(): Boolean? = synchronized(lock) {
+        if (!pendingRequested && !pendingForceRestore) {
+            running = false
+            return null
+        }
+        val force = pendingForceRestore
+        pendingRequested = false
+        pendingForceRestore = false
+        force
+    }
+
+    fun abortIfRunning() = synchronized(lock) {
+        pendingRequested = false
+        pendingForceRestore = false
+        running = false
+    }
+
+    fun evaluatePermissionUpdate(
+        hasPermission: Boolean,
+        forceRestoreIfGranted: Boolean,
+    ): Pair<Boolean, Boolean>? = synchronized(lock) {
+        val transitionedToGranted = hasPermission && !lastKnownPermission
+        lastKnownPermission = hasPermission
+
+        if (!hasPermission) return null
+
+        if (transitionedToGranted || (forceRestoreIfGranted && !restoredAfterGrant)) {
+            restoredAfterGrant = true
+            true to true
+        } else if (!forceRestoreIfGranted) {
+            false to false
+        } else {
+            null
+        }
+    }
+}
+
 class HomeViewModel(
     private val downloadRepository: DownloadRepository,
     private val application: Application? = null,
     private val preferencesRepository: UserPreferencesRepository? = null,
 ) : ViewModel() {
 
-    private val isSyncing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val syncCoordinator = HistorySyncCoordinator(
+        initialHasPermission = hasStoragePermission(),
+    )
+
+    private val _storagePermissionEpoch = MutableStateFlow(0)
+    val storagePermissionEpoch: StateFlow<Int> = _storagePermissionEpoch.asStateFlow()
 
     init {
         syncHistoryWithStorage()
@@ -418,6 +487,19 @@ class HomeViewModel(
     private val _uiEvent = MutableSharedFlow<HomeUiEvent>()
     val uiEvent: SharedFlow<HomeUiEvent> = _uiEvent.asSharedFlow()
 
+    fun onStoragePermissionStateChanged(forceRestoreIfGranted: Boolean = false) {
+        val decision = syncCoordinator.evaluatePermissionUpdate(
+            hasPermission = hasStoragePermission(),
+            forceRestoreIfGranted = forceRestoreIfGranted,
+        ) ?: return
+
+        val (shouldBumpEpoch, shouldForceRestore) = decision
+        if (shouldBumpEpoch) {
+            _storagePermissionEpoch.value = _storagePermissionEpoch.value + 1
+        }
+        syncHistoryWithStorage(forceRestore = shouldForceRestore)
+    }
+
     /**
      * Penyelarasan Dua Arah (Two-Way Sync):
      * 1. Auto-Deduplicate: Membersihkan entri duplikat yang mungkin terjadi pasca install ulang
@@ -425,141 +507,179 @@ class HomeViewModel(
      * 3. Auto-Restore: Memulihkan entri jika pengguna pernah mengunduh file sebelumnya (hanya saat first install atau manual scan)
      */
     fun syncHistoryWithStorage(forceRestore: Boolean = false) {
+        if (!syncCoordinator.enqueueSync(forceRestore)) return
+
         viewModelScope.launch(Dispatchers.IO) {
-            if (application == null) return@launch
-            if (!isSyncing.compareAndSet(false, true)) {
-                // Hindari eksekusi ganda jika sync sedang berlangsung
-                return@launch
-            }
+            var finishedCleanly = false
+            var hasChangedMediaEntries = false
             try {
-                val mediaStoreManager = MediaStoreManager(application)
-
-                // 1. Auto-Deduplicate (Hapus duplikasi file dengan nama/URI identik di database)
-                val currentList = downloadRepository.getAllHistoryList()
-                val groupedByFile = currentList.groupBy { it.fileName.lowercase().trim() }
-                val validList = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
-                val seenFileNames = mutableSetOf<String>()
-
-                for ((normKey, items) in groupedByFile) {
-                    seenFileNames.add(normKey)
-                    if (items.size == 1) {
-                        validList.add(items.first())
-                    } else {
-                        // Jika ada duplikat: Prioritaskan entri yang memiliki sourceUrl valid!
-                        val bestItem = items.maxByOrNull {
-                            var score = 0
-                            if (!it.sourceUrl.isNullOrBlank()) score += 10
-                            if (it.totalBytes > 0) score += 2
-                            score
-                        } ?: items.first()
-
-                        for (duplicate in items) {
-                            if (duplicate.id != bestItem.id) {
-                                downloadRepository.deleteById(duplicate.id)
-                            }
-                        }
-                        validList.add(bestItem)
-                    }
-                }
-
-                // 2. Auto-Prune & Auto-Heal (Sinkronkan status file fisik dan pulihkan URI yang hilang/kosong)
-                for (item in validList) {
-                    val activeUri = mediaStoreManager.findMediaStoreUri(item.mediaUri, item.fileName)
-                    val mediaExists = activeUri != null
-
-                    if (item.status == "COMPLETED") {
-                        if (mediaExists) {
-                            val activeUriStr = activeUri.toString()
-                            val isMediaUriMissing = item.mediaUri.isBlank()
-                            val isThumbMissing = item.thumbnailUri.isNullOrBlank() ||
-                                    (!item.thumbnailUri.startsWith("http://", ignoreCase = true) &&
-                                     !item.thumbnailUri.startsWith("https://", ignoreCase = true) &&
-                                     item.thumbnailUri != activeUriStr)
-
-                            if (isMediaUriMissing || item.mediaUri != activeUriStr || isThumbMissing) {
-                                val healedItem = item.copy(
-                                    mediaUri = activeUriStr,
-                                    thumbnailUri = if (item.thumbnailUri.isNullOrBlank() ||
-                                        (!item.thumbnailUri.startsWith("http://", ignoreCase = true) && !item.thumbnailUri.startsWith("https://", ignoreCase = true))) {
-                                        activeUriStr
-                                    } else {
-                                        item.thumbnailUri
-                                    }
-                                )
-                                downloadRepository.insert(healedItem)
-                            }
-                        } else {
-                            if (item.sourceUrl.isNullOrBlank()) {
-                                downloadRepository.deleteById(item.id)
-                                seenFileNames.remove(item.fileName.lowercase().trim())
-                            } else if (item.mediaUri.isNotBlank()) {
-                                // Kosongkan mediaUri agar UI menampilkan status / tombol Unduh Ulang
-                                downloadRepository.insert(item.copy(mediaUri = ""))
-                            }
-                        }
+                while (true) {
+                    val runForceRestore = syncCoordinator.nextPassOrFinish()
+                    if (runForceRestore == null) {
+                        finishedCleanly = true
+                        break
                     }
 
-                    if (item.sourceUrl.isNullOrBlank()) {
-                        val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
-                            ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
-                        if (restoredUrl != null) {
-                            downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
-                        }
-                    } else if (!item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
-                        val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
-                            ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
-                        downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
-                    }
-                }
-
-                // 3. Auto-Restore: Dilakukan jika:
-                //    - Pengguna meminta manual (forceRestore = true)
-                //    - ATAU database masih kosong pasca install/reinstall (dan belum pernah dibersihkan sengaja)
-                //    - ATAU belum pernah melakukan initial scan
-                val isDbEmpty = validList.isEmpty()
-                val isExplicitlyCleared = UserPreferencesRepository.isHistoryExplicitlyClearedSync(application)
-                val hasPermission = hasStoragePermission()
-                val shouldRestore = (forceRestore || (!UserPreferencesRepository.hasCompletedInitialScanSync(application) && !isExplicitlyCleared) || (isDbEmpty && !isExplicitlyCleared)) && hasPermission
-                if (shouldRestore) {
-                    val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
-                        .sortedByDescending { it.timestamp }
-                    val itemsToInsert = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
-                    for (file in existingOnDisk) {
-                        val norm = file.fileName.lowercase().trim()
-                        if (!seenFileNames.contains(norm) && !downloadRepository.existsByFileName(file.fileName)) {
-                            val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
-                                ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
-                            val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
-                            seenFileNames.add(norm)
-                            itemsToInsert.add(fileToInsert)
-                        }
-                    }
-                    if (itemsToInsert.isNotEmpty()) {
-                        downloadRepository.insertAll(itemsToInsert)
-                    }
-                    val restoredCount = itemsToInsert.size
-                    if (hasPermission) {
-                        UserPreferencesRepository.setInitialScanDoneSync(application, true)
-                    }
-                    UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
-                    if (forceRestore) {
-                        val msg = if (restoredCount > 0) {
-                            "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
-                        } else {
-                            "Penyimpanan sinkron (tidak ada unduhan baru yang ditemukan)"
-                        }
-                        _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+                    if (performHistorySyncPass(runForceRestore)) {
+                        hasChangedMediaEntries = true
                     }
                 }
             } finally {
-                isSyncing.set(false)
+                if (!finishedCleanly) {
+                    syncCoordinator.abortIfRunning()
+                }
+                if (hasChangedMediaEntries) {
+                    _storagePermissionEpoch.value = _storagePermissionEpoch.value + 1
+                }
             }
         }
     }
 
+    private suspend fun performHistorySyncPass(forceRestore: Boolean): Boolean {
+        val app = application ?: return false
+        val mediaStoreManager = MediaStoreManager(app)
+        var changedAnyEntry = false
+
+        // 1. Auto-Deduplicate (Hapus duplikasi file dengan nama/URI identik di database)
+        val currentList = downloadRepository.getAllHistoryList()
+        val groupedByFile = currentList.groupBy { it.fileName.lowercase().trim() }
+        val validList = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
+        val seenFileNames = mutableSetOf<String>()
+
+        for ((normKey, items) in groupedByFile) {
+            seenFileNames.add(normKey)
+            if (items.size == 1) {
+                validList.add(items.first())
+            } else {
+                // Jika ada duplikat: Prioritaskan entri yang memiliki sourceUrl valid!
+                val bestItem = items.maxByOrNull {
+                    var score = 0
+                    if (!it.sourceUrl.isNullOrBlank()) score += 10
+                    if (it.totalBytes > 0) score += 2
+                    score
+                } ?: items.first()
+
+                for (duplicate in items) {
+                    if (duplicate.id != bestItem.id) {
+                        downloadRepository.deleteById(duplicate.id)
+                        changedAnyEntry = true
+                    }
+                }
+                validList.add(bestItem)
+            }
+        }
+
+        // Jangan lakukan Auto-Prune/MediaStore scan sebelum izin penyimpanan diberikan:
+        // saat belum ada izin, MediaStore menyembunyikan file dari instalasi sebelumnya dan
+        // loop query berisiko memblokir sinkronisasi tepat ketika pengguna menekan Izinkan.
+        val hasPermission = hasStoragePermission()
+        if (!hasPermission) {
+            return changedAnyEntry
+        }
+
+        // 2. Auto-Prune & Auto-Heal (Sinkronkan status file fisik dan pulihkan URI yang hilang/kosong)
+        for (item in validList) {
+            val activeUri = mediaStoreManager.findMediaStoreUri(item.mediaUri, item.fileName)
+            val mediaExists = activeUri != null
+
+            if (item.status == "COMPLETED") {
+                if (mediaExists) {
+                    val activeUriStr = activeUri.toString()
+                    val isMediaUriMissing = item.mediaUri.isBlank()
+                    val isThumbMissing = item.thumbnailUri.isNullOrBlank() ||
+                            (!item.thumbnailUri.startsWith("http://", ignoreCase = true) &&
+                             !item.thumbnailUri.startsWith("https://", ignoreCase = true) &&
+                             item.thumbnailUri != activeUriStr)
+
+                    if (isMediaUriMissing || item.mediaUri != activeUriStr || isThumbMissing) {
+                        val healedItem = item.copy(
+                            mediaUri = activeUriStr,
+                            thumbnailUri = if (item.thumbnailUri.isNullOrBlank() ||
+                                (!item.thumbnailUri.startsWith("http://", ignoreCase = true) && !item.thumbnailUri.startsWith("https://", ignoreCase = true))) {
+                                activeUriStr
+                            } else {
+                                item.thumbnailUri
+                            }
+                        )
+                        downloadRepository.insert(healedItem)
+                        changedAnyEntry = true
+                    }
+                } else {
+                    if (item.sourceUrl.isNullOrBlank()) {
+                        downloadRepository.deleteById(item.id)
+                        seenFileNames.remove(item.fileName.lowercase().trim())
+                        changedAnyEntry = true
+                    } else if (item.mediaUri.isNotBlank()) {
+                        // Kosongkan mediaUri agar UI menampilkan status / tombol Unduh Ulang
+                        downloadRepository.insert(item.copy(mediaUri = ""))
+                        changedAnyEntry = true
+                    }
+                }
+            }
+
+            if (item.sourceUrl.isNullOrBlank()) {
+                val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                    ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
+                if (restoredUrl != null) {
+                    downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
+                }
+            } else if (!item.sourceUrl.startsWith("http://", ignoreCase = true) && !item.sourceUrl.startsWith("https://", ignoreCase = true)) {
+                val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(item.fileName)
+                    ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(item.fileName)
+                downloadRepository.insert(item.copy(sourceUrl = restoredUrl))
+            }
+        }
+
+        // 3. Auto-Restore: Dilakukan jika:
+        //    - Pengguna meminta manual / izin baru diberikan (forceRestore = true)
+        //    - ATAU database masih kosong pasca install/reinstall (dan belum pernah dibersihkan sengaja)
+        //    - ATAU belum pernah melakukan initial scan
+        val isDbEmpty = validList.isEmpty()
+        val isExplicitlyCleared = UserPreferencesRepository.isHistoryExplicitlyClearedSync(app)
+        val shouldRestore = forceRestore ||
+            (!UserPreferencesRepository.hasCompletedInitialScanSync(app) && !isExplicitlyCleared) ||
+            (isDbEmpty && !isExplicitlyCleared)
+        if (shouldRestore) {
+            val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
+                .sortedByDescending { it.timestamp }
+            val itemsToInsert = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
+            for (file in existingOnDisk) {
+                val norm = file.fileName.lowercase().trim()
+                if (!seenFileNames.contains(norm) && !downloadRepository.existsByFileName(file.fileName)) {
+                    val restoredUrl = com.suzu.downloader.downloader.DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
+                        ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
+                    val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
+                    seenFileNames.add(norm)
+                    itemsToInsert.add(fileToInsert)
+                }
+            }
+            if (itemsToInsert.isNotEmpty()) {
+                downloadRepository.insertAll(itemsToInsert)
+                changedAnyEntry = true
+            }
+            val restoredCount = itemsToInsert.size
+            UserPreferencesRepository.setInitialScanDoneSync(app, true)
+            UserPreferencesRepository.setHistoryExplicitlyClearedSync(app, false)
+            if (forceRestore) {
+                val msg = if (restoredCount > 0) {
+                    "$restoredCount unduhan berhasil dipulihkan dari penyimpanan"
+                } else {
+                    "Penyimpanan sinkron (tidak ada unduhan baru yang ditemukan)"
+                }
+                _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+            }
+        }
+        return changedAnyEntry
+    }
+
     private fun hasStoragePermission(): Boolean {
         val app = application ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED

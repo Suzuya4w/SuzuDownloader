@@ -71,6 +71,7 @@ fun DownloadHistoryCard(
     onLongClick: (() -> Unit)? = null,
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
+    thumbnailReloadKey: Int = 0,
     onDeleteClick: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
@@ -131,6 +132,7 @@ fun DownloadHistoryCard(
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(thumbnailSource)
+                            .setParameter("perm_epoch", thumbnailReloadKey)
                             .apply {
                                 if (item.isVideo) {
                                     videoFrameMicros(1_000_000L)
