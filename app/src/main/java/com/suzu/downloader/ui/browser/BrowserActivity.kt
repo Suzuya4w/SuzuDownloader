@@ -97,15 +97,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.suzu.downloader.R
 import com.suzu.downloader.adblock.BraveAdblockManager
 import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
@@ -113,7 +115,6 @@ import com.suzu.downloader.sniffer.SnifferMetadataResolver
 import com.suzu.downloader.sniffer.WebMediaSniffer
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.launch
-import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
@@ -183,6 +184,45 @@ fun BrowserScreen(
     // Hybrid LRU Cache untuk maksimum 2 instance WebView aktif di memori
     val liveWebViews = remember { mutableMapOf<String, WebView>() }
     val liveTabLruList = remember { mutableListOf<String>() }
+
+    // Local DoH / Upstream Proxy Tunnel via ProxyController agar seluruh request GET & POST memakai TLS BoringSSL Chromium asli
+    val netConfig = remember { NetworkClientProvider.currentConfig }
+    val needsTunnel = remember(netConfig) {
+        (netConfig.dohMode != DohMode.SYSTEM ||
+            (netConfig.proxyType != AppProxyType.NONE && netConfig.proxyHost.isNotBlank())) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+    }
+    var isProxyReady by remember { mutableStateOf(!needsTunnel) }
+    val localDohProxyServer = remember(needsTunnel, netConfig) {
+        if (needsTunnel) {
+            try {
+                val server = LocalDohProxyServer(netConfig)
+                val port = server.start()
+                val proxyConfig = ProxyConfig.Builder()
+                    .addProxyRule("http://127.0.0.1:$port")
+                    .build()
+                ProxyController.getInstance().setProxyOverride(
+                    proxyConfig,
+                    { runnable -> mainHandler.post(runnable) },
+                    { isProxyReady = true },
+                )
+                server
+            } catch (_: Throwable) {
+                isProxyReady = true
+                null
+            }
+        } else {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    ProxyController.getInstance().clearProxyOverride(
+                        { runnable -> mainHandler.post(runnable) },
+                        {},
+                    )
+                } catch (_: Throwable) {}
+            }
+            null
+        }
+    }
 
     // Sinkronisasi teks URL bar saat tab aktif berganti
     androidx.compose.runtime.LaunchedEffect(activeTabId) {
@@ -321,46 +361,6 @@ fun BrowserScreen(
                 try {
                     WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
                 } catch (_: Throwable) {}
-            }
-
-            // Jika Proxy aktif tanpa DoH, gunakan ProxyController native agar TLS handshake tetap memakai BoringSSL Chromium
-            val netConfig = NetworkClientProvider.currentConfig
-            if (netConfig.dohMode == DohMode.SYSTEM &&
-                netConfig.proxyType != AppProxyType.NONE &&
-                netConfig.proxyHost.isNotBlank() &&
-                WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
-            ) {
-                try {
-                    val scheme = if (netConfig.proxyType == AppProxyType.SOCKS5) "socks5" else "http"
-                    val proxyConfig = ProxyConfig.Builder()
-                        .addProxyRule("$scheme://${netConfig.proxyHost}:${netConfig.proxyPort}")
-                        .build()
-                    ProxyController.getInstance().setProxyOverride(proxyConfig, { it.run() }, {})
-                } catch (_: Throwable) {}
-            } else if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                try {
-                    ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
-                } catch (_: Throwable) {}
-            }
-
-            addJavascriptInterface(
-                object {
-                    @android.webkit.JavascriptInterface
-                    fun getCosmeticPayload(url: String): String {
-                        if (isWafChallengeUrl(url)) return ""
-                        val cosmetic = adblockManager.getCosmeticResources(url)
-                        return adblockManager.generateCosmeticScript(cosmetic)
-                    }
-                },
-                "SuzuShieldBridge"
-            )
-
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                WebViewCompat.addDocumentStartJavaScript(
-                    this,
-                    BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
-                    setOf("*")
-                )
             }
 
             val cookieManager = CookieManager.getInstance()
@@ -638,7 +638,7 @@ fun BrowserScreen(
                             )
                         }
 
-                        // 2. Teruskan request non-iklan ke Video Sniffer
+                        // 2. Teruskan request non-iklan ke Video Sniffer (termasuk stream tanpa ekstensi via Sec-Fetch-Dest)
                         val title = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
                         val ua = headers["User-Agent"]
                             ?: headers["user-agent"]
@@ -647,28 +647,8 @@ fun BrowserScreen(
                         // Utamakan URL halaman utama tab yang sedang dikunjungi user (misal halaman episode streaming)
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
-
-                        // 3. Gunakan OkHttp hanya jika DoH aktif (jika SYSTEM tanpa proxy, atau Proxy via ProxyController, biarkan Chromium native)
-                        val netConfig = NetworkClientProvider.currentConfig
-                        val shouldUseOkHttp = netConfig.dohMode != DohMode.SYSTEM
-                        if (shouldUseOkHttp &&
-                            method.equals("GET", ignoreCase = true) &&
-                            (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
-                        ) {
-                            val dohResponse = executeWithOkHttp(
-                                url = reqUrl,
-                                request = request,
-                                sniffer = tabSniffer,
-                                pageUrl = userPageUrl,
-                                pageTitle = title,
-                                customUserAgent = ua,
-                                posterUri = poster,
-                            )
-                            if (dohResponse != null) {
-                                return dohResponse
-                            }
-                        }
                     }
+                    // Biarkan Chromium native menjalankan seluruh GET & POST dengan TLS BoringSSL asli (melalui LocalDohProxyServer bila aktif)
                     return super.shouldInterceptRequest(view, request)
                 }
 
@@ -720,6 +700,12 @@ fun BrowserScreen(
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            if (localDohProxyServer != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+                } catch (_: Throwable) {}
+            }
+            localDohProxyServer?.stop()
             liveWebViews.values.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.stopLoading()
@@ -857,14 +843,7 @@ fun BrowserScreen(
                             onClick = {
                                 val targetUrl = activeTab.url.ifBlank { inputUrlText.trim() }
                                 if (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true)) {
-                                    try {
-                                        val externalIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(externalIntent)
-                                    } catch (_: Exception) {
-                                        Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
-                                    }
+                                    openInCustomTabsOrExternal(context, targetUrl)
                                 }
                             },
                             modifier = Modifier.size(38.dp),
@@ -1016,31 +995,33 @@ fun BrowserScreen(
                 .padding(innerPadding)
                 .imePadding(),
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                    }
-                },
-                update = { container ->
-                    val activeWv = getOrCreateLiveWebView(activeTab)
-                    if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
-                        (activeWv.parent as? ViewGroup)?.removeView(activeWv)
-                        container.removeAllViews()
-                        container.addView(
-                            activeWv,
-                            ViewGroup.LayoutParams(
+            if (isProxyReady) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                             )
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                        }
+                    },
+                    update = { container ->
+                        val activeWv = getOrCreateLiveWebView(activeTab)
+                        if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
+                            (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                            container.removeAllViews()
+                            container.addView(
+                                activeWv,
+                                ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 
@@ -1114,168 +1095,32 @@ fun BrowserScreen(
     }
 }
 
-/**
- * Menjalankan request GET via NetworkClientProvider (OkHttp dengan DoH/Proxy)
- * untuk menembus sensor ISP dan DNS hijacking langsung dari aplikasi tanpa perlu konfigurasi HP.
- */
-private fun executeWithOkHttp(
-    url: String,
-    request: WebResourceRequest,
-    sniffer: com.suzu.downloader.sniffer.WebMediaSniffer? = null,
-    pageUrl: String = "",
-    pageTitle: String? = null,
-    customUserAgent: String? = null,
-    posterUri: String? = null,
-): WebResourceResponse? {
-    return try {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .get()
-
-        request.requestHeaders?.forEach { (key, value) ->
-            if (!key.equals("Accept-Encoding", ignoreCase = true) &&
-                !key.equals("If-None-Match", ignoreCase = true) &&
-                !key.equals("If-Modified-Since", ignoreCase = true) &&
-                !key.equals("X-Requested-With", ignoreCase = true)
-            ) {
-                reqBuilder.header(key, value)
-            }
-        }
-
-        // Lengkapi header standar browser pada main_frame/sub_frame agar tidak ditolak WAF/HAProxy
-        if (request.isForMainFrame) {
-            val hasAccept = request.requestHeaders?.keys?.any { it.equals("Accept", ignoreCase = true) } == true
-            if (!hasAccept) {
-                reqBuilder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-            }
-            val hasUpgrade = request.requestHeaders?.keys?.any { it.equals("Upgrade-Insecure-Requests", ignoreCase = true) } == true
-            if (!hasUpgrade) {
-                reqBuilder.header("Upgrade-Insecure-Requests", "1")
-            }
-            val hasFetchDest = request.requestHeaders?.keys?.any { it.equals("Sec-Fetch-Dest", ignoreCase = true) } == true
-            if (!hasFetchDest) {
-                reqBuilder.header("Sec-Fetch-Dest", "document")
-                reqBuilder.header("Sec-Fetch-Mode", "navigate")
-                reqBuilder.header("Sec-Fetch-Site", "none")
-                reqBuilder.header("Sec-Fetch-User", "?1")
-            }
-        }
-
-        // Pertahankan User-Agent WebView agar konsisten dengan sesi browser (cegah rotasi acak WAF/503)
-        val hasUaHeader = request.requestHeaders?.keys?.any { it.equals("User-Agent", ignoreCase = true) } == true
-        if (!hasUaHeader && !customUserAgent.isNullOrBlank()) {
-            reqBuilder.header("User-Agent", customUserAgent)
-        }
-
-        // Sertakan Accept-Language standar browser jika belum ada agar tidak ditolak reverse proxy/WAF
-        val hasAcceptLang = request.requestHeaders?.keys?.any { it.equals("Accept-Language", ignoreCase = true) } == true
-        if (!hasAcceptLang) {
-            reqBuilder.header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
-        }
-
-        // Teruskan cookies aktif dari CookieManager jika belum ada
-        val hasCookieHeader = request.requestHeaders?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
-        if (!hasCookieHeader) {
-            val cookies = CookieManager.getInstance().getCookie(url)
-            if (!cookies.isNullOrBlank()) {
-                reqBuilder.header("Cookie", cookies)
-            }
-        }
-
-        val response = NetworkClientProvider.browserClient.newCall(reqBuilder.build()).execute()
-        val code = response.code
-
-        val serverHeader = response.header("Server").orEmpty().lowercase()
-        val isWafChallenge503 = code == 503 && (
-            !response.header("cf-mitigated").isNullOrBlank() ||
-                !response.header("cf-ray").isNullOrBlank() ||
-                serverHeader.contains("cloudflare") ||
-                serverHeader.contains("ddos-guard")
-            )
-
-        // KRUSIAL: Jangan pernah kembalikan 204, 304, atau 3xx dengan body stream ke WebResourceResponse
-        // karena menyebabkan Chromium native crash (SIGABRT).
-        // Untuk 503, teruskan hanya jika merupakan JS Challenge Cloudflare/DDoS-Guard agar DoH tetap bekerja;
-        // untuk 503 lain (misal HAProxy menolak TLS OkHttp), kembalikan null agar Chromium native mencoba ulang.
-        if (code == 204 || code == 304 || code in 300..399 ||
-            (!response.isSuccessful && code >= 400 && code != 403 && code != 404 && !isWafChallenge503)
-        ) {
-            response.close()
-            return null
-        }
-
-        // Jika terjadi redirect di OkHttp sehingga URL akhir berbeda (hanya untuk main_frame),
-        // serahkan ke WebView native agar relative path dan URL bar terupdate
-        if (request.isForMainFrame && !response.request.url.toString().equals(url, ignoreCase = true)) {
-            response.close()
-            return null
-        }
-
-        // Sinkronisasi Set-Cookie dari respon server ke CookieManager
-        val setCookieHeaders = response.headers.values("Set-Cookie")
-        if (setCookieHeaders.isNotEmpty()) {
-            val cookieManager = CookieManager.getInstance()
-            setCookieHeaders.forEach { cookieStr ->
-                cookieManager.setCookie(url, cookieStr)
-            }
-        }
-
-        // Buang header encoding/length karena OkHttp sudah men-decompress stream secara otomatis
-        val ignoredHeaders = setOf(
-            "content-encoding",
-            "transfer-encoding",
-            "content-length",
-            "connection"
+private fun openInCustomTabsOrExternal(context: Context, url: String) {
+    try {
+        val uri = android.net.Uri.parse(url)
+        val preferredPackages = listOf(
+            "com.brave.browser",
+            "com.android.chrome",
+            "com.chrome.beta",
+            "org.mozilla.firefox",
         )
-        val responseHeaders = mutableMapOf<String, String>()
-        for (i in 0 until response.headers.size) {
-            val name = response.headers.name(i)
-            if (name.lowercase() !in ignoredHeaders) {
-                responseHeaders[name] = response.headers.value(i)
+        val customTabsPackage = CustomTabsClient.getPackageName(context, preferredPackages, false)
+        val customTabsIntent = CustomTabsIntent.Builder()
+            .setShowTitle(true)
+            .build()
+        if (!customTabsPackage.isNullOrBlank()) {
+            customTabsIntent.intent.setPackage(customTabsPackage)
+        }
+        customTabsIntent.launchUrl(context, uri)
+    } catch (_: Exception) {
+        try {
+            val externalIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(externalIntent)
+        } catch (_: Exception) {
+            Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
         }
-
-        val rawContentType = response.header("Content-Type") ?: "text/html; charset=utf-8"
-        val mimeType = rawContentType.substringBefore(";").trim().ifBlank { "text/html" }
-
-        // Content-Type Media Sniffing: Tangkap stream media tersembunyi / PlayMogo HLS
-        if (response.isSuccessful && sniffer != null) {
-            val lowerMime = mimeType.lowercase()
-            if (lowerMime.startsWith("video/") ||
-                lowerMime.startsWith("audio/") ||
-                lowerMime.contains("mpegurl") ||
-                lowerMime.contains("dash+xml")
-            ) {
-                val finalUrl = response.request.url.toString()
-                sniffer.interceptResponse(
-                    finalUrl = finalUrl,
-                    contentType = mimeType,
-                    request = request,
-                    pageUrl = pageUrl,
-                    pageTitle = pageTitle,
-                    customUserAgent = customUserAgent,
-                    initialThumbnailUri = posterUri,
-                )
-            }
-        }
-        val encoding = if (rawContentType.contains("charset=", ignoreCase = true)) {
-            rawContentType.substringAfter("charset=", "").substringBefore(";").trim().ifBlank { "UTF-8" }
-        } else {
-            "UTF-8"
-        }
-
-        val stream = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
-
-        WebResourceResponse(
-            mimeType,
-            encoding,
-            code,
-            response.message.ifBlank { "OK" },
-            responseHeaders,
-            stream
-        )
-    } catch (_: Throwable) {
-        null
     }
 }
 

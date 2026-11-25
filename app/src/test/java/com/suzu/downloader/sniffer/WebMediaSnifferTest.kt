@@ -121,4 +121,35 @@ class WebMediaSnifferTest {
         )
         assertEquals("WebM", webmItem.displayExt)
     }
+
+    @Test
+    fun isCandidateMediaUrl_acceptsExtensionlessStreamsWhenSecFetchDestIsVideoOrAudio() {
+        // URL tanpa ekstensi eksplisit (seperti embed PlayMogo) harus terdeteksi via Sec-Fetch-Dest
+        assertTrue(
+            WebMediaSniffer.isCandidateMediaUrl(
+                url = "https://playmogo.com/stream/obfuscated_token_999",
+                secFetchDest = "video",
+            )
+        )
+        assertTrue(
+            WebMediaSniffer.isCandidateMediaUrl(
+                url = "https://cdn.example.com/audio/stream_token",
+                secFetchDest = "audio",
+            )
+        )
+
+        // Tetap harus menolak segmen TS/m4s dan domain iklan meskipun Sec-Fetch-Dest adalah video
+        assertFalse(
+            WebMediaSniffer.isCandidateMediaUrl(
+                url = "https://example.com/hls/seg-001.ts",
+                secFetchDest = "video",
+            )
+        )
+        assertFalse(
+            WebMediaSniffer.isCandidateMediaUrl(
+                url = "https://googleads.g.doubleclick.net/stream/token",
+                secFetchDest = "video",
+            )
+        )
+    }
 }

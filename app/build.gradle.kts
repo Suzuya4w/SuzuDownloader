@@ -95,6 +95,7 @@ dependencies {
     // Biometric Authentication
     implementation(libs.androidx.biometric)
 
-    // AndroidX WebKit (WebViewCompat, addDocumentStartJavaScript)
+    // AndroidX WebKit (WebViewCompat, ProxyController) & Custom Tabs
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.browser)
 }

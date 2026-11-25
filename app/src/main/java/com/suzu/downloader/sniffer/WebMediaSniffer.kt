@@ -43,8 +43,9 @@ class WebMediaSniffer(
 
         /**
          * Memeriksa apakah URL merupakan berkas media yang valid dan bukan fragmen/iklan.
+         * Mendukung deteksi stream tanpa ekstensi (seperti PlayMogo) melalui header Sec-Fetch-Dest: video/audio.
          */
-        fun isCandidateMediaUrl(url: String): Boolean {
+        fun isCandidateMediaUrl(url: String, secFetchDest: String? = null): Boolean {
             val trimmed = url.trim()
             if (trimmed.isBlank()) return false
             if (trimmed.startsWith("blob:", ignoreCase = true) ||
@@ -68,6 +69,13 @@ class WebMediaSniffer(
             // Abaikan segment spam HLS/DASH dan file inisialisasi
             if (SPAM_SEGMENT_REGEX.containsMatchIn(lower) || INIT_SEGMENT_REGEX.containsMatchIn(lower)) {
                 return false
+            }
+
+            // Tangkap stream video/audio tanpa ekstensi lewat header Sec-Fetch-Dest dari Chromium
+            if (secFetchDest.equals("video", ignoreCase = true) ||
+                secFetchDest.equals("audio", ignoreCase = true)
+            ) {
+                return true
             }
 
             // Cek apakah ekstensi atau pola merupakan stream/file media
@@ -151,7 +159,10 @@ class WebMediaSniffer(
     ): SniffedMediaItem? {
         if (request == null) return null
         val url = request.url?.toString()?.trim().orEmpty()
-        if (!isCandidateMediaUrl(url)) return null
+        val secFetchDest = request.requestHeaders?.entries
+            ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }
+            ?.value
+        if (!isCandidateMediaUrl(url, secFetchDest)) return null
 
         // Deduplikasi berdasarkan URL tanpa parameter timestamp acak jika memungkinkan
         val dedupKey = url.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
@@ -196,7 +207,8 @@ class WebMediaSniffer(
         val lower = url.lowercase()
         val isHls = lower.contains(".m3u8")
         val isDash = lower.contains(".mpd")
-        val isAudioOnly = lower.contains(".mp3") || lower.contains(".m4a") ||
+        val isAudioOnly = secFetchDest.equals("audio", ignoreCase = true) ||
+                lower.contains(".mp3") || lower.contains(".m4a") ||
                 lower.contains(".aac") || lower.contains(".wav") ||
                 lower.contains(".flac") || lower.contains(".ogg")
 

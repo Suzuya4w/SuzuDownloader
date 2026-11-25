@@ -74,22 +74,57 @@ object SnifferMetadataResolver {
     /**
      * Memperkaya SniffedMediaItem dengan ukuran file, resolusi, durasi, dan thumbnail secara asinkron.
      */
+    private data class HttpProbeResult(
+        val sizeBytes: Long? = null,
+        val contentType: String? = null,
+    )
+
     suspend fun resolveMetadata(
         context: Context,
         item: SniffedMediaItem,
     ): SniffedMediaItem = withContext(Dispatchers.IO) {
         var sizeBytes = item.sizeBytes
+        var mimeType = item.mimeType
+        var isHls = item.isHls
+        var isDash = item.isDash
+        var isVideo = item.isVideo
         var quality = item.quality ?: extractQualityFromText("${item.title} ${item.url}")
         var durationMs = item.durationMs
         var thumbnailUri = item.thumbnailUri
 
-        // 1. Ekstrak Ukuran File (Content-Length) jika belum ada
-        if (sizeBytes == null || sizeBytes <= 0) {
-            sizeBytes = probeContentLength(item)
+        // 1. Ekstrak Ukuran File (Content-Length) & Content-Type sebenarnya
+        if (sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash)) {
+            val probe = probeContentLengthAndType(item)
+            if ((sizeBytes == null || sizeBytes <= 0) && probe.sizeBytes != null && probe.sizeBytes > 0) {
+                sizeBytes = probe.sizeBytes
+            }
+            val probedMime = probe.contentType?.substringBefore(';')?.trim()?.lowercase()
+            if (!probedMime.isNullOrBlank()) {
+                when {
+                    probedMime.contains("mpegurl") -> {
+                        mimeType = probedMime
+                        isHls = true
+                        isVideo = true
+                    }
+                    probedMime.contains("dash+xml") -> {
+                        mimeType = probedMime
+                        isDash = true
+                        isVideo = true
+                    }
+                    probedMime.startsWith("audio/") -> {
+                        mimeType = probedMime
+                        isVideo = false
+                    }
+                    probedMime.startsWith("video/") -> {
+                        mimeType = probedMime
+                        isVideo = true
+                    }
+                }
+            }
         }
 
         // 2. Jika HLS (.m3u8), periksa Master Playlist untuk resolusi varian stream
-        if (item.isHls && quality == null) {
+        if (isHls && quality == null) {
             quality = probeHlsMasterPlaylist(item)
         }
 
@@ -98,7 +133,7 @@ object SnifferMetadataResolver {
                 !thumbnailUri.startsWith("http://", ignoreCase = true) &&
                 !thumbnailUri.startsWith("https://", ignoreCase = true)
 
-        if (item.isVideo && !item.isHls && !item.isDash && (quality == null || !hasLocalThumbnail || durationMs == null)) {
+        if (isVideo && !isHls && !isDash && (quality == null || !hasLocalThumbnail || durationMs == null)) {
             val probed = probeMediaMetadataRetriever(context, item)
             if (probed != null) {
                 if (quality == null && probed.quality != null) quality = probed.quality
@@ -108,6 +143,10 @@ object SnifferMetadataResolver {
         }
 
         item.copy(
+            mimeType = mimeType,
+            isHls = isHls,
+            isDash = isDash,
+            isVideo = isVideo,
             sizeBytes = sizeBytes,
             quality = quality,
             durationMs = durationMs,
@@ -115,7 +154,8 @@ object SnifferMetadataResolver {
         )
     }
 
-    private fun probeContentLength(item: SniffedMediaItem): Long? {
+    private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
+        var discoveredMime: String? = null
         return try {
             val cleanHeaders = item.headers.filterKeys {
                 !it.equals("Range", ignoreCase = true) &&
@@ -129,8 +169,11 @@ object SnifferMetadataResolver {
             val headResponse = client.newCall(headReq.build()).execute()
             headResponse.use { resp ->
                 if (resp.isSuccessful) {
+                    discoveredMime = resp.header("Content-Type") ?: discoveredMime
                     val len = resp.header("Content-Length")?.toLongOrNull()
-                    if (len != null && len > 0) return len
+                    if (len != null && len > 0) {
+                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime)
+                    }
                 }
             }
 
@@ -138,17 +181,22 @@ object SnifferMetadataResolver {
             val rangeReq = Request.Builder().url(item.url).get().header("Range", "bytes=0-0")
             cleanHeaders.forEach { (k, v) -> rangeReq.header(k, v) }
             client.newCall(rangeReq.build()).execute().use { resp ->
+                discoveredMime = resp.header("Content-Type") ?: discoveredMime
                 val contentRange = resp.header("Content-Range")
                 if (!contentRange.isNullOrBlank()) {
                     val total = contentRange.substringAfterLast('/').toLongOrNull()
-                    if (total != null && total > 0) return total
+                    if (total != null && total > 0) {
+                        return HttpProbeResult(sizeBytes = total, contentType = discoveredMime)
+                    }
                 }
                 val len = resp.header("Content-Length")?.toLongOrNull()
-                if (len != null && len > 1) return len
+                if (len != null && len > 1) {
+                    return HttpProbeResult(sizeBytes = len, contentType = discoveredMime)
+                }
             }
-            null
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime)
         } catch (_: Exception) {
-            null
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime)
         }
     }
 

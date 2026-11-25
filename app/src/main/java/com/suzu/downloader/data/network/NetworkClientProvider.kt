@@ -133,8 +133,9 @@ object NetworkClientProvider {
         if (urlStr.isNullOrBlank()) return null
         val httpUrl = urlStr.toHttpUrlOrNull() ?: return null
 
-        // Bootstrap Client mandiri berbobot ringan khusus resolusi query DoH
+        // Bootstrap Client mandiri berbobot ringan khusus resolusi query DoH (NO_PROXY agar tidak berputar ke proxy lokal)
         val bootstrapClient = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
