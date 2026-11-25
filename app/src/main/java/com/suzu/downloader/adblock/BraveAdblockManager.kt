@@ -46,6 +46,12 @@ class BraveAdblockManager private constructor(context: Context) {
 (function() {
     if (window.__suzu_doc_start_installed) return;
     window.__suzu_doc_start_installed = true;
+    try {
+        var href = location.href || '';
+        if (href.indexOf('/cdn-cgi/') !== -1 || location.hostname === 'challenges.cloudflare.com') {
+            return;
+        }
+    } catch (e) {}
 
     // 1. Suntikkan CSS hide & scriptlet domain sebelum DOM selesai diparsing
     try {

@@ -96,6 +96,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -310,9 +312,7 @@ fun BrowserScreen(
                 javaScriptCanOpenWindowsAutomatically = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = userAgentString
-                    .replace("; wv", "")
-                    .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                // Pertahankan User-Agent bawaan WebView agar konsisten dengan header Sec-CH-UA ("Android WebView")
                 userAgentRef.set(userAgentString)
             }
 
@@ -322,10 +322,31 @@ fun BrowserScreen(
                 } catch (_: Throwable) {}
             }
 
+            // Jika Proxy aktif tanpa DoH, gunakan ProxyController native agar TLS handshake tetap memakai BoringSSL Chromium
+            val netConfig = NetworkClientProvider.currentConfig
+            if (netConfig.dohMode == DohMode.SYSTEM &&
+                netConfig.proxyType != AppProxyType.NONE &&
+                netConfig.proxyHost.isNotBlank() &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+            ) {
+                try {
+                    val scheme = if (netConfig.proxyType == AppProxyType.SOCKS5) "socks5" else "http"
+                    val proxyConfig = ProxyConfig.Builder()
+                        .addProxyRule("$scheme://${netConfig.proxyHost}:${netConfig.proxyPort}")
+                        .build()
+                    ProxyController.getInstance().setProxyOverride(proxyConfig, { it.run() }, {})
+                } catch (_: Throwable) {}
+            } else if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+                } catch (_: Throwable) {}
+            }
+
             addJavascriptInterface(
                 object {
                     @android.webkit.JavascriptInterface
                     fun getCosmeticPayload(url: String): String {
+                        if (isWafChallengeUrl(url)) return ""
                         val cosmetic = adblockManager.getCosmeticResources(url)
                         return adblockManager.generateCosmeticScript(cosmetic)
                     }
@@ -554,16 +575,18 @@ fun BrowserScreen(
                             }
                         }
 
-                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                            try {
-                                val cosmetic = adblockManager.getCosmeticResources(url)
-                                val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
-                                if (cosmeticScript.isNotBlank()) {
-                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                        view?.evaluateJavascript(cosmeticScript, null)
+                        if (!isWafChallengeUrl(url)) {
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                                try {
+                                    val cosmetic = adblockManager.getCosmeticResources(url)
+                                    val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
+                                    if (cosmeticScript.isNotBlank()) {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            view?.evaluateJavascript(cosmeticScript, null)
+                                        }
                                     }
-                                }
-                            } catch (_: Throwable) {}
+                                } catch (_: Throwable) {}
+                            }
                         }
                     }
                     tab.canGoBack = view?.canGoBack() ?: false
@@ -600,8 +623,12 @@ fun BrowserScreen(
                             else -> "other"
                         }
 
-                        // 1. Cek apakah request diblokir oleh Brave Adblock Engine
-                        if (adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)) {
+                        val isChallengePath = isWafChallengeUrl(reqUrl) || isWafChallengeUrl(page)
+
+                        // 1. Cek apakah request diblokir oleh Brave Adblock Engine (kecualikan jalur verifikasi WAF/Cloudflare)
+                        if (!isChallengePath &&
+                            adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)
+                        ) {
                             mainHandler.post { tab.blockedAdsCount++ }
                             return WebResourceResponse(
                                 "text/plain",
@@ -620,10 +647,9 @@ fun BrowserScreen(
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
 
-                        // 3. Gunakan OkHttp DoH/Proxy hanya jika DoH atau Proxy kustom aktif; jika SYSTEM tanpa proxy biarkan Chromium native
+                        // 3. Gunakan OkHttp hanya jika DoH aktif (jika SYSTEM tanpa proxy, atau Proxy via ProxyController, biarkan Chromium native)
                         val netConfig = NetworkClientProvider.currentConfig
-                        val shouldUseOkHttp = netConfig.dohMode != DohMode.SYSTEM ||
-                            (netConfig.proxyType != AppProxyType.NONE && netConfig.proxyHost.isNotBlank())
+                        val shouldUseOkHttp = netConfig.dohMode != DohMode.SYSTEM
                         if (shouldUseOkHttp &&
                             method.equals("GET", ignoreCase = true) &&
                             (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
@@ -1131,9 +1157,21 @@ private fun executeWithOkHttp(
         val response = NetworkClientProvider.browserClient.newCall(reqBuilder.build()).execute()
         val code = response.code
 
+        val serverHeader = response.header("Server").orEmpty().lowercase()
+        val isWafChallenge503 = code == 503 && (
+            !response.header("cf-mitigated").isNullOrBlank() ||
+                !response.header("cf-ray").isNullOrBlank() ||
+                serverHeader.contains("cloudflare") ||
+                serverHeader.contains("ddos-guard")
+            )
+
         // KRUSIAL: Jangan pernah kembalikan 204, 304, atau 3xx dengan body stream ke WebResourceResponse
-        // karena menyebabkan Chromium native crash (SIGABRT)
-        if (code == 204 || code == 304 || code in 300..399 || (!response.isSuccessful && code >= 400 && code != 403 && code != 404)) {
+        // karena menyebabkan Chromium native crash (SIGABRT).
+        // Untuk 503, teruskan hanya jika merupakan JS Challenge Cloudflare/DDoS-Guard agar DoH tetap bekerja;
+        // untuk 503 lain (misal HAProxy menolak TLS OkHttp), kembalikan null agar Chromium native mencoba ulang.
+        if (code == 204 || code == 304 || code in 300..399 ||
+            (!response.isSuccessful && code >= 400 && code != 403 && code != 404 && !isWafChallenge503)
+        ) {
             response.close()
             return null
         }
@@ -1211,6 +1249,14 @@ private fun executeWithOkHttp(
     } catch (_: Throwable) {
         null
     }
+}
+
+private fun isWafChallengeUrl(url: String): Boolean {
+    if (url.isBlank()) return false
+    val lower = url.lowercase()
+    return lower.contains("/cdn-cgi/") ||
+        lower.contains("challenges.cloudflare.com") ||
+        lower.contains("/.well-known/ddos-guard")
 }
 
 private fun isSameMediaUrl(url1: String, url2: String): Boolean {
