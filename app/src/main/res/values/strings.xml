@@ -565,4 +565,5 @@
     <string name="local_media_option_folder_desc">Select a folder to play all videos sequentially</string>
     <string name="local_folder_empty">No playable videos found in selected folder</string>
     <string name="local_zip_empty">No playable videos found inside selected .zip file</string>
+    <string name="spotlight_eta_format">ETA ~%1$s</string>
 </resources>

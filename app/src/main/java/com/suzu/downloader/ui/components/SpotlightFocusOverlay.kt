@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
@@ -76,6 +77,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
+import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.screens.ActiveDownloadTask
 import kotlinx.coroutines.delay
@@ -256,6 +258,34 @@ fun SpotlightActiveDownloadDialog(
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    task.platform?.takeIf { it.isNotBlank() }?.let { plat ->
+                                        PlatformBadge(platform = SupportedPlatform.fromString(plat))
+                                    }
+                                    val typeLabel = when {
+                                        task.isAudioOnly -> "Audio"
+                                        task.title.endsWith(".rar", ignoreCase = true) -> "RAR"
+                                        task.title.endsWith(".zip", ignoreCase = true) -> "ZIP"
+                                        task.title.endsWith(".7z", ignoreCase = true) -> "7Z"
+                                        else -> "Video"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            text = typeLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = task.title,
                                     style = MaterialTheme.typography.titleMedium,
@@ -274,12 +304,47 @@ fun SpotlightActiveDownloadDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                val hostLabel = remember(task.targetUrl) {
+                                    try {
+                                        task.targetUrl?.let { java.net.URI(it).host?.removePrefix("www.") }
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                                if (!hostLabel.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Language,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = hostLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
 
                         // Progress Section
+                        val sizeSummary = when {
+                            task.totalBytes > 0L -> "${DownloadFormatUtils.formatBytes(task.downloadedBytes)} / ${DownloadFormatUtils.formatBytes(task.totalBytes)}"
+                            task.downloadedBytes > 0L -> DownloadFormatUtils.formatBytes(task.downloadedBytes)
+                            else -> null
+                        }
+                        val etaText = remember(task.downloadedBytes, task.totalBytes, task.speed) {
+                            estimateRemainingTime(task.downloadedBytes, task.totalBytes, task.speed)
+                        }
+
                         Column {
                             if (task.isIndeterminate) {
                                 LinearProgressIndicator(
@@ -303,18 +368,34 @@ fun SpotlightActiveDownloadDialog(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val leftInfo = buildString {
+                                    append("${task.progress}%")
+                                    if (sizeSummary != null) {
+                                        append(" • $sizeSummary")
+                                    }
+                                }
                                 Text(
-                                    text = "${task.progress}%",
+                                    text = leftInfo,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (!task.speed.isNullOrBlank()) {
+                                val rightInfo = listOfNotNull(
+                                    task.speed?.takeIf { it.isNotBlank() },
+                                    etaText?.let { stringResource(R.string.spotlight_eta_format, it) },
+                                ).joinToString(" • ")
+                                if (rightInfo.isNotBlank()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = task.speed,
+                                        text = rightInfo,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -774,5 +855,32 @@ private fun SpotlightMenuItem(
             color = tint,
             fontSize = 15.sp,
         )
+    }
+}
+
+private fun estimateRemainingTime(
+    downloadedBytes: Long,
+    totalBytes: Long,
+    speedText: String?,
+): String? {
+    if (totalBytes <= 0L || downloadedBytes >= totalBytes || speedText.isNullOrBlank()) return null
+    val match = Regex("""([\d.,]+)\s*(B|KB|MB|GB)/s""", RegexOption.IGNORE_CASE).find(speedText) ?: return null
+    val num = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+    if (num <= 0.0) return null
+    val unitMultiplier = when (match.groupValues[2].uppercase()) {
+        "GB" -> 1024.0 * 1024.0 * 1024.0
+        "MB" -> 1024.0 * 1024.0
+        "KB" -> 1024.0
+        else -> 1.0
+    }
+    val bytesPerSec = num * unitMultiplier
+    val remainingSec = ((totalBytes - downloadedBytes) / bytesPerSec).toLong().coerceAtLeast(1L)
+    val hrs = remainingSec / 3600L
+    val mins = (remainingSec % 3600L) / 60L
+    val secs = remainingSec % 60L
+    return when {
+        hrs > 0 -> "${hrs}j ${mins}m"
+        mins > 0 -> "${mins}m ${secs}d"
+        else -> "${secs}d"
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.scraper.DirectLinkScraper
+import com.suzu.downloader.scraper.FileHosterResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,12 +79,14 @@ object SnifferMetadataResolver {
     private data class HttpProbeResult(
         val sizeBytes: Long? = null,
         val contentType: String? = null,
+        val fileName: String? = null,
     )
 
     suspend fun resolveMetadata(
         context: Context,
         item: SniffedMediaItem,
     ): SniffedMediaItem = withContext(Dispatchers.IO) {
+        var title = item.title
         var sizeBytes = item.sizeBytes
         var mimeType = item.mimeType
         var isHls = item.isHls
@@ -92,11 +96,15 @@ object SnifferMetadataResolver {
         var durationMs = item.durationMs
         var thumbnailUri = item.thumbnailUri
 
-        // 1. Ekstrak Ukuran File (Content-Length) & Content-Type sebenarnya
-        if (sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash)) {
+        // 1. Ekstrak Ukuran File (Content-Length), Content-Disposition, & Content-Type sebenarnya
+        val needsNameFix = title.endsWith(".bin", ignoreCase = true) || !title.contains('.')
+        if (sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash) || needsNameFix) {
             val probe = probeContentLengthAndType(item)
             if ((sizeBytes == null || sizeBytes <= 0) && probe.sizeBytes != null && probe.sizeBytes > 0) {
                 sizeBytes = probe.sizeBytes
+            }
+            if (needsNameFix && !probe.fileName.isNullOrBlank() && !probe.fileName.endsWith(".bin", ignoreCase = true)) {
+                title = probe.fileName
             }
             val probedMime = probe.contentType?.substringBefore(';')?.trim()?.lowercase()
             if (!probedMime.isNullOrBlank()) {
@@ -121,6 +129,12 @@ object SnifferMetadataResolver {
                     }
                 }
             }
+            if (FileHosterResolver.isArchiveNameOrUrl(title) || FileHosterResolver.isArchiveNameOrUrl(item.url) ||
+                title.endsWith(".bin", ignoreCase = true)
+            ) {
+                isVideo = false
+                quality = null
+            }
         }
 
         // 2. Jika HLS (.m3u8), periksa Master Playlist untuk resolusi varian stream
@@ -134,8 +148,8 @@ object SnifferMetadataResolver {
                 !thumbnailUri.startsWith("https://", ignoreCase = true)
 
         if (isVideo && !isHls && !isDash &&
-            !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) &&
-            !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) &&
+            !FileHosterResolver.isArchiveNameOrUrl(title) &&
+            !FileHosterResolver.isArchiveNameOrUrl(item.url) &&
             (quality == null || !hasLocalThumbnail || durationMs == null)
         ) {
             val probed = probeMediaMetadataRetriever(context, item)
@@ -147,6 +161,7 @@ object SnifferMetadataResolver {
         }
 
         item.copy(
+            title = title,
             mimeType = mimeType,
             isHls = isHls,
             isDash = isDash,
@@ -160,6 +175,7 @@ object SnifferMetadataResolver {
 
     private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
         var discoveredMime: String? = null
+        var discoveredName: String? = null
         return try {
             val cleanHeaders = item.headers.filterKeys {
                 !it.equals("Range", ignoreCase = true) &&
@@ -174,9 +190,10 @@ object SnifferMetadataResolver {
             headResponse.use { resp ->
                 if (resp.isSuccessful) {
                     discoveredMime = resp.header("Content-Type") ?: discoveredMime
+                    discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
                     val len = resp.header("Content-Length")?.toLongOrNull()
                     if (len != null && len > 0) {
-                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime)
+                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName)
                     }
                 }
             }
@@ -186,21 +203,22 @@ object SnifferMetadataResolver {
             cleanHeaders.forEach { (k, v) -> rangeReq.header(k, v) }
             client.newCall(rangeReq.build()).execute().use { resp ->
                 discoveredMime = resp.header("Content-Type") ?: discoveredMime
+                discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
                 val contentRange = resp.header("Content-Range")
                 if (!contentRange.isNullOrBlank()) {
                     val total = contentRange.substringAfterLast('/').toLongOrNull()
                     if (total != null && total > 0) {
-                        return HttpProbeResult(sizeBytes = total, contentType = discoveredMime)
+                        return HttpProbeResult(sizeBytes = total, contentType = discoveredMime, fileName = discoveredName)
                     }
                 }
                 val len = resp.header("Content-Length")?.toLongOrNull()
                 if (len != null && len > 1) {
-                    return HttpProbeResult(sizeBytes = len, contentType = discoveredMime)
+                    return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName)
                 }
             }
-            HttpProbeResult(sizeBytes = null, contentType = discoveredMime)
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName)
         } catch (_: Exception) {
-            HttpProbeResult(sizeBytes = null, contentType = discoveredMime)
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName)
         }
     }
 

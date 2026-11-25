@@ -411,7 +411,12 @@ fun BrowserScreen(
             cookieManager.setAcceptThirdPartyCookies(this, true)
 
             setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, contentLength ->
-                val guessedFileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                val guessedFileName = resolveDownloadFileName(
+                    downloadUrl = downloadUrl,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    pageTitle = tab.activeTitleRef.get(),
+                )
                 val lowerMime = mimeType?.lowercase().orEmpty()
                 val isAudio = lowerMime.startsWith("audio/") ||
                     guessedFileName.endsWith(".mp3", ignoreCase = true) ||
@@ -421,8 +426,10 @@ fun BrowserScreen(
                     guessedFileName.endsWith(".ogg", ignoreCase = true)
                 val isArchiveOrBinary = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(guessedFileName) ||
                     com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(downloadUrl) ||
+                    guessedFileName.endsWith(".bin", ignoreCase = true) ||
                     lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z") ||
-                    lowerMime.contains("pdf") || lowerMime.contains("android.package-archive")
+                    lowerMime.contains("pdf") || lowerMime.contains("android.package-archive") ||
+                    (lowerMime == "application/octet-stream" && !com.suzu.downloader.scraper.FileHosterResolver.inferIsVideo(guessedFileName))
                 val isVideoMedia = !isAudio && !isArchiveOrBinary
                 val pageUrl = tab.activeUrlRef.get().orEmpty()
                 val headersMap = mutableMapOf<String, String>()
@@ -600,12 +607,24 @@ fun BrowserScreen(
                             settings.domStorageEnabled = true
                             cookieManager.setAcceptThirdPartyCookies(this, true)
                             setDownloadListener { dlUrl, ua, cd, mime, len ->
-                                val guessedName = URLUtil.guessFileName(dlUrl, cd, mime)
+                                val guessedName = resolveDownloadFileName(
+                                    downloadUrl = dlUrl,
+                                    contentDisposition = cd,
+                                    mimeType = mime,
+                                    pageTitle = tab.activeTitleRef.get(),
+                                )
                                 val lowerMime = mime?.lowercase().orEmpty()
-                                val isAud = lowerMime.startsWith("audio/")
+                                val isAud = lowerMime.startsWith("audio/") ||
+                                    guessedName.endsWith(".mp3", ignoreCase = true) ||
+                                    guessedName.endsWith(".m4a", ignoreCase = true) ||
+                                    guessedName.endsWith(".aac", ignoreCase = true) ||
+                                    guessedName.endsWith(".flac", ignoreCase = true) ||
+                                    guessedName.endsWith(".ogg", ignoreCase = true)
                                 val isArch = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(guessedName) ||
                                     com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(dlUrl) ||
-                                    lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z")
+                                    guessedName.endsWith(".bin", ignoreCase = true) ||
+                                    lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z") ||
+                                    (lowerMime == "application/octet-stream" && !com.suzu.downloader.scraper.FileHosterResolver.inferIsVideo(guessedName))
                                 val hMap = mutableMapOf<String, String>()
                                 val finalUa = ua ?: userAgentRef.get()
                                 if (!finalUa.isNullOrBlank()) hMap["User-Agent"] = finalUa
@@ -1452,4 +1471,32 @@ private fun selectBetterMediaTitle(existingTitle: String, newTitle: String): Str
     if (t1HasTags && !t2HasTags) return t1
 
     return if (t2.length > t1.length) t2 else t1
+}
+
+private fun resolveDownloadFileName(
+    downloadUrl: String,
+    contentDisposition: String?,
+    mimeType: String?,
+    pageTitle: String?,
+): String {
+    val parsedCd = com.suzu.downloader.scraper.DirectLinkScraper.parseContentDisposition(contentDisposition)
+    val initialName = if (!parsedCd.isNullOrBlank()) {
+        parsedCd
+    } else {
+        URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+    }
+
+    if (!initialName.endsWith(".bin", ignoreCase = true)) {
+        return initialName
+    }
+
+    val knownRealExts = listOf("rar", "zip", "7z", "mkv", "mp4", "webm", "avi", "mov", "mp3", "m4a", "flac", "ogg", "pdf", "apk")
+    val pageLow = pageTitle.orEmpty().lowercase()
+    val urlLow = downloadUrl.lowercase()
+    for (ext in knownRealExts) {
+        if (Regex("""\.$ext(?:\b|$)""").containsMatchIn(pageLow) || urlLow.contains(".$ext")) {
+            return initialName.substringBeforeLast('.') + ".$ext"
+        }
+    }
+    return initialName
 }
