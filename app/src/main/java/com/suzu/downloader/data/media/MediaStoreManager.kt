@@ -58,8 +58,19 @@ class MediaStoreManager(private val context: Context) {
                     lower.endsWith(".png") ||
                     lower.endsWith(".webp") ||
                     lower.endsWith(".gif")
+            val isArchiveOrDoc = lower.endsWith(".rar") ||
+                    lower.endsWith(".zip") ||
+                    lower.endsWith(".7z") ||
+                    lower.endsWith(".tar") ||
+                    lower.endsWith(".gz") ||
+                    lower.endsWith(".pdf") ||
+                    lower.endsWith(".apk") ||
+                    lower.endsWith(".exe") ||
+                    lower.endsWith(".iso") ||
+                    lower.endsWith(".bin")
             val baseDir = when {
                 isAudio -> "Music/SuzuDownloader"
+                isArchiveOrDoc -> "Download/SuzuDownloader"
                 isVideo -> "Movies/SuzuDownloader"
                 isImage -> "Pictures/SuzuDownloader"
                 else -> "Download/SuzuDownloader"
@@ -1005,9 +1016,20 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".png") ||
                 lower.endsWith(".webp") ||
                 lower.endsWith(".gif")
+        val isArchiveOrDoc = lower.endsWith(".rar") ||
+                lower.endsWith(".zip") ||
+                lower.endsWith(".7z") ||
+                lower.endsWith(".tar") ||
+                lower.endsWith(".gz") ||
+                lower.endsWith(".pdf") ||
+                lower.endsWith(".apk") ||
+                lower.endsWith(".exe") ||
+                lower.endsWith(".iso") ||
+                lower.endsWith(".bin")
 
         val category = when {
             isAudio -> StorageCategory.AUDIO
+            isArchiveOrDoc -> StorageCategory.DOWNLOAD
             isVideo -> StorageCategory.VIDEO
             isImage -> StorageCategory.IMAGE
             else -> StorageCategory.DOWNLOAD
@@ -1025,6 +1047,8 @@ class MediaStoreManager(private val context: Context) {
             StorageCategory.DOWNLOAD -> when {
                 lower.endsWith(".pdf") -> "application/pdf"
                 lower.endsWith(".zip") -> "application/zip"
+                lower.endsWith(".rar") -> "application/vnd.rar"
+                lower.endsWith(".7z") -> "application/x-7z-compressed"
                 lower.endsWith(".apk") -> "application/vnd.android.package-archive"
                 else -> "application/octet-stream"
             }

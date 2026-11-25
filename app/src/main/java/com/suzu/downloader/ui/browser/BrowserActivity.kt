@@ -1345,12 +1345,16 @@ fun BrowserScreen(
                 }
             },
             onDownload = { item, saveToVault ->
+                val isAudioItem = !item.isVideo && (
+                    item.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
+                        item.displayExt in setOf("MP3", "M4A", "Audio")
+                    )
                 coroutineScope.launch {
                     try {
                         QueueOrchestrator.enqueue(
                             context = context,
                             url = item.pageUrl.ifBlank { item.url },
-                            isAudioOnly = !item.isVideo,
+                            isAudioOnly = isAudioItem,
                             customTitle = item.title,
                             directMediaUrl = item.url,
                             thumbnailUri = item.thumbnailUri,

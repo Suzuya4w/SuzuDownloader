@@ -178,10 +178,14 @@ class DownloadWorker(
             val title = customTitle?.takeIf { it.isNotBlank() }
                 ?: (targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
                 ?: "Suzu_Download_${System.currentTimeMillis()}.${if (isAudioOnly) "m4a" else "mp4"}")
+            val isNonMediaArchiveOrDoc = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(title) ||
+                title.endsWith(".bin", ignoreCase = true) ||
+                title.endsWith(".pdf", ignoreCase = true) ||
+                title.endsWith(".apk", ignoreCase = true)
             com.suzu.downloader.data.model.MediaItem(
                 title = title,
                 downloadUrls = listOf(directMediaUrl),
-                isVideo = !isAudioOnly,
+                isVideo = !isAudioOnly && !isNonMediaArchiveOrDoc,
                 sourcePlatform = platform.displayName,
                 thumbnailUri = inputThumbnailUrl,
                 audioUrl = inputAudioUrl,
@@ -671,14 +675,34 @@ class DownloadWorker(
 
             var fileToSave = tempFile
             var finalDisplayName = displayName
-            var finalIsVideo = mediaItem.isVideo
+
+            // Pulihkan ekstensi asli jika nama masih berakhiran .bin atau tanpa ekstensi lewat magic bytes
+            if (finalDisplayName.endsWith(".bin", ignoreCase = true) || !finalDisplayName.contains('.')) {
+                val detectedMagicExt = detectArchiveOrDocMagicExtension(tempFile)
+                if (detectedMagicExt != null) {
+                    val stem = if (finalDisplayName.contains('.')) {
+                        finalDisplayName.substringBeforeLast('.')
+                    } else {
+                        finalDisplayName
+                    }
+                    finalDisplayName = "$stem.$detectedMagicExt"
+                }
+            }
+
+            val isArchiveOrDoc = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(finalDisplayName) ||
+                finalDisplayName.endsWith(".bin", ignoreCase = true) ||
+                finalDisplayName.endsWith(".pdf", ignoreCase = true) ||
+                finalDisplayName.endsWith(".apk", ignoreCase = true) ||
+                finalDisplayName.endsWith(".exe", ignoreCase = true)
+
+            var finalIsVideo = mediaItem.isVideo && !isArchiveOrDoc
             if (!finalDisplayName.contains('.') || finalDisplayName.substringAfterLast('.').length > 5) {
-                val defaultExt = if (finalIsVideo) "mp4" else if (isAudioOnly) "m4a" else "mp4"
+                val defaultExt = if (finalIsVideo) "mp4" else if (isAudioOnly) "m4a" else "bin"
                 finalDisplayName = "$finalDisplayName.$defaultExt"
             }
 
             // Jika mode Audio Saja aktif dan file yang diunduh berupa video (misal Reels/X/FB)
-            if (isAudioOnly && mediaItem.isVideo) {
+            if (isAudioOnly && finalIsVideo) {
                 DownloadNotificationManager.showActiveNotification(
                     context = applicationContext,
                     notificationId = activeNotificationId,
@@ -1145,6 +1169,32 @@ class DownloadWorker(
             )
         } catch (_: Exception) {}
         QueueOrchestrator.dispatchNext(applicationContext)
+    }
+
+    private fun detectArchiveOrDocMagicExtension(file: File): String? {
+        return try {
+            val header = ByteArray(8)
+            val read = file.inputStream().use { it.read(header) }
+            if (read < 4) return null
+            when {
+                // RAR ("Rar!")
+                header[0] == 0x52.toByte() && header[1] == 0x61.toByte() &&
+                    header[2] == 0x72.toByte() && header[3] == 0x21.toByte() -> "rar"
+                // ZIP ("PK\x03\x04")
+                header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() && header[3] == 0x04.toByte() -> "zip"
+                // 7z ("7z\xBC\xAF\x27\x1C")
+                read >= 6 && header[0] == 0x37.toByte() && header[1] == 0x7A.toByte() &&
+                    header[2] == 0xBC.toByte() && header[3] == 0xAF.toByte() &&
+                    header[4] == 0x27.toByte() && header[5] == 0x1C.toByte() -> "7z"
+                // PDF ("%PDF")
+                header[0] == 0x25.toByte() && header[1] == 0x50.toByte() &&
+                    header[2] == 0x44.toByte() && header[3] == 0x46.toByte() -> "pdf"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun showToast(message: String) {
