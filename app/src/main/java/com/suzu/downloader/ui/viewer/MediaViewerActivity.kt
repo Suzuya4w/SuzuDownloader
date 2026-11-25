@@ -1,6 +1,5 @@
 package com.suzu.downloader.ui.viewer
 
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -8,10 +7,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.util.Rational
-import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -19,22 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.suzu.downloader.R
-import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.model.DownloadHistoryItem
-import com.suzu.downloader.data.model.MediaTypeCategory
-import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
-import com.suzu.downloader.ui.util.LocaleHelper
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 
 class MediaViewerActivity : ComponentActivity() {
 
@@ -65,6 +48,11 @@ class MediaViewerActivity : ComponentActivity() {
         private val pendingLocalPlaylistRef = java.util.concurrent.atomic.AtomicReference<List<MediaSlide>>(emptyList())
 
         fun start(context: Context, item: DownloadHistoryItem) {
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openHistoryItemInViewer(item)
+                return
+            }
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, item.id)
                 putExtra(EXTRA_FILE_NAME, item.fileName)
@@ -82,6 +70,11 @@ class MediaViewerActivity : ComponentActivity() {
         }
 
         fun startOnlineStream(context: Context, item: com.suzu.downloader.sniffer.SniffedMediaItem) {
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openOnlineStreamInViewer(item)
+                return
+            }
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, item.id.hashCode().toLong())
                 putExtra(EXTRA_FILE_NAME, item.title)
@@ -100,6 +93,11 @@ class MediaViewerActivity : ComponentActivity() {
         }
 
         fun startPlaylist(context: Context, initialIndex: Int = 0) {
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openPlaylistInViewer(initialIndex)
+                return
+            }
             val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
             if (playlist.isEmpty()) return
             val initialItem = playlist.getOrNull(initialIndex) ?: playlist.first()
@@ -123,6 +121,11 @@ class MediaViewerActivity : ComponentActivity() {
 
         fun startLocalPlaylist(context: Context, slides: List<MediaSlide>, initialIndex: Int = 0) {
             if (slides.isEmpty()) return
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openLocalPlaylistInViewer(slides, initialIndex)
+                return
+            }
             pendingLocalPlaylistRef.set(slides)
             val safeIdx = initialIndex.coerceIn(0, slides.lastIndex)
             val initialSlide = slides[safeIdx]
@@ -145,6 +148,11 @@ class MediaViewerActivity : ComponentActivity() {
         }
 
         fun startExternal(context: Context, uri: Uri) {
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openExternalInViewer(uri)
+                return
+            }
             val mimeType = try {
                 context.contentResolver.getType(uri) ?: "video/*"
             } catch (_: Exception) {
@@ -166,12 +174,7 @@ class MediaViewerActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        MediaViewerHelper.configureDisplayCutout(this)
 
         var itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
         var fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
@@ -186,58 +189,16 @@ class MediaViewerActivity : ComponentActivity() {
 
         val incomingUri: Uri? = intent.data
         if (mediaUri.isBlank() && incomingUri != null) {
-            mediaUri = incomingUri.toString()
-            val scheme = incomingUri.scheme.orEmpty().lowercase()
-            isStreaming = scheme == "http" || scheme == "https"
-            if (itemId == 0L) {
-                itemId = incomingUri.hashCode().toLong()
-            }
-            if (timestamp == 0L) {
-                timestamp = System.currentTimeMillis()
-            }
-            if (sourcePlatform.isBlank()) {
-                sourcePlatform = if (isStreaming) "Online" else "Lokal"
-            }
-
-            val mimeType = intent.type ?: try {
-                contentResolver.getType(incomingUri)
-            } catch (_: Exception) {
-                null
-            }
-            val isAudioMime = mimeType?.startsWith("audio", ignoreCase = true) == true
-            val isVideoMime = mimeType?.startsWith("video", ignoreCase = true) == true
-
-            if (scheme == "content") {
-                try {
-                    contentResolver.query(incomingUri, null, null, null, null)?.use { cursor ->
-                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (cursor.moveToFirst()) {
-                            if (nameIndex != -1 && fileName.isBlank()) {
-                                fileName = cursor.getString(nameIndex).orEmpty()
-                            }
-                            if (sizeIndex != -1 && fileSize == 0L) {
-                                fileSize = cursor.getLong(sizeIndex)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            if (fileName.isBlank()) {
-                fileName = incomingUri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                    ?: if (isAudioMime) "Audio_Lokal" else "Video_Lokal"
-            }
-
-            if (isVideoMime) {
-                isVideo = true
-            } else if (isAudioMime) {
-                isVideo = false
-            } else {
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val audioExts = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
-                isVideo = ext !in audioExts
-            }
+            val (builtSlide, builtStreaming) = MediaViewerHelper.buildExternalSlide(this, incomingUri, intent.type)
+            itemId = builtSlide.id
+            fileName = builtSlide.fileName
+            mediaUri = builtSlide.mediaUri
+            isVideo = builtSlide.isVideo
+            sourcePlatform = builtSlide.platform.orEmpty()
+            sourceUrl = builtSlide.sourceUrl
+            timestamp = builtSlide.timestamp
+            fileSize = builtSlide.fileSize
+            isStreaming = builtStreaming
         }
 
         isStreamingActive = isStreaming
@@ -300,84 +261,22 @@ class MediaViewerActivity : ComponentActivity() {
                 streamHeadersMap[mediaUri] = hMap
             }
         } else {
-            val clickedMime = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
-            val isClickedAudio = !isVideo && clickedMime.startsWith("audio")
-
-            // Ambil slide saudara jika berasal dari postingan carousel yang sama.
-            // HANYA kelompokkan file yang sejenis (gambar dengan gambar, atau video dengan video).
-            // File audio TIDAK BOLEH dicampur ke dalam carousel slide gambar/video!
-            if (!isClickedAudio) {
-                lifecycleScope.launch {
-                    val siblings = withContext(Dispatchers.IO) {
-                        try {
-                            val dao = AppDatabase.getInstance(applicationContext).downloadHistoryDao()
-                            val fromUrl = if (!sourceUrl.isNullOrBlank()) {
-                                dao.getCompletedBySourceUrl(sourceUrl)
-                            } else emptyList()
-
-                            if (fromUrl.size > 1) {
-                                fromUrl
-                            } else {
-                                // Cek pola nama file carousel jika sourceUrl null (misal pasca reinstall)
-                                val nameWithoutExt = fileName.substringBeforeLast('.')
-                                val carouselRegex = Regex("""^(.*)_(?:slide_)?\d+$""", RegexOption.IGNORE_CASE)
-                                val match = carouselRegex.find(nameWithoutExt)
-                                if (match != null) {
-                                    val basePrefix = match.groupValues[1]
-                                    dao.getAllHistoryList().filter { entity ->
-                                        entity.status == "COMPLETED" &&
-                                        entity.fileName.substringBeforeLast('.').startsWith(basePrefix, ignoreCase = true)
-                                    }
-                                } else {
-                                    fromUrl
-                                }
-                            }
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                    }
-
-                    // Filter agar hanya menyertakan jenis media yang sama persis dengan yang sedang dibuka
-                    val matchingSiblings = siblings.filter { entity ->
-                        val entityMime = DownloadFormatUtils.resolveMimeType(entity.fileName, entity.isVideo)
-                        val isEntityAudio = !entity.isVideo && entityMime.startsWith("audio")
-                        if (isVideo) {
-                            entity.isVideo
-                        } else {
-                            // Gambar: bukan video dan bukan file audio
-                            !entity.isVideo && !isEntityAudio
-                        }
-                    }.sortedWith(compareBy { entity ->
-                        val nameWithoutExt = entity.fileName.substringBeforeLast('.')
-                        val regex = Regex("""\d+$""")
-                        regex.find(nameWithoutExt)?.value?.toIntOrNull() ?: 0
-                    })
-
-                    if (matchingSiblings.size > 1) {
-                        val slideList = matchingSiblings.map { entity ->
-                            MediaSlide(
-                                id = entity.id,
-                                fileName = entity.fileName,
-                                mediaUri = entity.mediaUri,
-                                isVideo = entity.isVideo,
-                                thumbnailUri = entity.thumbnailUri,
-                                platform = entity.platform,
-                                sourceUrl = entity.sourceUrl,
-                                timestamp = entity.timestamp,
-                                fileSize = entity.totalBytes,
-                            )
-                        }
-                        val foundIndex = slideList.indexOfFirst {
-                            it.id == itemId || it.fileName.equals(fileName, ignoreCase = true)
-                        }.coerceAtLeast(0)
-                        slidesState = slideList
-                        initialIndexState = foundIndex
-                    }
+            lifecycleScope.launch {
+                val resolved = MediaViewerHelper.resolveSiblingSlidesForHistoryItem(
+                    appContext = applicationContext,
+                    itemId = itemId,
+                    fileName = fileName,
+                    isVideo = isVideo,
+                    sourceUrl = sourceUrl,
+                )
+                if (resolved != null) {
+                    slidesState = resolved.first
+                    initialIndexState = resolved.second
                 }
             }
         }
 
-        applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+        MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
 
         setContent {
             SuzuDownloaderTheme {
@@ -386,12 +285,33 @@ class MediaViewerActivity : ComponentActivity() {
                     initialIndex = initialIndexState,
                     isInPiP = isInPiPMode,
                     onBackPressed = { finish() },
-                    onPipRequested = { enterPiP() },
-                    onOpenExternal = { slide -> openInExternalApp(slide) },
-                    onShare = { slide -> shareMedia(slide) },
-                    onOpenSourceUrl = { url -> openSourceUrl(url) },
+                    onPipRequested = { MediaViewerHelper.enterPiP(this) },
+                    onOpenExternal = { slide ->
+                        MediaViewerHelper.openInExternalApp(
+                            activity = this,
+                            slide = slide,
+                            isStreamingActive = isStreamingActive,
+                            streamHeadersMap = streamHeadersMap,
+                            onNavigatingAway = { isNavigatingAway = it },
+                        )
+                    },
+                    onShare = { slide ->
+                        MediaViewerHelper.shareMedia(
+                            activity = this,
+                            slide = slide,
+                            isStreamingActive = isStreamingActive,
+                            onNavigatingAway = { isNavigatingAway = it },
+                        )
+                    },
+                    onOpenSourceUrl = { url ->
+                        MediaViewerHelper.openSourceUrl(this, url) { isNavigatingAway = it }
+                    },
                     isStreaming = isStreaming,
                     headersMap = streamHeadersMap,
+                    onActiveSlideIsVideoChanged = { activeIsVideo ->
+                        isVideoSlide = activeIsVideo
+                        MediaViewerHelper.applyImmersiveSystemBars(this, activeIsVideo && !isInPiPMode)
+                    },
                 )
             }
         }
@@ -400,20 +320,20 @@ class MediaViewerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isNavigatingAway = false
-        applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+        MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyImmersiveSystemBars(isVideoSlide && !isInPiPMode)
+            MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (isVideoSlide && !isNavigatingAway && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            enterPiP()
+            MediaViewerHelper.enterPiP(this)
         }
     }
 
@@ -423,143 +343,6 @@ class MediaViewerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPiPMode = isInPictureInPictureMode
-        applyImmersiveSystemBars(isVideoSlide && !isInPictureInPictureMode)
-    }
-
-    private fun applyImmersiveSystemBars(immersive: Boolean) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (immersive) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-
-    private fun openSourceUrl(url: String) {
-        if (url.isBlank()) return
-        try {
-            isNavigatingAway = true
-            val intent = com.suzu.downloader.ui.browser.BrowserActivity.createIntent(this, url).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            isNavigatingAway = false
-            val locContext = LocaleHelper.getLocalizedContext(this)
-            Toast.makeText(this, locContext.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun enterPiP() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val pipParams = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .build()
-                enterPictureInPictureMode(pipParams)
-            } catch (e: Exception) {
-                // Fallback rasio default jika aspek rasio ditolak oleh OS
-                try {
-                    enterPictureInPictureMode(PictureInPictureParams.Builder().build())
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    private fun openInExternalApp(slide: MediaSlide) {
-        val locContext = LocaleHelper.getLocalizedContext(this)
-        if (slide.mediaUri.isBlank()) {
-            Toast.makeText(this, locContext.getString(R.string.viewer_error_load), Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val isHttp = slide.mediaUri.startsWith("http://", ignoreCase = true) ||
-                slide.mediaUri.startsWith("https://", ignoreCase = true)
-
-        // Pengaman: Tautan streaming bertoken/anti-hotlink CDN tidak dapat diputar di pemutar eksternal
-        if (isStreamingActive || isHttp) {
-            val lower = slide.mediaUri.lowercase()
-            val hasTokenOrCdn = lower.contains("token=") || lower.contains("expiry=") ||
-                    lower.contains("cloudatacdn") || lower.contains("nekopoi") ||
-                    streamHeadersMap.isNotEmpty()
-            if (hasTokenOrCdn) {
-                Toast.makeText(this, locContext.getString(R.string.stream_external_unsupported_warning), Toast.LENGTH_LONG).show()
-                return
-            }
-        }
-
-        try {
-            isNavigatingAway = true
-            val rawUri = Uri.parse(slide.mediaUri)
-            val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
-                val file = File(rawUri.path.orEmpty())
-                if (file.exists()) {
-                    FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-                } else rawUri
-            } else rawUri
-
-            val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            isNavigatingAway = false
-            Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun shareMedia(slide: MediaSlide) {
-        val locContext = LocaleHelper.getLocalizedContext(this)
-        if (slide.mediaUri.isBlank()) return
-
-        val isHttp = slide.mediaUri.startsWith("http://", ignoreCase = true) ||
-                slide.mediaUri.startsWith("https://", ignoreCase = true)
-
-        try {
-            isNavigatingAway = true
-            if (isHttp || isStreamingActive) {
-                // Pengaman mode streaming: bagikan sebagai URL teks agar tidak crash / ditolak intent
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, slide.fileName)
-                    val shareText = if (slide.fileName.isNotBlank()) {
-                        "${slide.fileName}\n${slide.mediaUri}"
-                    } else {
-                        slide.mediaUri
-                    }
-                    putExtra(Intent.EXTRA_TEXT, shareText)
-                }
-                startActivity(
-                    Intent.createChooser(shareIntent, locContext.getString(R.string.stream_share_link))
-                )
-            } else {
-                val rawUri = Uri.parse(slide.mediaUri)
-                val uri = if (rawUri.scheme.equals("file", ignoreCase = true)) {
-                    val file = File(rawUri.path.orEmpty())
-                    if (file.exists()) {
-                        FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-                    } else rawUri
-                } else rawUri
-
-                val mimeType = DownloadFormatUtils.resolveMimeType(slide.fileName, slide.isVideo)
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(
-                    Intent.createChooser(shareIntent, locContext.getString(R.string.share_media))
-                )
-            }
-        } catch (_: Exception) {
-            isNavigatingAway = false
-            Toast.makeText(this, locContext.getString(R.string.opening_file, slide.fileName), Toast.LENGTH_SHORT).show()
-        }
+        MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPictureInPictureMode)
     }
 }

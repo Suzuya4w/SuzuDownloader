@@ -183,6 +183,10 @@ fun MediaViewerScreen(
     onOpenSourceUrl: ((String) -> Unit)? = null,
     isStreaming: Boolean = false,
     headersMap: Map<String, Map<String, String>> = emptyMap(),
+    initialPositionMs: Long = 0L,
+    initialPlayWhenReady: Boolean = true,
+    onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
+    onActiveSlideIsVideoChanged: (Boolean) -> Unit = {},
 ) {
     if (slides.isEmpty()) {
         Box(
@@ -261,7 +265,13 @@ fun MediaViewerScreen(
                 dataSourceFactory = if (isStreaming) dataSourceFactory else null,
                 bufferedDurationMs = bufferedDurationMs,
                 isDualBoostActive = isStreaming && boundNetworks != null,
-                onSlideChanged = { s -> activeSlide = s },
+                onSlideChanged = { s ->
+                    activeSlide = s
+                    onActiveSlideIsVideoChanged(s.isVideo)
+                },
+                initialPositionMs = initialPositionMs,
+                initialPlayWhenReady = initialPlayWhenReady,
+                onPlaybackSnapshot = onPlaybackSnapshot,
             )
 
             if (showFileInfo) {
@@ -296,6 +306,10 @@ fun MediaViewerScreen(
     var showFileInfo by remember { mutableStateOf(false) }
     var forcePauseVideo by remember { mutableStateOf(false) }
 
+    LaunchedEffect(currentSlide.isVideo) {
+        onActiveSlideIsVideoChanged(currentSlide.isVideo)
+    }
+
     LaunchedEffect(pagerState.currentPage) {
         forcePauseVideo = false
     }
@@ -322,6 +336,9 @@ fun MediaViewerScreen(
                 onInfoRequested = { showFileInfo = true },
                 forcePause = forcePauseVideo,
                 onPlayRequested = { forcePauseVideo = false },
+                initialPositionMs = initialPositionMs,
+                initialPlayWhenReady = initialPlayWhenReady,
+                onPlaybackSnapshot = { _, pos -> onPlaybackSnapshot(pagerState.currentPage, pos) },
             )
         } else if (isAudio) {
             AudioPlayerSlide(
@@ -383,6 +400,9 @@ fun VideoPlayerSlide(
     forcePause: Boolean = false,
     onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
+    initialPositionMs: Long = 0L,
+    initialPlayWhenReady: Boolean = true,
+    onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
 ) {
     VideoPlayerSlide(
         slides = listOf(slide),
@@ -398,6 +418,9 @@ fun VideoPlayerSlide(
         modifier = modifier,
         isStreaming = false,
         dataSourceFactory = null,
+        initialPositionMs = initialPositionMs,
+        initialPlayWhenReady = initialPlayWhenReady,
+        onPlaybackSnapshot = onPlaybackSnapshot,
     )
 }
 
@@ -420,11 +443,14 @@ fun VideoPlayerSlide(
     bufferedDurationMs: AtomicLong = remember { AtomicLong(0L) },
     isDualBoostActive: Boolean = false,
     onSlideChanged: (MediaSlide) -> Unit = {},
+    initialPositionMs: Long = 0L,
+    initialPlayWhenReady: Boolean = true,
+    onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
     var isLandscapeVideo by remember { mutableStateOf(false) }
 
     val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
@@ -570,7 +596,7 @@ fun VideoPlayerSlide(
                     }
                     item.build()
                 }
-                setMediaItems(mediaItems, safeInitialIndex, 0L)
+                setMediaItems(mediaItems, safeInitialIndex, initialPositionMs.coerceAtLeast(0L))
                 repeatMode = if (mediaItems.size > 1) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
             }
         }
@@ -659,10 +685,11 @@ fun VideoPlayerSlide(
         }
         exoPlayer.addListener(listener)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = initialPlayWhenReady
 
         val observer = LifecycleEventObserver { _, event ->
-            val isActivityInPiP = (context as? Activity)?.isInPictureInPictureMode == true || isInPiP
+            val isActivityInPiP = activity?.isInPictureInPictureMode == true || isInPiP
+            onPlaybackSnapshot(currentSlideIndex, exoPlayer.currentPosition.coerceAtLeast(0L))
             if (event == Lifecycle.Event.ON_STOP && !isActivityInPiP) {
                 exoPlayer.pause()
             }
@@ -710,7 +737,9 @@ fun VideoPlayerSlide(
 
     LaunchedEffect(isPlaying, isDraggingSlider) {
         while (isPlaying && !isDraggingSlider) {
-            currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            currentPositionMs = pos
+            onPlaybackSnapshot(currentSlideIndex, pos)
             if (durationMs <= 0L && exoPlayer.duration > 0) {
                 durationMs = exoPlayer.duration
             }
@@ -837,7 +866,6 @@ fun VideoPlayerSlide(
                             change.consume()
                             val isLeft = dragStartX < size.width / 2
                             if (isLeft) {
-                                val activity = context as? Activity
                                 val window = activity?.window
                                 if (window != null) {
                                     val lp = window.attributes

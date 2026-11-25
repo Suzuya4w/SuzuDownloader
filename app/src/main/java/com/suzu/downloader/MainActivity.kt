@@ -33,6 +33,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -61,14 +63,18 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaTypeCategory
 import com.suzu.downloader.data.model.mediaTypeCategory
+import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.ui.screens.HomeScreen
 import com.suzu.downloader.ui.screens.HomeUiEvent
 import com.suzu.downloader.ui.screens.HomeViewModel
@@ -77,8 +83,15 @@ import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import com.suzu.downloader.ui.util.LocaleHelper
+import com.suzu.downloader.ui.viewer.MediaSlide
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
+import com.suzu.downloader.ui.viewer.MediaViewerHelper
+import com.suzu.downloader.ui.viewer.MediaViewerScreen
+import com.suzu.downloader.ui.viewer.PiPResumeStore
+import com.suzu.downloader.ui.viewer.ViewerSession
+import com.suzu.downloader.ui.viewer.findMainActivity
 import com.suzu.downloader.service.StandbyService
+import kotlinx.coroutines.launch
 import java.io.File
 
 enum class Screen {
@@ -110,10 +123,25 @@ class MainActivity : FragmentActivity() {
     private val _clipboardDetectedUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val clipboardDetectedUrl: kotlinx.coroutines.flow.StateFlow<String?> = _clipboardDetectedUrl
 
+    var activeViewerSession by mutableStateOf<ViewerSession?>(null)
+        private set
+    var isInPiPMode by mutableStateOf(false)
+        private set
+    var isViewerVideoSlide by mutableStateOf(false)
+        private set
+    var isNavigatingAwayFromViewer = false
+    private var wasInPiP = false
+    private var latestViewerSlideIndex = 0
+    private var latestViewerPositionMs = 0L
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            checkClipboardForUrl()
+            if (activeViewerSession == null) {
+                checkClipboardForUrl()
+            } else if (isViewerVideoSlide && !isInPiPMode) {
+                MediaViewerHelper.applyImmersiveSystemBars(this, immersive = true)
+            }
         }
     }
 
@@ -140,12 +168,229 @@ class MainActivity : FragmentActivity() {
         _clipboardDetectedUrl.value = null
     }
 
+    fun openHistoryItemInViewer(item: DownloadHistoryItem) {
+        val baseSlide = MediaSlide(
+            id = item.id,
+            fileName = item.fileName,
+            mediaUri = item.mediaUri.orEmpty(),
+            isVideo = item.isVideo,
+            thumbnailUri = item.thumbnailUri,
+            platform = item.platform.displayName,
+            sourceUrl = item.sourceUrl,
+            timestamp = item.timestamp,
+            fileSize = item.totalBytes,
+        )
+        startInAppViewerSession(
+            ViewerSession(
+                slides = listOf(baseSlide),
+                initialIndex = 0,
+                isStreaming = false,
+            )
+        )
+        lifecycleScope.launch {
+            val resolved = MediaViewerHelper.resolveSiblingSlidesForHistoryItem(
+                appContext = applicationContext,
+                itemId = item.id,
+                fileName = item.fileName,
+                isVideo = item.isVideo,
+                sourceUrl = item.sourceUrl,
+            )
+            val current = activeViewerSession
+            if (resolved != null && current != null && current.slides.size == 1 && current.slides.first().id == item.id) {
+                activeViewerSession = current.copy(
+                    slides = resolved.first,
+                    initialIndex = resolved.second,
+                )
+            }
+        }
+    }
+
+    fun openOnlineStreamInViewer(item: SniffedMediaItem) {
+        val hMap = DualNetworkDataSourceFactory.parseHeadersJson(item.headersJson)
+        val headersMap = if (hMap.isNotEmpty()) mapOf(item.url to hMap) else emptyMap()
+        val slide = MediaSlide(
+            id = item.id.hashCode().toLong(),
+            fileName = item.title,
+            mediaUri = item.url,
+            isVideo = item.isVideo,
+            thumbnailUri = item.thumbnailUri,
+            platform = item.displayExt,
+            sourceUrl = item.pageUrl,
+            timestamp = item.timestamp,
+            fileSize = item.sizeBytes ?: 0L,
+        )
+        startInAppViewerSession(
+            ViewerSession(
+                slides = listOf(slide),
+                initialIndex = 0,
+                isStreaming = true,
+                headersMap = headersMap,
+            )
+        )
+    }
+
+    fun openPlaylistInViewer(initialIndex: Int = 0) {
+        val playlist = StreamPlaylistRepository.getPlaylist()
+        if (playlist.isEmpty()) return
+        val headersMap = mutableMapOf<String, Map<String, String>>()
+        val slideList = playlist.map { sniffed ->
+            val hMap = DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
+            if (hMap.isNotEmpty()) {
+                headersMap[sniffed.url] = hMap
+            }
+            MediaSlide(
+                id = sniffed.id.hashCode().toLong(),
+                fileName = sniffed.title,
+                mediaUri = sniffed.url,
+                isVideo = sniffed.isVideo,
+                thumbnailUri = sniffed.thumbnailUri,
+                platform = sniffed.displayExt,
+                sourceUrl = sniffed.pageUrl,
+                timestamp = sniffed.timestamp,
+                fileSize = sniffed.sizeBytes ?: 0L,
+            )
+        }
+        startInAppViewerSession(
+            ViewerSession(
+                slides = slideList,
+                initialIndex = initialIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0)),
+                isStreaming = true,
+                headersMap = headersMap,
+            )
+        )
+    }
+
+    fun openLocalPlaylistInViewer(slides: List<MediaSlide>, initialIndex: Int = 0) {
+        if (slides.isEmpty()) return
+        val safeIdx = initialIndex.coerceIn(0, slides.lastIndex)
+        startInAppViewerSession(
+            ViewerSession(
+                slides = slides,
+                initialIndex = safeIdx,
+                isStreaming = false,
+            )
+        )
+    }
+
+    fun openExternalInViewer(uri: Uri) {
+        val (slide, isStreaming) = MediaViewerHelper.buildExternalSlide(this, uri)
+        startInAppViewerSession(
+            ViewerSession(
+                slides = listOf(slide),
+                initialIndex = 0,
+                isStreaming = isStreaming,
+            )
+        )
+    }
+
+    private fun startInAppViewerSession(session: ViewerSession) {
+        PiPResumeStore.pendingRestoreSession = null
+        wasInPiP = false
+        isNavigatingAwayFromViewer = false
+        latestViewerSlideIndex = session.initialIndex
+        latestViewerPositionMs = session.initialPositionMs
+        isViewerVideoSlide = session.activeSlide?.isVideo == true
+        activeViewerSession = session
+    }
+
+    fun updateViewerPlaybackSnapshot(slideIndex: Int, positionMs: Long) {
+        latestViewerSlideIndex = slideIndex
+        latestViewerPositionMs = positionMs
+    }
+
+    fun updateViewerActiveSlideIsVideo(isVideo: Boolean) {
+        isViewerVideoSlide = isVideo
+    }
+
+    fun closeInAppViewer() {
+        PiPResumeStore.pendingRestoreSession = null
+        wasInPiP = false
+        isNavigatingAwayFromViewer = false
+        isViewerVideoSlide = false
+        activeViewerSession = null
+    }
+
+    private fun buildPiPSnapshotSession(): ViewerSession? {
+        val current = activeViewerSession ?: return null
+        return current.copy(
+            initialIndex = latestViewerSlideIndex.coerceIn(0, (current.slides.size - 1).coerceAtLeast(0)),
+            initialPositionMs = latestViewerPositionMs.coerceAtLeast(0L),
+            initialPlayWhenReady = false,
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        MediaViewerHelper.configureDisplayCutout(this)
+
+        // Pulihkan sesi tontonan jika OS menghancurkan Activity saat jendela PiP ditutup
+        val pendingRestore = PiPResumeStore.pendingRestoreSession
+        if (savedInstanceState == null && pendingRestore != null) {
+            PiPResumeStore.pendingRestoreSession = null
+            startInAppViewerSession(pendingRestore)
+        }
+
         setContent {
             MainApp()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isNavigatingAwayFromViewer = false
+        wasInPiP = false
+        if (activeViewerSession != null) {
+            PiPResumeStore.pendingRestoreSession = null
+            if (isViewerVideoSlide && !isInPiPMode) {
+                MediaViewerHelper.applyImmersiveSystemBars(this, immersive = true)
+            }
+        } else {
+            val pendingRestore = PiPResumeStore.pendingRestoreSession
+            if (pendingRestore != null) {
+                PiPResumeStore.pendingRestoreSession = null
+                startInAppViewerSession(pendingRestore)
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (activeViewerSession != null && isViewerVideoSlide && !isNavigatingAwayFromViewer &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
+            wasInPiP = true
+            PiPResumeStore.pendingRestoreSession = buildPiPSnapshotSession()
+            MediaViewerHelper.enterPiP(this)
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPiPMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            wasInPiP = true
+        }
+        if (activeViewerSession != null) {
+            MediaViewerHelper.applyImmersiveSystemBars(
+                activity = this,
+                immersive = isViewerVideoSlide && !isInPictureInPictureMode,
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            if (activeViewerSession != null && wasInPiP) {
+                PiPResumeStore.pendingRestoreSession = buildPiPSnapshotSession()
+            } else {
+                PiPResumeStore.pendingRestoreSession = null
+            }
+        }
+        super.onDestroy()
     }
 }
 
@@ -397,12 +642,30 @@ fun MainApp(
 
     CompositionLocalProvider(*localProviders) {
         SuzuDownloaderTheme(darkTheme = isDark) {
+            val activity = context.findMainActivity()
+            val viewerSession = activity?.activeViewerSession
+            val isInPiPMode = activity?.isInPiPMode == true
+            val isViewerVideoSlide = activity?.isViewerVideoSlide == true
+
             val backgroundColor = MaterialTheme.colorScheme.background
             val view = LocalView.current
             if (!view.isInEditMode) {
                 SideEffect {
                     val window = (view.context as? Activity)?.window
-                    window?.decorView?.setBackgroundColor(backgroundColor.toArgb())
+                    window?.decorView?.setBackgroundColor(
+                        if (viewerSession != null) android.graphics.Color.BLACK else backgroundColor.toArgb()
+                    )
+                }
+                LaunchedEffect(viewerSession, isViewerVideoSlide, isInPiPMode, isDark) {
+                    if (activity != null) {
+                        val immersive = viewerSession != null && isViewerVideoSlide && !isInPiPMode
+                        val lightSystemIcons = viewerSession == null && !isDark
+                        MediaViewerHelper.applyImmersiveSystemBars(
+                            activity = activity,
+                            immersive = immersive,
+                            lightSystemIconsWhenShown = lightSystemIcons,
+                        )
+                    }
                 }
             }
 
@@ -600,11 +863,66 @@ fun MainApp(
                     }
                 }
 
+                // In-App Media Viewer Overlay (menjalankan pemutar langsung di Root Activity agar PiP tidak memisah ke task baru)
+                if (viewerSession != null) {
+                    BackHandler {
+                        activity.closeInAppViewer()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black),
+                    ) {
+                        MediaViewerScreen(
+                            slides = viewerSession.slides,
+                            initialIndex = viewerSession.initialIndex,
+                            isInPiP = isInPiPMode,
+                            onBackPressed = { activity.closeInAppViewer() },
+                            onPipRequested = {
+                                if (activity.isViewerVideoSlide) {
+                                    MediaViewerHelper.enterPiP(activity)
+                                }
+                            },
+                            onOpenExternal = { slide ->
+                                MediaViewerHelper.openInExternalApp(
+                                    activity = activity,
+                                    slide = slide,
+                                    isStreamingActive = viewerSession.isStreaming,
+                                    streamHeadersMap = viewerSession.headersMap,
+                                    onNavigatingAway = { activity.isNavigatingAwayFromViewer = it },
+                                )
+                            },
+                            onShare = { slide ->
+                                MediaViewerHelper.shareMedia(
+                                    activity = activity,
+                                    slide = slide,
+                                    isStreamingActive = viewerSession.isStreaming,
+                                    onNavigatingAway = { activity.isNavigatingAwayFromViewer = it },
+                                )
+                            },
+                            onOpenSourceUrl = { url ->
+                                MediaViewerHelper.openSourceUrl(activity, url) {
+                                    activity.isNavigatingAwayFromViewer = it
+                                }
+                            },
+                            isStreaming = viewerSession.isStreaming,
+                            headersMap = viewerSession.headersMap,
+                            initialPositionMs = viewerSession.initialPositionMs,
+                            initialPlayWhenReady = viewerSession.initialPlayWhenReady,
+                            onPlaybackSnapshot = { slideIdx, posMs ->
+                                activity.updateViewerPlaybackSnapshot(slideIdx, posMs)
+                            },
+                            onActiveSlideIsVideoChanged = { isVideo ->
+                                activity.updateViewerActiveSlideIsVideo(isVideo)
+                            },
+                        )
+                    }
+                }
+
                 // Smart Clipboard Prompt (Section 5.3)
-                val activity = context as? MainActivity
                 val detectedClipboardUrl by activity?.clipboardDetectedUrl?.collectAsState() ?: remember { mutableStateOf(null) }
 
-                if (!detectedClipboardUrl.isNullOrBlank()) {
+                if (!detectedClipboardUrl.isNullOrBlank() && viewerSession == null) {
                     val detectedUrl = detectedClipboardUrl!!
                     val platformName = remember(detectedUrl) {
                         com.suzu.downloader.scraper.PlatformDetector.detectPlatform(detectedUrl).displayName
