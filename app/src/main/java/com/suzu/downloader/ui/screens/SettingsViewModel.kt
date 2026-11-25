@@ -483,10 +483,11 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val application = (this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as SuzuApplication)
+                val container = application.container
                 SettingsViewModel(
-                    preferencesRepository = application.userPreferencesRepository,
-                    downloadRepository = application.downloadRepository,
-                    cookieStorageRepository = application.cookieStorageRepository,
+                    preferencesRepository = container.userPreferencesRepository,
+                    downloadRepository = container.downloadRepository,
+                    cookieStorageRepository = container.cookieStorageRepository,
                     application = application,
                 )
             }

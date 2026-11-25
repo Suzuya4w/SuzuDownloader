@@ -16,6 +16,7 @@ import com.suzu.downloader.data.network.NewPipeDownloader
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
+import com.suzu.downloader.di.AppContainer
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,17 +28,20 @@ val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore
 
 class SuzuApplication : Application(), ImageLoaderFactory {
 
-    lateinit var database: AppDatabase
+    lateinit var container: AppContainer
         private set
 
-    lateinit var downloadRepository: DownloadRepository
-        private set
+    val database: AppDatabase
+        get() = container.database
 
-    lateinit var userPreferencesRepository: UserPreferencesRepository
-        private set
+    val downloadRepository: DownloadRepository
+        get() = container.downloadRepository
 
-    lateinit var cookieStorageRepository: CookieStorageRepository
-        private set
+    val userPreferencesRepository: UserPreferencesRepository
+        get() = container.userPreferencesRepository
+
+    val cookieStorageRepository: CookieStorageRepository
+        get() = container.cookieStorageRepository
 
     override fun attachBaseContext(base: Context) {
         val appLanguage = UserPreferencesRepository.getAppLanguageSync(base)
@@ -57,10 +61,12 @@ class SuzuApplication : Application(), ImageLoaderFactory {
             return
         }
 
-        database = AppDatabase.getInstance(this)
-        downloadRepository = DownloadRepository(database.downloadHistoryDao())
-        userPreferencesRepository = UserPreferencesRepository(preferencesDataStore, this)
-        cookieStorageRepository = CookieStorageRepository.getInstance(this)
+        container = AppContainer(this, preferencesDataStore)
+        // Akses awal dependensi inti agar siap digunakan lintas komponen
+        container.database
+        container.downloadRepository
+        container.userPreferencesRepository
+        container.cookieStorageRepository
 
         // Inisialisasi konfigurasi jaringan tersentralisasi (DoH, Proxy, Speed Limiter)
         val initialNetworkConfig = UserPreferencesRepository.getNetworkConfigSync(this)

@@ -109,20 +109,7 @@ class DownloadWorker(
         val preferredQuality = inputData.getString(KEY_PREFERRED_QUALITY)?.trim()
         val isVault = inputData.getBoolean(KEY_IS_VAULT, false)
         val headersJson = inputData.getString(KEY_HEADERS_JSON)?.trim()
-        val requestHeaders: Map<String, String>? = if (!headersJson.isNullOrBlank()) {
-            try {
-                val jsonObj = org.json.JSONObject(headersJson)
-                val map = mutableMapOf<String, String>()
-                val keys = jsonObj.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    map[key] = jsonObj.optString(key)
-                }
-                map
-            } catch (_: Exception) {
-                null
-            }
-        } else null
+        val requestHeaders: Map<String, String>? = DownloadPostProcessor.parseRequestHeaders(headersJson)
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -164,10 +151,11 @@ class DownloadWorker(
             )
         )
 
-        // Inisialisasi komponen data & engine
-        val database = AppDatabase.getInstance(applicationContext)
-        val repository = DownloadRepository(database.downloadHistoryDao())
-        val mediaStoreManager = MediaStoreManager(applicationContext)
+        // Inisialisasi komponen data & engine melalui AppContainer jika tersedia
+        val appContainer = (applicationContext as? com.suzu.downloader.SuzuApplication)?.container
+        val database = appContainer?.database ?: AppDatabase.getInstance(applicationContext)
+        val repository = appContainer?.downloadRepository ?: DownloadRepository(database.downloadHistoryDao())
+        val mediaStoreManager = appContainer?.mediaStoreManager ?: MediaStoreManager(applicationContext)
         val configuredThreads = com.suzu.downloader.data.preferences.UserPreferencesRepository.getDownloadThreadsSync(applicationContext)
         val downloadEngine = MultiThreadDownloadEngine()
         val hlsEngine = com.suzu.downloader.downloader.HlsDownloadEngine(cacheDir = applicationContext.cacheDir)
@@ -220,73 +208,28 @@ class DownloadWorker(
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
-        val qualityAdjustedMediaItem = if (!preferredQuality.isNullOrBlank() && rawMediaItem.formatOptions.isNotEmpty()) {
-            val matchedOption = rawMediaItem.formatOptions.firstOrNull {
-                it.id.equals(preferredQuality, ignoreCase = true) ||
-                it.qualityLabel.equals(preferredQuality, ignoreCase = true) ||
-                it.label.contains(preferredQuality, ignoreCase = true)
-            }
-            if (matchedOption != null) {
-                val isAudio = matchedOption.ext in listOf("mp3", "m4a", "ogg") || !matchedOption.isVideo
-                val ext = if (matchedOption.ext.isNotBlank()) ".${matchedOption.ext}" else if (isAudio) ".mp3" else ".mp4"
-                val resolvedTitle = if (rawMediaItem.title.contains('.')) {
-                    rawMediaItem.title.substringBeforeLast('.') + ext
-                } else {
-                    "${rawMediaItem.title}$ext"
-                }
-                rawMediaItem.copy(
-                    title = customTitle ?: resolvedTitle,
-                    downloadUrls = listOf(matchedOption.downloadUrl),
-                    isVideo = !isAudio,
-                )
-            } else {
-                rawMediaItem
-            }
-        } else {
-            rawMediaItem
-        }
+        val qualityAdjustedMediaItem = DownloadPostProcessor.applyPreferredQuality(
+            rawMediaItem = rawMediaItem,
+            preferredQuality = preferredQuality,
+            customTitle = customTitle,
+        )
 
         // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
-        val processedMediaItem = if (isAudioOnly && !qualityAdjustedMediaItem.audioUrl.isNullOrBlank()) {
-            val audioTitle = if (qualityAdjustedMediaItem.title.contains('.')) {
-                qualityAdjustedMediaItem.title.substringBeforeLast('.') + ".mp3"
-            } else {
-                "${qualityAdjustedMediaItem.title}.mp3"
-            }
-            com.suzu.downloader.data.model.MediaItem(
-                title = audioTitle,
-                downloadUrls = listOf(qualityAdjustedMediaItem.audioUrl),
-                isVideo = false,
-                sourcePlatform = qualityAdjustedMediaItem.sourcePlatform,
-                thumbnailUri = qualityAdjustedMediaItem.thumbnailUri,
-                author = qualityAdjustedMediaItem.author,
-            )
-        } else {
-            qualityAdjustedMediaItem
-        }
+        val processedMediaItem = DownloadPostProcessor.applyAudioOnlyOverride(
+            mediaItem = qualityAdjustedMediaItem,
+            isAudioOnly = isAudioOnly,
+        )
 
         // Terapkan Pola Penamaan Berkas (Custom File Naming Template) dari preferensi pengguna jika judul tidak dikustomisasi manual
         val namingTemplate = UserPreferencesRepository.getFileNameTemplateSync(applicationContext)
-        val templateFormattedMediaItem = if (customTitle.isNullOrBlank()) {
-            val rawExt = processedMediaItem.title.substringAfterLast('.', if (processedMediaItem.isVideo) "mp4" else "jpg")
-            val formatted = com.suzu.downloader.util.FileNameFormatter.format(
-                template = namingTemplate,
-                title = processedMediaItem.title,
-                platform = platform.displayName,
-                author = processedMediaItem.author,
-                quality = preferredQuality,
-                ext = rawExt,
-            )
-            processedMediaItem.copy(title = formatted)
-        } else {
-            val titleWithExt = if (!customTitle.contains('.')) {
-                val ext = if (processedMediaItem.isVideo) "mp4" else if (isAudioOnly) "m4a" else "mp4"
-                "$customTitle.$ext"
-            } else {
-                customTitle
-            }
-            processedMediaItem.copy(title = titleWithExt)
-        }
+        val templateFormattedMediaItem = DownloadPostProcessor.applyNamingTemplate(
+            mediaItem = processedMediaItem,
+            customTitle = customTitle,
+            isAudioOnly = isAudioOnly,
+            platformDisplayName = platform.displayName,
+            preferredQuality = preferredQuality,
+            namingTemplate = namingTemplate,
+        )
 
         // Aturan Carousel Multi-Item: Jika URL berisi lebih dari 1 item dan directMediaUrl belum diset,
         // unduh item pertama dan daftarkan sisa item ke Room sebagai tugas QUEUED agar tetap mematuhi batas konkurensi.
@@ -644,36 +587,15 @@ class DownloadWorker(
                 }
             }
 
-            // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML (302 bytes redirect)
-            if (!tempFile.exists() || tempFile.length() < 1024) {
-                val size = if (tempFile.exists()) tempFile.length() else 0L
+            // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML
+            val validationError = DownloadPostProcessor.validateDownloadedFile(tempFile)
+            if (validationError != null) {
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = "File hasil unduhan tidak valid atau korup ($size B)"
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
-                showToast("Gagal: $msg")
-                return Result.failure(workDataOf(KEY_ERROR to msg))
-            }
-
-            val fileHeader = try {
-                tempFile.inputStream().use { input ->
-                    val sample = ByteArray(minOf(128, tempFile.length().toInt()))
-                    val read = input.read(sample)
-                    if (read > 0) String(sample, 0, read, Charsets.UTF_8) else ""
-                }
-            } catch (_: Exception) {
-                ""
-            }
-
-            if (fileHeader.contains("<html", ignoreCase = true) || fileHeader.contains("<!doctype", ignoreCase = true)) {
-                tempFile.delete()
-                MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
-                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = "Konten yang diunduh berupa halaman web HTML, bukan media."
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
-                showToast("Gagal: $msg")
-                return Result.failure(workDataOf(KEY_ERROR to msg))
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, validationError, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
+                showToast("Gagal: $validationError")
+                return Result.failure(workDataOf(KEY_ERROR to validationError))
             }
 
             var fileToSave = tempFile
@@ -681,7 +603,7 @@ class DownloadWorker(
 
             // Pulihkan ekstensi asli jika nama masih berakhiran .bin atau tanpa ekstensi lewat magic bytes
             if (finalDisplayName.endsWith(".bin", ignoreCase = true) || !finalDisplayName.contains('.')) {
-                val detectedMagicExt = detectArchiveOrDocMagicExtension(tempFile)
+                val detectedMagicExt = DownloadPostProcessor.detectArchiveOrDocMagicExtension(tempFile)
                 if (detectedMagicExt != null) {
                     val stem = if (finalDisplayName.contains('.')) {
                         finalDisplayName.substringBeforeLast('.')
@@ -876,134 +798,51 @@ class DownloadWorker(
                 )
             )
 
-            val savedMediaUri: Uri?
             val candidateUrl = targetUrl.ifBlank { directMediaUrl.orEmpty() }
             val validSourceUrl = if (candidateUrl.startsWith("http://", ignoreCase = true) || candidateUrl.startsWith("https://", ignoreCase = true)) {
                 candidateUrl
             } else null
 
             // Auto-ekstrak arsip .zip jika di dalamnya terdapat video/audio
-            if (finalDisplayName.endsWith(".zip", ignoreCase = true) && !isAudioOnly) {
-                val extractDir = File(
-                    applicationContext.cacheDir,
-                    "zip_extract_${System.currentTimeMillis()}"
-                )
-                val extractedMedia = try {
-                    com.suzu.downloader.util.ZipExtractorHelper.extractMediaFromZip(fileToSave, extractDir)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                if (extractedMedia.isNotEmpty()) {
-                    var firstSavedUri: Uri? = null
-                    var firstDisplayName: String? = null
-                    var firstIsVideo = true
-                    val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
-
-                    extractedMedia.forEachIndexed { idx, entry ->
-                        val epSavedUri: Uri?
-                        val epActualName: String
-                        val epSize = entry.file.length()
-
-                        if (isVault) {
-                            val vaultFile = com.suzu.downloader.data.vault.VaultManager.saveToVault(
-                                context = applicationContext,
-                                sourceFile = entry.file,
-                                desiredName = entry.displayName,
-                            )
-                            epSavedUri = Uri.fromFile(vaultFile)
-                            epActualName = vaultFile.name
-                        } else {
-                            val mUri = mediaStoreManager.saveDownloadedMedia(
-                                tempFile = entry.file,
-                                displayName = entry.displayName,
-                                isVideo = entry.isVideo,
-                                customFolderUri = customFolderUri,
-                                platform = mediaItem.sourcePlatform,
-                                sourceUrl = validSourceUrl,
-                            )
-                            epSavedUri = mUri
-                            epActualName = if (mUri != null) {
-                                mediaStoreManager.queryActualDisplayName(mUri) ?: entry.displayName
-                            } else {
-                                entry.displayName
-                            }
-                        }
-
-                        if (epSavedUri != null) {
-                            if (firstSavedUri == null) {
-                                firstSavedUri = epSavedUri
-                                firstDisplayName = epActualName
-                                firstIsVideo = entry.isVideo
-                            }
-                            val entity = DownloadHistoryEntity(
-                                id = if (idx == 0 && taskId > 0L) taskId else 0L,
-                                fileName = epActualName,
-                                platform = mediaItem.sourcePlatform,
-                                thumbnailUri = if (entry.isVideo) epSavedUri.toString() else mediaItem.thumbnailUri,
-                                mediaUri = epSavedUri.toString(),
-                                isVideo = entry.isVideo,
-                                timestamp = System.currentTimeMillis() + idx,
-                                status = "COMPLETED",
-                                sourceUrl = validSourceUrl,
-                                isAudioOnly = !entry.isVideo,
-                                downloadedBytes = epSize,
-                                totalBytes = epSize,
-                                isVault = isVault,
-                            )
-                            repository.insert(entity)
-                        } else {
-                            entry.file.delete()
-                        }
-                    }
-
-                    fileToSave.delete()
-                    MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
-                    extractDir.deleteRecursively()
-
-                    if (firstSavedUri != null && firstDisplayName != null) {
-                        lastSavedUri = firstSavedUri.toString()
-                        lastDisplayName = firstDisplayName!!
-                        lastIsVideo = firstIsVideo
-                        repository.deletePausedOrFailed(finalDisplayName, targetUrl)
-                        UserPreferencesRepository.setHistoryExplicitlyClearedSync(applicationContext, false)
-                        continue
-                    }
-                } else {
-                    extractDir.deleteRecursively()
-                }
+            val zipResult = DownloadFinalizer.tryFinalizeExtractedZip(
+                context = applicationContext,
+                zipFile = fileToSave,
+                displayName = finalDisplayName,
+                targetUrl = targetUrl,
+                validSourceUrl = validSourceUrl,
+                isAudioOnly = isAudioOnly,
+                isVault = isVault,
+                preferredQuality = preferredQuality,
+                headersJson = headersJson,
+                taskId = taskId,
+                mediaItem = mediaItem,
+                repository = repository,
+                mediaStoreManager = mediaStoreManager,
+            )
+            if (zipResult != null) {
+                lastSavedUri = zipResult.savedUri
+                lastDisplayName = zipResult.actualDisplayName
+                lastIsVideo = zipResult.isVideo
+                continue
             }
 
-            val actualDisplayName: String
-
-            if (isVault) {
-                val vaultFile = com.suzu.downloader.data.vault.VaultManager.saveToVault(
-                    context = applicationContext,
-                    sourceFile = fileToSave,
-                    desiredName = finalDisplayName,
-                )
-                savedMediaUri = Uri.fromFile(vaultFile)
-                actualDisplayName = vaultFile.name
-            } else {
-                val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
-                val mediaUri = mediaStoreManager.saveDownloadedMedia(
-                    tempFile = fileToSave,
-                    displayName = finalDisplayName,
-                    isVideo = finalIsVideo,
-                    customFolderUri = customFolderUri,
-                    platform = mediaItem.sourcePlatform,
-                    sourceUrl = validSourceUrl,
-                )
-                savedMediaUri = mediaUri
-                actualDisplayName = if (mediaUri != null) {
-                    mediaStoreManager.queryActualDisplayName(mediaUri) ?: finalDisplayName
-                } else {
-                    finalDisplayName
-                }
-            }
-
-            if (savedMediaUri == null) {
-                fileToSave.delete()
-                MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+            val singleResult = DownloadFinalizer.finalizeSingleFile(
+                context = applicationContext,
+                fileToSave = fileToSave,
+                finalDisplayName = finalDisplayName,
+                finalIsVideo = finalIsVideo,
+                targetUrl = targetUrl,
+                validSourceUrl = validSourceUrl,
+                isAudioOnly = isAudioOnly,
+                isVault = isVault,
+                preferredQuality = preferredQuality,
+                headersJson = headersJson,
+                taskId = taskId,
+                mediaItem = mediaItem,
+                repository = repository,
+                mediaStoreManager = mediaStoreManager,
+            )
+            if (singleResult == null) {
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "Gagal menyimpan file ke penyimpanan perangkat"
                 recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId, isVault = isVault)
@@ -1011,60 +850,8 @@ class DownloadWorker(
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
 
-            lastSavedUri = savedMediaUri.toString()
-            lastDisplayName = actualDisplayName
-
-            // Bersihkan entri PAUSED atau FAILED yang sebelumnya tersimpan untuk file/URL ini
-            repository.deletePausedOrFailed(actualDisplayName, targetUrl)
-            repository.deletePausedOrFailed(finalDisplayName, targetUrl)
-
-            val fileSizeBytes = if (isVault) {
-                File(savedMediaUri.path.orEmpty()).length()
-            } else {
-                fileToSave.length()
-            }
-            // Prioritaskan URI lokal untuk thumbnail agar video/gambar bisa dimuat instan dan offline
-            val resolvedThumbnailUri = when {
-                finalIsVideo || !isAudioOnly -> lastSavedUri ?: mediaItem.thumbnailUri
-                else -> mediaItem.thumbnailUri
-            }
-
-            // 5. Simpan catatan ke Room Database dengan nama file fisik aktual
-            val historyEntity = DownloadHistoryEntity(
-                id = if (taskId > 0L) taskId else 0L,
-                fileName = actualDisplayName,
-                platform = mediaItem.sourcePlatform,
-                thumbnailUri = resolvedThumbnailUri,
-                mediaUri = lastSavedUri,
-                isVideo = finalIsVideo,
-                timestamp = System.currentTimeMillis(),
-                status = "COMPLETED",
-                sourceUrl = validSourceUrl,
-                isAudioOnly = isAudioOnly,
-                downloadedBytes = fileSizeBytes,
-                totalBytes = fileSizeBytes,
-                preferredQuality = preferredQuality,
-                isVault = isVault,
-                headersJson = headersJson,
-            )
-            repository.insert(historyEntity)
-            if (!isVault && !validSourceUrl.isNullOrBlank()) {
-                com.suzu.downloader.data.local.PersistentHistoryIndex.recordDownload(
-                    fileName = actualDisplayName,
-                    sourceUrl = validSourceUrl,
-                    platform = mediaItem.sourcePlatform
-                )
-                val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(applicationContext)
-                if (!customFolderUri.isNullOrBlank()) {
-                    mediaStoreManager.recordSafDownloadHistory(
-                        treeUriString = customFolderUri,
-                        fileName = actualDisplayName,
-                        sourceUrl = validSourceUrl,
-                        platform = mediaItem.sourcePlatform
-                    )
-                }
-            }
-            UserPreferencesRepository.setHistoryExplicitlyClearedSync(applicationContext, false)
+            lastSavedUri = singleResult.savedUri
+            lastDisplayName = singleResult.actualDisplayName
         }
 
         // Hapus notifikasi proses aktif setelah selesai
@@ -1177,32 +964,6 @@ class DownloadWorker(
             )
         } catch (_: Exception) {}
         QueueOrchestrator.dispatchNext(applicationContext)
-    }
-
-    private fun detectArchiveOrDocMagicExtension(file: File): String? {
-        return try {
-            val header = ByteArray(8)
-            val read = file.inputStream().use { it.read(header) }
-            if (read < 4) return null
-            when {
-                // RAR ("Rar!")
-                header[0] == 0x52.toByte() && header[1] == 0x61.toByte() &&
-                    header[2] == 0x72.toByte() && header[3] == 0x21.toByte() -> "rar"
-                // ZIP ("PK\x03\x04")
-                header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() &&
-                    header[2] == 0x03.toByte() && header[3] == 0x04.toByte() -> "zip"
-                // 7z ("7z\xBC\xAF\x27\x1C")
-                read >= 6 && header[0] == 0x37.toByte() && header[1] == 0x7A.toByte() &&
-                    header[2] == 0xBC.toByte() && header[3] == 0xAF.toByte() &&
-                    header[4] == 0x27.toByte() && header[5] == 0x1C.toByte() -> "7z"
-                // PDF ("%PDF")
-                header[0] == 0x25.toByte() && header[1] == 0x50.toByte() &&
-                    header[2] == 0x44.toByte() && header[3] == 0x46.toByte() -> "pdf"
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
-        }
     }
 
     private fun showToast(message: String) {

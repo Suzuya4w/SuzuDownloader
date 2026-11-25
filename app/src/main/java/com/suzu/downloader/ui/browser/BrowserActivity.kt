@@ -116,6 +116,11 @@ import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.sniffer.SnifferMetadataResolver
 import com.suzu.downloader.sniffer.WebMediaSniffer
+import com.suzu.downloader.ui.browser.BrowserMediaUtils.isSameMediaUrl
+import com.suzu.downloader.ui.browser.BrowserMediaUtils.isWafChallengeUrl
+import com.suzu.downloader.ui.browser.BrowserMediaUtils.openInCustomTabsOrExternal
+import com.suzu.downloader.ui.browser.BrowserMediaUtils.resolveDownloadFileName
+import com.suzu.downloader.ui.browser.BrowserMediaUtils.selectBetterMediaTitle
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
@@ -172,7 +177,10 @@ fun BrowserScreen(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    val adblockManager = remember { BraveAdblockManager.getInstance(context) }
+    val adblockManager = remember {
+        (context.applicationContext as? com.suzu.downloader.SuzuApplication)?.container?.adblockManager
+            ?: BraveAdblockManager.getInstance(context)
+    }
     val userAgentRef = remember { java.util.concurrent.atomic.AtomicReference("") }
 
     // Multi-Tab State
@@ -1401,166 +1409,19 @@ fun BrowserScreen(
     }
 
     pendingSslPrompt?.let { (host, handler) ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = {
+        SslErrorWarningDialog(
+            host = host,
+            onProceed = {
+                if (host.isNotBlank() && !trustedSslHosts.contains(host)) {
+                    trustedSslHosts.add(host)
+                }
+                handler.proceed()
+                pendingSslPrompt = null
+            },
+            onCancel = {
                 handler.cancel()
                 pendingSslPrompt = null
             },
-            title = { Text(stringResource(R.string.ssl_error_dialog_title)) },
-            text = { Text(stringResource(R.string.ssl_error_dialog_message, host)) },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        if (host.isNotBlank() && !trustedSslHosts.contains(host)) {
-                            trustedSslHosts.add(host)
-                        }
-                        handler.proceed()
-                        pendingSslPrompt = null
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.ssl_error_proceed),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        handler.cancel()
-                        pendingSslPrompt = null
-                    }
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
         )
     }
-}
-
-private fun openInCustomTabsOrExternal(context: Context, url: String) {
-    try {
-        val uri = android.net.Uri.parse(url)
-        val preferredPackages = listOf(
-            "com.brave.browser",
-            "com.android.chrome",
-            "com.chrome.beta",
-            "org.mozilla.firefox",
-        )
-        val customTabsPackage = CustomTabsClient.getPackageName(context, preferredPackages, false)
-        val customTabsIntent = CustomTabsIntent.Builder()
-            .setShowTitle(true)
-            .build()
-        if (!customTabsPackage.isNullOrBlank()) {
-            customTabsIntent.intent.setPackage(customTabsPackage)
-        }
-        customTabsIntent.launchUrl(context, uri)
-    } catch (_: Exception) {
-        try {
-            val externalIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(externalIntent)
-        } catch (_: Exception) {
-            Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
-        }
-    }
-}
-
-private fun isWafChallengeUrl(url: String): Boolean = BraveAdblockManager.isChallengeUrl(url)
-
-private fun isSameMediaUrl(url1: String, url2: String): Boolean {
-    if (url1.equals(url2, ignoreCase = true)) return true
-
-    val u1 = url1.substringBefore('?').substringBefore('#').trimEnd('/')
-    val u2 = url2.substringBefore('?').substringBefore('#').trimEnd('/')
-    if (u1.equals(u2, ignoreCase = true)) return true
-
-    // Cek pola /d/<token> (mp4upload, dll)
-    if (u1.contains("/d/") && u2.contains("/d/")) {
-        val id1 = u1.substringAfter("/d/").substringBefore('/')
-        val id2 = u2.substringAfter("/d/").substringBefore('/')
-        if (id1.isNotBlank() && id2.isNotBlank() && id1.equals(id2, ignoreCase = true)) {
-            return true
-        }
-    }
-
-    // Cek nama berkas jika pada host yang identik
-    val file1 = u1.substringAfterLast('/')
-    val file2 = u2.substringAfterLast('/')
-    if (file1.isNotBlank() && file1.contains('.') && file1.equals(file2, ignoreCase = true)) {
-        try {
-            val host1 = java.net.URI(u1).host?.removePrefix("www.")
-            val host2 = java.net.URI(u2).host?.removePrefix("www.")
-            if (host1 != null && host2 != null) {
-                val domain1 = host1.split('.').takeLast(2).joinToString(".")
-                val domain2 = host2.split('.').takeLast(2).joinToString(".")
-                if (domain1.equals(domain2, ignoreCase = true)) return true
-            }
-        } catch (_: Exception) {}
-    }
-    return false
-}
-
-private fun selectBetterMediaTitle(existingTitle: String, newTitle: String): String {
-    val t1 = existingTitle.trim()
-    val t2 = newTitle.trim()
-    if (t1.isBlank()) return t2
-    if (t2.isBlank()) return t1
-
-    fun isGenericSiteTitle(t: String): Boolean {
-        val low = t.lowercase()
-        return low.contains("mp4upload") ||
-                low.contains("easy way to backup") ||
-                low.contains("streamtape") ||
-                low.contains("doodstream") ||
-                low.contains("watch video") ||
-                low.contains("cloud storage") ||
-                low.contains("file host") ||
-                low.contains("download video") ||
-                low.startsWith("http://") ||
-                low.startsWith("https://") ||
-                low.startsWith("media_")
-    }
-
-    val t1Generic = isGenericSiteTitle(t1)
-    val t2Generic = isGenericSiteTitle(t2)
-
-    if (t1Generic && !t2Generic) return t2
-    if (!t1Generic && t2Generic) return t1
-
-    val t1HasTags = t1.contains('[') || t1.contains(']') || t1.contains(".mp4", ignoreCase = true) || t1.contains(" - ")
-    val t2HasTags = t2.contains('[') || t2.contains(']') || t2.contains(".mp4", ignoreCase = true) || t2.contains(" - ")
-    if (t2HasTags && !t1HasTags) return t2
-    if (t1HasTags && !t2HasTags) return t1
-
-    return if (t2.length > t1.length) t2 else t1
-}
-
-private fun resolveDownloadFileName(
-    downloadUrl: String,
-    contentDisposition: String?,
-    mimeType: String?,
-    pageTitle: String?,
-): String {
-    val parsedCd = com.suzu.downloader.scraper.DirectLinkScraper.parseContentDisposition(contentDisposition)
-    val initialName = if (!parsedCd.isNullOrBlank()) {
-        parsedCd
-    } else {
-        URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
-    }
-
-    if (!initialName.endsWith(".bin", ignoreCase = true)) {
-        return initialName
-    }
-
-    val knownRealExts = listOf("rar", "zip", "7z", "mkv", "mp4", "webm", "avi", "mov", "mp3", "m4a", "flac", "ogg", "pdf", "apk")
-    val pageLow = pageTitle.orEmpty().lowercase()
-    val urlLow = downloadUrl.lowercase()
-    for (ext in knownRealExts) {
-        if (Regex("""\.$ext(?:\b|$)""").containsMatchIn(pageLow) || urlLow.contains(".$ext")) {
-            return initialName.substringBeforeLast('.') + ".$ext"
-        }
-    }
-    return initialName
 }

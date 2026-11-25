@@ -46,7 +46,12 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_INITIAL_PLAYLIST_INDEX = "extra_initial_playlist_index"
         const val EXTRA_IS_VAULT = "extra_is_vault"
 
-        private val pendingLocalPlaylistRef = java.util.concurrent.atomic.AtomicReference<List<MediaSlide>>(emptyList())
+        private val fallbackPlaylistStore = LocalPlaylistStore()
+
+        private fun resolvePlaylistStore(context: Context): LocalPlaylistStore {
+            val app = context.applicationContext as? com.suzu.downloader.SuzuApplication
+            return app?.container?.localPlaylistStore ?: fallbackPlaylistStore
+        }
 
         fun start(context: Context, item: DownloadHistoryItem) {
             val mainActivity = context.findMainActivity()
@@ -128,7 +133,7 @@ class MediaViewerActivity : ComponentActivity() {
                 mainActivity.openLocalPlaylistInViewer(slides, initialIndex)
                 return
             }
-            pendingLocalPlaylistRef.set(slides)
+            resolvePlaylistStore(context).setPendingPlaylist(slides)
             val safeIdx = initialIndex.coerceIn(0, slides.lastIndex)
             val initialSlide = slides[safeIdx]
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
@@ -232,7 +237,7 @@ class MediaViewerActivity : ComponentActivity() {
         initialIndexState = 0
 
         if (isLocalPlaylistMode) {
-            val localSlides = pendingLocalPlaylistRef.getAndSet(emptyList())
+            val localSlides = resolvePlaylistStore(this).consumePendingPlaylist()
             if (localSlides.isNotEmpty()) {
                 slidesState = localSlides
                 initialIndexState = initialPlaylistIndex.coerceIn(0, (localSlides.size - 1).coerceAtLeast(0))

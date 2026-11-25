@@ -1452,10 +1452,11 @@ class HomeViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val application = (this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as SuzuApplication)
+                val container = application.container
                 HomeViewModel(
-                    downloadRepository = application.downloadRepository,
+                    downloadRepository = container.downloadRepository,
                     application = application,
-                    preferencesRepository = application.userPreferencesRepository,
+                    preferencesRepository = container.userPreferencesRepository,
                 )
             }
         }

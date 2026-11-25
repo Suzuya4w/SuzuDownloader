@@ -12,7 +12,7 @@ import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 @Database(
     entities = [DownloadHistoryEntity::class],
     version = 6,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadHistoryDao(): DownloadHistoryDao
@@ -70,7 +70,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "suzu_downloader.db",
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                 INSTANCE = instance
                 instance

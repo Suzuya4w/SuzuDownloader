@@ -1928,83 +1928,24 @@ fun HomeScreen(
     }
 
     itemToExportFromVault?.let { item ->
-        AlertDialog(
-            onDismissRequest = { itemToExportFromVault = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.CloudUpload,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+        VaultExportConfirmDialog(
+            item = item,
+            onDismiss = { itemToExportFromVault = null },
+            onConfirm = { toExport ->
+                itemToExportFromVault = null
+                onExportFromVault(toExport)
             },
-            title = {
-                Text(
-                    text = stringResource(R.string.vault_export_confirm_title),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.vault_export_confirm_msg, item.fileName),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val toExport = item
-                        itemToExportFromVault = null
-                        onExportFromVault(toExport)
-                    }
-                ) {
-                    Text(stringResource(R.string.vault_action_export_gallery))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { itemToExportFromVault = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
         )
     }
 
     itemToDeleteFromVault?.let { item ->
-        AlertDialog(
-            onDismissRequest = { itemToDeleteFromVault = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                )
+        VaultDeleteConfirmDialog(
+            item = item,
+            onDismiss = { itemToDeleteFromVault = null },
+            onConfirm = { toDelete ->
+                itemToDeleteFromVault = null
+                onDeleteVaultItem(toDelete)
             },
-            title = {
-                Text(
-                    text = stringResource(R.string.vault_delete_confirm_title),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-            text = { Text(stringResource(R.string.vault_delete_confirm_msg)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val toDelete = item
-                        itemToDeleteFromVault = null
-                        onDeleteVaultItem(toDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text(stringResource(R.string.delete_history_item))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { itemToDeleteFromVault = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
         )
     }
 
@@ -2039,101 +1980,17 @@ fun HomeScreen(
     }
 
     if (showLocalMediaOptionsDialog) {
-        AlertDialog(
-            onDismissRequest = { showLocalMediaOptionsDialog = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.VideoLibrary,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+        LocalMediaPickerDialog(
+            onDismiss = { showLocalMediaOptionsDialog = false },
+            onPickFile = {
+                showLocalMediaOptionsDialog = false
+                openLocalMediaLauncher.launch(
+                    arrayOf("video/*", "audio/*", "application/zip", "application/x-zip-compressed")
                 )
             },
-            title = {
-                Text(
-                    text = stringResource(R.string.local_media_dialog_title),
-                    fontWeight = FontWeight.Bold,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        onClick = {
-                            showLocalMediaOptionsDialog = false
-                            openLocalMediaLauncher.launch(
-                                arrayOf("video/*", "audio/*", "application/zip", "application/x-zip-compressed")
-                            )
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Movie,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.local_media_option_file),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.local_media_option_file_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            showLocalMediaOptionsDialog = false
-                            openLocalFolderLauncher.launch(null)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.local_media_option_folder),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = stringResource(R.string.local_media_option_folder_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showLocalMediaOptionsDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+            onPickFolder = {
+                showLocalMediaOptionsDialog = false
+                openLocalFolderLauncher.launch(null)
             },
         )
     }
