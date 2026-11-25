@@ -85,7 +85,7 @@ object HistoryBackupManager {
             } ?: return@withContext Result.failure(Exception("Gagal membuka InputStream dari $sourceUri"))
 
             val rootArray = JSONArray(jsonString)
-            var restoredCount = 0
+            val entitiesToInsert = mutableListOf<DownloadHistoryEntity>()
 
             for (i in 0 until rootArray.length()) {
                 val obj = rootArray.optJSONObject(i) ?: continue
@@ -122,11 +122,14 @@ object HistoryBackupManager {
                     parentTaskId = obj.optLong("parentTaskId", 0L).takeIf { it > 0L },
                 )
 
-                dao.insert(entity)
-                restoredCount++
+                entitiesToInsert.add(entity)
             }
 
-            Result.success(restoredCount)
+            if (entitiesToInsert.isNotEmpty()) {
+                dao.insertAll(entitiesToInsert.sortedByDescending { it.timestamp })
+            }
+
+            Result.success(entitiesToInsert.size)
         } catch (e: Exception) {
             Result.failure(e)
         }

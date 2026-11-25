@@ -35,7 +35,7 @@ object NetworkClientProvider {
         private set
 
     @Volatile
-    var browserClient: OkHttpClient = buildClient(isDownload = false, currentConfig, enableRetry = false)
+    var browserClient: OkHttpClient = buildClient(isDownload = false, currentConfig, enableRetry = false, useCookieJar = false)
         private set
 
     @Volatile
@@ -50,11 +50,11 @@ object NetworkClientProvider {
         currentConfig = config
         BandwidthLimiter.global.maxBytesPerSecond = config.speedLimitBytesPerSec
         defaultClient = buildClient(isDownload = false, config)
-        browserClient = buildClient(isDownload = false, config, enableRetry = false)
+        browserClient = buildClient(isDownload = false, config, enableRetry = false, useCookieJar = false)
         downloadClient = buildClient(isDownload = true, config)
     }
 
-    private fun buildClient(isDownload: Boolean, config: NetworkConfig, enableRetry: Boolean = !isDownload): OkHttpClient {
+    private fun buildClient(isDownload: Boolean, config: NetworkConfig, enableRetry: Boolean = !isDownload, useCookieJar: Boolean = true): OkHttpClient {
         val connectTimeoutSec = if (isDownload) 20L else 15L
         val readTimeoutSec = if (isDownload) 60L else 30L
         val writeTimeoutSec = if (isDownload) 60L else 30L
@@ -65,7 +65,7 @@ object NetworkClientProvider {
             .writeTimeout(writeTimeoutSec, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .cookieJar(cookieJar)
+            .cookieJar(if (useCookieJar) cookieJar else okhttp3.CookieJar.NO_COOKIES)
             .addInterceptor(UserAgentInterceptor())
 
         if (enableRetry) {

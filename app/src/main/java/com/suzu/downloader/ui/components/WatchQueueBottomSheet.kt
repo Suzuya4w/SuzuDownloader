@@ -5,12 +5,22 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,6 +50,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
@@ -72,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +96,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -95,6 +110,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
@@ -464,7 +480,16 @@ fun WatchQueueBottomSheet(
                     )
                 }
             } else {
+                val listState = rememberLazyListState()
+                var draggedItemKey by remember { mutableStateOf<String?>(null) }
+                var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+                var deletingIds by remember { mutableStateOf(setOf<String>()) }
+                val canReorder = queuedItems.size > 1
+                val haptic = LocalHapticFeedback.current
+
                 LazyColumn(
+                    state = listState,
+                    userScrollEnabled = draggedItemKey == null,
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -472,7 +497,42 @@ fun WatchQueueBottomSheet(
                         items = queuedItems,
                         key = { _, item -> item.id },
                     ) { index, item ->
-                        val haptic = LocalHapticFeedback.current
+                        val isDragging = draggedItemKey == item.id
+                        val isDeleting = item.id in deletingIds
+
+                        fun handleVerticalDragStep(dragAmount: Float) {
+                            draggingOffsetY += dragAmount
+                            val visibleItems = listState.layoutInfo.visibleItemsInfo
+                            val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
+                            val currentIdx = currentInfo.index
+                            val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                            val targetInfo = if (draggingOffsetY > 0f) {
+                                visibleItems.firstOrNull { info ->
+                                    info.index == currentIdx + 1 &&
+                                        draggedCenterY > info.offset + info.size / 2f
+                                }
+                            } else if (draggingOffsetY < 0f) {
+                                visibleItems.firstOrNull { info ->
+                                    info.index == currentIdx - 1 &&
+                                        draggedCenterY < info.offset + info.size / 2f
+                                }
+                            } else null
+
+                            if (targetInfo != null) {
+                                val targetIdx = targetInfo.index
+                                val stepDelta = if (targetIdx > currentIdx) {
+                                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                } else {
+                                    targetInfo.offset - currentInfo.offset
+                                }
+                                if (StreamPlaylistRepository.moveItem(currentIdx, targetIdx)) {
+                                    draggingOffsetY -= stepDelta
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        }
+
                         @Suppress("DEPRECATION")
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
@@ -524,7 +584,12 @@ fun WatchQueueBottomSheet(
 
                         // Predictive Back gesture animation (sensasi ketarik / elastis dengan spring physics)
                         val cardScale by animateFloatAsState(
-                            targetValue = if (isPastThreshold) 0.90f else if (isSwiping) 0.96f else 1f,
+                            targetValue = when {
+                                isDragging -> 1.02f
+                                isPastThreshold -> 0.90f
+                                isSwiping -> 0.96f
+                                else -> 1f
+                            },
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMediumLow,
@@ -537,100 +602,189 @@ fun WatchQueueBottomSheet(
                             label = "card_corner",
                         )
 
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            enableDismissFromStartToEnd = false,
-                            enableDismissFromEndToStart = true,
-                            backgroundContent = {
-                                val color = if (isPastThreshold) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else if (isSwiping) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                                } else {
-                                    Color.Transparent
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(color)
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    if (isSwiping) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = stringResource(R.string.delete_history_item),
-                                            tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                                rotationZ = iconRotation
-                                            },
-                                        )
+                        val itemModifier = if (isDragging) {
+                            Modifier.zIndex(1f)
+                        } else {
+                            Modifier.animateItem(
+                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                fadeOutSpec = tween(220),
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                        }
+
+                        val dragHandleModifier = if (canReorder) {
+                            Modifier.pointerInput(item.id) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    draggedItemKey = item.id
+                                    draggingOffsetY = 0f
+
+                                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                                        change.consume()
+                                        handleVerticalDragStep(overSlop)
                                     }
-                                }
-                            },
-                        ) {
-                            Box(
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = cardScale
-                                    scaleY = cardScale
-                                    clip = true
-                                    shape = RoundedCornerShape(cardCornerRadius)
-                                }
-                            ) {
-                                WatchQueueItemCard(
-                                    index = index,
-                                    totalCount = queuedItems.size,
-                                    item = item,
-                                    onPlayItem = {
-                                        MediaViewerActivity.startPlaylist(context, initialIndex = index)
-                                        onDismissRequest()
-                                    },
-                                    onRemoveItem = {
-                                        StreamPlaylistRepository.removeItem(item.id)
-                                        Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
-                                    },
-                                    onMoveUp = {
-                                        StreamPlaylistRepository.moveUp(index)
-                                    },
-                                    onMoveDown = {
-                                        StreamPlaylistRepository.moveDown(index)
-                                    },
-                                    onDownloadItem = {
-                                        coroutineScope.launch {
-                                            try {
-                                                QueueOrchestrator.enqueue(
-                                                    context = context,
-                                                    url = item.pageUrl.ifBlank { item.url },
-                                                    isAudioOnly = !item.isVideo,
-                                                    customTitle = item.title,
-                                                    directMediaUrl = item.url,
-                                                    thumbnailUri = item.thumbnailUri,
-                                                    preferredQuality = item.quality,
-                                                    headersJson = item.headersJson,
-                                                )
-                                                Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
-                                            } catch (e: Exception) {
-                                                Toast.makeText(context, "Gagal mengunduh: ${e.message}", Toast.LENGTH_SHORT).show()
-                                            }
+                                    if (drag != null) {
+                                        verticalDrag(drag.id) { change ->
+                                            val dragAmount = change.positionChange().y
+                                            change.consume()
+                                            handleVerticalDragStep(dragAmount)
                                         }
+                                    }
+                                    draggedItemKey = null
+                                    draggingOffsetY = 0f
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+
+                        val longPressCardDragModifier = if (canReorder) {
+                            Modifier.pointerInput(item.id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        draggedItemKey = item.id
+                                        draggingOffsetY = 0f
                                     },
-                                    onOpenSourcePage = {
-                                        if (item.pageUrl.isNotBlank()) {
-                                            val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(intent)
-                                        }
+                                    onDragEnd = {
+                                        draggedItemKey = null
+                                        draggingOffsetY = 0f
                                     },
-                                    onCopyUrl = {
-                                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cb?.setPrimaryClip(ClipData.newPlainText("Stream URL", item.url))
-                                        Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                    onDragCancel = {
+                                        draggedItemKey = null
+                                        draggingOffsetY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        handleVerticalDragStep(dragAmount.y)
                                     },
                                 )
+                            }
+                        } else {
+                            Modifier
+                        }
+
+                        AnimatedVisibility(
+                            visible = !isDeleting,
+                            modifier = itemModifier,
+                            exit = shrinkVertically(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
+                                targetOffsetX = { -it / 2 },
+                                animationSpec = tween(220),
+                            ),
+                        ) {
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                enableDismissFromStartToEnd = false,
+                                enableDismissFromEndToStart = draggedItemKey == null,
+                                backgroundContent = {
+                                    val color = if (isPastThreshold) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else if (isSwiping) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(color)
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = Alignment.CenterEnd,
+                                    ) {
+                                        if (isSwiping) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = stringResource(R.string.delete_history_item),
+                                                tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                    rotationZ = iconRotation
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
+                            ) {
+                                Box(
+                                    modifier = longPressCardDragModifier.graphicsLayer {
+                                        translationY = if (isDragging) draggingOffsetY else 0f
+                                        scaleX = cardScale
+                                        scaleY = cardScale
+                                        clip = true
+                                        shape = RoundedCornerShape(cardCornerRadius)
+                                    }
+                                ) {
+                                    WatchQueueItemCard(
+                                        index = index,
+                                        totalCount = queuedItems.size,
+                                        item = item,
+                                        showDragHandle = canReorder,
+                                        dragHandleModifier = dragHandleModifier,
+                                        onPlayItem = {
+                                            MediaViewerActivity.startPlaylist(context, initialIndex = index)
+                                            onDismissRequest()
+                                        },
+                                        onRemoveItem = {
+                                            if (item.id !in deletingIds) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                deletingIds = deletingIds + item.id
+                                                coroutineScope.launch {
+                                                    kotlinx.coroutines.delay(220L)
+                                                    StreamPlaylistRepository.removeItem(item.id)
+                                                    deletingIds = deletingIds - item.id
+                                                    Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onMoveUp = {
+                                            StreamPlaylistRepository.moveUp(index)
+                                        },
+                                        onMoveDown = {
+                                            StreamPlaylistRepository.moveDown(index)
+                                        },
+                                        onDownloadItem = {
+                                            coroutineScope.launch {
+                                                try {
+                                                    QueueOrchestrator.enqueue(
+                                                        context = context,
+                                                        url = item.pageUrl.ifBlank { item.url },
+                                                        isAudioOnly = !item.isVideo,
+                                                        customTitle = item.title,
+                                                        directMediaUrl = item.url,
+                                                        thumbnailUri = item.thumbnailUri,
+                                                        preferredQuality = item.quality,
+                                                        headersJson = item.headersJson,
+                                                    )
+                                                    Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(context, "Gagal mengunduh: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onOpenSourcePage = {
+                                            if (item.pageUrl.isNotBlank()) {
+                                                val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(intent)
+                                            }
+                                        },
+                                        onCopyUrl = {
+                                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cb?.setPrimaryClip(ClipData.newPlainText("Stream URL", item.url))
+                                            Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -645,6 +799,8 @@ private fun WatchQueueItemCard(
     index: Int,
     totalCount: Int,
     item: SniffedMediaItem,
+    showDragHandle: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
     onPlayItem: () -> Unit,
     onRemoveItem: () -> Unit,
     onMoveUp: () -> Unit,
@@ -773,8 +929,26 @@ private fun WatchQueueItemCard(
                             }
                         }
 
-                        // Tombol Reorder Urutan (Atas / Bawah) & Hapus
+                        // Tombol Reorder Urutan (Drag Handle, Atas / Bawah) & Hapus
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (showDragHandle) {
+                                Box(
+                                    modifier = dragHandleModifier
+                                        .size(width = 34.dp, height = 26.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = stringResource(R.string.sniffer_drag_reorder),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(2.dp))
+                            }
+
                             IconButton(
                                 onClick = onMoveUp,
                                 enabled = index > 0,

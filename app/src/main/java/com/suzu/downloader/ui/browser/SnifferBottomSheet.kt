@@ -4,13 +4,22 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +94,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,10 +130,21 @@ fun SnifferBottomSheet(
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var deletingIds by remember { mutableStateOf(setOf<String>()) }
 
-    fun performDeleteItem(index: Int, item: SniffedMediaItem) {
+    fun performDeleteItem(index: Int, item: SniffedMediaItem, withExitAnim: Boolean = false) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        onDeleteItem(item)
+        if (withExitAnim) {
+            if (item.id in deletingIds) return
+            deletingIds = deletingIds + item.id
+            coroutineScope.launch {
+                kotlinx.coroutines.delay(220L)
+                onDeleteItem(item)
+                deletingIds = deletingIds - item.id
+            }
+        } else {
+            onDeleteItem(item)
+        }
         if (onRestoreItem != null) {
             undoJob?.cancel()
             undoJob = coroutineScope.launch {
@@ -319,18 +340,52 @@ fun SnifferBottomSheet(
 
                     LazyColumn(
                         state = listState,
+                        userScrollEnabled = draggedItemKey == null,
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                             val isQueued = queuedItems.any { it.url == item.url }
                             val isDragging = draggedItemKey == item.id
+                            val isDeleting = item.id in deletingIds
+
+                            fun handleVerticalDragStep(dragAmount: Float) {
+                                draggingOffsetY += dragAmount
+                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
+                                val currentIdx = currentInfo.index
+                                val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                                val targetInfo = if (draggingOffsetY > 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx + 1 &&
+                                            draggedCenterY > info.offset + info.size / 2f
+                                    }
+                                } else if (draggingOffsetY < 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx - 1 &&
+                                            draggedCenterY < info.offset + info.size / 2f
+                                    }
+                                } else null
+
+                                if (targetInfo != null) {
+                                    val targetIdx = targetInfo.index
+                                    val stepDelta = if (targetIdx > currentIdx) {
+                                        (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                    } else {
+                                        targetInfo.offset - currentInfo.offset
+                                    }
+                                    currentOnMoveItem?.invoke(currentIdx, targetIdx)
+                                    draggingOffsetY -= stepDelta
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
 
                             @Suppress("DEPRECATION")
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = { value ->
                                     if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        performDeleteItem(index, item)
+                                        performDeleteItem(index, item, withExitAnim = false)
                                         true
                                     } else false
                                 },
@@ -393,12 +448,47 @@ fun SnifferBottomSheet(
                             val itemModifier = if (isDragging) {
                                 Modifier.zIndex(1f)
                             } else {
-                                Modifier.animateItem()
+                                Modifier.animateItem(
+                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeOutSpec = tween(220),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                )
                             }
 
                             val dragHandleModifier = if (canReorder) {
                                 Modifier.pointerInput(item.id) {
-                                    detectVerticalDragGestures(
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        draggedItemKey = item.id
+                                        draggingOffsetY = 0f
+
+                                        val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                                            change.consume()
+                                            handleVerticalDragStep(overSlop)
+                                        }
+                                        if (drag != null) {
+                                            verticalDrag(drag.id) { change ->
+                                                val dragAmount = change.positionChange().y
+                                                change.consume()
+                                                handleVerticalDragStep(dragAmount)
+                                            }
+                                        }
+                                        draggedItemKey = null
+                                        draggingOffsetY = 0f
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+
+                            val longPressCardDragModifier = if (canReorder) {
+                                Modifier.pointerInput(item.id) {
+                                    detectDragGesturesAfterLongPress(
                                         onDragStart = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             draggedItemKey = item.id
@@ -412,39 +502,9 @@ fun SnifferBottomSheet(
                                             draggedItemKey = null
                                             draggingOffsetY = 0f
                                         },
-                                        onVerticalDrag = { change, dragAmount ->
+                                        onDrag = { change, dragAmount ->
                                             change.consume()
-                                            draggingOffsetY += dragAmount
-
-                                            val visibleItems = listState.layoutInfo.visibleItemsInfo
-                                            val currentInfo = visibleItems.firstOrNull { it.key == item.id }
-                                                ?: return@detectVerticalDragGestures
-                                            val currentIdx = currentInfo.index
-                                            val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
-
-                                            val targetInfo = if (dragAmount > 0f || draggingOffsetY > 0f) {
-                                                visibleItems.firstOrNull { info ->
-                                                    info.index == currentIdx + 1 &&
-                                                        draggedCenterY > info.offset + info.size / 2f
-                                                }
-                                            } else {
-                                                visibleItems.firstOrNull { info ->
-                                                    info.index == currentIdx - 1 &&
-                                                        draggedCenterY < info.offset + info.size / 2f
-                                                }
-                                            }
-
-                                            if (targetInfo != null) {
-                                                val targetIdx = targetInfo.index
-                                                val stepDelta = if (targetIdx > currentIdx) {
-                                                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
-                                                } else {
-                                                    targetInfo.offset - currentInfo.offset
-                                                }
-                                                currentOnMoveItem?.invoke(currentIdx, targetIdx)
-                                                draggingOffsetY -= stepDelta
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
+                                            handleVerticalDragStep(dragAmount.y)
                                         },
                                     )
                                 }
@@ -452,68 +512,78 @@ fun SnifferBottomSheet(
                                 Modifier
                             }
 
-                            SwipeToDismissBox(
-                                state = dismissState,
+                            AnimatedVisibility(
+                                visible = !isDeleting,
                                 modifier = itemModifier,
-                                enableDismissFromStartToEnd = false,
-                                enableDismissFromEndToStart = draggedItemKey == null,
-                                backgroundContent = {
-                                    val color = if (isPastThreshold) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else if (isSwiping) {
-                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(color)
-                                            .padding(horizontal = 20.dp),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        if (isSwiping) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = stringResource(R.string.delete_history_item),
-                                                tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
-                                                    rotationZ = iconRotation
-                                                },
-                                            )
-                                        }
-                                    }
-                                },
+                                exit = shrinkVertically(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
+                                    targetOffsetX = { -it / 2 },
+                                    animationSpec = tween(220),
+                                ),
                             ) {
-                                Box(
-                                    modifier = Modifier.graphicsLayer {
-                                        translationY = if (isDragging) draggingOffsetY else 0f
-                                        scaleX = cardScale
-                                        scaleY = cardScale
-                                        clip = true
-                                        shape = RoundedCornerShape(cardCornerRadius)
-                                    }
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    enableDismissFromStartToEnd = false,
+                                    enableDismissFromEndToStart = draggedItemKey == null,
+                                    backgroundContent = {
+                                        val color = if (isPastThreshold) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else if (isSwiping) {
+                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(color)
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = Alignment.CenterEnd,
+                                        ) {
+                                            if (isSwiping) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = stringResource(R.string.delete_history_item),
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                        rotationZ = iconRotation
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
                                 ) {
-                                    SniffedItemCard(
-                                        item = item,
-                                        isQueued = isQueued,
-                                        showDragHandle = canReorder,
-                                        dragHandleModifier = dragHandleModifier,
-                                        onDownload = { saveToVault ->
-                                            onDownload(item, saveToVault)
-                                        },
-                                        onCopyUrl = {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
-                                            Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
-                                        },
-                                        onDelete = {
-                                            performDeleteItem(index, item)
-                                        },
-                                    )
+                                    Box(
+                                        modifier = longPressCardDragModifier.graphicsLayer {
+                                            translationY = if (isDragging) draggingOffsetY else 0f
+                                            scaleX = cardScale
+                                            scaleY = cardScale
+                                            clip = true
+                                            shape = RoundedCornerShape(cardCornerRadius)
+                                        }
+                                    ) {
+                                        SniffedItemCard(
+                                            item = item,
+                                            isQueued = isQueued,
+                                            showDragHandle = canReorder,
+                                            dragHandleModifier = dragHandleModifier,
+                                            onDownload = { saveToVault ->
+                                                onDownload(item, saveToVault)
+                                            },
+                                            onCopyUrl = {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
+                                                Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                            },
+                                            onDelete = {
+                                                performDeleteItem(index, item, withExitAnim = true)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -686,18 +756,19 @@ private fun SniffedItemCard(
                             if (showDragHandle) {
                                 Box(
                                     modifier = dragHandleModifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(6.dp)),
+                                        .size(width = 38.dp, height = 30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DragHandle,
                                         contentDescription = stringResource(R.string.sniffer_drag_reorder),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(2.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
 
                             IconButton(

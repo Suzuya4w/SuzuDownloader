@@ -108,7 +108,9 @@ data class MediaFileInfo(
 fun FileInfoBottomSheet(
     item: DownloadHistoryItem,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -136,7 +138,9 @@ fun FileInfoBottomSheet(
 fun FileInfoBottomSheet(
     slide: MediaSlide,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
@@ -173,7 +177,9 @@ fun FileInfoBottomSheet(
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
+    ),
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -200,6 +206,8 @@ fun FileInfoBottomSheet(
     var showMoveToVaultConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
 
     LaunchedEffect(fileName, mediaUri) {
+        // Beri jeda singkat agar animasi buka sheet setengah layar selesai tanpa memicu bounce tinggi layout
+        kotlinx.coroutines.delay(240L)
         val updated = extractMediaFileInfo(
             context = context,
             fileName = fileName,

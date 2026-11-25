@@ -291,16 +291,20 @@ class SettingsViewModel(
             if (application == null) return@launch
             val mediaStoreManager = MediaStoreManager(application)
             val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
-            var restoredCount = 0
+                .sortedByDescending { it.timestamp }
+            val itemsToInsert = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
             for (file in existingOnDisk) {
                 if (!downloadRepository.existsByFileName(file.fileName)) {
                     val restoredUrl = DownloadFormatUtils.resolveUrlFromFileName(file.fileName)
                         ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
                     val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
-                    downloadRepository.insert(fileToInsert)
-                    restoredCount++
+                    itemsToInsert.add(fileToInsert)
                 }
             }
+            if (itemsToInsert.isNotEmpty()) {
+                downloadRepository.insertAll(itemsToInsert)
+            }
+            val restoredCount = itemsToInsert.size
             UserPreferencesRepository.setInitialScanDoneSync(application, true)
             UserPreferencesRepository.setHistoryExplicitlyClearedSync(application, false)
             val msg = if (restoredCount > 0) {

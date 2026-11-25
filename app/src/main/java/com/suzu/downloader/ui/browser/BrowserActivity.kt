@@ -96,10 +96,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.suzu.downloader.R
 import com.suzu.downloader.adblock.BraveAdblockManager
+import com.suzu.downloader.data.model.AppProxyType
+import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
@@ -307,8 +310,16 @@ fun BrowserScreen(
                 javaScriptCanOpenWindowsAutomatically = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                userAgentString = userAgentString.replace("; wv", "")
+                userAgentString = userAgentString
+                    .replace("; wv", "")
+                    .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
                 userAgentRef.set(userAgentString)
+            }
+
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                try {
+                    WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+                } catch (_: Throwable) {}
             }
 
             addJavascriptInterface(
@@ -609,8 +620,12 @@ fun BrowserScreen(
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
 
-                        // 3. Gunakan OkHttp DoH untuk menembus sensor ISP
-                        if (method.equals("GET", ignoreCase = true) &&
+                        // 3. Gunakan OkHttp DoH/Proxy hanya jika DoH atau Proxy kustom aktif; jika SYSTEM tanpa proxy biarkan Chromium native
+                        val netConfig = NetworkClientProvider.currentConfig
+                        val shouldUseOkHttp = netConfig.dohMode != DohMode.SYSTEM ||
+                            (netConfig.proxyType != AppProxyType.NONE && netConfig.proxyHost.isNotBlank())
+                        if (shouldUseOkHttp &&
+                            method.equals("GET", ignoreCase = true) &&
                             (reqUrl.startsWith("http://", ignoreCase = true) || reqUrl.startsWith("https://", ignoreCase = true))
                         ) {
                             val dohResponse = executeWithOkHttp(
@@ -1066,9 +1081,29 @@ private fun executeWithOkHttp(
         request.requestHeaders?.forEach { (key, value) ->
             if (!key.equals("Accept-Encoding", ignoreCase = true) &&
                 !key.equals("If-None-Match", ignoreCase = true) &&
-                !key.equals("If-Modified-Since", ignoreCase = true)
+                !key.equals("If-Modified-Since", ignoreCase = true) &&
+                !key.equals("X-Requested-With", ignoreCase = true)
             ) {
                 reqBuilder.header(key, value)
+            }
+        }
+
+        // Lengkapi header standar browser pada main_frame/sub_frame agar tidak ditolak WAF/HAProxy
+        if (request.isForMainFrame) {
+            val hasAccept = request.requestHeaders?.keys?.any { it.equals("Accept", ignoreCase = true) } == true
+            if (!hasAccept) {
+                reqBuilder.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            }
+            val hasUpgrade = request.requestHeaders?.keys?.any { it.equals("Upgrade-Insecure-Requests", ignoreCase = true) } == true
+            if (!hasUpgrade) {
+                reqBuilder.header("Upgrade-Insecure-Requests", "1")
+            }
+            val hasFetchDest = request.requestHeaders?.keys?.any { it.equals("Sec-Fetch-Dest", ignoreCase = true) } == true
+            if (!hasFetchDest) {
+                reqBuilder.header("Sec-Fetch-Dest", "document")
+                reqBuilder.header("Sec-Fetch-Mode", "navigate")
+                reqBuilder.header("Sec-Fetch-Site", "none")
+                reqBuilder.header("Sec-Fetch-User", "?1")
             }
         }
 

@@ -303,15 +303,22 @@ fun HomeScreen(
         }
     }
 
-    var hadHistoryItems by remember { mutableStateOf(false) }
-    LaunchedEffect(sortedHistory.isNotEmpty()) {
-        val hasItems = sortedHistory.isNotEmpty()
-        if (hasItems && !hadHistoryItems) {
+    var userScrolledAwayFromTop by remember { mutableStateOf(false) }
+    LaunchedEffect(gridState.isScrollInProgress, gridState.firstVisibleItemIndex) {
+        if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
+            userScrolledAwayFromTop = false
+        } else if (gridState.isScrollInProgress && gridState.firstVisibleItemIndex > 0) {
+            userScrolledAwayFromTop = true
+        }
+    }
+
+    LaunchedEffect(sortedHistory.firstOrNull()?.id, sortedHistory.size) {
+        if (sortedHistory.isNotEmpty() && !userScrolledAwayFromTop && gridState.firstVisibleItemIndex > 0) {
             gridState.scrollToItem(0)
         }
-        hadHistoryItems = hasItems
     }
     LaunchedEffect(sortMode, groupMode, selectedFilterKey) {
+        userScrolledAwayFromTop = false
         if (sortedHistory.isNotEmpty()) {
             gridState.scrollToItem(0)
         }
