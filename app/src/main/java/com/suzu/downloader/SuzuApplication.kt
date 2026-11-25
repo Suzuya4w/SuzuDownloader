@@ -17,6 +17,10 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.ui.util.LocaleHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.NewPipe
 
 val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "suzu_preferences")
@@ -61,6 +65,13 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         // Inisialisasi konfigurasi jaringan tersentralisasi (DoH, Proxy, Speed Limiter)
         val initialNetworkConfig = UserPreferencesRepository.getNetworkConfigSync(this)
         NetworkClientProvider.applyConfig(initialNetworkConfig)
+
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                userPreferencesRepository.migrateSensitivePreferencesIfNeeded()
+            } catch (_: Exception) {
+            }
+        }
 
         // Inisialisasi StreamPlaylistRepository persisten
         com.suzu.downloader.data.repository.StreamPlaylistRepository.init(this)

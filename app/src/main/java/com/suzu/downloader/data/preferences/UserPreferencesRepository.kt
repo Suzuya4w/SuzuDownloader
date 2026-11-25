@@ -15,6 +15,7 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.security.SecureCryptoHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -213,7 +214,15 @@ class UserPreferencesRepository(
                 val proxyPort = prefs.getInt(KEY_PROXY_PORT, 9050)
                 val proxyAuth = prefs.getBoolean(KEY_PROXY_AUTH_ENABLED, false)
                 val proxyUser = prefs.getString(KEY_PROXY_USERNAME, "").orEmpty()
-                val proxyPass = prefs.getString(KEY_PROXY_PASSWORD, "").orEmpty()
+                val rawProxyPass = prefs.getString(KEY_PROXY_PASSWORD, "").orEmpty()
+                val passResult = SecureCryptoHelper.decrypt(rawProxyPass)
+                val proxyPass = passResult.plaintext
+                if (passResult.needsMigration && proxyPass.isNotEmpty()) {
+                    val encrypted = SecureCryptoHelper.encrypt(proxyPass)
+                    if (encrypted != rawProxyPass) {
+                        prefs.edit().putString(KEY_PROXY_PASSWORD, encrypted).apply()
+                    }
+                }
                 val speedLimit = prefs.getLong(KEY_SPEED_LIMIT_BYTES, 0L)
                 NetworkConfig(
                     dohMode = dohMode,
@@ -242,7 +251,10 @@ class UserPreferencesRepository(
                     .putInt(KEY_PROXY_PORT, config.proxyPort)
                     .putBoolean(KEY_PROXY_AUTH_ENABLED, config.proxyAuthEnabled)
                     .putString(KEY_PROXY_USERNAME, config.proxyUsername)
-                    .putString(KEY_PROXY_PASSWORD, config.proxyPassword)
+                    .putString(
+                        KEY_PROXY_PASSWORD,
+                        if (config.proxyPassword.isEmpty()) "" else SecureCryptoHelper.encrypt(config.proxyPassword),
+                    )
                     .putLong(KEY_SPEED_LIMIT_BYTES, config.speedLimitBytesPerSec)
                     .apply()
             } catch (_: Exception) {}
@@ -584,7 +596,12 @@ class UserPreferencesRepository(
             val proxyPort = preferences[PreferencesKeys.PROXY_PORT] ?: sync.proxyPort
             val proxyAuth = preferences[PreferencesKeys.PROXY_AUTH_ENABLED] ?: sync.proxyAuthEnabled
             val proxyUser = preferences[PreferencesKeys.PROXY_USERNAME] ?: sync.proxyUsername
-            val proxyPass = preferences[PreferencesKeys.PROXY_PASSWORD] ?: sync.proxyPassword
+            val rawDsPass = preferences[PreferencesKeys.PROXY_PASSWORD]
+            val proxyPass = if (rawDsPass != null) {
+                SecureCryptoHelper.decrypt(rawDsPass).plaintext
+            } else {
+                sync.proxyPassword
+            }
             val speedLimit = preferences[PreferencesKeys.SPEED_LIMIT_BYTES] ?: sync.speedLimitBytesPerSec
 
             NetworkConfig(
@@ -610,10 +627,29 @@ class UserPreferencesRepository(
             preferences[PreferencesKeys.PROXY_PORT] = config.proxyPort
             preferences[PreferencesKeys.PROXY_AUTH_ENABLED] = config.proxyAuthEnabled
             preferences[PreferencesKeys.PROXY_USERNAME] = config.proxyUsername
-            preferences[PreferencesKeys.PROXY_PASSWORD] = config.proxyPassword
+            preferences[PreferencesKeys.PROXY_PASSWORD] = if (config.proxyPassword.isEmpty()) {
+                ""
+            } else {
+                SecureCryptoHelper.encrypt(config.proxyPassword)
+            }
             preferences[PreferencesKeys.SPEED_LIMIT_BYTES] = config.speedLimitBytesPerSec
         }
         NetworkClientProvider.applyConfig(config)
+    }
+
+    /**
+     * Memastikan password proxy plaintext lama di DataStore ikut dimigrasikan ke bentuk terenkripsi.
+     */
+    suspend fun migrateSensitivePreferencesIfNeeded() {
+        dataStore.edit { preferences ->
+            val rawPass = preferences[PreferencesKeys.PROXY_PASSWORD]
+            if (!rawPass.isNullOrEmpty() && !SecureCryptoHelper.isEncrypted(rawPass)) {
+                val encrypted = SecureCryptoHelper.encrypt(rawPass)
+                if (encrypted != rawPass) {
+                    preferences[PreferencesKeys.PROXY_PASSWORD] = encrypted
+                }
+            }
+        }
     }
 
     val maxConcurrentDownloads: Flow<Int> = dataStore.data

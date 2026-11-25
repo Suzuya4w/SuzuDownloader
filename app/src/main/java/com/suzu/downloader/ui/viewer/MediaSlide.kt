@@ -13,4 +13,5 @@ data class MediaSlide(
     val sourceUrl: String? = null,
     val timestamp: Long = 0L,
     val fileSize: Long = 0L,
+    val isVault: Boolean = false,
 )

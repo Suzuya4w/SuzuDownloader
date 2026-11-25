@@ -1,9 +1,13 @@
 package com.suzu.downloader.data.backup
 
+import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HistoryBackupJsonTest {
@@ -47,5 +51,65 @@ class HistoryBackupJsonTest {
         assertEquals("COMPLETED", parsedObj.getString("status"))
         assertEquals("https://www.tiktok.com/@user/video/123", parsedObj.getString("sourceUrl"))
         assertEquals("Sample Video", parsedObj.getString("customTitle"))
+    }
+
+    @Test
+    fun historyBackupManager_preservesQualityVaultAndSanitizedHeaders() {
+        val rawHeaders = JSONObject().apply {
+            put("User-Agent", "SuzuTest/1.0")
+            put("Referer", "https://example.com/watch")
+            put("Cookie", "sessionid=secret_token")
+            put("Authorization", "Bearer top_secret")
+        }.toString()
+
+        val entities = listOf(
+            DownloadHistoryEntity(
+                id = 10L,
+                fileName = "secret_clip.mp4",
+                platform = "Direct",
+                mediaUri = "file:///data/user/0/com.suzu.downloader/files/vault/secret_clip.mp4",
+                isVideo = true,
+                timestamp = 1700000000123L,
+                downloadedBytes = 4096L,
+                totalBytes = 4096L,
+                status = "COMPLETED",
+                sourceUrl = "https://example.com/video",
+                preferredQuality = "1080p",
+                isVault = true,
+                headersJson = rawHeaders,
+            )
+        )
+
+        val exported = HistoryBackupManager.serializeHistoryToJsonArray(entities)
+        assertEquals(1, exported.length())
+        val obj = exported.getJSONObject(0)
+        assertEquals("1080p", obj.getString("preferredQuality"))
+        assertTrue(obj.getBoolean("isVault"))
+
+        val exportedHeaders = JSONObject(obj.getString("headersJson"))
+        assertEquals("SuzuTest/1.0", exportedHeaders.getString("User-Agent"))
+        assertEquals("https://example.com/watch", exportedHeaders.getString("Referer"))
+        assertFalse(exportedHeaders.has("Cookie"))
+        assertFalse(exportedHeaders.has("Authorization"))
+
+        val restored = HistoryBackupManager.parseHistoryFromJsonArray(exported) { fileName, originalUri, isVault ->
+            if (isVault) originalUri else "content://resolved/$fileName"
+        }
+        assertEquals(1, restored.size)
+        val restoredItem = restored[0]
+        assertEquals("1080p", restoredItem.preferredQuality)
+        assertTrue(restoredItem.isVault)
+        assertNotNull(restoredItem.headersJson)
+        assertFalse(restoredItem.headersJson!!.contains("secret_token"))
+    }
+
+    @Test
+    fun sanitizeHeadersJsonForBackup_onlySensitiveHeaders_returnsNull() {
+        val onlySecrets = JSONObject().apply {
+            put("cookie", "abc=123")
+            put("Authorization", "Bearer xyz")
+        }.toString()
+
+        assertNull(HistoryBackupManager.sanitizeHeadersJsonForBackup(onlySecrets))
     }
 }

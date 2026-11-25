@@ -183,6 +183,8 @@ fun BrowserScreen(
     var inputUrlText by remember { mutableStateOf(activeTab.url) }
     var showSnifferSheet by remember { mutableStateOf(false) }
     var showTabSwitcherSheet by remember { mutableStateOf(false) }
+    var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
+    val trustedSslHosts = remember { mutableStateListOf<String>() }
 
     // Hybrid LRU Cache untuk maksimum 2 instance WebView aktif di memori
     val liveWebViews = remember { mutableMapOf<String, WebView>() }
@@ -355,7 +357,7 @@ fun BrowserScreen(
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
                 cacheMode = WebSettings.LOAD_DEFAULT
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 // Pertahankan User-Agent bawaan WebView agar konsisten dengan header Sec-CH-UA ("Android WebView")
                 userAgentRef.set(userAgentString)
             }
@@ -704,6 +706,10 @@ fun BrowserScreen(
                                         wv?.destroy()
                                     }
                                 }
+
+                                override fun onReceivedSslError(wv: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                    handler?.cancel()
+                                }
                             }
                         }
                         transport.webView = popupWebView
@@ -932,7 +938,22 @@ fun BrowserScreen(
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                    handler?.proceed()
+                    if (handler == null) return
+                    val host = try {
+                        android.net.Uri.parse(error?.url.orEmpty()).host.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    mainHandler.post {
+                        if (host.isNotBlank() && trustedSslHosts.contains(host)) {
+                            handler.proceed()
+                        } else if (pendingSslPrompt == null) {
+                            val displayHost = host.ifBlank { error?.url.orEmpty().ifBlank { "unknown" } }
+                            pendingSslPrompt = displayHost to handler
+                        } else {
+                            handler.cancel()
+                        }
+                    }
                 }
 
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
@@ -979,6 +1000,8 @@ fun BrowserScreen(
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            pendingSslPrompt?.second?.cancel()
+            pendingSslPrompt = null
             if (localDohProxyServer != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 try {
                     ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
@@ -1373,6 +1396,43 @@ fun BrowserScreen(
                     }
                 }
                 showSnifferSheet = false
+            },
+        )
+    }
+
+    pendingSslPrompt?.let { (host, handler) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                handler.cancel()
+                pendingSslPrompt = null
+            },
+            title = { Text(stringResource(R.string.ssl_error_dialog_title)) },
+            text = { Text(stringResource(R.string.ssl_error_dialog_message, host)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        if (host.isNotBlank() && !trustedSslHosts.contains(host)) {
+                            trustedSslHosts.add(host)
+                        }
+                        handler.proceed()
+                        pendingSslPrompt = null
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.ssl_error_proceed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        handler.cancel()
+                        pendingSslPrompt = null
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }

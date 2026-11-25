@@ -2,6 +2,7 @@ package com.suzu.downloader.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.suzu.downloader.data.security.SecureCryptoHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Penyimpanan dan pengelola session cookies lokal per platform (Instagram, dll.).
  * Mendukung pembacaan sinkron untuk scraper thread serta parsing file format Netscape (cookies.txt).
+ * Cookie disimpan terenkripsi menggunakan AES-256-GCM (AndroidKeyStore) dengan auto-migrasi plaintext lama.
  */
 class CookieStorageRepository(context: Context) {
 
@@ -19,14 +21,26 @@ class CookieStorageRepository(context: Context) {
     val instagramCookieFlow: StateFlow<String?> = _instagramCookieFlow.asStateFlow()
 
     fun getCookie(platform: String): String? {
-        return prefs.getString(getKey(platform), null)?.takeIf { it.isNotBlank() }
+        val key = getKey(platform)
+        val raw = prefs.getString(key, null) ?: return null
+        if (raw.isBlank()) return null
+
+        val result = SecureCryptoHelper.decrypt(raw)
+        if (result.needsMigration && result.plaintext.isNotBlank()) {
+            val encrypted = SecureCryptoHelper.encrypt(result.plaintext)
+            if (encrypted != raw) {
+                prefs.edit().putString(key, encrypted).apply()
+            }
+        }
+        return result.plaintext.takeIf { it.isNotBlank() }
     }
 
     fun saveCookie(platform: String, cookieHeader: String) {
         val clean = cookieHeader.trim()
-        prefs.edit().putString(getKey(platform), clean).apply()
+        val stored = if (clean.isEmpty()) "" else SecureCryptoHelper.encrypt(clean)
+        prefs.edit().putString(getKey(platform), stored).apply()
         if (platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true)) {
-            _instagramCookieFlow.value = clean
+            _instagramCookieFlow.value = clean.takeIf { it.isNotBlank() }
         }
     }
 

@@ -129,6 +129,7 @@ class MainActivity : FragmentActivity() {
         private set
     var isViewerVideoSlide by mutableStateOf(false)
         private set
+    var isVaultSheetVisible by mutableStateOf(false)
     var isNavigatingAwayFromViewer = false
     private var wasInPiP = false
     private var latestViewerSlideIndex = 0
@@ -169,6 +170,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun openHistoryItemInViewer(item: DownloadHistoryItem) {
+        val itemIsVault = item.isVault || MediaViewerHelper.isVaultUri(this, item.mediaUri)
         val baseSlide = MediaSlide(
             id = item.id,
             fileName = item.fileName,
@@ -179,12 +181,14 @@ class MainActivity : FragmentActivity() {
             sourceUrl = item.sourceUrl,
             timestamp = item.timestamp,
             fileSize = item.totalBytes,
+            isVault = itemIsVault,
         )
         startInAppViewerSession(
             ViewerSession(
                 slides = listOf(baseSlide),
                 initialIndex = 0,
                 isStreaming = false,
+                isVault = itemIsVault,
             )
         )
         lifecycleScope.launch {
@@ -194,6 +198,7 @@ class MainActivity : FragmentActivity() {
                 fileName = item.fileName,
                 isVideo = item.isVideo,
                 sourceUrl = item.sourceUrl,
+                isVault = itemIsVault,
             )
             val current = activeViewerSession
             if (resolved != null && current != null && current.slides.size == 1 && current.slides.first().id == item.id) {
@@ -268,17 +273,20 @@ class MainActivity : FragmentActivity() {
                 slides = slides,
                 initialIndex = safeIdx,
                 isStreaming = false,
+                isVault = slides.any { it.isVault },
             )
         )
     }
 
     fun openExternalInViewer(uri: Uri) {
         val (slide, isStreaming) = MediaViewerHelper.buildExternalSlide(this, uri)
+        val uriIsVault = MediaViewerHelper.isVaultUri(this, uri.toString())
         startInAppViewerSession(
             ViewerSession(
-                slides = listOf(slide),
+                slides = listOf(slide.copy(isVault = uriIsVault)),
                 initialIndex = 0,
                 isStreaming = isStreaming,
+                isVault = uriIsVault,
             )
         )
     }
@@ -665,6 +673,13 @@ fun MainApp(
                             immersive = immersive,
                             lightSystemIconsWhenShown = lightSystemIcons,
                         )
+                    }
+                }
+                val isVaultSheetVisible = activity?.isVaultSheetVisible == true
+                LaunchedEffect(viewerSession, isVaultSheetVisible) {
+                    if (activity != null) {
+                        val shouldSecure = isVaultSheetVisible || (viewerSession?.isSecureSession == true)
+                        MediaViewerHelper.setSecureWindow(activity.window, shouldSecure)
                     }
                 }
             }

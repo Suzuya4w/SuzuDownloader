@@ -32,9 +32,13 @@ data class ViewerSession(
     val initialPlayWhenReady: Boolean = true,
     val isStreaming: Boolean = false,
     val headersMap: Map<String, Map<String, String>> = emptyMap(),
+    val isVault: Boolean = false,
 ) {
     val activeSlide: MediaSlide?
         get() = slides.getOrNull(initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0)))
+
+    val isSecureSession: Boolean
+        get() = isVault || slides.any { it.isVault }
 }
 
 /**
@@ -59,6 +63,33 @@ tailrec fun Context.findMainActivity(): MainActivity? = when (this) {
 }
 
 object MediaViewerHelper {
+
+    fun setSecureWindow(window: android.view.Window?, secure: Boolean) {
+        if (window == null) return
+        if (secure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    fun isVaultUri(context: Context, uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return try {
+            val vaultDirPath = com.suzu.downloader.data.vault.VaultManager.getVaultDir(context).canonicalPath
+            val parsed = Uri.parse(uriString)
+            if (parsed.scheme.equals("file", ignoreCase = true)) {
+                val path = parsed.path.orEmpty()
+                if (path.isBlank()) return false
+                val canonical = File(path).canonicalPath
+                canonical == vaultDirPath || canonical.startsWith("$vaultDirPath${File.separator}")
+            } else {
+                uriString.contains("/vault/", ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            uriString.contains("/vault/", ignoreCase = true)
+        }
+    }
 
     fun configureDisplayCutout(activity: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -170,6 +201,7 @@ object MediaViewerHelper {
         fileName: String,
         isVideo: Boolean,
         sourceUrl: String?,
+        isVault: Boolean = false,
     ): Pair<List<MediaSlide>, Int>? = withContext(Dispatchers.IO) {
         val clickedMime = DownloadFormatUtils.resolveMimeType(fileName, isVideo)
         val isClickedAudio = !isVideo && clickedMime.startsWith("audio")
@@ -178,7 +210,7 @@ object MediaViewerHelper {
         val siblings = try {
             val dao = AppDatabase.getInstance(appContext).downloadHistoryDao()
             val fromUrl = if (!sourceUrl.isNullOrBlank()) {
-                dao.getCompletedBySourceUrl(sourceUrl)
+                dao.getCompletedBySourceUrl(sourceUrl).filter { it.isVault == isVault }
             } else emptyList()
 
             if (fromUrl.size > 1) {
@@ -189,8 +221,10 @@ object MediaViewerHelper {
                 val match = carouselRegex.find(nameWithoutExt)
                 if (match != null) {
                     val basePrefix = match.groupValues[1]
-                    dao.getAllHistoryList().filter { entity ->
+                    val candidates = if (isVault) dao.getVaultHistoryList() else dao.getAllHistoryList()
+                    candidates.filter { entity ->
                         entity.status == "COMPLETED" &&
+                            entity.isVault == isVault &&
                             entity.fileName.substringBeforeLast('.').startsWith(basePrefix, ignoreCase = true)
                     }
                 } else {
@@ -228,6 +262,7 @@ object MediaViewerHelper {
                 sourceUrl = entity.sourceUrl,
                 timestamp = entity.timestamp,
                 fileSize = entity.totalBytes,
+                isVault = entity.isVault,
             )
         }
         val foundIndex = slideList.indexOfFirst {

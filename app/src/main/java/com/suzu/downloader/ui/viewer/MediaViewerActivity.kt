@@ -44,6 +44,7 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_PLAYLIST_MODE = "extra_playlist_mode"
         const val EXTRA_LOCAL_PLAYLIST_MODE = "extra_local_playlist_mode"
         const val EXTRA_INITIAL_PLAYLIST_INDEX = "extra_initial_playlist_index"
+        const val EXTRA_IS_VAULT = "extra_is_vault"
 
         private val pendingLocalPlaylistRef = java.util.concurrent.atomic.AtomicReference<List<MediaSlide>>(emptyList())
 
@@ -64,6 +65,7 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_TIMESTAMP, item.timestamp)
                 putExtra(EXTRA_FILE_SIZE, item.totalBytes)
                 putExtra(EXTRA_IS_STREAMING, false)
+                putExtra(EXTRA_IS_VAULT, item.isVault)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -206,9 +208,12 @@ class MediaViewerActivity : ComponentActivity() {
         val isLocalPlaylistMode = intent.getBooleanExtra(EXTRA_LOCAL_PLAYLIST_MODE, false)
         val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
         val initialPlaylistIndex = intent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
+        val extraIsVault = intent.getBooleanExtra(EXTRA_IS_VAULT, false)
         streamHeadersMap.clear()
 
         isVideoSlide = isVideo
+
+        val isVaultDirect = extraIsVault || MediaViewerHelper.isVaultUri(this, mediaUri)
 
         val fallbackSlide = MediaSlide(
             id = itemId,
@@ -220,6 +225,7 @@ class MediaViewerActivity : ComponentActivity() {
             sourceUrl = sourceUrl,
             timestamp = timestamp,
             fileSize = fileSize,
+            isVault = isVaultDirect,
         )
 
         slidesState = listOf(fallbackSlide)
@@ -268,6 +274,7 @@ class MediaViewerActivity : ComponentActivity() {
                     fileName = fileName,
                     isVideo = isVideo,
                     sourceUrl = sourceUrl,
+                    isVault = isVaultDirect,
                 )
                 if (resolved != null) {
                     slidesState = resolved.first
@@ -275,6 +282,9 @@ class MediaViewerActivity : ComponentActivity() {
                 }
             }
         }
+
+        val isVaultMedia = isVaultDirect || slidesState.any { it.isVault }
+        MediaViewerHelper.setSecureWindow(window, isVaultMedia)
 
         MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
 

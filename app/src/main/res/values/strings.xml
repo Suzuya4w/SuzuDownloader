@@ -568,4 +568,8 @@
     <string name="spotlight_eta_format">ETA ~%1$s</string>
     <string name="player_episode_list_title">Episode List (%1$d)</string>
     <string name="player_now_playing">Now Playing</string>
+    <string name="ssl_error_login_blocked">Security warning: The site\'s SSL/TLS certificate is invalid. Login blocked to protect your credentials.</string>
+    <string name="ssl_error_dialog_title">Security Certificate Warning</string>
+    <string name="ssl_error_dialog_message">The SSL/TLS certificate for \"%1$s\" is untrusted or invalid. Continuing may expose your connection to interception.\n\nDo you want to proceed anyway?</string>
+    <string name="ssl_error_proceed">Proceed Anyway</string>
 </resources>

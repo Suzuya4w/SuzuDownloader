@@ -568,4 +568,8 @@
     <string name="spotlight_eta_format">Sisa ~%1$s</string>
     <string name="player_episode_list_title">Daftar Episode (%1$d)</string>
     <string name="player_now_playing">Sedang Diputar</string>
+    <string name="ssl_error_login_blocked">Peringatan keamanan: Sertifikat SSL/TLS situs tidak valid. Login diblokir untuk melindungi kredensial Anda.</string>
+    <string name="ssl_error_dialog_title">Peringatan Sertifikat Keamanan</string>
+    <string name="ssl_error_dialog_message">Sertifikat SSL/TLS untuk \"%1$s\" tidak tepercaya atau tidak valid. Melanjutkan dapat membuat koneksi rentan disadap.\n\nTetap lanjutkan?</string>
+    <string name="ssl_error_proceed">Tetap Lanjutkan</string>
 </resources>

@@ -207,7 +207,7 @@ class DownloadWorker(
                 }
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
-                recordFailure(repository, fallbackTitle, platform.displayName, effectiveTargetUrl, errorMsg, isAudioOnly, taskId = taskId)
+                recordFailure(repository, fallbackTitle, platform.displayName, effectiveTargetUrl, errorMsg, isAudioOnly, taskId = taskId, isVault = isVault)
                 return Result.failure(workDataOf(KEY_ERROR to errorMsg))
             }
 
@@ -216,7 +216,7 @@ class DownloadWorker(
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))
             DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, effectiveTargetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo, taskId = taskId)
+            recordFailure(repository, rawMediaItem.title.ifBlank { "Download" }, platform.displayName, effectiveTargetUrl, "Daftar URL media kosong", isAudioOnly, rawMediaItem.thumbnailUri, rawMediaItem.isVideo, taskId = taskId, isVault = isVault)
             return Result.failure(workDataOf(KEY_ERROR to "Daftar URL media kosong"))
         }
 
@@ -310,6 +310,9 @@ class DownloadWorker(
                     directMediaUrl = slideUrl,
                     customTitle = slideTitle,
                     parentTaskId = if (taskId > 0L) taskId else null,
+                    preferredQuality = preferredQuality,
+                    isVault = isVault,
+                    headersJson = headersJson,
                 )
                 repository.insert(childEntity)
             }
@@ -589,14 +592,14 @@ class DownloadWorker(
                         MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                         val msg = "Tautan CDN kadaluwarsa (HTTP ${e.statusCode}) dan tidak dapat diperbarui: ${e.message}"
-                        recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                        recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                         showToast(msg)
                         return Result.failure(workDataOf(KEY_ERROR to msg))
                     }
                 } catch (e: IOException) {
                     if (runAttemptCount >= 3) {
                         val errorMsg = "Gagal mengunduh file setelah 3 percobaan: ${e.message ?: "Koneksi terputus"}"
-                        recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, errorMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                        recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, errorMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                         return Result.failure(workDataOf(KEY_ERROR to errorMsg))
                     }
 
@@ -635,7 +638,7 @@ class DownloadWorker(
                     MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                     val msg = e.localizedMessage ?: "Download error"
-                    recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                    recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                     showToast("Gagal mengunduh: $msg")
                     return Result.failure(workDataOf(KEY_ERROR to msg))
                 }
@@ -648,7 +651,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "File hasil unduhan tidak valid atau korup ($size B)"
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                 showToast("Gagal: $msg")
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -668,7 +671,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "Konten yang diunduh berupa halaman web HTML, bukan media."
-                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId)
+                recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
                 showToast("Gagal: $msg")
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -1003,7 +1006,7 @@ class DownloadWorker(
                 MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                 val msg = "Gagal menyimpan file ke penyimpanan perangkat"
-                recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId)
+                recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId, isVault = isVault)
                 showToast(msg)
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
@@ -1040,10 +1043,12 @@ class DownloadWorker(
                 isAudioOnly = isAudioOnly,
                 downloadedBytes = fileSizeBytes,
                 totalBytes = fileSizeBytes,
+                preferredQuality = preferredQuality,
                 isVault = isVault,
+                headersJson = headersJson,
             )
             repository.insert(historyEntity)
-            if (!validSourceUrl.isNullOrBlank()) {
+            if (!isVault && !validSourceUrl.isNullOrBlank()) {
                 com.suzu.downloader.data.local.PersistentHistoryIndex.recordDownload(
                     fileName = actualDisplayName,
                     sourceUrl = validSourceUrl,
@@ -1127,6 +1132,7 @@ class DownloadWorker(
         thumbnailUri: String? = null,
         isVideo: Boolean = true,
         taskId: Long = -1L,
+        isVault: Boolean = false,
     ) {
         try {
             if (taskId > 0L) {
@@ -1142,6 +1148,7 @@ class DownloadWorker(
                     sourceUrl = targetUrl,
                     errorMessage = errorMsg,
                     isAudioOnly = isAudioOnly,
+                    isVault = isVault,
                 )
                 repository.insert(failedEntity)
             } else {
@@ -1157,6 +1164,7 @@ class DownloadWorker(
                     sourceUrl = targetUrl,
                     errorMessage = errorMsg,
                     isAudioOnly = isAudioOnly,
+                    isVault = isVault,
                 )
                 repository.insert(failedEntity)
             }

@@ -281,7 +281,7 @@ private fun LoginScreen(
                             setSupportMultipleWindows(false)
                             javaScriptCanOpenWindowsAutomatically = false
                             cacheMode = WebSettings.LOAD_DEFAULT
-                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             // Gunakan UA bawaan sistem, cukup hapus penanda '; wv' agar tidak dianggap WebView lawas / embedded browser
                             userAgentString = userAgentString.replace("; wv", "")
                         }
@@ -330,7 +330,10 @@ private fun LoginScreen(
                             }
 
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                handler?.proceed()
+                                handler?.cancel()
+                                isLoading = false
+                                hasError = true
+                                errorMessage = context.getString(R.string.ssl_error_login_blocked)
                             }
 
                             private fun checkSessionCookies(currentUrl: String?) {
