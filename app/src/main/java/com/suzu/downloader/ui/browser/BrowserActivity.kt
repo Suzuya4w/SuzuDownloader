@@ -1008,6 +1008,13 @@ fun BrowserScreen(
                 val target = index.coerceIn(0, activeTab.detectedMediaList.size)
                 activeTab.detectedMediaList.add(target, item)
             },
+            onMoveItem = { fromIndex, toIndex ->
+                val list = activeTab.detectedMediaList
+                if (fromIndex in list.indices && toIndex in list.indices && fromIndex != toIndex) {
+                    val moved = list.removeAt(fromIndex)
+                    list.add(toIndex, moved)
+                }
+            },
             onDownload = { item, saveToVault ->
                 coroutineScope.launch {
                     try {
@@ -1065,6 +1072,18 @@ private fun executeWithOkHttp(
             }
         }
 
+        // Pertahankan User-Agent WebView agar konsisten dengan sesi browser (cegah rotasi acak WAF/503)
+        val hasUaHeader = request.requestHeaders?.keys?.any { it.equals("User-Agent", ignoreCase = true) } == true
+        if (!hasUaHeader && !customUserAgent.isNullOrBlank()) {
+            reqBuilder.header("User-Agent", customUserAgent)
+        }
+
+        // Sertakan Accept-Language standar browser jika belum ada agar tidak ditolak reverse proxy/WAF
+        val hasAcceptLang = request.requestHeaders?.keys?.any { it.equals("Accept-Language", ignoreCase = true) } == true
+        if (!hasAcceptLang) {
+            reqBuilder.header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+        }
+
         // Teruskan cookies aktif dari CookieManager jika belum ada
         val hasCookieHeader = request.requestHeaders?.keys?.any { it.equals("Cookie", ignoreCase = true) } == true
         if (!hasCookieHeader) {
@@ -1074,7 +1093,7 @@ private fun executeWithOkHttp(
             }
         }
 
-        val response = NetworkClientProvider.defaultClient.newCall(reqBuilder.build()).execute()
+        val response = NetworkClientProvider.browserClient.newCall(reqBuilder.build()).execute()
         val code = response.code
 
         // KRUSIAL: Jangan pernah kembalikan 204, 304, atau 3xx dengan body stream ke WebResourceResponse

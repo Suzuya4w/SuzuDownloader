@@ -609,6 +609,7 @@ class HlsDownloadEngine(
             val buffer = ByteBuffer.allocate(maxBufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
+            var baseTimeUs = -1L
             var lastVideoTimeUs = -1L
             var lastAudioTimeUs = -1L
 
@@ -625,7 +626,15 @@ class HlsDownloadEngine(
                 } else -1
 
                 if (targetMuxerTrack != -1) {
-                    var sampleTimeUs = extractor.sampleTime
+                    val rawTimeUs = extractor.sampleTime
+                    if (baseTimeUs < 0L && rawTimeUs >= 0L) {
+                        baseTimeUs = rawTimeUs
+                    }
+                    var sampleTimeUs = if (baseTimeUs >= 0L) {
+                        (rawTimeUs - baseTimeUs).coerceAtLeast(0L)
+                    } else {
+                        rawTimeUs.coerceAtLeast(0L)
+                    }
                     val sampleFlags = extractor.sampleFlags
 
                     // Aturan 3: Menjaga kontinuitas timestamp (PTS monotonic)

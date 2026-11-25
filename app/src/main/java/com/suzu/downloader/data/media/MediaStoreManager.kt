@@ -144,7 +144,8 @@ class MediaStoreManager(private val context: Context) {
             scanCustomFolderSaf(customFolderUri, restoredList, seenFileNames, safHistoryMap)
         }
 
-        return restoredList
+        // Urutkan dari yang terbaru ke terlama agar pemulihan awal langsung menampilkan item terbaru di atas
+        return restoredList.sortedByDescending { it.timestamp }
     }
 
     private fun scanCollection(

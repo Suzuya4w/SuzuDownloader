@@ -546,4 +546,5 @@
     <string name="sniffer_confirm_clear_btn">Clear All</string>
     <string name="player_open_with_label">Suzu Player</string>
     <string name="open_local_video">Open Local Media</string>
+    <string name="sniffer_drag_reorder">Drag to reorder</string>
 </resources>

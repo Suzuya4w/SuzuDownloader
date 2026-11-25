@@ -546,4 +546,5 @@
     <string name="sniffer_confirm_clear_btn">Bersihkan Semua</string>
     <string name="player_open_with_label">Pemutar Video Suzu</string>
     <string name="open_local_video">Buka Video Lokal</string>
+    <string name="sniffer_drag_reorder">Geser untuk mengurutkan</string>
 </resources>

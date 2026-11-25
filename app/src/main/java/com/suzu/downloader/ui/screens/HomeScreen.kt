@@ -303,6 +303,20 @@ fun HomeScreen(
         }
     }
 
+    var hadHistoryItems by remember { mutableStateOf(false) }
+    LaunchedEffect(sortedHistory.isNotEmpty()) {
+        val hasItems = sortedHistory.isNotEmpty()
+        if (hasItems && !hadHistoryItems) {
+            gridState.scrollToItem(0)
+        }
+        hadHistoryItems = hasItems
+    }
+    LaunchedEffect(sortMode, groupMode, selectedFilterKey) {
+        if (sortedHistory.isNotEmpty()) {
+            gridState.scrollToItem(0)
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         topBar = {

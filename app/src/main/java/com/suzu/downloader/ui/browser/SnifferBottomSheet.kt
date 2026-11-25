@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
@@ -69,9 +72,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,6 +93,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
@@ -103,6 +110,7 @@ fun SnifferBottomSheet(
     onClearAll: () -> Unit,
     onDeleteItem: (item: SniffedMediaItem) -> Unit = {},
     onRestoreItem: ((index: Int, item: SniffedMediaItem) -> Unit)? = null,
+    onMoveItem: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
@@ -303,12 +311,20 @@ fun SnifferBottomSheet(
                         )
                     }
                 } else {
+                    val listState = rememberLazyListState()
+                    var draggedItemKey by remember { mutableStateOf<String?>(null) }
+                    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+                    val currentOnMoveItem by rememberUpdatedState(onMoveItem)
+                    val canReorder = onMoveItem != null && items.size > 1
+
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                             val isQueued = queuedItems.any { it.url == item.url }
+                            val isDragging = draggedItemKey == item.id
 
                             @Suppress("DEPRECATION")
                             val dismissState = rememberSwipeToDismissBoxState(
@@ -322,7 +338,7 @@ fun SnifferBottomSheet(
                             )
 
                             val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-                            val isSwiping = isPastThreshold || dismissState.progress > 0.05f
+                            val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
 
                             LaunchedEffect(isPastThreshold) {
                                 if (isPastThreshold) {
@@ -356,7 +372,12 @@ fun SnifferBottomSheet(
                             )
 
                             val cardScale by animateFloatAsState(
-                                targetValue = if (isPastThreshold) 0.90f else (1f - (dismissState.progress * 0.08f)).coerceIn(0.92f, 1f),
+                                targetValue = when {
+                                    isDragging -> 1.02f
+                                    isPastThreshold -> 0.90f
+                                    isSwiping -> 0.96f
+                                    else -> 1f
+                                },
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessMediumLow,
@@ -364,27 +385,90 @@ fun SnifferBottomSheet(
                                 label = "sniffer_card_scale",
                             )
                             val cardCornerRadius by animateDpAsState(
-                                targetValue = if (isSwiping) 20.dp else 12.dp,
+                                targetValue = if (isSwiping) 20.dp else 16.dp,
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
                                 label = "sniffer_card_corner",
                             )
 
+                            val itemModifier = if (isDragging) {
+                                Modifier.zIndex(1f)
+                            } else {
+                                Modifier.animateItem()
+                            }
+
+                            val dragHandleModifier = if (canReorder) {
+                                Modifier.pointerInput(item.id) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggedItemKey = item.id
+                                            draggingOffsetY = 0f
+                                        },
+                                        onDragEnd = {
+                                            draggedItemKey = null
+                                            draggingOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedItemKey = null
+                                            draggingOffsetY = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            draggingOffsetY += dragAmount
+
+                                            val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                            val currentInfo = visibleItems.firstOrNull { it.key == item.id }
+                                                ?: return@detectVerticalDragGestures
+                                            val currentIdx = currentInfo.index
+                                            val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                                            val targetInfo = if (dragAmount > 0f || draggingOffsetY > 0f) {
+                                                visibleItems.firstOrNull { info ->
+                                                    info.index == currentIdx + 1 &&
+                                                        draggedCenterY > info.offset + info.size / 2f
+                                                }
+                                            } else {
+                                                visibleItems.firstOrNull { info ->
+                                                    info.index == currentIdx - 1 &&
+                                                        draggedCenterY < info.offset + info.size / 2f
+                                                }
+                                            }
+
+                                            if (targetInfo != null) {
+                                                val targetIdx = targetInfo.index
+                                                val stepDelta = if (targetIdx > currentIdx) {
+                                                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                                } else {
+                                                    targetInfo.offset - currentInfo.offset
+                                                }
+                                                currentOnMoveItem?.invoke(currentIdx, targetIdx)
+                                                draggingOffsetY -= stepDelta
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+
                             SwipeToDismissBox(
                                 state = dismissState,
+                                modifier = itemModifier,
                                 enableDismissFromStartToEnd = false,
-                                enableDismissFromEndToStart = true,
+                                enableDismissFromEndToStart = draggedItemKey == null,
                                 backgroundContent = {
                                     val color = if (isPastThreshold) {
                                         MaterialTheme.colorScheme.errorContainer
                                     } else if (isSwiping) {
-                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = (dismissState.progress * 0.6f).coerceIn(0.2f, 0.7f))
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                                     } else {
                                         Color.Transparent
                                     }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(color)
                                             .padding(horizontal = 20.dp),
                                         contentAlignment = Alignment.CenterEnd,
@@ -406,6 +490,7 @@ fun SnifferBottomSheet(
                             ) {
                                 Box(
                                     modifier = Modifier.graphicsLayer {
+                                        translationY = if (isDragging) draggingOffsetY else 0f
                                         scaleX = cardScale
                                         scaleY = cardScale
                                         clip = true
@@ -415,6 +500,8 @@ fun SnifferBottomSheet(
                                     SniffedItemCard(
                                         item = item,
                                         isQueued = isQueued,
+                                        showDragHandle = canReorder,
+                                        dragHandleModifier = dragHandleModifier,
                                         onDownload = { saveToVault ->
                                             onDownload(item, saveToVault)
                                         },
@@ -468,6 +555,8 @@ fun SnifferBottomSheet(
 private fun SniffedItemCard(
     item: SniffedMediaItem,
     isQueued: Boolean = false,
+    showDragHandle: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
@@ -593,16 +682,35 @@ private fun SniffedItemCard(
                             }
                         }
 
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.delete_history_item),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(16.dp),
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (showDragHandle) {
+                                Box(
+                                    modifier = dragHandleModifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = stringResource(R.string.sniffer_drag_reorder),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(2.dp))
+                            }
+
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.size(24.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.delete_history_item),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(2.dp))

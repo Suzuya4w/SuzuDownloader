@@ -55,6 +55,10 @@ class NetworkClientProviderTest {
         assertNotNull("Proxy SOCKS5 harus terpasang pada defaultClient", proxy)
         assertEquals(Proxy.Type.SOCKS, proxy?.type())
 
+        // Verifikasi browserClient tidak memakai RetryInterceptor agar fallback WebView saat 503 tidak tertunda
+        val hasRetryOnBrowser = NetworkClientProvider.browserClient.interceptors.any { it is RetryInterceptor }
+        assertEquals(false, hasRetryOnBrowser)
+
         // Kembalikan ke default agar tidak mempengaruhi tes lain
         NetworkClientProvider.applyConfig(NetworkConfig())
         assertEquals(0L, BandwidthLimiter.global.maxBytesPerSecond)

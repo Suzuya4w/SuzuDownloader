@@ -81,6 +81,9 @@ interface DownloadHistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: DownloadHistoryEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<DownloadHistoryEntity>): List<Long>
+
     @Query("DELETE FROM download_history WHERE id = :id")
     suspend fun deleteById(id: Long): Int
 

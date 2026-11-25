@@ -75,6 +75,14 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return item.id
     }
 
+    override suspend fun insertAll(items: List<DownloadHistoryEntity>): List<Long> {
+        val ids = items.map { it.id }
+        this.items.removeAll { it.id in ids }
+        this.items.addAll(items)
+        flow.value = this.items.sortedByDescending { it.timestamp }
+        return ids
+    }
+
     override suspend fun deleteById(id: Long): Int {
         val removed = items.removeAll { it.id == id }
         flow.value = items.sortedByDescending { it.timestamp }
@@ -501,5 +509,17 @@ class DownloadRepositoryTest {
         publicList = repository.getAllHistoryList()
         assertEquals(0, vaultList.size)
         assertEquals(1, publicList.size)
+    }
+
+    @Test
+    fun insertAll_insertsBatchOrderedNewestFirst() = runBlocking {
+        val oldest = DownloadHistoryEntity(id = 1, fileName = "old.mp4", platform = "Direct", mediaUri = "u1", timestamp = 1000L)
+        val newest = DownloadHistoryEntity(id = 2, fileName = "new.mp4", platform = "Direct", mediaUri = "u2", timestamp = 9000L)
+        repository.insertAll(listOf(oldest, newest))
+
+        val emitted = repository.getAllHistory().first()
+        assertEquals(2, emitted.size)
+        assertEquals("new.mp4", emitted[0].fileName)
+        assertEquals("old.mp4", emitted[1].fileName)
     }
 }

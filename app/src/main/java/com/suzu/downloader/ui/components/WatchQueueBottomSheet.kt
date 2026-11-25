@@ -487,7 +487,7 @@ fun WatchQueueBottomSheet(
                         )
 
                         val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-                        val isSwiping = isPastThreshold || dismissState.progress > 0.05f
+                        val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
 
                         // Haptic feedback saat swipe melewati threshold batas hapus
                         LaunchedEffect(isPastThreshold) {
@@ -524,7 +524,7 @@ fun WatchQueueBottomSheet(
 
                         // Predictive Back gesture animation (sensasi ketarik / elastis dengan spring physics)
                         val cardScale by animateFloatAsState(
-                            targetValue = if (isPastThreshold) 0.90f else (1f - (dismissState.progress * 0.08f)).coerceIn(0.92f, 1f),
+                            targetValue = if (isPastThreshold) 0.90f else if (isSwiping) 0.96f else 1f,
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMediumLow,
@@ -545,7 +545,7 @@ fun WatchQueueBottomSheet(
                                 val color = if (isPastThreshold) {
                                     MaterialTheme.colorScheme.errorContainer
                                 } else if (isSwiping) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = (dismissState.progress * 0.6f).coerceIn(0.2f, 0.7f))
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                                 } else {
                                     Color.Transparent
                                 }

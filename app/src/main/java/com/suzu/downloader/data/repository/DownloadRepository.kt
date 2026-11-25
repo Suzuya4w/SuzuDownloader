@@ -61,6 +61,8 @@ class DownloadRepository(
 
     suspend fun insert(item: DownloadHistoryEntity): Long = dao.insert(item)
 
+    suspend fun insertAll(items: List<DownloadHistoryEntity>): List<Long> = dao.insertAll(items)
+
     suspend fun deleteById(id: Long): Int = dao.deleteById(id)
 
     suspend fun clearCompletedHistory(): Int = dao.clearCompletedHistory()

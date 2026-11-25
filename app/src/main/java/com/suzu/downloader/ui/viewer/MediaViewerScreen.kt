@@ -433,7 +433,9 @@ fun VideoPlayerSlide(
         }
     }
 
-    var isPlaying by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var hasRenderedFirstFrame by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isControlsVisible by remember { mutableStateOf(true) }
@@ -551,8 +553,6 @@ fun VideoPlayerSlide(
                 setMediaItems(mediaItems, safeInitialIndex, 0L)
                 repeatMode = if (mediaItems.size > 1) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
             }
-            prepare()
-            playWhenReady = true
         }
     }
 
@@ -586,17 +586,28 @@ fun VideoPlayerSlide(
                 isPlaying = playing
                 if (playing) {
                     playbackErrorMessage = null
+                    isBuffering = false
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
+                isPlaying = exoPlayer.isPlaying
                 if (state == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     playbackErrorMessage = null
+                    isBuffering = false
+                } else if (state == Player.STATE_ENDED) {
+                    isBuffering = false
                 }
                 hasPrevious = exoPlayer.hasPreviousMediaItem()
                 hasNext = exoPlayer.hasNextMediaItem()
             }
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                isBuffering = false
+            }
             override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
                 val msg = error.message.orEmpty()
                 val cause = error.cause
                 val isHttpTokenError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
@@ -610,6 +621,8 @@ fun VideoPlayerSlide(
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                hasRenderedFirstFrame = false
+                isBuffering = true
                 val newIndex = exoPlayer.currentMediaItemIndex
                 if (newIndex in slides.indices) {
                     currentSlideIndex = newIndex
@@ -625,6 +638,8 @@ fun VideoPlayerSlide(
             }
         }
         exoPlayer.addListener(listener)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
 
         val observer = LifecycleEventObserver { _, event ->
             val isActivityInPiP = (context as? Activity)?.isInPictureInPictureMode == true || isInPiP
@@ -638,6 +653,24 @@ fun VideoPlayerSlide(
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+        }
+    }
+
+    // Pemulihan otomatis jika frame pertama tertahan di 00:00 (misal offset PTS awal / keyframe gap)
+    LaunchedEffect(exoPlayer, currentSlideIndex, isBuffering, hasRenderedFirstFrame, playbackErrorMessage) {
+        if (!isBuffering && !hasRenderedFirstFrame && playbackErrorMessage == null &&
+            exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady
+        ) {
+            delay(900)
+            if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.playWhenReady &&
+                !hasRenderedFirstFrame && exoPlayer.currentPosition <= 50L
+            ) {
+                exoPlayer.setSeekParameters(SeekParameters.NEXT_SYNC)
+                exoPlayer.seekTo(1L)
+                exoPlayer.play()
+                delay(500)
+                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            }
         }
     }
 
@@ -878,6 +911,23 @@ fun VideoPlayerSlide(
                     }
                     Icon(imageVector = forwardIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
                 }
+            }
+        }
+
+        // Buffering Indicator
+        if (isBuffering && playbackErrorMessage == null && !isInPiP) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(34.dp),
+                )
             }
         }
 

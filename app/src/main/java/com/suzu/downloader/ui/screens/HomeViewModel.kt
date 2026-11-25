@@ -522,7 +522,8 @@ class HomeViewModel(
                 val shouldRestore = (forceRestore || (!UserPreferencesRepository.hasCompletedInitialScanSync(application) && !isExplicitlyCleared) || (isDbEmpty && !isExplicitlyCleared)) && hasPermission
                 if (shouldRestore) {
                     val existingOnDisk = mediaStoreManager.scanAndRestoreExistingDownloads()
-                    var restoredCount = 0
+                        .sortedByDescending { it.timestamp }
+                    val itemsToInsert = mutableListOf<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>()
                     for (file in existingOnDisk) {
                         val norm = file.fileName.lowercase().trim()
                         if (!seenFileNames.contains(norm) && !downloadRepository.existsByFileName(file.fileName)) {
@@ -530,10 +531,13 @@ class HomeViewModel(
                                 ?: com.suzu.downloader.data.local.PersistentHistoryIndex.lookupSourceUrl(file.fileName)
                             val fileToInsert = if (restoredUrl != null) file.copy(sourceUrl = restoredUrl) else file
                             seenFileNames.add(norm)
-                            downloadRepository.insert(fileToInsert)
-                            restoredCount++
+                            itemsToInsert.add(fileToInsert)
                         }
                     }
+                    if (itemsToInsert.isNotEmpty()) {
+                        downloadRepository.insertAll(itemsToInsert)
+                    }
+                    val restoredCount = itemsToInsert.size
                     if (hasPermission) {
                         UserPreferencesRepository.setInitialScanDoneSync(application, true)
                     }
