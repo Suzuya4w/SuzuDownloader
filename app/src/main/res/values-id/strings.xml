@@ -438,6 +438,7 @@
     <string name="vault_download_completed_desc">Unduhan selesai secara aman</string>
     <string name="vault_lock_button">Kunci Brankas</string>
     <string name="vault_unlock_error">Autentikasi gagal atau dibatalkan</string>
+    <string name="vault_no_lockscreen_warning">Kunci layar perangkat belum diatur. Atur PIN/pola/sidik jari di pengaturan HP untuk melindungi Brankas Pribadi.</string>
     <string name="vault_delete_confirm_title">Hapus dari Brankas?</string>
     <string name="vault_delete_confirm_msg">Berkas ini akan dihapus permanen dari brankas pribadi Anda.</string>
     <string name="vault_export_confirm_title">Ekspor ke Galeri Publik?</string>

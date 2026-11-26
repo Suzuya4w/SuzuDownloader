@@ -436,6 +436,12 @@ fun MainApp(
         homeViewModel.onStoragePermissionStateChanged(
             forceRestoreIfGranted = storageGranted || permissions.values.any { it }
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            permissions[Manifest.permission.POST_NOTIFICATIONS] == true &&
+            settingsUiState.standbyNotificationEnabled
+        ) {
+            StandbyService.start(context)
+        }
     }
 
     val openFolderLauncher = rememberLauncherForActivityResult(
@@ -615,11 +621,13 @@ fun MainApp(
         }
     }
 
-    // Mengaktifkan atau menonaktifkan StandbyService sesuai preferensi pengguna
+    // Mengaktifkan atau menonaktifkan StandbyService sesuai preferensi pengguna dan izin notifikasi
     LaunchedEffect(settingsUiState.standbyNotificationEnabled) {
-        if (settingsUiState.standbyNotificationEnabled) {
+        val hasNotifPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (settingsUiState.standbyNotificationEnabled && hasNotifPermission) {
             StandbyService.start(context)
-        } else {
+        } else if (!settingsUiState.standbyNotificationEnabled) {
             StandbyService.stop(context)
         }
     }
@@ -841,7 +849,9 @@ fun MainApp(
                                     }
                                     localeManager?.applicationLocales = targetLocales
                                 }
-                                if (settingsUiState.standbyNotificationEnabled) {
+                                val hasNotifPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                                if (settingsUiState.standbyNotificationEnabled && hasNotifPermission) {
                                     StandbyService.start(context)
                                 }
                                 (context as? android.app.Activity)?.recreate()

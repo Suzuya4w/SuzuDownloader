@@ -51,19 +51,57 @@ object VaultManager {
     }
 
     /**
+     * Membersihkan nama berkas agar hanya berupa satu segmen file (tanpa path traversal `../` atau separator).
+     */
+    fun sanitizeVaultFileName(rawName: String): String? {
+        val normalized = rawName.replace('\\', '/').trim()
+        if (normalized.isEmpty() || normalized.contains('\u0000') || normalized.contains("..")) {
+            return null
+        }
+        val singleSegment = normalized.substringAfterLast('/').trim()
+        if (singleSegment.isEmpty() || singleSegment == "." || singleSegment == "..") {
+            return null
+        }
+        return singleSegment
+    }
+
+    /**
+     * Menyelesaikan file anak di dalam [vaultDir] dan memverifikasi canonical path
+     * agar tidak pernah keluar dari direktori brankas.
+     */
+    fun resolveSafeVaultChild(vaultDir: File, rawName: String): File? {
+        val safeName = sanitizeVaultFileName(rawName) ?: return null
+        return try {
+            val vaultCanonical = vaultDir.canonicalPath
+            val candidate = File(vaultDir, safeName)
+            val candidateCanonical = candidate.canonicalPath
+            if (candidateCanonical.startsWith("$vaultCanonical${File.separator}")) {
+                candidate
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Memindahkan berkas sementara (staging file) ke direktori internal brankas.
      */
     fun saveToVault(context: Context, sourceFile: File, desiredName: String): File {
         val vaultDir = getVaultDir(context)
-        var targetFile = File(vaultDir, desiredName)
+        val safeName = sanitizeVaultFileName(desiredName) ?: "vault_${System.currentTimeMillis()}"
+        var targetFile = resolveSafeVaultChild(vaultDir, safeName) ?: File(vaultDir, "vault_${System.currentTimeMillis()}")
 
         if (targetFile.exists()) {
-            val nameWithoutExt = desiredName.substringBeforeLast('.')
-            val ext = desiredName.substringAfterLast('.', "")
+            val nameWithoutExt = safeName.substringBeforeLast('.')
+            val ext = safeName.substringAfterLast('.', "")
             val extWithDot = if (ext.isNotEmpty()) ".$ext" else ""
             var count = 1
             while (targetFile.exists()) {
-                targetFile = File(vaultDir, "$nameWithoutExt ($count)$extWithDot")
+                val candidateName = "$nameWithoutExt ($count)$extWithDot"
+                targetFile = resolveSafeVaultChild(vaultDir, candidateName)
+                    ?: File(vaultDir, "vault_${System.currentTimeMillis()}_$count$extWithDot")
                 count++
             }
         }
@@ -127,14 +165,16 @@ object VaultManager {
         val uri = Uri.parse(uriStr)
 
         val vaultDir = getVaultDir(context)
-        var targetFile = File(vaultDir, item.fileName)
+        val safeName = sanitizeVaultFileName(item.fileName) ?: "vault_${System.currentTimeMillis()}"
+        var targetFile = resolveSafeVaultChild(vaultDir, safeName) ?: return null
         if (targetFile.exists()) {
-            val nameWithoutExt = item.fileName.substringBeforeLast('.')
-            val ext = item.fileName.substringAfterLast('.', "")
+            val nameWithoutExt = safeName.substringBeforeLast('.')
+            val ext = safeName.substringAfterLast('.', "")
             val extWithDot = if (ext.isNotEmpty()) ".$ext" else ""
             var count = 1
             while (targetFile.exists()) {
-                targetFile = File(vaultDir, "$nameWithoutExt ($count)$extWithDot")
+                val candidateName = "$nameWithoutExt ($count)$extWithDot"
+                targetFile = resolveSafeVaultChild(vaultDir, candidateName) ?: return null
                 count++
             }
         }
@@ -172,22 +212,28 @@ object VaultManager {
     }
 
     fun resolveVaultFile(context: Context, item: DownloadHistoryItem): File? {
+        val vaultDir = getVaultDir(context)
+        val vaultCanonical = runCatching { vaultDir.canonicalPath }.getOrNull() ?: return null
         val uriStr = item.mediaUri
         if (!uriStr.isNullOrBlank()) {
             val uri = Uri.parse(uriStr)
             if (uri.scheme.equals("file", ignoreCase = true)) {
                 val f = File(uri.path.orEmpty())
-                if (f.exists()) return f
+                val fCanonical = runCatching { f.canonicalPath }.getOrNull()
+                if (fCanonical != null && fCanonical.startsWith("$vaultCanonical${File.separator}") && f.exists()) {
+                    return f
+                }
             }
         }
-        val fallback = File(getVaultDir(context), item.fileName)
+        val fallback = resolveSafeVaultChild(vaultDir, item.fileName) ?: return null
         return if (fallback.exists()) fallback else null
     }
 
     private fun deleteVaultThumbnail(context: Context, fileName: String) {
         try {
-            val thumbName = "${fileName.substringBeforeLast('.')}_thumb.jpg"
-            val thumbFile = File(getVaultThumbsDir(context), thumbName)
+            val safeName = sanitizeVaultFileName(fileName) ?: return
+            val thumbName = "${safeName.substringBeforeLast('.')}_thumb.jpg"
+            val thumbFile = resolveSafeVaultChild(getVaultThumbsDir(context), thumbName) ?: return
             if (thumbFile.exists()) thumbFile.delete()
         } catch (_: Exception) {}
     }

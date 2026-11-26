@@ -1,6 +1,7 @@
 package com.suzu.downloader.data.backup
 
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.data.vault.VaultManager
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -9,6 +10,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class HistoryBackupJsonTest {
 
@@ -111,5 +114,28 @@ class HistoryBackupJsonTest {
         }.toString()
 
         assertNull(HistoryBackupManager.sanitizeHeadersJsonForBackup(onlySecrets))
+    }
+
+    @Test
+    fun vaultPathTraversal_isBlockedBySanitizerAndCanonicalCheck() {
+        val tempRoot = Files.createTempDirectory("vault_test").toFile()
+        try {
+            val vaultDir = File(tempRoot, "vault").apply { mkdirs() }
+
+            assertNull(VaultManager.sanitizeVaultFileName("../secret.db"))
+            assertNull(VaultManager.sanitizeVaultFileName("..\\shared_prefs\\cookies.xml"))
+            assertNull(VaultManager.sanitizeVaultFileName(".."))
+            assertNull(VaultManager.sanitizeVaultFileName("."))
+            assertNull(VaultManager.sanitizeVaultFileName("   "))
+            assertEquals("clip.mp4", VaultManager.sanitizeVaultFileName("nested/path/clip.mp4"))
+
+            assertNull(VaultManager.resolveSafeVaultChild(vaultDir, "../outside.txt"))
+            assertNull(VaultManager.resolveSafeVaultChild(vaultDir, "../../evil.xml"))
+            val safeChild = VaultManager.resolveSafeVaultChild(vaultDir, "safe_video.mp4")
+            assertNotNull(safeChild)
+            assertTrue(safeChild!!.canonicalPath.startsWith("${vaultDir.canonicalPath}${File.separator}"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

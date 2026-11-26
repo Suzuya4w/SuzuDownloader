@@ -4,8 +4,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -37,6 +39,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
+        private const val FALLBACK_NOTIFICATION_ID = 3001
         const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
         var activePlayer: ExoPlayer? = null
             private set
@@ -112,30 +115,54 @@ class PlaybackService : MediaSessionService() {
             return START_NOT_STICKY
         }
 
-        if (uri != null) {
-            val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON)
-            val parsedHeaders = DualNetworkDataSourceFactory.parseHeadersJson(headersJson)
-            if (parsedHeaders.isNotEmpty()) {
-                perUrlHeaders[uri.toString()] = parsedHeaders
-            } else {
-                perUrlHeaders.remove(uri.toString())
-            }
-
-            val mediaItem = MediaItem.Builder()
-                .setUri(uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(title)
-                        .setDisplayTitle(title)
-                        .build()
-                )
+        if (uri == null) {
+            // Penuhi kontrak startForegroundService() Android 12+ sebelum menghentikan service
+            val fallbackNotification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle(title)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
-
-            exoPlayer?.apply {
-                setMediaItem(mediaItem)
-                prepare()
-                playWhenReady = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    FALLBACK_NOTIFICATION_ID,
+                    fallbackNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(FALLBACK_NOTIFICATION_ID, fallbackNotification)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON)
+        val parsedHeaders = DualNetworkDataSourceFactory.parseHeadersJson(headersJson)
+        if (parsedHeaders.isNotEmpty()) {
+            perUrlHeaders[uri.toString()] = parsedHeaders
+        } else {
+            perUrlHeaders.remove(uri.toString())
+        }
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setDisplayTitle(title)
+                    .build()
+            )
+            .build()
+
+        exoPlayer?.apply {
+            setMediaItem(mediaItem)
+            prepare()
+            playWhenReady = true
         }
 
         return super.onStartCommand(intent, flags, startId)

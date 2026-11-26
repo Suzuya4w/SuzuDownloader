@@ -739,6 +739,11 @@ fun HomeScreen(
                                             },
                                         )
                                     } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(R.string.vault_no_lockscreen_warning),
+                                            android.widget.Toast.LENGTH_LONG,
+                                        ).show()
                                         isShowingVaultBottomSheet = true
                                     }
                                 },

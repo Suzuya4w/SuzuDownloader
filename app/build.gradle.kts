@@ -14,8 +14,12 @@ android {
         applicationId = "com.suzu.downloader"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        val resolvedVersionCode = (project.findProperty("APP_VERSION_CODE") as? String
+            ?: System.getenv("APP_VERSION_CODE"))?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val resolvedVersionName = (project.findProperty("APP_VERSION_NAME") as? String
+            ?: System.getenv("APP_VERSION_NAME"))?.takeIf { it.isNotBlank() } ?: "1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,10 +28,38 @@ android {
         }
     }
 
+    val keystorePath = (project.findProperty("KEYSTORE_FILE") as? String)
+        ?: System.getenv("KEYSTORE_FILE")
+    val keystorePassword = (project.findProperty("KEYSTORE_PASSWORD") as? String)
+        ?: System.getenv("KEYSTORE_PASSWORD")
+    val signingKeyAlias = (project.findProperty("KEY_ALIAS") as? String)
+        ?: System.getenv("KEY_ALIAS")
+    val signingKeyPassword = (project.findProperty("KEY_PASSWORD") as? String)
+        ?: System.getenv("KEY_PASSWORD")
+    val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+        file(keystorePath).exists() &&
+        !keystorePassword.isNullOrBlank() &&
+        !signingKeyAlias.isNullOrBlank() &&
+        !signingKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

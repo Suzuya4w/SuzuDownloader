@@ -174,8 +174,8 @@ object HistoryBackupManager {
             val vaultDir = VaultManager.getVaultDir(context)
             val entitiesToInsert = parseHistoryFromJsonArray(rootArray) { fileName, originalMediaUri, isVault ->
                 if (isVault) {
-                    val candidate = File(vaultDir, fileName)
-                    if (candidate.exists()) Uri.fromFile(candidate).toString() else ""
+                    val candidate = VaultManager.resolveSafeVaultChild(vaultDir, fileName)
+                    if (candidate != null && candidate.exists()) Uri.fromFile(candidate).toString() else ""
                 } else {
                     mediaStoreManager.findMediaStoreUri(originalMediaUri, fileName)?.toString() ?: ""
                 }

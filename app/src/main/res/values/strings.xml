@@ -438,6 +438,7 @@
     <string name="vault_download_completed_desc">Download completed securely</string>
     <string name="vault_lock_button">Lock Vault</string>
     <string name="vault_unlock_error">Authentication failed or canceled</string>
+    <string name="vault_no_lockscreen_warning">Device screen lock is not set. Set a screen lock in device settings to protect your Private Vault.</string>
     <string name="vault_delete_confirm_title">Delete from Vault?</string>
     <string name="vault_delete_confirm_msg">This file will be permanently removed from your private vault.</string>
     <string name="vault_export_confirm_title">Export to Gallery?</string>
