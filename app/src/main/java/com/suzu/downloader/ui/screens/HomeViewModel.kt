@@ -863,13 +863,27 @@ class HomeViewModel(
                                     )
                                 )
                                 if (isVid) {
+                                    val audioExt = if (!mediaItem.audioUrl.isNullOrBlank()) {
+                                        com.suzu.downloader.worker.DownloadPostProcessor.resolveAudioExtension(
+                                            audioUrl = mediaItem.audioUrl,
+                                            formatOptions = mediaItem.formatOptions,
+                                            defaultExt = "m4a",
+                                        )
+                                    } else {
+                                        "m4a"
+                                    }
+                                    val audioLabel = if (audioExt.equals("mp3", ignoreCase = true)) {
+                                        "Audio Saja (MP3)"
+                                    } else {
+                                        "Audio Saja (M4A)"
+                                    }
                                     opts.add(
                                         MediaFormatOption(
                                             id = "default_audio",
-                                            label = "Audio Saja (MP3)",
+                                            label = audioLabel,
                                             downloadUrl = mediaItem.audioUrl ?: directUrl,
                                             isVideo = false,
-                                            ext = "mp3",
+                                            ext = audioExt,
                                         )
                                     )
                                 }
@@ -901,7 +915,7 @@ class HomeViewModel(
                             val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
                             val fallbackOptions = listOf(
                                 MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
-                                MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
+                                MediaFormatOption(id = "default_audio", label = "Audio Saja (M4A)", downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
                             )
                             val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
                             listOf(
@@ -922,7 +936,7 @@ class HomeViewModel(
                         val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
                         val fallbackOptions = listOf(
                             MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
-                            MediaFormatOption(id = "default_audio", label = "Audio Saja (MP3)", downloadUrl = targetUrl, isVideo = false, ext = "mp3"),
+                            MediaFormatOption(id = "default_audio", label = "Audio Saja (M4A)", downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
                         )
                         val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
                         listOf(
@@ -1018,7 +1032,7 @@ class HomeViewModel(
 
     fun selectPreviewItemFormat(itemId: String, format: MediaFormatOption) {
         val current = _unifiedPreviewState.value ?: return
-        val isAudio = format.ext in listOf("mp3", "m4a", "ogg") || !format.isVideo
+        val isAudio = format.ext.lowercase() in setOf("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac") || !format.isVideo
         val updated = current.items.map {
             if (it.id == itemId) {
                 it.copy(
@@ -1055,7 +1069,7 @@ class HomeViewModel(
                     continue
                 }
 
-                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".mp3" else ".mp4"
+                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
                 val resolvedTitle = when {
                     opt?.id == "tiktok_dynamic_video" -> {
                         val base = item.title.substringBeforeLast('.')
@@ -1115,7 +1129,7 @@ class HomeViewModel(
                 val opt = item.selectedFormat
                 val isAudio = item.isAudioOnly || (opt?.isVideo == false)
 
-                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".mp3" else ".mp4"
+                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
                 val resolvedTitle = when {
                     opt?.id == "tiktok_dynamic_video" -> {
                         val base = item.title.substringBeforeLast('.')
@@ -1262,8 +1276,8 @@ class HomeViewModel(
             return
         }
         viewModelScope.launch {
-            val isAudio = option.ext in listOf("mp3", "m4a", "ogg") || !option.isVideo
-            val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".mp3" else ".mp4"
+            val isAudio = option.ext.lowercase() in setOf("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac") || !option.isVideo
+            val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".m4a" else ".mp4"
             val title = when {
                 option.id == "tiktok_dynamic_video" -> {
                     val base = mediaItem.title.substringBeforeLast('.')

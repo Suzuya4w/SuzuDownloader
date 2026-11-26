@@ -203,6 +203,14 @@ class YouTubeScraper(
                 bestAudioUrl = aUrl
             }
 
+            val audioExt = when {
+                isM4a -> "m4a"
+                formatName.contains("ogg", ignoreCase = true) -> "ogg"
+                formatName.contains("opus", ignoreCase = true) || formatName.contains("webm", ignoreCase = true) -> "opus"
+                formatName.contains("mp3", ignoreCase = true) -> "mp3"
+                else -> "m4a"
+            }
+
             formatOptions.add(
                 MediaFormatOption(
                     id = "yt_native_audio_${bitrate}_$formatName",
@@ -210,7 +218,7 @@ class YouTubeScraper(
                     downloadUrl = aUrl,
                     isVideo = false,
                     qualityLabel = bitrate,
-                    ext = if (formatName.contains("m4a", ignoreCase = true)) "m4a" else "mp3",
+                    ext = audioExt,
                 )
             )
         }

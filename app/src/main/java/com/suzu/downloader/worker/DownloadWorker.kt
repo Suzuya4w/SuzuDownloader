@@ -667,6 +667,37 @@ class DownloadWorker(
                 } else {
                     tempAudioFile.delete()
                 }
+            } else if (isAudioOnly && !finalIsVideo && !isArchiveOrDoc) {
+                // Verifikasi format kontainer audio sebenarnya lewat magic bytes agar tidak tersimpan
+                // dengan ekstensi salah (mis. M4A/Opus berlabel .mp3).
+                val detectedAudioExt = DownloadPostProcessor.detectAudioMagicExtension(fileToSave)
+                if (detectedAudioExt == "webm") {
+                    val m4aName = if (finalDisplayName.contains('.')) {
+                        finalDisplayName.substringBeforeLast('.') + ".m4a"
+                    } else {
+                        "$finalDisplayName.m4a"
+                    }
+                    val tempM4aFile = mediaStoreManager.createStagingTempFile(m4aName, taskId)
+                    val extractRes = com.suzu.downloader.downloader.AudioExtractor.extractAudio(fileToSave, tempM4aFile)
+                    if (extractRes.isSuccess && tempM4aFile.exists() && tempM4aFile.length() > 0) {
+                        fileToSave.delete()
+                        MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                        fileToSave = tempM4aFile
+                        finalDisplayName = m4aName
+                    } else {
+                        tempM4aFile.delete()
+                    }
+                } else if (detectedAudioExt != null) {
+                    val currentExt = finalDisplayName.substringAfterLast('.', "").lowercase()
+                    if (currentExt != detectedAudioExt) {
+                        val stem = if (finalDisplayName.contains('.')) {
+                            finalDisplayName.substringBeforeLast('.')
+                        } else {
+                            finalDisplayName
+                        }
+                        finalDisplayName = "$stem.$detectedAudioExt"
+                    }
+                }
             }
 
             // Jika konten berupa Video DASH/video-only yang memerlukan audio terpisah (seperti YouTube 1080p/720p)

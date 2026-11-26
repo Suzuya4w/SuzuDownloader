@@ -56,7 +56,9 @@ class MediaStoreManager(private val context: Context) {
                     lower.endsWith(".mp3") ||
                     lower.endsWith(".aac") ||
                     lower.endsWith(".wav") ||
-                    lower.endsWith(".ogg")
+                    lower.endsWith(".ogg") ||
+                    lower.endsWith(".opus") ||
+                    lower.endsWith(".flac")
             val isImage = lower.endsWith(".jpg") ||
                     lower.endsWith(".jpeg") ||
                     lower.endsWith(".png") ||
@@ -542,7 +544,9 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".mp3") ||
                 lower.endsWith(".aac") ||
                 lower.endsWith(".wav") ||
-                lower.endsWith(".ogg")
+                lower.endsWith(".ogg") ||
+                lower.endsWith(".opus") ||
+                lower.endsWith(".flac")
         val isImage = lower.endsWith(".jpg") ||
                 lower.endsWith(".jpeg") ||
                 lower.endsWith(".png") ||
@@ -572,6 +576,8 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".mp3") -> "audio/mpeg"
                 lower.endsWith(".wav") -> "audio/wav"
                 lower.endsWith(".ogg") -> "audio/ogg"
+                lower.endsWith(".opus") -> "audio/opus"
+                lower.endsWith(".flac") -> "audio/flac"
                 else -> "audio/mp4"
             }
             StorageCategory.VIDEO -> "video/mp4"

@@ -140,4 +140,56 @@ class DownloadPostProcessorTest {
         assertEquals("Clip.mp3", audio.title)
         assertEquals(listOf("https://cdn.example.com/audio.mp3"), audio.downloadUrls)
     }
+
+    @Test
+    fun applyAudioOnlyOverride_preservesActualAudioFormatForNonMp3Streams() {
+        val ytM4a = MediaItem(
+            title = "Suzu_YT_Song.mp4",
+            downloadUrls = listOf("https://googlevideo.com/videoplayback?itag=137&mime=video%2Fmp4"),
+            isVideo = true,
+            sourcePlatform = "YouTube",
+            audioUrl = "https://googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4",
+        )
+        val ytRes = DownloadPostProcessor.applyAudioOnlyOverride(ytM4a, isAudioOnly = true)
+        assertEquals("Suzu_YT_Song.m4a", ytRes.title)
+
+        val redditDash = MediaItem(
+            title = "Reddit_Clip.mp4",
+            downloadUrls = listOf("https://v.redd.it/abc/DASH_720.mp4"),
+            isVideo = true,
+            sourcePlatform = "Reddit",
+            audioUrl = "https://v.redd.it/abc/DASH_audio.mp4",
+        )
+        val redditRes = DownloadPostProcessor.applyAudioOnlyOverride(redditDash, isAudioOnly = true)
+        assertEquals("Reddit_Clip.m4a", redditRes.title)
+
+        val ytOpus = MediaItem(
+            title = "Opus_Track.mp4",
+            downloadUrls = listOf("https://googlevideo.com/videoplayback?itag=248"),
+            isVideo = true,
+            sourcePlatform = "YouTube",
+            audioUrl = "https://googlevideo.com/videoplayback?itag=251&mime=audio%2Fwebm",
+        )
+        val opusRes = DownloadPostProcessor.applyAudioOnlyOverride(ytOpus, isAudioOnly = true)
+        assertEquals("Opus_Track.opus", opusRes.title)
+    }
+
+    @Test
+    fun detectAudioMagicExtension_identifiesMp3M4aOggAndWebm() {
+        val mp3File = tempFolder.newFile("track_id3.bin")
+        mp3File.writeBytes(byteArrayOf(0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00))
+        assertEquals("mp3", DownloadPostProcessor.detectAudioMagicExtension(mp3File))
+
+        val m4aFile = tempFolder.newFile("track_ftyp.bin")
+        m4aFile.writeBytes(byteArrayOf(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41, 0x20))
+        assertEquals("m4a", DownloadPostProcessor.detectAudioMagicExtension(m4aFile))
+
+        val oggFile = tempFolder.newFile("track_ogg.bin")
+        oggFile.writeBytes(byteArrayOf(0x4F, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00))
+        assertEquals("ogg", DownloadPostProcessor.detectAudioMagicExtension(oggFile))
+
+        val webmFile = tempFolder.newFile("track_webm.bin")
+        webmFile.writeBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x9F.toByte(), 0x42, 0x86.toByte(), 0x81.toByte()))
+        assertEquals("webm", DownloadPostProcessor.detectAudioMagicExtension(webmFile))
+    }
 }
