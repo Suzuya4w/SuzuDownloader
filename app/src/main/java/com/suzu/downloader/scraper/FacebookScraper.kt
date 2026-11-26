@@ -3,6 +3,7 @@ package com.suzu.downloader.scraper
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -21,6 +22,9 @@ import java.util.regex.Pattern
  */
 class FacebookScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val cookieProvider: () -> String? = {
+        CookieStorageRepository.getSavedCookie(CookieStorageRepository.PLATFORM_FACEBOOK)
+    },
 ) : MediaScraper {
 
     companion object {
@@ -65,23 +69,25 @@ class FacebookScraper(
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
+            val cookies = cookieProvider()?.takeIf { it.isNotBlank() }
+
             // Percobaan 1: Menggunakan Desktop User-Agent (prioritas utama untuk mendapatkan raw stream fbcdn)
-            var html = fetchHtml(url, DESKTOP_USER_AGENT)
+            var html = fetchHtml(url, DESKTOP_USER_AGENT, cookies)
             var parseResult = parseHtml(html, url)
 
             // Percobaan 2: Fallback ke Mobile Chrome jika Desktop belum menemukan URL yang valid
             if (parseResult.isFailure) {
                 try {
-                    html = fetchHtml(url, MOBILE_USER_AGENT)
+                    html = fetchHtml(url, MOBILE_USER_AGENT, cookies)
                     parseResult = parseHtml(html, url)
                 } catch (_: Exception) {
                 }
             }
 
-            // Percobaan 3: Fallback ke Crawler User-Agent (hanya jika menghasilkan direct binary stream yang valid)
+            // Percobaan 3: Fallback ke Crawler User-Agent (tanpa session cookies pengguna)
             if (parseResult.isFailure) {
                 try {
-                    html = fetchHtml(url, CRAWLER_USER_AGENT)
+                    html = fetchHtml(url, CRAWLER_USER_AGENT, cookies = null)
                     parseResult = parseHtml(html, url)
                 } catch (_: Exception) {
                 }
@@ -91,8 +97,8 @@ class FacebookScraper(
         }
     }
 
-    private fun fetchHtml(url: String, userAgent: String): String {
-        val request = Request.Builder()
+    private fun fetchHtml(url: String, userAgent: String, cookies: String? = null): String {
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
@@ -101,9 +107,12 @@ class FacebookScraper(
             .header("Sec-Fetch-Site", "none")
             .header("Sec-Fetch-Dest", "document")
             .header("Sec-Fetch-User", "?1")
-            .build()
 
-        return client.newCall(request).execute().use { response ->
+        if (!cookies.isNullOrBlank()) {
+            requestBuilder.header("Cookie", cookies)
+        }
+
+        return client.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Gagal mengakses tautan Facebook, HTTP kode: ${response.code}")
             }

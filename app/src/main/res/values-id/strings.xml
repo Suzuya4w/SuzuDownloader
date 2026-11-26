@@ -651,4 +651,16 @@
     <string name="youtube_fallback_invidious_url_hint">https://invidious.example.com</string>
     <string name="youtube_fallback_invalid_url">URL tidak valid. Harus diawali https:// (atau http://localhost / IP lokal).</string>
     <string name="youtube_fallback_reset">Reset</string>
+    <string name="account_x">X (Twitter)</string>
+    <string name="account_x_connected">Terhubung (Session cookies aktif untuk postingan terbatas/NSFW)</string>
+    <string name="account_x_not_connected">Belum terhubung (Opsional: login untuk postingan terbatas/NSFW)</string>
+    <string name="account_facebook">Facebook</string>
+    <string name="account_facebook_connected">Terhubung (Session cookies aktif untuk video privat/grup)</string>
+    <string name="account_facebook_not_connected">Belum terhubung (Opsional: login untuk video privat/grup)</string>
+    <string name="account_tiktok">TikTok</string>
+    <string name="account_tiktok_connected">Terhubung (Session cookies aktif untuk ekstraksi fallback)</string>
+    <string name="account_tiktok_not_connected">Belum terhubung (Opsional: login untuk postingan terbatas)</string>
+    <string name="account_threads">Threads</string>
+    <string name="account_threads_connected">Terhubung (Session cookies aktif untuk konten terbatas)</string>
+    <string name="account_threads_not_connected">Belum terhubung (Opsional: login untuk konten terbatas)</string>
 </resources>

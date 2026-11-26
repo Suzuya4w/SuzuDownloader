@@ -1,5 +1,10 @@
 package com.suzu.downloader.scraper
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -160,5 +165,37 @@ class ThreadsScraperTest {
     fun parseHtml_emptyHtml_returnsNull() {
         val item = scraper.parseHtml("", "empty")
         assertEquals(null, item)
+    }
+
+    @Test
+    fun extract_withCookieProvider_usesAuthenticatedRequestFirst() = runBlocking {
+        val recordedCookies = mutableListOf<String?>()
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedCookies.add(req.header("Cookie"))
+                val html = """
+                    <html><head>
+                        <meta property="og:video" content="https://scontent.cdninstagram.com/threads_auth.mp4" />
+                    </head></html>
+                """.trimIndent()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(html.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val authedScraper = ThreadsScraper(
+            client = mockClient,
+            cookieProvider = { "sessionid=threads_sess_123; ds_user_id=42" },
+        )
+        val result = authedScraper.extract("https://www.threads.net/@user/post/C_xyz123")
+        assertTrue(result.isSuccess)
+        assertEquals("https://scontent.cdninstagram.com/threads_auth.mp4", result.getOrThrow().downloadUrls.first())
+        assertEquals(listOf("sessionid=threads_sess_123; ds_user_id=42"), recordedCookies)
     }
 }

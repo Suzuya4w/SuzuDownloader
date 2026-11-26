@@ -26,6 +26,13 @@ class CookieStorageRepository(context: Context) {
     private val _redditCookieFlow = MutableStateFlow(getCookie(PLATFORM_REDDIT))
     val redditCookieFlow: StateFlow<String?> = _redditCookieFlow.asStateFlow()
 
+    private val _platformLoginStatesFlow = MutableStateFlow(buildLoginStatesMap())
+    val platformLoginStatesFlow: StateFlow<Map<String, Boolean>> = _platformLoginStatesFlow.asStateFlow()
+
+    private fun buildLoginStatesMap(): Map<String, Boolean> {
+        return SUPPORTED_PLATFORMS.associate { it.id to hasCookie(it.id) }
+    }
+
     fun getCookie(platform: String): String? {
         val key = getKey(platform)
         val raw = prefs.getString(key, null) ?: return null
@@ -59,6 +66,10 @@ class CookieStorageRepository(context: Context) {
             platform.equals(PLATFORM_YOUTUBE, ignoreCase = true) -> _youtubeCookieFlow.value = value
             platform.equals(PLATFORM_REDDIT, ignoreCase = true) -> _redditCookieFlow.value = value
         }
+        val canonicalId = findPlatformSpec(platform)?.id ?: platform
+        _platformLoginStatesFlow.value = _platformLoginStatesFlow.value.toMutableMap().apply {
+            this[canonicalId] = !value.isNullOrBlank()
+        }
     }
 
     fun hasCookie(platform: String): Boolean {
@@ -67,11 +78,134 @@ class CookieStorageRepository(context: Context) {
 
     private fun getKey(platform: String): String = "cookie_${platform.lowercase().trim()}"
 
+    data class CookiePlatformSpec(
+        val id: String,
+        val loginUrl: String,
+        val netscapeDomainFilter: String,
+        val primaryCookieDomains: List<String>,
+    )
+
     companion object {
         const val PREFS_NAME = "suzu_auth_cookies"
         const val PLATFORM_INSTAGRAM = "Instagram"
         const val PLATFORM_YOUTUBE = "YouTube"
         const val PLATFORM_REDDIT = "Reddit"
+        const val PLATFORM_X = "X"
+        const val PLATFORM_FACEBOOK = "Facebook"
+        const val PLATFORM_TIKTOK = "TikTok"
+        const val PLATFORM_THREADS = "Threads"
+
+        val SUPPORTED_PLATFORMS: List<CookiePlatformSpec> = listOf(
+            CookiePlatformSpec(
+                id = PLATFORM_INSTAGRAM,
+                loginUrl = "https://www.instagram.com/",
+                netscapeDomainFilter = "instagram.com",
+                primaryCookieDomains = listOf("https://www.instagram.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_YOUTUBE,
+                loginUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
+                netscapeDomainFilter = "youtube.com,google.com",
+                primaryCookieDomains = listOf("https://www.youtube.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_REDDIT,
+                loginUrl = "https://www.reddit.com/login/",
+                netscapeDomainFilter = "reddit.com",
+                primaryCookieDomains = listOf("https://www.reddit.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_X,
+                loginUrl = "https://x.com/i/flow/login",
+                netscapeDomainFilter = "x.com,twitter.com",
+                primaryCookieDomains = listOf("https://x.com/", "https://twitter.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_FACEBOOK,
+                loginUrl = "https://www.facebook.com/login/",
+                netscapeDomainFilter = "facebook.com",
+                primaryCookieDomains = listOf("https://www.facebook.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_TIKTOK,
+                loginUrl = "https://www.tiktok.com/login",
+                netscapeDomainFilter = "tiktok.com",
+                primaryCookieDomains = listOf("https://www.tiktok.com/"),
+            ),
+            CookiePlatformSpec(
+                id = PLATFORM_THREADS,
+                loginUrl = "https://www.threads.net/login",
+                netscapeDomainFilter = "threads.net,threads.com,instagram.com",
+                primaryCookieDomains = listOf("https://www.threads.net/", "https://www.threads.com/"),
+            ),
+        )
+
+        fun findPlatformSpec(platform: String): CookiePlatformSpec? {
+            return SUPPORTED_PLATFORMS.firstOrNull { it.id.equals(platform.trim(), ignoreCase = true) }
+        }
+
+        fun getNetscapeDomainFilter(platform: String): String? {
+            return findPlatformSpec(platform)?.netscapeDomainFilter
+        }
+
+        fun isValidImportedSession(platform: String, cookieHeader: String): Boolean {
+            if (cookieHeader.isBlank()) return false
+            return when {
+                platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true) ->
+                    cookieHeader.contains("sessionid=") || cookieHeader.contains("ds_user_id=")
+                platform.equals(PLATFORM_YOUTUBE, ignoreCase = true) ->
+                    cookieHeader.contains("SAPISID=") ||
+                        cookieHeader.contains("__Secure-3PAPISID=") ||
+                        cookieHeader.contains("SID=") ||
+                        cookieHeader.contains("LOGIN_INFO=")
+                platform.equals(PLATFORM_REDDIT, ignoreCase = true) ->
+                    cookieHeader.contains("reddit_session=") || cookieHeader.contains("token_v2=")
+                platform.equals(PLATFORM_X, ignoreCase = true) ->
+                    cookieHeader.contains("auth_token=")
+                platform.equals(PLATFORM_FACEBOOK, ignoreCase = true) ->
+                    cookieHeader.contains("c_user=") && cookieHeader.contains("xs=")
+                platform.equals(PLATFORM_TIKTOK, ignoreCase = true) ->
+                    cookieHeader.contains("sessionid=") ||
+                        cookieHeader.contains("sid_tt=") ||
+                        cookieHeader.contains("sessionid_ss=")
+                platform.equals(PLATFORM_THREADS, ignoreCase = true) ->
+                    cookieHeader.contains("sessionid=") || cookieHeader.contains("ds_user_id=")
+                else -> true
+            }
+        }
+
+        fun isAuthenticatedWebSession(platform: String, cookieHeader: String, currentUrl: String = ""): Boolean {
+            if (cookieHeader.isBlank()) return false
+            return when {
+                platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true) ->
+                    cookieHeader.contains("sessionid=") &&
+                        (cookieHeader.contains("ds_user_id=") || cookieHeader.contains("csrftoken="))
+                platform.equals(PLATFORM_YOUTUBE, ignoreCase = true) -> {
+                    val hasAuth = cookieHeader.contains("SAPISID=") ||
+                        cookieHeader.contains("__Secure-3PAPISID=") ||
+                        (cookieHeader.contains("SID=") && cookieHeader.contains("SSID="))
+                    hasAuth && currentUrl.contains("youtube.com", ignoreCase = true)
+                }
+                platform.equals(PLATFORM_REDDIT, ignoreCase = true) ->
+                    cookieHeader.contains("reddit_session=") || cookieHeader.contains("token_v2=")
+                platform.equals(PLATFORM_X, ignoreCase = true) ->
+                    cookieHeader.contains("auth_token=") && cookieHeader.contains("ct0=")
+                platform.equals(PLATFORM_FACEBOOK, ignoreCase = true) ->
+                    cookieHeader.contains("c_user=") && cookieHeader.contains("xs=")
+                platform.equals(PLATFORM_TIKTOK, ignoreCase = true) ->
+                    cookieHeader.contains("sessionid=") ||
+                        cookieHeader.contains("sid_tt=") ||
+                        cookieHeader.contains("sessionid_ss=")
+                platform.equals(PLATFORM_THREADS, ignoreCase = true) -> {
+                    val hasAuth = cookieHeader.contains("sessionid=") &&
+                        (cookieHeader.contains("ds_user_id=") || cookieHeader.contains("csrftoken="))
+                    val onThreadsHost = currentUrl.contains("threads.net", ignoreCase = true) ||
+                        currentUrl.contains("threads.com", ignoreCase = true)
+                    hasAuth && onThreadsHost
+                }
+                else -> false
+            }
+        }
 
         @Volatile
         private var INSTANCE: CookieStorageRepository? = null

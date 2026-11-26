@@ -3,6 +3,7 @@ package com.suzu.downloader.scraper
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -20,6 +21,9 @@ import java.util.regex.Pattern
  */
 class ThreadsScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val cookieProvider: () -> String? = {
+        CookieStorageRepository.getSavedCookie(CookieStorageRepository.PLATFORM_THREADS)
+    },
 ) : MediaScraper {
 
     private val postPattern = Pattern.compile(
@@ -36,6 +40,33 @@ class ThreadsScraper(
                 "threads_${System.currentTimeMillis()}"
             }
 
+            val cookies = cookieProvider()?.takeIf { it.isNotBlank() }
+
+            // 1. Jika session cookies tersedia, coba muat halaman dengan sesi terautentikasi terlebih dahulu
+            if (!cookies.isNullOrBlank()) {
+                try {
+                    val authReq = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", DESKTOP_USER_AGENT)
+                        .header("Cookie", cookies)
+                        .header("Referer", "https://www.threads.net/")
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("Sec-Fetch-Mode", "navigate")
+                        .build()
+                    client.newCall(authReq).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val html = response.body?.string().orEmpty()
+                            val authItem = parseHtml(html, shortcode)
+                            if (authItem != null) return@runCatching authItem
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Fallback ke SSR crawler
+                }
+            }
+
+            // 2. Ekstraksi via Social Crawler SSR (untuk postingan publik)
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", CRAWLER_USER_AGENT)
@@ -426,5 +457,7 @@ class ThreadsScraper(
     companion object {
         // User-Agent crawler Facebook external hit untuk meminta render SSR OpenGraph dari Meta
         private const val CRAWLER_USER_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }

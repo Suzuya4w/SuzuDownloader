@@ -69,4 +69,61 @@ class CookieStorageRepositoryTest {
         assertTrue(redditCookies.contains("reddit_session=rd_sess"))
         assertFalse(redditCookies.contains("yt_sapisid"))
     }
+
+    @Test
+    fun supportedPlatforms_validateImportedAndWebSessionsForAll7Platforms() {
+        assertEquals(7, CookieStorageRepository.SUPPORTED_PLATFORMS.size)
+
+        val multiNetscape = """
+            .x.com	TRUE	/	TRUE	1795329812	auth_token	x_auth_123
+            .twitter.com	TRUE	/	TRUE	1795329812	ct0	x_ct0_456
+            .facebook.com	TRUE	/	TRUE	1795329812	c_user	100001
+            .facebook.com	TRUE	/	TRUE	1795329812	xs	fb_xs_789
+            .tiktok.com	TRUE	/	TRUE	1795329812	sessionid	tt_sess_abc
+            .threads.net	TRUE	/	TRUE	1795329812	sessionid	th_sess_def
+            .threads.net	TRUE	/	TRUE	1795329812	ds_user_id	998877
+        """.trimIndent()
+
+        val xParsed = CookieStorageRepository.parseNetscapeCookies(
+            multiNetscape,
+            CookieStorageRepository.getNetscapeDomainFilter(CookieStorageRepository.PLATFORM_X),
+        )
+        assertTrue(CookieStorageRepository.isValidImportedSession(CookieStorageRepository.PLATFORM_X, xParsed))
+        assertTrue(CookieStorageRepository.isAuthenticatedWebSession(CookieStorageRepository.PLATFORM_X, xParsed))
+
+        val fbParsed = CookieStorageRepository.parseNetscapeCookies(
+            multiNetscape,
+            CookieStorageRepository.getNetscapeDomainFilter(CookieStorageRepository.PLATFORM_FACEBOOK),
+        )
+        assertTrue(CookieStorageRepository.isValidImportedSession(CookieStorageRepository.PLATFORM_FACEBOOK, fbParsed))
+        assertTrue(CookieStorageRepository.isAuthenticatedWebSession(CookieStorageRepository.PLATFORM_FACEBOOK, fbParsed))
+        assertFalse(CookieStorageRepository.isValidImportedSession(CookieStorageRepository.PLATFORM_FACEBOOK, "c_user=100001"))
+
+        val ttParsed = CookieStorageRepository.parseNetscapeCookies(
+            multiNetscape,
+            CookieStorageRepository.getNetscapeDomainFilter(CookieStorageRepository.PLATFORM_TIKTOK),
+        )
+        assertTrue(CookieStorageRepository.isValidImportedSession(CookieStorageRepository.PLATFORM_TIKTOK, ttParsed))
+        assertTrue(CookieStorageRepository.isAuthenticatedWebSession(CookieStorageRepository.PLATFORM_TIKTOK, ttParsed))
+
+        val thParsed = CookieStorageRepository.parseNetscapeCookies(
+            multiNetscape,
+            CookieStorageRepository.getNetscapeDomainFilter(CookieStorageRepository.PLATFORM_THREADS),
+        )
+        assertTrue(CookieStorageRepository.isValidImportedSession(CookieStorageRepository.PLATFORM_THREADS, thParsed))
+        assertTrue(
+            CookieStorageRepository.isAuthenticatedWebSession(
+                CookieStorageRepository.PLATFORM_THREADS,
+                thParsed,
+                "https://www.threads.net/",
+            )
+        )
+        assertFalse(
+            CookieStorageRepository.isAuthenticatedWebSession(
+                CookieStorageRepository.PLATFORM_THREADS,
+                thParsed,
+                "https://www.instagram.com/",
+            )
+        )
+    }
 }

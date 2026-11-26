@@ -866,6 +866,7 @@ fun MainApp(
                             isInstagramLoggedIn = settingsUiState.isInstagramLoggedIn,
                             isYouTubeLoggedIn = settingsUiState.isYouTubeLoggedIn,
                             isRedditLoggedIn = settingsUiState.isRedditLoggedIn,
+                            platformCookieStates = settingsUiState.platformCookieStates,
                             onPlatformLoginClick = { platform, loginUrl ->
                                 instagramLoginLauncher.launch(
                                     com.suzu.downloader.ui.auth.LoginActivity.createIntent(

@@ -3,6 +3,7 @@ package com.suzu.downloader.scraper
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -19,6 +20,9 @@ import java.util.regex.Pattern
  */
 class TikTokScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val cookieProvider: () -> String? = {
+        CookieStorageRepository.getSavedCookie(CookieStorageRepository.PLATFORM_TIKTOK)
+    },
 ) : MediaScraper {
 
     companion object {
@@ -55,12 +59,17 @@ class TikTokScraper(
             }
 
             // 4. Tier 4: Fallback ekstraksi langsung dari HTML TikTok jika seluruh API eksternal gagal
-            val pageRequest = Request.Builder()
+            val cookies = cookieProvider()?.takeIf { it.isNotBlank() }
+            val pageRequestBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
-                .build()
+                .header("Referer", "https://www.tiktok.com/")
+            if (!cookies.isNullOrBlank()) {
+                pageRequestBuilder.header("Cookie", cookies)
+            }
+            val pageRequest = pageRequestBuilder.build()
 
             client.newCall(pageRequest).execute().use { response ->
                 val finalUrl = response.request.url.toString()
@@ -457,20 +466,44 @@ class TikTokScraper(
         val ogVideo = doc.selectFirst("meta[property=og:video], meta[property=og:video:url]")?.attr("content")
         val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")
 
-        if (ogVideo.isNullOrBlank()) {
-            return Result.failure(IOException("Gagal menemukan media di halaman TikTok."))
+        if (!ogVideo.isNullOrBlank()) {
+            val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+            return Result.success(
+                MediaItem(
+                    title = title,
+                    downloadUrls = listOf(ogVideo),
+                    isVideo = true,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = ogImage,
+                )
+            )
         }
 
-        val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
-        return Result.success(
-            MediaItem(
-                title = title,
-                downloadUrls = listOf(ogVideo),
-                isVideo = true,
-                sourcePlatform = "TikTok",
-                thumbnailUri = ogImage,
-            )
-        )
+        // Fallback parsing dari script JSON TikTok (__UNIVERSAL_DATA_FOR_REHYDRATION__ / SIGI_STATE)
+        val rehydrationScript = doc.selectFirst("script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE")?.data().orEmpty()
+        if (rehydrationScript.isNotBlank()) {
+            val playUrl = extractJsonVideoUrl(rehydrationScript)
+            if (!playUrl.isNullOrBlank()) {
+                val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+                return Result.success(
+                    MediaItem(
+                        title = title,
+                        downloadUrls = listOf(playUrl),
+                        isVideo = true,
+                        sourcePlatform = "TikTok",
+                        thumbnailUri = ogImage,
+                    )
+                )
+            }
+        }
+
+        return Result.failure(IOException("Gagal menemukan media di halaman TikTok."))
+    }
+
+    private fun extractJsonVideoUrl(jsonBlob: String): String? {
+        val pattern = Regex(""""(?:playAddr|downloadAddr)"\s*:\s*"(https?:[^"]+)"""")
+        val raw = pattern.find(jsonBlob)?.groupValues?.getOrNull(1) ?: return null
+        return raw.replace("\\u002F", "/").replace("\\/", "/").takeIf { it.startsWith("http") }
     }
 
     private fun extractIdFromUrl(url: String): String? {

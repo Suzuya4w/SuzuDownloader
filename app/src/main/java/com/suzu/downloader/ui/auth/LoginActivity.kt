@@ -71,6 +71,7 @@ import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.ui.theme.SuzuActivityTheme
 import com.suzu.downloader.ui.util.LocaleHelper
 
@@ -241,9 +242,7 @@ private fun LoginScreen(
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
     val supportsAutoCookieDetection = remember(platform) {
-        platform.equals("Instagram", ignoreCase = true) ||
-            platform.equals("YouTube", ignoreCase = true) ||
-            platform.equals("Reddit", ignoreCase = true)
+        CookieStorageRepository.findPlatformSpec(platform) != null
     }
 
     // Local DoH / Upstream Proxy Tunnel via ProxyController untuk proses :auth
@@ -460,7 +459,16 @@ private fun LoginScreen(
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                     val url = request?.url?.toString() ?: return false
-                                    if (url.startsWith("intent://") || url.startsWith("instagram://") || url.startsWith("market://")) {
+                                    val lowerUrl = url.lowercase()
+                                    if (lowerUrl.startsWith("intent://") ||
+                                        lowerUrl.startsWith("instagram://") ||
+                                        lowerUrl.startsWith("twitter://") ||
+                                        lowerUrl.startsWith("fb://") ||
+                                        lowerUrl.startsWith("tiktok://") ||
+                                        lowerUrl.startsWith("snssdk") ||
+                                        lowerUrl.startsWith("barcelona://") ||
+                                        lowerUrl.startsWith("market://")
+                                    ) {
                                         return true
                                     }
                                     return false
@@ -499,36 +507,18 @@ private fun LoginScreen(
 
                                 private fun checkSessionCookies(currentUrl: String?) {
                                     val targetUrl = currentUrl ?: initialUrl
-                                    val targetCookies = cookieManager.getCookie(targetUrl) ?: ""
-                                    when {
-                                        platform.equals("Instagram", ignoreCase = true) -> {
-                                            val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
-                                            val combined = "$mainCookies; $targetCookies"
-                                            if (combined.contains("sessionid=") && (combined.contains("ds_user_id=") || combined.contains("csrftoken="))) {
-                                                onLoginSuccess(combined)
-                                            }
-                                        }
-                                        platform.equals("YouTube", ignoreCase = true) -> {
-                                            val ytCookies = cookieManager.getCookie("https://www.youtube.com/") ?: ""
-                                            val combined = "$ytCookies; $targetCookies"
-                                            val hasAuthCookie = combined.contains("SAPISID=") ||
-                                                combined.contains("__Secure-3PAPISID=") ||
-                                                (combined.contains("SID=") && combined.contains("SSID="))
-                                            if (hasAuthCookie && targetUrl.contains("youtube.com", ignoreCase = true)) {
-                                                onLoginSuccess(ytCookies.ifBlank { combined })
-                                            }
-                                        }
-                                        platform.equals("Reddit", ignoreCase = true) -> {
-                                            val redditCookies = cookieManager.getCookie("https://www.reddit.com/") ?: ""
-                                            val combined = "$redditCookies; $targetCookies"
-                                            if (combined.contains("reddit_session=") || combined.contains("token_v2=")) {
-                                                onLoginSuccess(redditCookies.ifBlank { combined })
-                                            }
-                                        }
-                                        else -> {
-                                            // Jangan auto-sukses pada platform tanpa pola cookie sesi terverifikasi
-                                            // karena cookie tamu/CSRF sering langsung terpasang sebelum user login.
-                                        }
+                                    val spec = CookieStorageRepository.findPlatformSpec(platform) ?: return
+                                    val domainCookies = spec.primaryCookieDomains
+                                        .mapNotNull { domain -> cookieManager.getCookie(domain)?.takeIf { it.isNotBlank() } }
+                                    val targetCookies = cookieManager.getCookie(targetUrl)?.takeIf { it.isNotBlank() }
+                                    val combined = (domainCookies + listOfNotNull(targetCookies))
+                                        .distinct()
+                                        .joinToString("; ")
+                                    if (CookieStorageRepository.isAuthenticatedWebSession(platform, combined, targetUrl)) {
+                                        val preferred = domainCookies.firstOrNull()?.takeIf {
+                                            CookieStorageRepository.isAuthenticatedWebSession(platform, it, targetUrl)
+                                        } ?: combined
+                                        onLoginSuccess(preferred)
                                     }
                                 }
                             }

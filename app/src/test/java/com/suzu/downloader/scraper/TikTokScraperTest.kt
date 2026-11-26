@@ -175,4 +175,63 @@ class TikTokScraperTest {
         val result = scraper.parseTikMateJson(json, "https://www.tiktok.com/@tiktok/video/7106594312292453675")
         assertTrue(result.isFailure)
     }
+
+    @Test
+    fun parseHtml_rehydrationJsonFallback_extractsPlayAddr() {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head></head>
+            <body>
+            <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+                {"video":{"playAddr":"https:\/\/v16.tiktokcdn.com\/video\/private_123.mp4"}}
+            </script>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val result = scraper.parseHtml(html, "https://www.tiktok.com/@user/video/7106594312292453675")
+        assertTrue(result.isSuccess)
+        assertEquals("https://v16.tiktokcdn.com/video/private_123.mp4", result.getOrThrow().downloadUrls.first())
+    }
+
+    @Test
+    fun extract_tier4HtmlFallback_sendsCookieWhenAvailable() = kotlinx.coroutines.runBlocking {
+        var recordedTikTokCookie: String? = null
+        val mockClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val reqUrl = req.url.toString()
+                if (reqUrl.contains("tiktok.com/@user/video/")) {
+                    recordedTikTokCookie = req.header("Cookie")
+                    okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(
+                            """<html><head><meta property="og:video" content="https://v16.tiktokcdn.com/ok.mp4" /></head></html>"""
+                                .let { okhttp3.ResponseBody.Companion.run { it.toResponseBody() } }
+                        )
+                        .build()
+                } else {
+                    okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Unavailable")
+                        .body(okhttp3.ResponseBody.Companion.run { "".toResponseBody() })
+                        .build()
+                }
+            }
+            .build()
+
+        val authedScraper = TikTokScraper(
+            client = mockClient,
+            cookieProvider = { "sessionid=tt_sess_xyz" },
+        )
+        val result = authedScraper.extract("https://www.tiktok.com/@user/video/7106594312292453675")
+        assertTrue(result.isSuccess)
+        assertEquals("sessionid=tt_sess_xyz", recordedTikTokCookie)
+    }
 }

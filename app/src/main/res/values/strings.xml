@@ -653,4 +653,16 @@
     <string name="youtube_fallback_invidious_url_hint">https://invidious.example.com</string>
     <string name="youtube_fallback_invalid_url">Invalid URL. Must start with https:// (or http://localhost / local IP).</string>
     <string name="youtube_fallback_reset">Reset</string>
+    <string name="account_x">X (Twitter)</string>
+    <string name="account_x_connected">Connected (Session cookies active for restricted/NSFW posts)</string>
+    <string name="account_x_not_connected">Not connected (Optional: login for restricted/NSFW posts)</string>
+    <string name="account_facebook">Facebook</string>
+    <string name="account_facebook_connected">Connected (Session cookies active for private/group videos)</string>
+    <string name="account_facebook_not_connected">Not connected (Optional: login for private/group videos)</string>
+    <string name="account_tiktok">TikTok</string>
+    <string name="account_tiktok_connected">Connected (Session cookies active for fallback extraction)</string>
+    <string name="account_tiktok_not_connected">Not connected (Optional: login for restricted posts)</string>
+    <string name="account_threads">Threads</string>
+    <string name="account_threads_connected">Connected (Session cookies active for restricted posts)</string>
+    <string name="account_threads_not_connected">Not connected (Optional: login for restricted posts)</string>
 </resources>

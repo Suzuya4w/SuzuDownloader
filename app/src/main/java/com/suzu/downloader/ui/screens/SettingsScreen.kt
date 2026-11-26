@@ -146,6 +146,7 @@ fun SettingsScreen(
     isInstagramLoggedIn: Boolean = false,
     isYouTubeLoggedIn: Boolean = false,
     isRedditLoggedIn: Boolean = false,
+    platformCookieStates: Map<String, Boolean> = emptyMap(),
     onPlatformLoginClick: (platform: String, loginUrl: String) -> Unit = { _, _ -> },
     onImportCookiesClick: (platform: String) -> Unit = {},
     onPlatformLogoutClick: (platform: String) -> Unit = {},
@@ -783,65 +784,69 @@ fun SettingsScreen(
             item {
                 SectionHeader(title = stringResource(R.string.section_accounts))
             }
-            item {
-                AccountCookieItem(
-                    title = stringResource(R.string.account_instagram),
-                    isConnected = isInstagramLoggedIn,
-                    connectedText = stringResource(R.string.account_instagram_connected),
-                    disconnectedText = stringResource(R.string.account_instagram_not_connected),
-                    onLoginClick = {
-                        onPlatformLoginClick(
-                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM,
-                            "https://www.instagram.com/",
-                        )
-                    },
-                    onImportCookiesClick = {
-                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM)
-                    },
-                    onLogoutClick = {
-                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM)
-                    },
-                )
-            }
-            item {
-                AccountCookieItem(
-                    title = stringResource(R.string.account_youtube),
-                    isConnected = isYouTubeLoggedIn,
-                    connectedText = stringResource(R.string.account_youtube_connected),
-                    disconnectedText = stringResource(R.string.account_youtube_not_connected),
-                    onLoginClick = {
-                        onPlatformLoginClick(
-                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE,
-                            "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
-                        )
-                    },
-                    onImportCookiesClick = {
-                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE)
-                    },
-                    onLogoutClick = {
-                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE)
-                    },
-                )
-            }
-            item {
-                AccountCookieItem(
-                    title = stringResource(R.string.account_reddit),
-                    isConnected = isRedditLoggedIn,
-                    connectedText = stringResource(R.string.account_reddit_connected),
-                    disconnectedText = stringResource(R.string.account_reddit_not_connected),
-                    onLoginClick = {
-                        onPlatformLoginClick(
-                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT,
-                            "https://www.reddit.com/login/",
-                        )
-                    },
-                    onImportCookiesClick = {
-                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT)
-                    },
-                    onLogoutClick = {
-                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT)
-                    },
-                )
+            val accountRows = listOf(
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM,
+                    titleRes = R.string.account_instagram,
+                    connectedRes = R.string.account_instagram_connected,
+                    disconnectedRes = R.string.account_instagram_not_connected,
+                    fallbackConnected = isInstagramLoggedIn,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE,
+                    titleRes = R.string.account_youtube,
+                    connectedRes = R.string.account_youtube_connected,
+                    disconnectedRes = R.string.account_youtube_not_connected,
+                    fallbackConnected = isYouTubeLoggedIn,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT,
+                    titleRes = R.string.account_reddit,
+                    connectedRes = R.string.account_reddit_connected,
+                    disconnectedRes = R.string.account_reddit_not_connected,
+                    fallbackConnected = isRedditLoggedIn,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_X,
+                    titleRes = R.string.account_x,
+                    connectedRes = R.string.account_x_connected,
+                    disconnectedRes = R.string.account_x_not_connected,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_FACEBOOK,
+                    titleRes = R.string.account_facebook,
+                    connectedRes = R.string.account_facebook_connected,
+                    disconnectedRes = R.string.account_facebook_not_connected,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_TIKTOK,
+                    titleRes = R.string.account_tiktok,
+                    connectedRes = R.string.account_tiktok_connected,
+                    disconnectedRes = R.string.account_tiktok_not_connected,
+                ),
+                AccountCookieUiSpec(
+                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_THREADS,
+                    titleRes = R.string.account_threads,
+                    connectedRes = R.string.account_threads_connected,
+                    disconnectedRes = R.string.account_threads_not_connected,
+                ),
+            )
+            accountRows.forEach { spec ->
+                item(key = "cookie_account_${spec.platformId}") {
+                    val loginUrl = com.suzu.downloader.data.repository.CookieStorageRepository
+                        .findPlatformSpec(spec.platformId)?.loginUrl
+                        ?: "https://www.instagram.com/"
+                    val isConnected = platformCookieStates[spec.platformId] ?: spec.fallbackConnected
+                    AccountCookieItem(
+                        title = stringResource(spec.titleRes),
+                        isConnected = isConnected,
+                        connectedText = stringResource(spec.connectedRes),
+                        disconnectedText = stringResource(spec.disconnectedRes),
+                        onLoginClick = { onPlatformLoginClick(spec.platformId, loginUrl) },
+                        onImportCookiesClick = { onImportCookiesClick(spec.platformId) },
+                        onLogoutClick = { onPlatformLogoutClick(spec.platformId) },
+                    )
+                }
             }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -1611,6 +1616,14 @@ private fun SectionHeader(
         modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
+
+private data class AccountCookieUiSpec(
+    val platformId: String,
+    val titleRes: Int,
+    val connectedRes: Int,
+    val disconnectedRes: Int,
+    val fallbackConnected: Boolean = false,
+)
 
 @Composable
 private fun AccountCookieItem(

@@ -50,6 +50,7 @@ data class SettingsUiState(
     val isInstagramLoggedIn: Boolean = false,
     val isYouTubeLoggedIn: Boolean = false,
     val isRedditLoggedIn: Boolean = false,
+    val platformCookieStates: Map<String, Boolean> = emptyMap(),
     val networkConfig: NetworkConfig = NetworkConfig(),
     val maxConcurrentDownloads: Int = 2,
     val downloadThreads: Int = 4,
@@ -104,11 +105,8 @@ class SettingsViewModel(
         UserPreferencesRepository.getNetworkConfigSync(application)
     } else NetworkConfig()
 
-    private val cookieStatesFlow: Flow<Triple<String?, String?, String?>> = combine(
-        cookieStorageRepository?.instagramCookieFlow ?: flowOf(null),
-        cookieStorageRepository?.youtubeCookieFlow ?: flowOf(null),
-        cookieStorageRepository?.redditCookieFlow ?: flowOf(null),
-    ) { ig, yt, reddit -> Triple(ig, yt, reddit) }
+    private val cookieStatesFlow: Flow<Map<String, Boolean>> =
+        cookieStorageRepository?.platformLoginStatesFlow ?: flowOf(emptyMap())
 
     private val updateDownloadStateFlow: Flow<Pair<Boolean, Int>> = combine(
         _isDownloadingUpdate,
@@ -139,7 +137,7 @@ class SettingsViewModel(
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
         @Suppress("UNCHECKED_CAST")
-        val cookiesTriple = args[8] as? Triple<String?, String?, String?> ?: Triple(null, null, null)
+        val cookieStatesMap = args[8] as? Map<String, Boolean> ?: emptyMap()
         val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
         val maxConcurrent = args[10] as? Int ?: 2
         val groupByPlat = args[11] as? Boolean ?: false
@@ -165,9 +163,10 @@ class SettingsViewModel(
             updateDownloadProgress = updateDlPair.second,
             updateInfo = args[6] as? UpdateInfo,
             stagingCacheBytes = args[7] as Long,
-            isInstagramLoggedIn = !cookiesTriple.first.isNullOrBlank(),
-            isYouTubeLoggedIn = !cookiesTriple.second.isNullOrBlank(),
-            isRedditLoggedIn = !cookiesTriple.third.isNullOrBlank(),
+            isInstagramLoggedIn = cookieStatesMap[CookieStorageRepository.PLATFORM_INSTAGRAM] == true,
+            isYouTubeLoggedIn = cookieStatesMap[CookieStorageRepository.PLATFORM_YOUTUBE] == true,
+            isRedditLoggedIn = cookieStatesMap[CookieStorageRepository.PLATFORM_REDDIT] == true,
+            platformCookieStates = cookieStatesMap,
             networkConfig = netCfg,
             maxConcurrentDownloads = maxConcurrent,
             groupByPlatform = groupByPlat,
@@ -188,6 +187,9 @@ class SettingsViewModel(
             isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
             isYouTubeLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_YOUTUBE) == true,
             isRedditLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_REDDIT) == true,
+            platformCookieStates = CookieStorageRepository.SUPPORTED_PLATFORMS.associate {
+                it.id to (cookieStorageRepository?.hasCookie(it.id) == true)
+            },
             networkConfig = initialNetworkConfig,
             maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
             groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
@@ -447,25 +449,9 @@ class SettingsViewModel(
 
     fun importCookiesFromContent(content: String, platform: String = CookieStorageRepository.PLATFORM_INSTAGRAM) {
         viewModelScope.launch {
-            val filterDomain = when {
-                platform.equals(CookieStorageRepository.PLATFORM_INSTAGRAM, ignoreCase = true) -> "instagram.com"
-                platform.equals(CookieStorageRepository.PLATFORM_YOUTUBE, ignoreCase = true) -> "youtube.com,google.com"
-                platform.equals(CookieStorageRepository.PLATFORM_REDDIT, ignoreCase = true) -> "reddit.com"
-                else -> null
-            }
+            val filterDomain = CookieStorageRepository.getNetscapeDomainFilter(platform)
             val parsed = CookieStorageRepository.parseNetscapeCookies(content, filterDomain)
-            val isValidSession = when {
-                platform.equals(CookieStorageRepository.PLATFORM_INSTAGRAM, ignoreCase = true) ->
-                    parsed.isNotBlank() && (parsed.contains("sessionid=") || parsed.contains("ds_user_id="))
-                platform.equals(CookieStorageRepository.PLATFORM_YOUTUBE, ignoreCase = true) ->
-                    parsed.isNotBlank() && (
-                        parsed.contains("SAPISID=") ||
-                            parsed.contains("__Secure-3PAPISID=") ||
-                            parsed.contains("SID=") ||
-                            parsed.contains("LOGIN_INFO=")
-                        )
-                else -> parsed.isNotBlank()
-            }
+            val isValidSession = CookieStorageRepository.isValidImportedSession(platform, parsed)
             if (isValidSession) {
                 cookieStorageRepository?.saveCookie(platform, parsed)
                 val paramCount = parsed.split(";").size

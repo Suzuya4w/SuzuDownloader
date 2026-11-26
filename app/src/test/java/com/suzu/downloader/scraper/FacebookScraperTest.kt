@@ -1,7 +1,13 @@
 package com.suzu.downloader.scraper
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +111,40 @@ class FacebookScraperTest {
         assertEquals("fb_hd", mediaItem.formatOptions[0].id)
         assertEquals("fb_sd", mediaItem.formatOptions[1].id)
         assertEquals("fb_audio", mediaItem.formatOptions[2].id)
+    }
+
+    @Test
+    fun extract_withCookieProvider_sendsCookieToBrowserUaAndOmitsOnCrawler() = runBlocking {
+        val recorded = mutableListOf<Pair<String?, String?>>()
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val ua = req.header("User-Agent")
+                recorded.add(ua to req.header("Cookie"))
+                val body = if (ua == FacebookScraper.CRAWLER_USER_AGENT) {
+                    """<html><head><meta property="og:video" content="https://video.fbcdn.net/v/ok.mp4" /></head></html>"""
+                } else {
+                    "<html><body>No direct video</body></html>"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val authedScraper = FacebookScraper(
+            client = mockClient,
+            cookieProvider = { "c_user=100001; xs=secret_xs" },
+        )
+        val result = authedScraper.extract("https://www.facebook.com/reel/2324165538124881/")
+        assertTrue(result.isSuccess)
+        assertEquals(3, recorded.size)
+        assertEquals("c_user=100001; xs=secret_xs", recorded[0].second)
+        assertEquals("c_user=100001; xs=secret_xs", recorded[1].second)
+        assertNull(recorded[2].second)
     }
 }
