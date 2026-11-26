@@ -107,6 +107,24 @@ class UpdateChecker(
         }
     }
 
+    internal fun fetchAndValidateChecksum(updateInfo: UpdateInfo): String {
+        val shaUrl = updateInfo.checksumUrl?.takeIf { it.isNotBlank() }
+            ?: throw SecurityException("Release checksum asset is missing; cannot verify APK integrity.")
+
+        val req = Request.Builder()
+            .url(shaUrl)
+            .header("User-Agent", "SuzuDownloader/${BuildConfig.VERSION_NAME}")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("Failed to download SHA-256 checksum: HTTP ${resp.code}")
+            }
+            parseSha256FromChecksumText(resp.body?.string().orEmpty(), updateInfo.apkFileName)
+                ?.takeIf { it.isNotBlank() }
+                ?: throw SecurityException("SHA-256 checksum entry not found for ${updateInfo.apkFileName ?: "APK"}")
+        }
+    }
+
     suspend fun downloadAndVerifyApk(
         context: Context,
         updateInfo: UpdateInfo,
@@ -118,17 +136,7 @@ class UpdateChecker(
                 throw IOException("Direct APK asset not found for this release.")
             }
 
-            val expectedSha256 = updateInfo.checksumUrl?.let { shaUrl ->
-                val req = Request.Builder()
-                    .url(shaUrl)
-                    .header("User-Agent", "SuzuDownloader/${BuildConfig.VERSION_NAME}")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        parseSha256FromChecksumText(resp.body?.string().orEmpty(), updateInfo.apkFileName)
-                    } else null
-                }
-            }
+            val expectedSha256 = fetchAndValidateChecksum(updateInfo)
 
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { old ->
@@ -183,12 +191,10 @@ class UpdateChecker(
                 partFile.delete()
             }
 
-            if (!expectedSha256.isNullOrBlank()) {
-                val actualSha256 = computeSha256(targetApk)
-                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
-                    targetApk.delete()
-                    throw SecurityException("SHA-256 mismatch: expected=$expectedSha256 actual=$actualSha256")
-                }
+            val actualSha256 = computeSha256(targetApk)
+            if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                targetApk.delete()
+                throw SecurityException("SHA-256 mismatch: expected=$expectedSha256 actual=$actualSha256")
             }
 
             onProgress(100)

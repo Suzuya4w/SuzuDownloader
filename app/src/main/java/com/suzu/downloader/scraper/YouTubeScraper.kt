@@ -30,7 +30,7 @@ class YouTubeScraper(
 
     companion object {
         private val YOUTUBE_ID_PATTERN = Pattern.compile(
-            "(?:v=|youtu\\.be/|shorts/|embed/)([a-zA-Z0-9_-]{11})"
+            "(?:v=|youtu\\.be/|shorts/|embed/|live/)([a-zA-Z0-9_-]{11})"
         )
 
         val COBALT_INSTANCES = listOf(

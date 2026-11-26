@@ -1,12 +1,20 @@
 package com.suzu.downloader.data.network
 
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 class UpdateCheckerTest {
 
@@ -60,5 +68,55 @@ class UpdateCheckerTest {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             UpdateChecker.computeSha256(file),
         )
+    }
+
+    @Test
+    fun fetchAndValidateChecksum_requiresChecksumAssetAndSuccessfulFetch() {
+        val noChecksumChecker = UpdateChecker(client = OkHttpClient())
+        val missingUrlInfo = UpdateInfo(
+            hasUpdate = true,
+            latestVersion = "v1.1.0",
+            releaseNotes = "",
+            downloadUrl = "https://example.com/Suzu.apk",
+            checksumUrl = null,
+            apkFileName = "Suzu.apk",
+        )
+        assertThrows(SecurityException::class.java) {
+            noChecksumChecker.fetchAndValidateChecksum(missingUrlInfo)
+        }
+
+        val httpErrorClient = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Service Unavailable")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            )
+            .build()
+        val failingFetchInfo = missingUrlInfo.copy(checksumUrl = "https://example.com/checksums.txt")
+        assertThrows(IOException::class.java) {
+            UpdateChecker(client = httpErrorClient).fetchAndValidateChecksum(failingFetchInfo)
+        }
+
+        val expectedHash = "c".repeat(64)
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("$expectedHash  Suzu.apk\n".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            )
+            .build()
+        assertEquals(expectedHash, UpdateChecker(client = okClient).fetchAndValidateChecksum(failingFetchInfo))
     }
 }

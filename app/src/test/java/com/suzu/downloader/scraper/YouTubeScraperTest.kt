@@ -37,8 +37,9 @@ class YouTubeScraperTest {
     }
 
     @Test
-    fun extractVideoId_embedUrls_extractsCorrectId() {
+    fun extractVideoId_embedAndLiveUrls_extractsCorrectId() {
         assertEquals("dQw4w9WgXcQ", YouTubeScraper.extractVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ"))
+        assertEquals("jfKfPfyJRdk", YouTubeScraper.extractVideoId("https://www.youtube.com/live/jfKfPfyJRdk?si=xyz"))
     }
 
     @Test
