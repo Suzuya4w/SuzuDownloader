@@ -622,6 +622,7 @@
     <string name="player_subtitle_tracks_section">Subtitles</string>
     <string name="player_subtitle_off">Off</string>
     <string name="player_track_unknown">Track</string>
+    <string name="player_load_external_subtitle">Load Subtitle File (.srt / .vtt / .ass)</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Failed to download or merge audio track. Download aborted to avoid saving a silent video.</string>

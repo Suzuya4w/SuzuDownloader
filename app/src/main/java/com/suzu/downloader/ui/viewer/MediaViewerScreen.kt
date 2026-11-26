@@ -7,6 +7,8 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -135,10 +137,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.suzu.downloader.data.network.BoundNetworks
 import com.suzu.downloader.data.network.DualNetworkBinder
@@ -516,6 +520,7 @@ fun VideoPlayerSlide(
     val hasSelectableAudioTracks = audioTracks.size > 1
     val hasSubtitleTracks = subtitleTracks.isNotEmpty()
     val hasActiveSubtitle = subtitleTracks.any { it.isSelected }
+    val externalSubtitles = remember { mutableStateMapOf<String, MediaItem.SubtitleConfiguration>() }
 
     var brightnessOverlay by remember { mutableStateOf<Int?>(null) }
     var volumeOverlay by remember { mutableStateOf<Int?>(null) }
@@ -617,7 +622,7 @@ fun VideoPlayerSlide(
             .setSeekForwardIncrementMs(skipDurationMs)
         if (isStreaming && dataSourceFactory != null) {
             val mediaSourceFactory = DefaultMediaSourceFactory(context)
-                .setDataSourceFactory(dataSourceFactory)
+                .setDataSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
             builder.setMediaSourceFactory(mediaSourceFactory)
         }
         val startIdx = if (preferSoftwareDecoder) resumeSlideIndexOnDecoderSwitch else safeInitialIndex
@@ -626,26 +631,45 @@ fun VideoPlayerSlide(
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (slides.isNotEmpty()) {
                 val mediaItems = slides.map { s ->
-                    val uri = Uri.parse(s.mediaUri)
-                    val item = MediaItem.Builder()
-                        .setUri(uri)
-                        .setMediaId(s.id.toString())
-
-                    val lower = s.mediaUri.lowercase()
-                    when {
-                        lower.contains(".m3u8") || s.platform?.contains("HLS", ignoreCase = true) == true -> {
-                            item.setMimeType(MimeTypes.APPLICATION_M3U8)
-                        }
-                        lower.contains(".mpd") || s.platform?.contains("DASH", ignoreCase = true) == true -> {
-                            item.setMimeType(MimeTypes.APPLICATION_MPD)
-                        }
-                    }
-                    item.build()
+                    PlayerTrackHelper.buildMediaItem(s, externalSubtitles[s.mediaUri])
                 }
                 setMediaItems(mediaItems, startIdx.coerceIn(0, slides.lastIndex), startPos)
                 repeatMode = if (mediaItems.size > 1) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
             }
         }
+    }
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { subUri ->
+        if (subUri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.takePersistableUriPermission(subUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+
+        val displayName = PlayerTrackHelper.resolveDisplayName(context, subUri)
+        val subConfig = PlayerTrackHelper.buildSubtitleConfiguration(
+            uri = subUri,
+            displayName = displayName,
+            fallbackLabel = context.getString(R.string.player_subtitle_tracks_section),
+        )
+        externalSubtitles[currentSlide.mediaUri] = subConfig
+
+        val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+        val updatedItems = slides.mapIndexed { i, s ->
+            val sub = if (i == idx) subConfig else externalSubtitles[s.mediaUri]
+            PlayerTrackHelper.buildMediaItem(s, sub)
+        }
+        exoPlayer.setMediaItems(updatedItems, idx, resumePos)
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        showTracksSheet = false
     }
 
     var isBoostDisabledState by remember { mutableStateOf(false) }
@@ -1311,7 +1335,7 @@ fun VideoPlayerSlide(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
-                                if (hasSelectableAudioTracks || hasSubtitleTracks) {
+                                if (currentSlide.isVideo || hasSelectableAudioTracks || hasSubtitleTracks) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.player_tracks_title)) },
                                         leadingIcon = {
@@ -1746,8 +1770,8 @@ fun VideoPlayerSlide(
             )
         }
 
-        // Audio & Subtitle Track Selection Sheet (untuk stream HLS/DASH & MKV/MP4 tertanam)
-        if (showTracksSheet && (hasSelectableAudioTracks || hasSubtitleTracks)) {
+        // Audio & Subtitle Track Selection Sheet (untuk stream HLS/DASH, MKV/MP4, & subtitle manual)
+        if (showTracksSheet) {
             val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showTracksSheet = false },
@@ -1908,6 +1932,35 @@ fun VideoPlayerSlide(
                                     modifier = Modifier.padding(start = 6.dp),
                                 )
                             }
+                        }
+                    }
+
+                    if (currentSlide.isVideo) {
+                        if (audioTracks.size > 1 || subtitleTracks.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                subtitlePickerLauncher.launch(
+                                    arrayOf(
+                                        "application/x-subrip",
+                                        "text/vtt",
+                                        "text/plain",
+                                        "application/octet-stream",
+                                        "*/*",
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Subtitles,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = stringResource(R.string.player_load_external_subtitle))
                         }
                     }
                 }

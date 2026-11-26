@@ -2,6 +2,7 @@ package com.suzu.downloader.ui.viewer
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Tracks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,5 +70,15 @@ class PlayerTrackHelperTest {
     fun extractTrackOptions_emptyTracks_returnsEmptyList() {
         assertTrue(PlayerTrackHelper.extractTrackOptions(Tracks.EMPTY, C.TRACK_TYPE_AUDIO).isEmpty())
         assertTrue(PlayerTrackHelper.extractTrackOptions(Tracks.EMPTY, C.TRACK_TYPE_TEXT).isEmpty())
+    }
+
+    @Test
+    fun resolveSubtitleMimeType_mapsCommonSubtitleFormats() {
+        assertEquals(MimeTypes.APPLICATION_SUBRIP, PlayerTrackHelper.resolveSubtitleMimeType("movie.srt"))
+        assertEquals(MimeTypes.TEXT_VTT, PlayerTrackHelper.resolveSubtitleMimeType("https://cdn.example.com/sub.vtt?token=1"))
+        assertEquals(MimeTypes.TEXT_SSA, PlayerTrackHelper.resolveSubtitleMimeType("anime.ass"))
+        assertEquals(MimeTypes.TEXT_SSA, PlayerTrackHelper.resolveSubtitleMimeType("anime.SSA"))
+        assertEquals(MimeTypes.APPLICATION_TTML, PlayerTrackHelper.resolveSubtitleMimeType("caption.ttml"))
+        assertEquals(MimeTypes.APPLICATION_SUBRIP, PlayerTrackHelper.resolveSubtitleMimeType("content://media/external/file/123"))
     }
 }

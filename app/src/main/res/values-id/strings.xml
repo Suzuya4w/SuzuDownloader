@@ -620,6 +620,7 @@
     <string name="player_subtitle_tracks_section">Subtitle</string>
     <string name="player_subtitle_off">Nonaktif</string>
     <string name="player_track_unknown">Trek</string>
+    <string name="player_load_external_subtitle">Muat File Subtitle (.srt / .vtt / .ass)</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Gagal mengunduh atau menggabungkan trek audio. Unduhan dibatalkan agar video tidak tersimpan tanpa suara.</string>

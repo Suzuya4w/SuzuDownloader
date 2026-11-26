@@ -1,7 +1,12 @@
 package com.suzu.downloader.ui.viewer
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -141,5 +146,69 @@ object PlayerTrackHelper {
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
         }
         player.trackSelectionParameters = builder.build()
+    }
+
+    fun resolveSubtitleMimeType(fileNameOrUri: String): String {
+        val clean = fileNameOrUri.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        return when {
+            clean.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            clean.endsWith(".ass") || clean.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            clean.endsWith(".ttml") || clean.endsWith(".dfxp") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
+    fun resolveDisplayName(context: Context, uri: Uri): String? {
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            try {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx != -1 && cursor.moveToFirst()) {
+                        val name = cursor.getString(idx)?.trim()
+                        if (!name.isNullOrEmpty()) return name
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    }
+
+    fun buildSubtitleConfiguration(
+        uri: Uri,
+        displayName: String? = null,
+        fallbackLabel: String = "External Subtitle",
+    ): MediaItem.SubtitleConfiguration {
+        val label = displayName?.takeIf { it.isNotBlank() } ?: fallbackLabel
+        val mimeType = resolveSubtitleMimeType(displayName ?: uri.toString())
+        return MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mimeType)
+            .setLabel(label)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .setId("external_sub_${uri.toString().hashCode()}")
+            .build()
+    }
+
+    fun buildMediaItem(
+        slide: MediaSlide,
+        externalSubtitle: MediaItem.SubtitleConfiguration? = null,
+    ): MediaItem {
+        val uri = Uri.parse(slide.mediaUri)
+        val builder = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(slide.id.toString())
+
+        val lower = slide.mediaUri.lowercase(Locale.US)
+        when {
+            lower.contains(".m3u8") || slide.platform?.contains("HLS", ignoreCase = true) == true -> {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+            lower.contains(".mpd") || slide.platform?.contains("DASH", ignoreCase = true) == true -> {
+                builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            }
+        }
+        if (externalSubtitle != null) {
+            builder.setSubtitleConfigurations(listOf(externalSubtitle))
+        }
+        return builder.build()
     }
 }
