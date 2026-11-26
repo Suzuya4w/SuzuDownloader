@@ -617,6 +617,11 @@
     <string name="player_next_episode">Next Episode</string>
     <string name="player_rewind_seconds">Rewind %1$d Seconds</string>
     <string name="player_forward_seconds">Forward %1$d Seconds</string>
+    <string name="player_tracks_title">Audio &amp; Subtitles</string>
+    <string name="player_audio_tracks_section">Audio Track</string>
+    <string name="player_subtitle_tracks_section">Subtitles</string>
+    <string name="player_subtitle_off">Off</string>
+    <string name="player_track_unknown">Track</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Failed to download or merge audio track. Download aborted to avoid saving a silent video.</string>

@@ -86,6 +86,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -94,6 +95,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -108,9 +110,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -500,6 +504,18 @@ fun VideoPlayerSlide(
     var showEpisodeListSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showSkipDurationDialog by remember { mutableStateOf(false) }
+    var showTracksSheet by remember { mutableStateOf(false) }
+    var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
+    val unknownTrackLabel = stringResource(R.string.player_track_unknown)
+    val audioTracks = remember(currentTracks, unknownTrackLabel) {
+        PlayerTrackHelper.extractTrackOptions(currentTracks, C.TRACK_TYPE_AUDIO, unknownTrackLabel)
+    }
+    val subtitleTracks = remember(currentTracks, unknownTrackLabel) {
+        PlayerTrackHelper.extractTrackOptions(currentTracks, C.TRACK_TYPE_TEXT, unknownTrackLabel)
+    }
+    val hasSelectableAudioTracks = audioTracks.size > 1
+    val hasSubtitleTracks = subtitleTracks.isNotEmpty()
+    val hasActiveSubtitle = subtitleTracks.any { it.isSelected }
 
     var brightnessOverlay by remember { mutableStateOf<Int?>(null) }
     var volumeOverlay by remember { mutableStateOf<Int?>(null) }
@@ -670,6 +686,7 @@ fun VideoPlayerSlide(
                 isPlaying = exoPlayer.isPlaying
                 if (state == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    currentTracks = exoPlayer.currentTracks
                     playbackErrorMessage = null
                     isBuffering = false
                 } else if (state == Player.STATE_ENDED) {
@@ -677,6 +694,9 @@ fun VideoPlayerSlide(
                 }
                 hasPrevious = exoPlayer.hasPreviousMediaItem()
                 hasNext = exoPlayer.hasNextMediaItem()
+            }
+            override fun onTracksChanged(tracks: Tracks) {
+                currentTracks = tracks
             }
             override fun onRenderedFirstFrame() {
                 hasRenderedFirstFrame = true
@@ -1239,6 +1259,16 @@ fun VideoPlayerSlide(
                             }
                         }
 
+                        if (hasSubtitleTracks) {
+                            IconButton(onClick = { showTracksSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Subtitles,
+                                    contentDescription = stringResource(R.string.player_tracks_title),
+                                    tint = if (hasActiveSubtitle) MaterialTheme.colorScheme.primary else Color.White,
+                                )
+                            }
+                        }
+
                         // Aspect Ratio Toggle
                         IconButton(onClick = {
                             aspectRatioMode = when (aspectRatioMode) {
@@ -1281,6 +1311,23 @@ fun VideoPlayerSlide(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
+                                if (hasSelectableAudioTracks || hasSubtitleTracks) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.player_tracks_title)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Subtitles,
+                                                contentDescription = null,
+                                                tint = if (hasActiveSubtitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showTracksSheet = true
+                                        },
+                                    )
+                                }
+
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
                                     leadingIcon = {
@@ -1697,6 +1744,174 @@ fun VideoPlayerSlide(
                 },
                 onDismissRequest = { showSpeedDialog = false },
             )
+        }
+
+        // Audio & Subtitle Track Selection Sheet (untuk stream HLS/DASH & MKV/MP4 tertanam)
+        if (showTracksSheet && (hasSelectableAudioTracks || hasSubtitleTracks)) {
+            val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showTracksSheet = false },
+                sheetState = tracksSheetState,
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 28.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Subtitles,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.player_tracks_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    if (audioTracks.size > 1) {
+                        Text(
+                            text = stringResource(R.string.player_audio_tracks_section),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                        audioTracks.forEach { track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        PlayerTrackHelper.applyTrackSelection(
+                                            player = exoPlayer,
+                                            tracks = currentTracks,
+                                            trackType = C.TRACK_TYPE_AUDIO,
+                                            option = track,
+                                        )
+                                        showTracksSheet = false
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = track.isSelected,
+                                    onClick = {
+                                        PlayerTrackHelper.applyTrackSelection(
+                                            player = exoPlayer,
+                                            tracks = currentTracks,
+                                            trackType = C.TRACK_TYPE_AUDIO,
+                                            option = track,
+                                        )
+                                        showTracksSheet = false
+                                    },
+                                )
+                                Text(
+                                    text = track.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (audioTracks.size > 1 && subtitleTracks.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    }
+
+                    if (subtitleTracks.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.player_subtitle_tracks_section),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                        val isSubOff = !hasActiveSubtitle
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    PlayerTrackHelper.applyTrackSelection(
+                                        player = exoPlayer,
+                                        tracks = currentTracks,
+                                        trackType = C.TRACK_TYPE_TEXT,
+                                        option = null,
+                                    )
+                                    showTracksSheet = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = isSubOff,
+                                onClick = {
+                                    PlayerTrackHelper.applyTrackSelection(
+                                        player = exoPlayer,
+                                        tracks = currentTracks,
+                                        trackType = C.TRACK_TYPE_TEXT,
+                                        option = null,
+                                    )
+                                    showTracksSheet = false
+                                },
+                            )
+                            Text(
+                                text = stringResource(R.string.player_subtitle_off),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                        subtitleTracks.forEach { track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        PlayerTrackHelper.applyTrackSelection(
+                                            player = exoPlayer,
+                                            tracks = currentTracks,
+                                            trackType = C.TRACK_TYPE_TEXT,
+                                            option = track,
+                                        )
+                                        showTracksSheet = false
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = track.isSelected,
+                                    onClick = {
+                                        PlayerTrackHelper.applyTrackSelection(
+                                            player = exoPlayer,
+                                            tracks = currentTracks,
+                                            trackType = C.TRACK_TYPE_TEXT,
+                                            option = track,
+                                        )
+                                        showTracksSheet = false
+                                    },
+                                )
+                                Text(
+                                    text = track.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Episode / Playlist Jump Sheet (untuk Nonton 1 Folder, ZIP, & Daftar Streaming)

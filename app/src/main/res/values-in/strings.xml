@@ -617,6 +617,11 @@
     <string name="player_next_episode">Episode Berikutnya</string>
     <string name="player_rewind_seconds">Mundur %1$d Detik</string>
     <string name="player_forward_seconds">Maju %1$d Detik</string>
+    <string name="player_tracks_title">Audio &amp; Subtitle</string>
+    <string name="player_audio_tracks_section">Trek Audio</string>
+    <string name="player_subtitle_tracks_section">Subtitle</string>
+    <string name="player_subtitle_off">Nonaktif</string>
+    <string name="player_track_unknown">Trek</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Gagal mengunduh atau menggabungkan trek audio. Unduhan dibatalkan agar video tidak tersimpan tanpa suara.</string>
