@@ -60,9 +60,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AppLanguage
+import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.NetworkConfig
+import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.ui.theme.SuzuActivityTheme
 import com.suzu.downloader.ui.util.LocaleHelper
@@ -98,6 +105,16 @@ class LoginActivity : ComponentActivity() {
         val overrideAppLanguage = intent.getStringExtra(EXTRA_APP_LANGUAGE)?.let { langCode ->
             AppLanguage.fromCode(langCode)
         }
+        val networkConfig = NetworkConfig(
+            dohMode = DohMode.fromName(intent.getStringExtra(EXTRA_DOH_MODE)),
+            customDohUrl = intent.getStringExtra(EXTRA_CUSTOM_DOH_URL).orEmpty(),
+            proxyType = AppProxyType.fromName(intent.getStringExtra(EXTRA_PROXY_TYPE)),
+            proxyHost = intent.getStringExtra(EXTRA_PROXY_HOST) ?: "127.0.0.1",
+            proxyPort = intent.getIntExtra(EXTRA_PROXY_PORT, 9050),
+            proxyAuthEnabled = intent.getBooleanExtra(EXTRA_PROXY_AUTH_ENABLED, false),
+            proxyUsername = intent.getStringExtra(EXTRA_PROXY_USERNAME).orEmpty(),
+            proxyPassword = intent.getStringExtra(EXTRA_PROXY_PASSWORD).orEmpty(),
+        )
 
         setContent {
             SuzuActivityTheme(
@@ -107,6 +124,7 @@ class LoginActivity : ComponentActivity() {
                 LoginScreen(
                     platform = platform,
                     initialUrl = loginUrl,
+                    networkConfig = networkConfig,
                     onLoginSuccess = { cookies ->
                         if (!isTerminating) {
                             isTerminating = true
@@ -170,6 +188,14 @@ class LoginActivity : ComponentActivity() {
         const val EXTRA_COOKIES = "extra_cookies"
         const val EXTRA_THEME_MODE = "extra_theme_mode"
         const val EXTRA_APP_LANGUAGE = "extra_app_language"
+        const val EXTRA_DOH_MODE = "extra_doh_mode"
+        const val EXTRA_CUSTOM_DOH_URL = "extra_custom_doh_url"
+        const val EXTRA_PROXY_TYPE = "extra_proxy_type"
+        const val EXTRA_PROXY_HOST = "extra_proxy_host"
+        const val EXTRA_PROXY_PORT = "extra_proxy_port"
+        const val EXTRA_PROXY_AUTH_ENABLED = "extra_proxy_auth_enabled"
+        const val EXTRA_PROXY_USERNAME = "extra_proxy_username"
+        const val EXTRA_PROXY_PASSWORD = "extra_proxy_password"
 
         fun createIntent(
             context: Context,
@@ -177,12 +203,21 @@ class LoginActivity : ComponentActivity() {
             loginUrl: String? = null,
             themeMode: AppThemeMode = UserPreferencesRepository.getThemeModeSync(context),
             appLanguage: AppLanguage = UserPreferencesRepository.getAppLanguageSync(context),
+            networkConfig: NetworkConfig = UserPreferencesRepository.getNetworkConfigSync(context),
         ): Intent {
             return Intent(context, LoginActivity::class.java).apply {
                 putExtra(EXTRA_PLATFORM, platform)
                 putExtra(EXTRA_LOGIN_URL, loginUrl ?: "https://www.instagram.com/")
                 putExtra(EXTRA_THEME_MODE, themeMode.name)
                 putExtra(EXTRA_APP_LANGUAGE, appLanguage.code)
+                putExtra(EXTRA_DOH_MODE, networkConfig.dohMode.name)
+                putExtra(EXTRA_CUSTOM_DOH_URL, networkConfig.customDohUrl)
+                putExtra(EXTRA_PROXY_TYPE, networkConfig.proxyType.name)
+                putExtra(EXTRA_PROXY_HOST, networkConfig.proxyHost)
+                putExtra(EXTRA_PROXY_PORT, networkConfig.proxyPort)
+                putExtra(EXTRA_PROXY_AUTH_ENABLED, networkConfig.proxyAuthEnabled)
+                putExtra(EXTRA_PROXY_USERNAME, networkConfig.proxyUsername)
+                putExtra(EXTRA_PROXY_PASSWORD, networkConfig.proxyPassword)
             }
         }
     }
@@ -194,14 +229,71 @@ class LoginActivity : ComponentActivity() {
 private fun LoginScreen(
     platform: String,
     initialUrl: String,
+    networkConfig: NetworkConfig,
     onLoginSuccess: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isLoading by remember { mutableStateOf(true) }
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+
+    val supportsAutoCookieDetection = remember(platform) {
+        platform.equals("Instagram", ignoreCase = true) ||
+            platform.equals("YouTube", ignoreCase = true) ||
+            platform.equals("Reddit", ignoreCase = true)
+    }
+
+    // Local DoH / Upstream Proxy Tunnel via ProxyController untuk proses :auth
+    val needsTunnel = remember(networkConfig) {
+        (networkConfig.dohMode != DohMode.SYSTEM ||
+            (networkConfig.proxyType != AppProxyType.NONE && networkConfig.proxyHost.isNotBlank())) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+    }
+    var isProxyReady by remember { mutableStateOf(!needsTunnel) }
+    val localDohProxyServer = remember(needsTunnel, networkConfig) {
+        if (needsTunnel) {
+            try {
+                val server = LocalDohProxyServer(networkConfig)
+                val port = server.start()
+                val proxyConfig = ProxyConfig.Builder()
+                    .addProxyRule("http://127.0.0.1:$port")
+                    .build()
+                ProxyController.getInstance().setProxyOverride(
+                    proxyConfig,
+                    { runnable -> mainHandler.post(runnable) },
+                    { isProxyReady = true },
+                )
+                server
+            } catch (_: Throwable) {
+                isProxyReady = true
+                null
+            }
+        } else {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    ProxyController.getInstance().clearProxyOverride(
+                        { runnable -> mainHandler.post(runnable) },
+                        {},
+                    )
+                } catch (_: Throwable) {}
+            }
+            null
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(localDohProxyServer) {
+        onDispose {
+            if (localDohProxyServer != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+                } catch (_: Throwable) {}
+            }
+            localDohProxyServer?.stop()
+        }
+    }
 
     BackHandler {
         onDismiss()
@@ -232,6 +324,22 @@ private fun LoginScreen(
                     }
                 },
                 actions = {
+                    if (!supportsAutoCookieDetection) {
+                        TextButton(
+                            onClick = {
+                                val currentUrl = webViewInstance?.url ?: initialUrl
+                                val cookies = CookieManager.getInstance().getCookie(currentUrl).orEmpty()
+                                if (cookies.isNotBlank()) {
+                                    onLoginSuccess(cookies)
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_save),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                     IconButton(onClick = { webViewInstance?.reload() }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -310,125 +418,133 @@ private fun LoginScreen(
                 }
             }
 
-            // Webview Container
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                factory = { context ->
-                    WebView(context).apply {
-                        webViewInstance = this
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        setBackgroundColor(android.graphics.Color.WHITE)
+            // Webview Container (tunggu ProxyController siap agar DoH/Proxy aktif sebelum request pertama)
+            if (isProxyReady) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    factory = { context ->
+                        WebView(context).apply {
+                            webViewInstance = this
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setBackgroundColor(android.graphics.Color.WHITE)
 
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            setSupportMultipleWindows(false)
-                            javaScriptCanOpenWindowsAutomatically = false
-                            cacheMode = WebSettings.LOAD_DEFAULT
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            // Gunakan UA bawaan sistem, cukup hapus penanda '; wv' agar tidak dianggap WebView lawas / embedded browser
-                            userAgentString = userAgentString.replace("; wv", "")
-                        }
-
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                progress = newProgress / 100f
-                                isLoading = newProgress < 100
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                setSupportMultipleWindows(false)
+                                javaScriptCanOpenWindowsAutomatically = false
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                // Gunakan UA bawaan sistem, cukup hapus penanda '; wv' agar tidak dianggap WebView lawas / embedded browser
+                                userAgentString = userAgentString.replace("; wv", "")
                             }
-                        }
 
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val url = request?.url?.toString() ?: return false
-                                if (url.startsWith("intent://") || url.startsWith("instagram://") || url.startsWith("market://")) {
-                                    return true
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.setAcceptCookie(true)
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    progress = newProgress / 100f
+                                    isLoading = newProgress < 100
                                 }
-                                return false
                             }
 
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                isLoading = true
-                                hasError = false
-                                errorMessage = null
-                                checkSessionCookies(url)
-                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val url = request?.url?.toString() ?: return false
+                                    if (url.startsWith("intent://") || url.startsWith("instagram://") || url.startsWith("market://")) {
+                                        return true
+                                    }
+                                    return false
+                                }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                isLoading = false
-                                checkSessionCookies(url)
-                            }
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    isLoading = true
+                                    hasError = false
+                                    errorMessage = null
+                                    checkSessionCookies(url)
+                                }
 
-                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                super.onReceivedError(view, request, error)
-                                if (request?.isForMainFrame == true) {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    isLoading = false
+                                    checkSessionCookies(url)
+                                }
+
+                                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        isLoading = false
+                                        hasError = true
+                                        errorMessage = error?.description?.toString()
+                                            ?: LocaleHelper.getLocalizedContext(context).getString(R.string.login_load_error_short)
+                                    }
+                                }
+
+                                override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                                    handler?.cancel()
                                     isLoading = false
                                     hasError = true
-                                    errorMessage = error?.description?.toString()
-                                        ?: LocaleHelper.getLocalizedContext(context).getString(R.string.login_load_error_short)
+                                    errorMessage = LocaleHelper.getLocalizedContext(context).getString(R.string.ssl_error_login_blocked)
                                 }
-                            }
 
-                            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                handler?.cancel()
-                                isLoading = false
-                                hasError = true
-                                errorMessage = LocaleHelper.getLocalizedContext(context).getString(R.string.ssl_error_login_blocked)
-                            }
-
-                            private fun checkSessionCookies(currentUrl: String?) {
-                                val targetUrl = currentUrl ?: initialUrl
-                                val targetCookies = cookieManager.getCookie(targetUrl) ?: ""
-                                when {
-                                    platform.equals("Instagram", ignoreCase = true) -> {
-                                        val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
-                                        val combined = "$mainCookies; $targetCookies"
-                                        if (combined.contains("sessionid=") && (combined.contains("ds_user_id=") || combined.contains("csrftoken="))) {
-                                            onLoginSuccess(combined)
+                                private fun checkSessionCookies(currentUrl: String?) {
+                                    val targetUrl = currentUrl ?: initialUrl
+                                    val targetCookies = cookieManager.getCookie(targetUrl) ?: ""
+                                    when {
+                                        platform.equals("Instagram", ignoreCase = true) -> {
+                                            val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
+                                            val combined = "$mainCookies; $targetCookies"
+                                            if (combined.contains("sessionid=") && (combined.contains("ds_user_id=") || combined.contains("csrftoken="))) {
+                                                onLoginSuccess(combined)
+                                            }
                                         }
-                                    }
-                                    platform.equals("YouTube", ignoreCase = true) -> {
-                                        val ytCookies = cookieManager.getCookie("https://www.youtube.com/") ?: ""
-                                        val combined = "$ytCookies; $targetCookies"
-                                        val hasAuthCookie = combined.contains("SAPISID=") ||
-                                            combined.contains("__Secure-3PAPISID=") ||
-                                            (combined.contains("SID=") && combined.contains("SSID="))
-                                        if (hasAuthCookie && targetUrl.contains("youtube.com", ignoreCase = true)) {
-                                            onLoginSuccess(ytCookies.ifBlank { combined })
+                                        platform.equals("YouTube", ignoreCase = true) -> {
+                                            val ytCookies = cookieManager.getCookie("https://www.youtube.com/") ?: ""
+                                            val combined = "$ytCookies; $targetCookies"
+                                            val hasAuthCookie = combined.contains("SAPISID=") ||
+                                                combined.contains("__Secure-3PAPISID=") ||
+                                                (combined.contains("SID=") && combined.contains("SSID="))
+                                            if (hasAuthCookie && targetUrl.contains("youtube.com", ignoreCase = true)) {
+                                                onLoginSuccess(ytCookies.ifBlank { combined })
+                                            }
                                         }
-                                    }
-                                    platform.equals("Reddit", ignoreCase = true) -> {
-                                        val redditCookies = cookieManager.getCookie("https://www.reddit.com/") ?: ""
-                                        val combined = "$redditCookies; $targetCookies"
-                                        if (combined.contains("reddit_session=") || combined.contains("token_v2=")) {
-                                            onLoginSuccess(redditCookies.ifBlank { combined })
+                                        platform.equals("Reddit", ignoreCase = true) -> {
+                                            val redditCookies = cookieManager.getCookie("https://www.reddit.com/") ?: ""
+                                            val combined = "$redditCookies; $targetCookies"
+                                            if (combined.contains("reddit_session=") || combined.contains("token_v2=")) {
+                                                onLoginSuccess(redditCookies.ifBlank { combined })
+                                            }
                                         }
-                                    }
-                                    else -> {
-                                        if (targetCookies.isNotBlank()) {
-                                            onLoginSuccess(targetCookies)
+                                        else -> {
+                                            // Jangan auto-sukses pada platform tanpa pola cookie sesi terverifikasi
+                                            // karena cookie tamu/CSRF sering langsung terpasang sebelum user login.
                                         }
                                     }
                                 }
                             }
+
+                            loadUrl(initialUrl)
                         }
-
-                        loadUrl(initialUrl)
                     }
-                }
-            )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(MaterialTheme.colorScheme.surface)
+                )
+            }
         }
     }
 }

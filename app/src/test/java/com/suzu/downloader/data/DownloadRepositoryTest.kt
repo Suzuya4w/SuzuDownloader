@@ -91,7 +91,10 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
 
     override suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int {
         val countBefore = items.size
-        items.removeAll { (it.status == "PAUSED" || it.status == "FAILED") && (it.fileName == fileName || it.sourceUrl == sourceUrl) }
+        items.removeAll {
+            (it.status == "PAUSED" || it.status == "FAILED") &&
+                (it.fileName == fileName || (!sourceUrl.isNullOrEmpty() && it.sourceUrl == sourceUrl))
+        }
         flow.value = items.sortedByDescending { it.timestamp }
         return countBefore - items.size
     }
@@ -377,6 +380,75 @@ class DownloadRepositoryTest {
 
         val pausedOrFailed = repository.getPausedDownloadsList()
         assertTrue(pausedOrFailed.isEmpty())
+    }
+
+    @Test
+    fun deletePausedOrFailed_preservesQueuedAndScheduledCarouselAndIgnoresEmptySourceUrl() = runBlocking {
+        val carouselUrl = "https://www.instagram.com/p/carousel123/"
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 10L,
+                fileName = "post_1.mp4",
+                platform = "Instagram",
+                thumbnailUri = null,
+                mediaUri = "content://media/10",
+                isVideo = true,
+                timestamp = 100L,
+                status = "COMPLETED",
+                sourceUrl = carouselUrl,
+            )
+        )
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 11L,
+                fileName = "post_2.mp4",
+                platform = "Instagram",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = true,
+                timestamp = 101L,
+                status = "QUEUED",
+                sourceUrl = carouselUrl,
+            )
+        )
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 12L,
+                fileName = "post_3.mp4",
+                platform = "Instagram",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = true,
+                timestamp = 102L,
+                status = "SCHEDULED",
+                sourceUrl = carouselUrl,
+            )
+        )
+        repository.insert(
+            DownloadHistoryEntity(
+                id = 13L,
+                fileName = "unrelated_paused.mp4",
+                platform = "Direct",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = true,
+                timestamp = 103L,
+                status = "PAUSED",
+                sourceUrl = "",
+            )
+        )
+
+        val deletedForCarousel = repository.deletePausedOrFailed("post_1.mp4", carouselUrl)
+        assertEquals(0, deletedForCarousel)
+
+        val deletedForEmptySource = repository.deletePausedOrFailed("other_file.mp4", "")
+        assertEquals(0, deletedForEmptySource)
+
+        val activeQueue = repository.getActiveQueueList()
+        assertEquals(3, activeQueue.size)
+        assertTrue(activeQueue.any { it.id == 11L && it.status == "QUEUED" })
+        assertTrue(activeQueue.any { it.id == 12L && it.status == "SCHEDULED" })
+        assertTrue(activeQueue.any { it.id == 13L && it.status == "PAUSED" })
     }
 
     @Test

@@ -87,7 +87,7 @@ interface DownloadHistoryDao {
     @Query("DELETE FROM download_history WHERE id = :id")
     suspend fun deleteById(id: Long): Int
 
-    @Query("DELETE FROM download_history WHERE (status = 'PAUSED' OR status = 'FAILED' OR status = 'QUEUED' OR status = 'SCHEDULED') AND (fileName = :fileName OR sourceUrl = :sourceUrl)")
+    @Query("DELETE FROM download_history WHERE status IN ('PAUSED', 'FAILED') AND (fileName = :fileName OR (:sourceUrl IS NOT NULL AND :sourceUrl != '' AND sourceUrl = :sourceUrl))")
     suspend fun deletePausedOrFailed(fileName: String, sourceUrl: String?): Int
 
     @Query("UPDATE download_history SET isVault = :isVault WHERE id = :id")

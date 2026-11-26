@@ -10,10 +10,19 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.suzu.downloader.R
+import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+import com.suzu.downloader.data.network.NetworkClientProvider
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Jetpack Media3 MediaSessionService untuk Background Audio Playback.
@@ -24,17 +33,27 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
+        const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
         var activePlayer: ExoPlayer? = null
             private set
 
-        fun startAudioPlayback(context: Context, uri: Uri, title: String) {
+        fun startAudioPlayback(
+            context: Context,
+            uri: Uri,
+            title: String,
+            headersJson: String? = null,
+        ) {
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = "ACTION_PLAY_AUDIO"
                 data = uri
                 putExtra("EXTRA_TITLE", title)
+                if (!headersJson.isNullOrBlank()) {
+                    putExtra(EXTRA_HEADERS_JSON, headersJson)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -60,7 +79,15 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // Gunakan NetworkClientProvider (DoH/Proxy) + header per-URL untuk stream HTTP(S),
+        // dibungkus DefaultDataSource.Factory agar URI lokal (file://, content://) tetap berjalan normal.
+        val httpDataSourceFactory = DynamicOkHttpDataSourceFactory(perUrlHeaders)
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(dataSourceFactory)
+
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -86,6 +113,14 @@ class PlaybackService : MediaSessionService() {
         }
 
         if (uri != null) {
+            val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON)
+            val parsedHeaders = DualNetworkDataSourceFactory.parseHeadersJson(headersJson)
+            if (parsedHeaders.isNotEmpty()) {
+                perUrlHeaders[uri.toString()] = parsedHeaders
+            } else {
+                perUrlHeaders.remove(uri.toString())
+            }
+
             val mediaItem = MediaItem.Builder()
                 .setUri(uri)
                 .setMediaMetadata(
@@ -130,5 +165,69 @@ class PlaybackService : MediaSessionService() {
         }
         exoPlayer = null
         super.onDestroy()
+    }
+}
+
+/**
+ * DataSource.Factory berbasis OkHttp yang selalu membaca NetworkClientProvider.defaultClient terkini
+ * (mendukung DoH/Proxy dan pembaruan konfigurasi tanpa restart service) serta menyuntikkan header per-URL.
+ */
+private class DynamicOkHttpDataSourceFactory(
+    private val perUrlHeaders: Map<String, Map<String, String>>,
+) : DataSource.Factory {
+
+    override fun createDataSource(): DataSource {
+        return DynamicHeaderOkHttpDataSource(perUrlHeaders)
+    }
+}
+
+private class DynamicHeaderOkHttpDataSource(
+    private val perUrlHeaders: Map<String, Map<String, String>>,
+) : DataSource {
+
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var delegate: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners.add(transferListener)
+        delegate?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val url = dataSpec.uri.toString()
+        val customHeaders = DualNetworkDataSourceFactory.findHeadersForUrl(perUrlHeaders, url)
+        val effectiveSpec = if (customHeaders.isNotEmpty()) {
+            val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)
+            customHeaders.forEach { (k, v) ->
+                if (!mergedHeaders.containsKey(k)) {
+                    mergedHeaders[k] = v
+                }
+            }
+            dataSpec.buildUpon().setHttpRequestHeaders(mergedHeaders).build()
+        } else {
+            dataSpec
+        }
+
+        val okHttpSource = OkHttpDataSource.Factory(NetworkClientProvider.defaultClient)
+            .createDataSource()
+        transferListeners.forEach { okHttpSource.addTransferListener(it) }
+        delegate = okHttpSource
+        return okHttpSource.open(effectiveSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return delegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = delegate?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            delegate?.close()
+        } finally {
+            delegate = null
+        }
     }
 }

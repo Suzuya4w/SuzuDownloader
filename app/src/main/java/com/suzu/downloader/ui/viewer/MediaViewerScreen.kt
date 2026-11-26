@@ -359,6 +359,7 @@ fun MediaViewerScreen(
                     onShare(currentSlide)
                 },
                 onInfoRequested = { showFileInfo = true },
+                headers = headersMap[currentSlide.mediaUri],
             )
         } else {
             // Image Slideshow (Carousel)
@@ -2145,9 +2146,15 @@ fun AudioPlayerSlide(
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onInfoRequested: () -> Unit = {},
+    headers: Map<String, String>? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val headersJson = remember(headers) {
+        if (!headers.isNullOrEmpty()) {
+            org.json.JSONObject(headers).toString()
+        } else null
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -2167,8 +2174,8 @@ fun AudioPlayerSlide(
         label = "rotation",
     )
 
-    DisposableEffect(slide.mediaUri) {
-        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName)
+    DisposableEffect(slide.mediaUri, headersJson) {
+        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
         onDispose {
             // Biarkan service tetap memutar di latar belakang jika sedang berjalan
         }
@@ -2406,7 +2413,7 @@ fun AudioPlayerSlide(
                             isPlaying = true
                         }
                     } else {
-                        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName)
+                        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
                     }
                 },
                 modifier = Modifier

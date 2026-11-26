@@ -198,6 +198,68 @@ fun BrowserScreen(
     val tabs = remember { mutableStateListOf(BrowserTab(initialUrl = initialUrl)) }
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
     val activeTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() ?: BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL)
+    val activeTabRef = remember { java.util.concurrent.atomic.AtomicReference(activeTab) }
+    androidx.compose.runtime.SideEffect {
+        activeTabRef.set(activeTab)
+    }
+
+    // Daftarkan ServiceWorkerClientCompat sekali saja di level BrowserScreen (singleton per proses)
+    // agar tidak tertimpa saat tab baru dibuat dan tidak menahan referensi tab yang sudah ditutup.
+    androidx.compose.runtime.DisposableEffect(adblockManager) {
+        val swSupported = WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+        if (swSupported) {
+            try {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                    object : ServiceWorkerClientCompat() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                            val swUrl = request.url?.toString().orEmpty()
+                            val swHeaders = request.requestHeaders.orEmpty()
+                            val swRef = swHeaders["Referer"] ?: swHeaders["referer"] ?: ""
+                            val fallbackTab = activeTabRef.get()
+                            val sourceUrl = swRef.ifBlank { fallbackTab?.activeUrlRef?.get().orEmpty() }
+                            if (!BraveAdblockManager.isChallengeUrl(swUrl) &&
+                                !BraveAdblockManager.isChallengeUrl(swRef) &&
+                                adblockManager.shouldBlockRequest(
+                                    url = swUrl,
+                                    sourceUrl = sourceUrl,
+                                    requestType = "other",
+                                    method = request.method ?: "GET",
+                                )
+                            ) {
+                                mainHandler.post {
+                                    val refHost = runCatching { java.net.URI(swRef).host?.lowercase() }.getOrNull()
+                                    val matchedTab = if (!refHost.isNullOrBlank()) {
+                                        tabs.firstOrNull { candidate ->
+                                            val candidateHost = runCatching {
+                                                java.net.URI(candidate.activeUrlRef.get().orEmpty()).host?.lowercase()
+                                            }.getOrNull()
+                                            candidateHost == refHost
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    val targetTab = matchedTab
+                                        ?: tabs.firstOrNull { it.id == activeTabId }
+                                        ?: activeTabRef.get()
+                                    targetTab?.let { it.blockedAdsCount++ }
+                                }
+                                return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            return null
+                        }
+                    }
+                )
+            } catch (_: Throwable) {}
+        }
+        onDispose {
+            if (swSupported) {
+                try {
+                    ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(null)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
 
     var inputUrlText by remember { mutableStateOf(activeTab.url) }
     var showSnifferSheet by remember { mutableStateOf(false) }
@@ -394,35 +456,6 @@ fun BrowserScreen(
                         this,
                         BraveAdblockManager.DOCUMENT_START_BOOTSTRAP_JS,
                         setOf("*"),
-                    )
-                } catch (_: Throwable) {}
-            }
-
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
-                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
-            ) {
-                try {
-                    ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
-                        object : ServiceWorkerClientCompat() {
-                            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                                val swUrl = request.url?.toString().orEmpty()
-                                val swHeaders = request.requestHeaders.orEmpty()
-                                val swRef = swHeaders["Referer"] ?: swHeaders["referer"] ?: ""
-                                if (!BraveAdblockManager.isChallengeUrl(swUrl) &&
-                                    !BraveAdblockManager.isChallengeUrl(swRef) &&
-                                    adblockManager.shouldBlockRequest(
-                                        url = swUrl,
-                                        sourceUrl = swRef.ifBlank { tab.activeUrlRef.get().orEmpty() },
-                                        requestType = "other",
-                                        method = request.method ?: "GET",
-                                    )
-                                ) {
-                                    mainHandler.post { tab.blockedAdsCount++ }
-                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-                                }
-                                return null
-                            }
-                        }
                     )
                 } catch (_: Throwable) {}
             }

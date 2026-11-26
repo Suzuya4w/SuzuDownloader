@@ -56,41 +56,7 @@ class DualNetworkDataSourceFactory(
         perUrlHeaders.putAll(map)
     }
 
-    fun findHeadersForUrl(url: String): Map<String, String> {
-        // 1. Pencocokan langsung (exact match)
-        perUrlHeaders[url]?.let { return it }
-
-        val cleanTargetUrl = url.substringBefore('?')
-
-        // 2. Pencocokan prefiks direktori/base URL (untuk segmen HLS/DASH)
-        for ((mediaUrl, headers) in perUrlHeaders) {
-            val cleanMediaUrl = mediaUrl.substringBefore('?')
-            val baseDir = cleanMediaUrl.substringBeforeLast('/')
-            val afterScheme = baseDir.substringAfter("://", "")
-            val hasSubPath = afterScheme.contains('/')
-            if (hasSubPath && cleanTargetUrl.startsWith(baseDir)) {
-                return headers
-            }
-        }
-
-        // 3. Pencocokan host fallback
-        val host = extractHost(url)
-        if (host.isNotBlank()) {
-            for ((mediaUrl, headers) in perUrlHeaders) {
-                val mediaHost = extractHost(mediaUrl)
-                if (host.equals(mediaHost, ignoreCase = true)) {
-                    return headers
-                }
-            }
-        }
-        return emptyMap()
-    }
-
-    private fun extractHost(urlString: String): String {
-        val afterScheme = urlString.substringAfter("://", "")
-        if (afterScheme.isBlank()) return ""
-        return afterScheme.substringBefore('/').substringBefore(':')
-    }
+    fun findHeadersForUrl(url: String): Map<String, String> = Companion.findHeadersForUrl(perUrlHeaders, url)
 
     override fun createDataSource(): DataSource {
         return DualNetworkDataSource(
@@ -104,6 +70,45 @@ class DualNetworkDataSourceFactory(
     }
 
     companion object {
+        fun findHeadersForUrl(
+            perUrlHeaders: Map<String, Map<String, String>>,
+            url: String,
+        ): Map<String, String> {
+            // 1. Pencocokan langsung (exact match)
+            perUrlHeaders[url]?.let { return it }
+
+            val cleanTargetUrl = url.substringBefore('?')
+
+            // 2. Pencocokan prefiks direktori/base URL (untuk segmen HLS/DASH)
+            for ((mediaUrl, headers) in perUrlHeaders) {
+                val cleanMediaUrl = mediaUrl.substringBefore('?')
+                val baseDir = cleanMediaUrl.substringBeforeLast('/')
+                val afterScheme = baseDir.substringAfter("://", "")
+                val hasSubPath = afterScheme.contains('/')
+                if (hasSubPath && cleanTargetUrl.startsWith(baseDir)) {
+                    return headers
+                }
+            }
+
+            // 3. Pencocokan host fallback
+            val host = extractHost(url)
+            if (host.isNotBlank()) {
+                for ((mediaUrl, headers) in perUrlHeaders) {
+                    val mediaHost = extractHost(mediaUrl)
+                    if (host.equals(mediaHost, ignoreCase = true)) {
+                        return headers
+                    }
+                }
+            }
+            return emptyMap()
+        }
+
+        private fun extractHost(urlString: String): String {
+            val afterScheme = urlString.substringAfter("://", "")
+            if (afterScheme.isBlank()) return ""
+            return afterScheme.substringBefore('/').substringBefore(':')
+        }
+
         fun parseHeadersJson(jsonStr: String?): Map<String, String> {
             if (jsonStr.isNullOrBlank() || jsonStr == "{}") return emptyMap()
             return try {

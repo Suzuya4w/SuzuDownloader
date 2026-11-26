@@ -286,31 +286,32 @@ object DownloadNotificationManager {
         createNotificationChannels(context)
         val localizedContext = LocaleHelper.getLocalizedContext(context)
 
-        val parsedUri = Uri.parse(mediaUri)
+        val hasValidUri = mediaUri.isNotBlank()
+        val parsedUri = if (hasValidUri) Uri.parse(mediaUri) else Uri.EMPTY
         val mimeType = DownloadFormatUtils.resolveMimeType(title, isVideo)
 
-        val openIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(parsedUri, mimeType)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val contentPendingIntent = if (hasValidUri) {
+            val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(parsedUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            PendingIntent.getActivity(
+                context,
+                notificationId + 10,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } else {
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            PendingIntent.getActivity(
+                context,
+                notificationId + 10,
+                openAppIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
         }
-        val openPendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId + 10,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, parsedUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val sharePendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId + 20,
-            Intent.createChooser(shareIntent, localizedContext.getString(R.string.share_media)),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
 
         // DeleteIntent saat notifikasi sukses di-swipe oleh pengguna
         val deleteIntent = Intent(context, NotificationDismissReceiver::class.java)
@@ -337,13 +338,28 @@ object DownloadNotificationManager {
             )
             .setAutoCancel(true)
             .setOngoing(false)
-            .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_media_play, localizedContext.getString(R.string.open_media), openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_share, localizedContext.getString(R.string.share_media), sharePendingIntent)
+            .setContentIntent(contentPendingIntent)
             .setGroup(GROUP_DOWNLOADS_KEY)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setDeleteIntent(deletePendingIntent)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+
+        if (hasValidUri) {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, parsedUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val sharePendingIntent = PendingIntent.getActivity(
+                context,
+                notificationId + 20,
+                Intent.createChooser(shareIntent, localizedContext.getString(R.string.share_media)),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder
+                .addAction(android.R.drawable.ic_media_play, localizedContext.getString(R.string.open_media), contentPendingIntent)
+                .addAction(android.R.drawable.ic_menu_share, localizedContext.getString(R.string.share_media), sharePendingIntent)
+        }
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
