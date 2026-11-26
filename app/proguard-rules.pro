@@ -38,6 +38,16 @@
 -keep class com.suzu.downloader.data.local.entity.** { *; }
 -keep class com.suzu.downloader.data.model.** { *; }
 
+# Native JNI Bridges & Callbacks
+-keep class com.suzu.downloader.adblock.BraveAdblockBridge { *; }
+-keep class com.suzu.downloader.scraper.RarArchiveBridge { *; }
+-keep class com.suzu.downloader.scraper.RarArchiveBridge$* { *; }
+-keep class * implements com.suzu.downloader.scraper.RarArchiveBridge$RarStreamCallback {
+    public int read(byte[]);
+    public long seek(long, int);
+    public boolean onBytesWritten(long);
+}
+
 # OkHttp & Okio
 -dontwarn okhttp3.**
 -dontwarn okio.**

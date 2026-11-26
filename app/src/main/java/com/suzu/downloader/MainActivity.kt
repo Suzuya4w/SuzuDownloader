@@ -462,6 +462,10 @@ fun MainApp(
         }
     }
 
+    var pendingCookieImportPlatform by remember {
+        mutableStateOf(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM)
+    }
+
     val importCookiesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -469,7 +473,7 @@ fun MainApp(
             try {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val content = stream.bufferedReader().readText()
-                    settingsViewModel.importCookiesFromContent(content, "Instagram")
+                    settingsViewModel.importCookiesFromContent(content, pendingCookieImportPlatform)
                 }
             } catch (e: Exception) {
                 val locContext = LocaleHelper.getLocalizedContext(context)
@@ -578,6 +582,34 @@ fun MainApp(
                         locContext.getString(event.resId, *event.formatArgs.toTypedArray())
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+                is SettingsUiEvent.InstallUpdateApk -> {
+                    val installed = com.suzu.downloader.data.network.UpdateChecker.installApk(
+                        context,
+                        File(event.apkPath),
+                    )
+                    if (!installed) {
+                        val locContext = LocaleHelper.getLocalizedContext(context)
+                        Toast.makeText(
+                            context,
+                            locContext.getString(R.string.update_install_permission_required),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                is SettingsUiEvent.OpenExternalUrl -> {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(event.url))
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        val locContext = LocaleHelper.getLocalizedContext(context)
+                        Toast.makeText(
+                            context,
+                            locContext.getString(R.string.opening_update_url, event.url),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
             }
         }
@@ -773,6 +805,8 @@ fun MainApp(
                             customDownloadFolderUri = settingsUiState.customDownloadFolderUri,
                             customDownloadFolderLabel = settingsUiState.customDownloadFolderLabel,
                             isCheckingUpdate = settingsUiState.isCheckingUpdate,
+                            isDownloadingUpdate = settingsUiState.isDownloadingUpdate,
+                            updateDownloadProgress = settingsUiState.updateDownloadProgress,
                             updateInfo = settingsUiState.updateInfo,
                             onNavigateBack = { currentScreen = Screen.HOME },
                             onStandbyNotificationToggle = settingsViewModel::setStandbyNotificationEnabled,
@@ -814,20 +848,30 @@ fun MainApp(
                             },
                             onCheckForUpdates = settingsViewModel::checkForUpdates,
                             onDismissUpdateDialog = settingsViewModel::dismissUpdateDialog,
+                            onDownloadAndInstallUpdate = settingsViewModel::downloadAndInstallUpdate,
                             stagingCacheBytes = settingsUiState.stagingCacheBytes,
                             onClearStagingCache = settingsViewModel::clearStagingCache,
                             onScanAndRestoreDownloads = settingsViewModel::scanAndRestoreDownloads,
                             onClearAllHistory = settingsViewModel::clearAllHistory,
                             isInstagramLoggedIn = settingsUiState.isInstagramLoggedIn,
-                            onInstagramLoginClick = {
+                            isYouTubeLoggedIn = settingsUiState.isYouTubeLoggedIn,
+                            isRedditLoggedIn = settingsUiState.isRedditLoggedIn,
+                            onPlatformLoginClick = { platform, loginUrl ->
                                 instagramLoginLauncher.launch(
-                                    com.suzu.downloader.ui.auth.LoginActivity.createIntent(context, "Instagram")
+                                    com.suzu.downloader.ui.auth.LoginActivity.createIntent(
+                                        context = context,
+                                        platform = platform,
+                                        loginUrl = loginUrl,
+                                        themeMode = settingsUiState.themeMode,
+                                        appLanguage = settingsUiState.appLanguage,
+                                    )
                                 )
                             },
-                            onImportCookiesClick = {
+                            onImportCookiesClick = { platform ->
+                                pendingCookieImportPlatform = platform
                                 importCookiesLauncher.launch(arrayOf("text/plain", "*/*"))
                             },
-                            onInstagramLogoutClick = settingsViewModel::logoutInstagram,
+                            onPlatformLogoutClick = settingsViewModel::logoutPlatform,
                             networkConfig = settingsUiState.networkConfig,
                             onUpdateNetworkConfig = settingsViewModel::setNetworkConfig,
                             onSpeedLimitSelected = settingsViewModel::setSpeedLimit,

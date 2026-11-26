@@ -195,6 +195,7 @@ object StreamPlaylistRepository {
     fun clearPlaylist() {
         _playlist.value = emptyList()
         savePersistedPlaylist()
+        com.suzu.downloader.sniffer.LocalZipStreamServer.cancelAllRollingSessions()
     }
 
     fun getPlaylist(): List<SniffedMediaItem> = _playlist.value

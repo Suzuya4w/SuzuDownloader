@@ -50,6 +50,46 @@ class DownloadPostProcessorTest {
     }
 
     @Test
+    fun applyPreferredQuality_clearsAudioUrlForProgressiveButKeepsForDashAndAudioOnly() {
+        val raw = MediaItem(
+            title = "YouTube_Clip.mp4",
+            downloadUrls = listOf("https://cdn.example.com/360p_prog.mp4"),
+            isVideo = true,
+            sourcePlatform = "YouTube",
+            audioUrl = "https://cdn.example.com/audio.m4a",
+            formatOptions = listOf(
+                MediaFormatOption(
+                    id = "yt_native_360p_mp4",
+                    label = "360p (MP4)",
+                    downloadUrl = "https://cdn.example.com/360p_prog.mp4",
+                    qualityLabel = "360p",
+                    ext = "mp4",
+                    isVideo = true,
+                    requiresAudioMux = false,
+                ),
+                MediaFormatOption(
+                    id = "yt_native_vo_1080p_mp4",
+                    label = "1080p (MP4)",
+                    downloadUrl = "https://cdn.example.com/1080p_dash.mp4",
+                    qualityLabel = "1080p",
+                    ext = "mp4",
+                    isVideo = true,
+                    requiresAudioMux = true,
+                ),
+            ),
+        )
+
+        val progressive = DownloadPostProcessor.applyPreferredQuality(raw, "360p", null, isAudioOnly = false)
+        assertNull(progressive.audioUrl)
+
+        val dash = DownloadPostProcessor.applyPreferredQuality(raw, "1080p", null, isAudioOnly = false)
+        assertEquals("https://cdn.example.com/audio.m4a", dash.audioUrl)
+
+        val audioOnly = DownloadPostProcessor.applyPreferredQuality(raw, "360p", null, isAudioOnly = true)
+        assertEquals("https://cdn.example.com/audio.m4a", audioOnly.audioUrl)
+    }
+
+    @Test
     fun validateDownloadedFile_rejectsTooSmallAndHtmlFiles_acceptsValidBinary() {
         val tiny = tempFolder.newFile("tiny.mp4")
         tiny.writeBytes(ByteArray(128))

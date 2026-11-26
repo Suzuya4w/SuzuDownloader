@@ -163,6 +163,10 @@ class DashDownloadEngine(
             }
             return Pair(null, null)
         }
+
+        fun cleanupStaging(destinationFile: File, cacheDir: File? = null) {
+            SegmentCheckpointHelper.cleanupStagingDir(destinationFile, cacheDir, "dash")
+        }
     }
 
     /**
@@ -176,12 +180,12 @@ class DashDownloadEngine(
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit = { _, _, _ -> },
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
-        val baseStaging = cacheDir ?: destinationFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-        val stagingDir = File(baseStaging, "dash_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val stagingDir = SegmentCheckpointHelper.resolveStagingDir(destinationFile, cacheDir, "dash").apply { mkdirs() }
 
         var currentMpdUrl = url
         var refreshAttempts = 0
         val maxRefreshAttempts = 3
+        var shouldPreserveStaging = false
 
         try {
             while (true) {
@@ -200,10 +204,11 @@ class DashDownloadEngine(
                     // 2. Unduh Video jika diperlukan
                     var rawVideoCombined: File? = null
                     if (selectedVideo != null) {
-                        val videoDir = File(stagingDir, "video").apply { mkdirs() }
+                        val videoDir = File(stagingDir, "video")
                         rawVideoCombined = downloadAndCombineSegments(
                             rep = selectedVideo,
                             targetDir = videoDir,
+                            trackKey = "video_${selectedVideo.id}_${selectedVideo.segments.size}",
                             onProgress = { bytesRead, totalBytes, speed ->
                                 val scaledTotal = if (selectedAudio != null) (totalBytes * 1.2).toLong() else totalBytes
                                 onProgress(bytesRead, scaledTotal, speed)
@@ -214,11 +219,12 @@ class DashDownloadEngine(
                     // 3. Unduh Audio jika diperlukan
                     var rawAudioCombined: File? = null
                     if (selectedAudio != null && (audioOnly || selectedVideo != null)) {
-                        val audioDir = File(stagingDir, "audio").apply { mkdirs() }
+                        val audioDir = File(stagingDir, "audio")
                         val videoDownloadedBytes = rawVideoCombined?.length() ?: 0L
                         rawAudioCombined = downloadAndCombineSegments(
                             rep = selectedAudio,
                             targetDir = audioDir,
+                            trackKey = "audio_${selectedAudio.id}_${selectedAudio.segments.size}",
                             onProgress = { bytesRead, totalBytes, speed ->
                                 val currentTotal = videoDownloadedBytes + bytesRead
                                 val estimatedTotal = videoDownloadedBytes + totalBytes
@@ -242,9 +248,10 @@ class DashDownloadEngine(
                             if (muxResult.isSuccess && destinationFile.exists() && destinationFile.length() > 0) {
                                 return@withContext Result.success(destinationFile)
                             } else {
-                                // Fallback jika muxer gagal: salin rawVideo
-                                rawVideoCombined.copyTo(destinationFile, overwrite = true)
-                                return@withContext Result.success(destinationFile)
+                                throw IOException(
+                                    "Gagal menggabungkan trek video dan audio DASH.",
+                                    muxResult.exceptionOrNull(),
+                                )
                             }
                         }
                         rawVideoCombined != null && rawVideoCombined.exists() -> {
@@ -255,6 +262,9 @@ class DashDownloadEngine(
                             throw IOException("Gagal menyusun media dari stream DASH.")
                         }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    shouldPreserveStaging = true
+                    throw e
                 } catch (e: ExpiredUrlException) {
                     if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
                         refreshAttempts++
@@ -266,13 +276,18 @@ class DashDownloadEngine(
                     }
                     destinationFile.delete()
                     return@withContext Result.failure(e)
+                } catch (e: IOException) {
+                    shouldPreserveStaging = true
+                    return@withContext Result.failure(e)
                 } catch (e: Exception) {
                     destinationFile.delete()
                     return@withContext Result.failure(e)
                 }
             }
         } finally {
-            stagingDir.deleteRecursively()
+            if (!shouldPreserveStaging) {
+                stagingDir.deleteRecursively()
+            }
         }
         @Suppress("UNREACHABLE_CODE")
         error("Unreachable")
@@ -475,8 +490,10 @@ class DashDownloadEngine(
     private suspend fun downloadAndCombineSegments(
         rep: DashRepresentation,
         targetDir: File,
+        trackKey: String,
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
     ): File = coroutineScope {
+        SegmentCheckpointHelper.prepareTrackCheckpoint(targetDir, trackKey, rep.segments.size)
         // 1. Unduh berkas inisialisasi fMP4 jika ada
         var initBytes: ByteArray? = null
         if (!rep.initSegmentUrl.isNullOrBlank()) {
@@ -513,7 +530,7 @@ class DashDownloadEngine(
                         length = seg.byteRangeLength,
                         offset = seg.byteRangeOffset,
                     )
-                    segFile.writeBytes(rawBytes)
+                    SegmentCheckpointHelper.writeBytesAtomically(segFile, rawBytes)
 
                     val count = downloadedCount.incrementAndGet()
                     val curBytes = totalBytesDownloaded.addAndGet(rawBytes.size.toLong())

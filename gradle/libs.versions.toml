@@ -17,6 +17,7 @@ jsoup = "1.18.3"
 datastore = "1.1.2"
 lifecycleViewmodelCompose = "2.8.7"
 media3 = "1.5.1"
+nextlib = "v0.8.4"
 biometric = "1.2.0-alpha05"
 webkit = "1.12.1"
 browser = "1.8.0"
@@ -69,6 +70,7 @@ media3-session = { group = "androidx.media3", name = "media3-session", version.r
 media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
 media3-exoplayer-hls = { group = "androidx.media3", name = "media3-exoplayer-hls", version.ref = "media3" }
 media3-exoplayer-dash = { group = "androidx.media3", name = "media3-exoplayer-dash", version.ref = "media3" }
+nextlib-media3ext = { group = "com.github.anilbeesetti.nextlib", name = "nextlib-media3ext", version.ref = "nextlib" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -65,4 +65,7 @@ data class NetworkConfig(
     val proxyUsername: String = "",
     val proxyPassword: String = "",
     val speedLimitBytesPerSec: Long = 0L,
+    val customCobaltUrl: String = "",
+    val customCobaltApiKey: String = "",
+    val customInvidiousUrl: String = "",
 )

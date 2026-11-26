@@ -49,4 +49,24 @@ class CookieStorageRepositoryTest {
         assertEquals("prn", CookieStorageRepository.extractCookieValue(cookieHeader, "rur"))
         assertNull(CookieStorageRepository.extractCookieValue(cookieHeader, "nonexistent"))
     }
+
+    @Test
+    fun parseNetscapeCookies_multiDomainCommaSeparated_extractsYouTubeAndGoogleCookies() {
+        val sampleNetscape = """
+            .instagram.com	TRUE	/	TRUE	1795329812	sessionid	ig_tok
+            .youtube.com	TRUE	/	TRUE	1795329812	SAPISID	yt_sapisid
+            .google.com	TRUE	/	TRUE	1795329812	SID	google_sid
+            .reddit.com	TRUE	/	TRUE	1795329812	reddit_session	rd_sess
+        """.trimIndent()
+
+        val ytCookies = CookieStorageRepository.parseNetscapeCookies(sampleNetscape, filterDomain = "youtube.com,google.com")
+        assertTrue(ytCookies.contains("SAPISID=yt_sapisid"))
+        assertTrue(ytCookies.contains("SID=google_sid"))
+        assertFalse(ytCookies.contains("ig_tok"))
+        assertFalse(ytCookies.contains("rd_sess"))
+
+        val redditCookies = CookieStorageRepository.parseNetscapeCookies(sampleNetscape, filterDomain = "reddit.com")
+        assertTrue(redditCookies.contains("reddit_session=rd_sess"))
+        assertFalse(redditCookies.contains("yt_sapisid"))
+    }
 }

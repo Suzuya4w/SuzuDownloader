@@ -11,6 +11,8 @@ data class MediaFormatOption(
     val qualityLabel: String? = null,
     val fileSizeEstimate: Long? = null,
     val ext: String = "mp4",
+    val requiresAudioMux: Boolean = false,
+    val itag: Int? = null,
 )
 
 /**

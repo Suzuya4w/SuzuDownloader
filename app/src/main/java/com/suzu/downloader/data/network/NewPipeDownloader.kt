@@ -1,5 +1,6 @@
 package com.suzu.downloader.data.network
 
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -32,6 +33,14 @@ class NewPipeDownloader(
             }
         }
 
+        val hasCookieHeader = headers.keys.any { it.equals("Cookie", ignoreCase = true) }
+        if (!hasCookieHeader && isYouTubeDomain(url)) {
+            val ytCookie = CookieStorageRepository.getSavedCookie(CookieStorageRepository.PLATFORM_YOUTUBE)
+            if (!ytCookie.isNullOrBlank()) {
+                reqBuilder.header("Cookie", ytCookie)
+            }
+        }
+
         val requestBody = dataToSend?.let {
             it.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         }
@@ -56,5 +65,10 @@ class NewPipeDownloader(
             responseBodyString,
             latestUrl
         )
+    }
+
+    private fun isYouTubeDomain(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("googlevideo.com")
     }
 }

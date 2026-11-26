@@ -510,6 +510,7 @@
     <string name="watch_queue_play_all">Play All</string>
     <string name="watch_queue_item_added">Added to Streaming Playlist</string>
     <string name="watch_queue_resolving">Extracting streaming media…</string>
+    <string name="watch_queue_resolving_detail">Resolving link &amp; scanning archive / Google Drive…</string>
     <string name="error_live_stream_not_supported">Live streams are not supported</string>
     <string name="error_stream_image_content">This link contains images, not video. Please use the Download button.</string>
     <string name="error_stream_extraction_failed">Failed to extract video stream</string>
@@ -556,15 +557,19 @@
     <string name="unified_preview_preview_item">Preview Video</string>
     <string name="watch_queue_items_added">%1$d videos added to Streaming Playlist</string>
     <string name="error_archive_not_streamable">Archive files (.zip/.rar/.7z) cannot be streamed directly. Please download and extract first.</string>
+    <string name="error_rar_compressed_not_streamable">Compressed RAR archives (-m1..-m5) cannot be streamed directly. Please download and extract first.</string>
+    <string name="error_rar_encrypted_not_streamable">Password-protected or encrypted RAR archives cannot be streamed directly.</string>
+    <string name="error_rar_split_not_streamable">Multi-part (split) RAR archives cannot be streamed directly.</string>
     <string name="error_gdrive_private_or_quota">Google Drive file is private or download quota exceeded. Make sure the link is public.</string>
     <string name="error_hoster_extraction_failed">Failed to extract file from %1$s</string>
     <string name="local_media_dialog_title">Open Local Media</string>
-    <string name="local_media_option_file">Pick File (Video / Audio / ZIP)</string>
-    <string name="local_media_option_file_desc">Play a single video/audio or stream episodes inside a local .zip</string>
+    <string name="local_media_option_file">Pick File (Video / Audio / ZIP / RAR)</string>
+    <string name="local_media_option_file_desc">Play a single video/audio or stream episodes inside a local .zip or .rar</string>
     <string name="local_media_option_folder">Watch Entire Folder</string>
     <string name="local_media_option_folder_desc">Select a folder to play all videos sequentially</string>
     <string name="local_folder_empty">No playable videos found in selected folder</string>
     <string name="local_zip_empty">No playable videos found inside selected .zip file</string>
+    <string name="local_rar_empty">No playable videos found inside selected .rar file</string>
     <string name="spotlight_eta_format">ETA ~%1$s</string>
     <string name="player_episode_list_title">Episode List (%1$d)</string>
     <string name="player_now_playing">Now Playing</string>
@@ -611,4 +616,34 @@
     <string name="player_next_episode">Next Episode</string>
     <string name="player_rewind_seconds">Rewind %1$d Seconds</string>
     <string name="player_forward_seconds">Forward %1$d Seconds</string>
+
+    <!-- Engine, Updater & Multi-Platform Auth -->
+    <string name="error_audio_mux_failed">Failed to download or merge audio track. Download aborted to avoid saving a silent video.</string>
+    <string name="update_downloading_apk">Downloading update (%1$d%%)…</string>
+    <string name="update_verifying_checksum">Verifying APK integrity (SHA-256)…</string>
+    <string name="update_checksum_failed">Update verification failed: SHA-256 checksum mismatch.</string>
+    <string name="update_download_failed">Failed to download update: %1$s</string>
+    <string name="update_install_permission_required">Allow \'Install unknown apps\' permission for Suzu Downloader, then tap Download &amp; Install again.</string>
+    <string name="update_open_in_browser">Open in Browser</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="account_youtube">YouTube</string>
+    <string name="account_youtube_connected">Connected (Session cookies active for restricted content)</string>
+    <string name="account_youtube_not_connected">Not connected (Optional: login for restricted videos)</string>
+    <string name="account_reddit">Reddit</string>
+    <string name="account_reddit_connected">Connected (Session cookies active)</string>
+    <string name="account_reddit_not_connected">Not connected (Optional: login for private/NSFW posts)</string>
+    <string name="login_platform_title">%1$s Login</string>
+    <string name="youtube_fallback_title">YouTube Fallback Instances</string>
+    <string name="youtube_fallback_desc">Custom Cobalt &amp; Invidious servers when native extraction fails</string>
+    <string name="youtube_fallback_configured">Custom: %1$s</string>
+    <string name="youtube_fallback_default">Built-in defaults</string>
+    <string name="youtube_fallback_dialog_desc">Optional self-hosted or public Cobalt / Invidious base URLs tried before built-in fallbacks. Use https:// (or http://localhost for local servers).</string>
+    <string name="youtube_fallback_cobalt_url_label">Custom Cobalt URL</string>
+    <string name="youtube_fallback_cobalt_url_hint">https://cobalt.example.com</string>
+    <string name="youtube_fallback_cobalt_key_label">Cobalt API Key (Optional)</string>
+    <string name="youtube_fallback_cobalt_key_hint">Api-Key or Bearer token for Cobalt v10+</string>
+    <string name="youtube_fallback_invidious_url_label">Custom Invidious URL</string>
+    <string name="youtube_fallback_invidious_url_hint">https://invidious.example.com</string>
+    <string name="youtube_fallback_invalid_url">Invalid URL. Must start with https:// (or http://localhost / local IP).</string>
+    <string name="youtube_fallback_reset">Reset</string>
 </resources>

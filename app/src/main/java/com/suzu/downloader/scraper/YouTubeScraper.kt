@@ -2,6 +2,7 @@ package com.suzu.downloader.scraper
 
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
+import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.network.NewPipeDownloader
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.IOException
+import java.net.URI
 import java.util.regex.Pattern
 
 /**
@@ -22,6 +24,8 @@ import java.util.regex.Pattern
  */
 class YouTubeScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val fallbackConfigProvider: () -> NetworkConfig = { NetworkClientProvider.currentConfig },
+    private val nativeExtractor: ((canonicalUrl: String, videoId: String) -> MediaItem?)? = null,
 ) : MediaScraper {
 
     companion object {
@@ -32,14 +36,44 @@ class YouTubeScraper(
         val COBALT_INSTANCES = listOf(
             "https://api.cobalt.tools",
             "https://cobalt-api.kwiatekm.tokyo",
-            "https://api.co.wuk.sh",
         )
 
         val INVIDIOUS_INSTANCES = listOf(
             "https://invidious.nerdvpn.de",
-            "https://inv.tux.pizza",
-            "https://vid.puffyan.us",
+            "https://yewtu.be",
         )
+
+        fun normalizeInstanceBaseUrl(rawUrl: String?): String? {
+            val trimmed = rawUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
+            return try {
+                val uri = URI(trimmed)
+                val scheme = uri.scheme?.lowercase() ?: return null
+                val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+                val isLocalHttp = scheme == "http" && (
+                    host == "localhost" ||
+                        host == "127.0.0.1" ||
+                        host == "::1" ||
+                        host.startsWith("10.") ||
+                        host.startsWith("192.168.") ||
+                        isPrivate172Host(host)
+                    )
+                if (scheme == "https" || isLocalHttp) {
+                    val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                    val pathPart = uri.rawPath?.trimEnd('/').orEmpty()
+                    "$scheme://$host$portPart$pathPart"
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun isPrivate172Host(host: String): Boolean {
+            if (!host.startsWith("172.")) return false
+            val secondOctet = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
+            return secondOctet in 16..31
+        }
 
         fun extractVideoId(url: String): String? {
             val matcher = YOUTUBE_ID_PATTERN.matcher(url)
@@ -68,8 +102,12 @@ class YouTubeScraper(
 
             // 1. Prioritas Utama: Ekstraksi Native langsung di perangkat via NewPipeExtractor
             try {
-                ensureNewPipeInitialized()
-                val nativeItem = extractViaNewPipe(canonicalUrl, videoId)
+                val nativeItem = if (nativeExtractor != null) {
+                    nativeExtractor.invoke(canonicalUrl, videoId)
+                } else {
+                    ensureNewPipeInitialized()
+                    extractViaNewPipe(canonicalUrl, videoId)
+                }
                 if (nativeItem != null) return@runCatching nativeItem
             } catch (_: Exception) {
                 // Fallback ke metode API jika ada kendala
@@ -88,16 +126,38 @@ class YouTubeScraper(
 
             val fileName = "Suzu_YT_${cleanTitlePrefix}_${videoId}.mp4"
 
-            // 2. Fallback: Coba Cobalt instances
-            for (instance in COBALT_INSTANCES) {
+            val fallbackConfig = fallbackConfigProvider()
+            val customCobaltUrl = normalizeInstanceBaseUrl(fallbackConfig.customCobaltUrl)
+            val customCobaltApiKey = fallbackConfig.customCobaltApiKey.trim().takeIf { it.isNotBlank() }
+            val cobaltTargets = buildList {
+                if (customCobaltUrl != null) {
+                    add(customCobaltUrl to customCobaltApiKey)
+                }
+                COBALT_INSTANCES.filterNot { it.equals(customCobaltUrl, ignoreCase = true) }.forEach {
+                    add(it to null)
+                }
+            }
+
+            // 2. Fallback: Coba Cobalt instances (custom terlebih dahulu jika disetel)
+            for ((instance, apiKey) in cobaltTargets) {
                 try {
-                    val item = extractFromCobalt(instance, canonicalUrl, videoId, fileName, thumbnail)
+                    val item = extractFromCobalt(instance, canonicalUrl, videoId, fileName, thumbnail, apiKey)
                     if (item != null) return@runCatching item
                 } catch (_: Exception) {}
             }
 
-            // 3. Fallback: Coba Invidious instances
-            for (instance in INVIDIOUS_INSTANCES) {
+            val customInvidiousUrl = normalizeInstanceBaseUrl(fallbackConfig.customInvidiousUrl)
+            val invidiousTargets = buildList {
+                if (customInvidiousUrl != null) {
+                    add(customInvidiousUrl)
+                }
+                INVIDIOUS_INSTANCES.filterNot { it.equals(customInvidiousUrl, ignoreCase = true) }.forEach {
+                    add(it)
+                }
+            }
+
+            // 3. Fallback: Coba Invidious instances (custom terlebih dahulu jika disetel)
+            for (instance in invidiousTargets) {
                 try {
                     val item = extractFromInvidious(instance, videoId, fileName, thumbnail)
                     if (item != null) return@runCatching item
@@ -207,6 +267,7 @@ class YouTubeScraper(
                         isVideo = true,
                         qualityLabel = quality,
                         ext = "mp4",
+                        requiresAudioMux = true,
                     )
                 )
             }
@@ -256,6 +317,7 @@ class YouTubeScraper(
         videoId: String,
         fileName: String,
         thumbUrl: String?,
+        apiKey: String? = null,
     ): MediaItem? {
         val payload = JSONObject().apply {
             put("url", url)
@@ -265,13 +327,23 @@ class YouTubeScraper(
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val body = payload.toString().toRequestBody(mediaType)
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url("$instance/")
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .header("User-Agent", "SuzuDownloader/1.0")
-            .post(body)
-            .build()
+        if (!apiKey.isNullOrBlank()) {
+            val authValue = if (
+                apiKey.startsWith("Api-Key ", ignoreCase = true) ||
+                apiKey.startsWith("Bearer ", ignoreCase = true)
+            ) {
+                apiKey
+            } else {
+                "Api-Key $apiKey"
+            }
+            requestBuilder.header("Authorization", authValue)
+        }
+        val request = requestBuilder.post(body).build()
 
         return client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) return null

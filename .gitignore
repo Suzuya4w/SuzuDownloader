@@ -3,6 +3,8 @@
 .idea/
 /local.properties
 suzu-adblock-jni/target/
+suzu-rar-jni/third_party/
+suzu-rar-jni/build/
 **/target/
 
 /.idea/caches
@@ -19,5 +21,7 @@ suzu-adblock-jni/target/
 .kotlin/
 local.properties
 suzu-adblock-jni/target/
+suzu-rar-jni/third_party/
+suzu-rar-jni/build/
 **/target/
 

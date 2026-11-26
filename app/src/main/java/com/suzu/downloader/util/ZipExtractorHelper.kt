@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.suzu.downloader.scraper.FileHosterResolver
+import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.ui.viewer.MediaSlide
@@ -169,22 +170,7 @@ object ZipExtractorHelper {
         zipUri: Uri,
         displayName: String,
     ): List<MediaSlide> = withContext(Dispatchers.IO) {
-        val localFile: File = if (zipUri.scheme.equals("file", ignoreCase = true)) {
-            File(zipUri.path.orEmpty())
-        } else {
-            val cacheDir = File(context.cacheDir, "local_zip").apply { if (!exists()) mkdirs() }
-            val key = "${zipUri}_${displayName}".hashCode().toString()
-            val cached = File(cacheDir, "$key.zip")
-            if (!cached.exists() || cached.length() == 0L) {
-                context.contentResolver.openInputStream(zipUri)?.use { input ->
-                    FileOutputStream(cached).use { output ->
-                        input.copyTo(output, 64 * 1024)
-                    }
-                }
-            }
-            cached
-        }
-
+        val localFile = resolveLocalArchiveFile(context, zipUri, displayName, "local_zip", "zip")
         if (!localFile.exists() || localFile.length() <= 22L) return@withContext emptyList()
         val entries = RemoteZipReader.listMediaEntries(RemoteZipReader.LocalFileRangeSource(localFile))
         entries.map { entry ->
@@ -200,5 +186,51 @@ object ZipExtractorHelper {
                 fileSize = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
             )
         }
+    }
+
+    suspend fun openLocalRarSlides(
+        context: Context,
+        rarUri: Uri,
+        displayName: String,
+    ): List<MediaSlide> = withContext(Dispatchers.IO) {
+        val localFile = resolveLocalArchiveFile(context, rarUri, displayName, "local_rar", "rar")
+        if (!localFile.exists() || localFile.length() <= 16L) return@withContext emptyList()
+        val entries = RemoteRarReader.listPlayableMediaEntries(RemoteZipReader.LocalFileRangeSource(localFile))
+        entries.map { entry ->
+            val streamUrl = LocalZipStreamServer.registerLocalRarEntry(localFile, entry)
+            val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
+            MediaSlide(
+                id = "${localFile.absolutePath}|${entry.fileName}".hashCode().toLong(),
+                fileName = entry.displayName,
+                mediaUri = streamUrl,
+                isVideo = isVid,
+                platform = entry.version.name,
+                timestamp = localFile.lastModified(),
+                fileSize = entry.unpackedSize.coerceAtLeast(entry.packedSize),
+            )
+        }
+    }
+
+    private fun resolveLocalArchiveFile(
+        context: Context,
+        uri: Uri,
+        displayName: String,
+        cacheFolderName: String,
+        fallbackExt: String,
+    ): File {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            return File(uri.path.orEmpty())
+        }
+        val cacheDir = File(context.cacheDir, cacheFolderName).apply { if (!exists()) mkdirs() }
+        val key = "${uri}_$displayName".hashCode().toString()
+        val cached = File(cacheDir, "$key.$fallbackExt")
+        if (!cached.exists() || cached.length() == 0L) {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(cached).use { output ->
+                    input.copyTo(output, 64 * 1024)
+                }
+            }
+        }
+        return cached
     }
 }

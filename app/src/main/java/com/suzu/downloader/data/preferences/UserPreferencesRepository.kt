@@ -59,6 +59,9 @@ class UserPreferencesRepository(
         private const val KEY_PROXY_USERNAME = "proxy_username"
         private const val KEY_PROXY_PASSWORD = "proxy_password"
         private const val KEY_SPEED_LIMIT_BYTES = "speed_limit_bytes"
+        private const val KEY_CUSTOM_COBALT_URL = "custom_cobalt_url"
+        private const val KEY_CUSTOM_COBALT_API_KEY = "custom_cobalt_api_key"
+        private const val KEY_CUSTOM_INVIDIOUS_URL = "custom_invidious_url"
         private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
         const val DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
         private const val KEY_GROUP_BY_PLATFORM = "group_by_platform"
@@ -225,6 +228,17 @@ class UserPreferencesRepository(
                     }
                 }
                 val speedLimit = prefs.getLong(KEY_SPEED_LIMIT_BYTES, 0L)
+                val customCobaltUrl = prefs.getString(KEY_CUSTOM_COBALT_URL, "").orEmpty()
+                val rawCobaltApiKey = prefs.getString(KEY_CUSTOM_COBALT_API_KEY, "").orEmpty()
+                val cobaltKeyResult = SecureCryptoHelper.decrypt(rawCobaltApiKey)
+                val customCobaltApiKey = cobaltKeyResult.plaintext
+                if (cobaltKeyResult.needsMigration && customCobaltApiKey.isNotEmpty()) {
+                    val encrypted = SecureCryptoHelper.encrypt(customCobaltApiKey)
+                    if (encrypted != rawCobaltApiKey) {
+                        prefs.edit().putString(KEY_CUSTOM_COBALT_API_KEY, encrypted).apply()
+                    }
+                }
+                val customInvidiousUrl = prefs.getString(KEY_CUSTOM_INVIDIOUS_URL, "").orEmpty()
                 NetworkConfig(
                     dohMode = dohMode,
                     customDohUrl = customDoh,
@@ -235,6 +249,9 @@ class UserPreferencesRepository(
                     proxyUsername = proxyUser,
                     proxyPassword = proxyPass,
                     speedLimitBytesPerSec = speedLimit,
+                    customCobaltUrl = customCobaltUrl,
+                    customCobaltApiKey = customCobaltApiKey,
+                    customInvidiousUrl = customInvidiousUrl,
                 )
             } catch (_: Exception) {
                 NetworkConfig()
@@ -257,6 +274,12 @@ class UserPreferencesRepository(
                         if (config.proxyPassword.isEmpty()) "" else SecureCryptoHelper.encrypt(config.proxyPassword),
                     )
                     .putLong(KEY_SPEED_LIMIT_BYTES, config.speedLimitBytesPerSec)
+                    .putString(KEY_CUSTOM_COBALT_URL, config.customCobaltUrl.trim())
+                    .putString(
+                        KEY_CUSTOM_COBALT_API_KEY,
+                        if (config.customCobaltApiKey.isEmpty()) "" else SecureCryptoHelper.encrypt(config.customCobaltApiKey),
+                    )
+                    .putString(KEY_CUSTOM_INVIDIOUS_URL, config.customInvidiousUrl.trim())
                     .apply()
             } catch (_: Exception) {}
         }
@@ -421,6 +444,9 @@ class UserPreferencesRepository(
         val PROXY_USERNAME = stringPreferencesKey("proxy_username")
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
         val SPEED_LIMIT_BYTES = longPreferencesKey("speed_limit_bytes")
+        val CUSTOM_COBALT_URL = stringPreferencesKey("custom_cobalt_url")
+        val CUSTOM_COBALT_API_KEY = stringPreferencesKey("custom_cobalt_api_key")
+        val CUSTOM_INVIDIOUS_URL = stringPreferencesKey("custom_invidious_url")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
         val DOWNLOAD_THREADS = intPreferencesKey("download_threads")
         val GROUP_BY_PLATFORM = booleanPreferencesKey("group_by_platform")
@@ -628,6 +654,14 @@ class UserPreferencesRepository(
                 sync.proxyPassword
             }
             val speedLimit = preferences[PreferencesKeys.SPEED_LIMIT_BYTES] ?: sync.speedLimitBytesPerSec
+            val customCobaltUrl = preferences[PreferencesKeys.CUSTOM_COBALT_URL] ?: sync.customCobaltUrl
+            val rawDsCobaltKey = preferences[PreferencesKeys.CUSTOM_COBALT_API_KEY]
+            val customCobaltApiKey = if (rawDsCobaltKey != null) {
+                SecureCryptoHelper.decrypt(rawDsCobaltKey).plaintext
+            } else {
+                sync.customCobaltApiKey
+            }
+            val customInvidiousUrl = preferences[PreferencesKeys.CUSTOM_INVIDIOUS_URL] ?: sync.customInvidiousUrl
 
             NetworkConfig(
                 dohMode = DohMode.fromName(dohModeName),
@@ -639,6 +673,9 @@ class UserPreferencesRepository(
                 proxyUsername = proxyUser,
                 proxyPassword = proxyPass,
                 speedLimitBytesPerSec = speedLimit,
+                customCobaltUrl = customCobaltUrl,
+                customCobaltApiKey = customCobaltApiKey,
+                customInvidiousUrl = customInvidiousUrl,
             )
         }
 
@@ -658,6 +695,13 @@ class UserPreferencesRepository(
                 SecureCryptoHelper.encrypt(config.proxyPassword)
             }
             preferences[PreferencesKeys.SPEED_LIMIT_BYTES] = config.speedLimitBytesPerSec
+            preferences[PreferencesKeys.CUSTOM_COBALT_URL] = config.customCobaltUrl.trim()
+            preferences[PreferencesKeys.CUSTOM_COBALT_API_KEY] = if (config.customCobaltApiKey.isEmpty()) {
+                ""
+            } else {
+                SecureCryptoHelper.encrypt(config.customCobaltApiKey)
+            }
+            preferences[PreferencesKeys.CUSTOM_INVIDIOUS_URL] = config.customInvidiousUrl.trim()
         }
         NetworkClientProvider.applyConfig(config)
     }
@@ -672,6 +716,13 @@ class UserPreferencesRepository(
                 val encrypted = SecureCryptoHelper.encrypt(rawPass)
                 if (encrypted != rawPass) {
                     preferences[PreferencesKeys.PROXY_PASSWORD] = encrypted
+                }
+            }
+            val rawCobaltKey = preferences[PreferencesKeys.CUSTOM_COBALT_API_KEY]
+            if (!rawCobaltKey.isNullOrEmpty() && !SecureCryptoHelper.isEncrypted(rawCobaltKey)) {
+                val encrypted = SecureCryptoHelper.encrypt(rawCobaltKey)
+                if (encrypted != rawCobaltKey) {
+                    preferences[PreferencesKeys.CUSTOM_COBALT_API_KEY] = encrypted
                 }
             }
         }

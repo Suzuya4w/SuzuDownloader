@@ -54,6 +54,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -121,6 +122,8 @@ fun SettingsScreen(
     customDownloadFolderUri: String? = null,
     customDownloadFolderLabel: String? = null,
     isCheckingUpdate: Boolean = false,
+    isDownloadingUpdate: Boolean = false,
+    updateDownloadProgress: Int = 0,
     updateInfo: UpdateInfo? = null,
     onNavigateBack: () -> Unit = {},
     onStandbyNotificationToggle: (Boolean) -> Unit = {},
@@ -134,15 +137,18 @@ fun SettingsScreen(
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
+    onDownloadAndInstallUpdate: (UpdateInfo) -> Unit = {},
     onOpenUpdateUrl: (String) -> Unit = {},
     stagingCacheBytes: Long = 0L,
     onClearStagingCache: () -> Unit = {},
     onScanAndRestoreDownloads: () -> Unit = {},
     onClearAllHistory: () -> Unit = {},
     isInstagramLoggedIn: Boolean = false,
-    onInstagramLoginClick: () -> Unit = {},
-    onImportCookiesClick: () -> Unit = {},
-    onInstagramLogoutClick: () -> Unit = {},
+    isYouTubeLoggedIn: Boolean = false,
+    isRedditLoggedIn: Boolean = false,
+    onPlatformLoginClick: (platform: String, loginUrl: String) -> Unit = { _, _ -> },
+    onImportCookiesClick: (platform: String) -> Unit = {},
+    onPlatformLogoutClick: (platform: String) -> Unit = {},
     networkConfig: NetworkConfig = NetworkConfig(),
     onUpdateNetworkConfig: (NetworkConfig) -> Unit = {},
     onSpeedLimitSelected: (Long) -> Unit = {},
@@ -170,6 +176,7 @@ fun SettingsScreen(
     var showDownloadThreadsDialog by remember { mutableStateOf(false) }
     var showFileNamingDialog by remember { mutableStateOf(false) }
     var showSkipDurationDialog by remember { mutableStateOf(false) }
+    var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -392,6 +399,43 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showSpeedLimitDialog = true
+                    },
+                )
+            }
+            item {
+                val customTargets = listOfNotNull(
+                    networkConfig.customCobaltUrl.takeIf { it.isNotBlank() }?.let { "Cobalt" },
+                    networkConfig.customInvidiousUrl.takeIf { it.isNotBlank() }?.let { "Invidious" },
+                )
+                val fallbackSummary = if (customTargets.isNotEmpty()) {
+                    stringResource(R.string.youtube_fallback_configured, customTargets.joinToString(", "))
+                } else {
+                    stringResource(R.string.youtube_fallback_default)
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.youtube_fallback_title))
+                    },
+                    supportingContent = {
+                        Column(modifier = Modifier.padding(top = 2.dp)) {
+                            Text(fallbackSummary)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.youtube_fallback_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            )
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Dns,
+                            contentDescription = null,
+                            tint = if (customTargets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showYoutubeFallbackDialog = true
                     },
                 )
             }
@@ -740,54 +784,62 @@ fun SettingsScreen(
                 SectionHeader(title = stringResource(R.string.section_accounts))
             }
             item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.account_instagram))
-                    },
-                    supportingContent = {
-                        Column(modifier = Modifier.padding(top = 4.dp)) {
-                            val status = if (isInstagramLoggedIn) {
-                                stringResource(R.string.account_instagram_connected)
-                            } else {
-                                stringResource(R.string.account_instagram_not_connected)
-                            }
-                            Text(
-                                text = status,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            if (isInstagramLoggedIn) {
-                                TextButton(
-                                    onClick = onInstagramLogoutClick,
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                ) {
-                                    Text(stringResource(R.string.action_logout))
-                                }
-                            } else {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    FilledTonalButton(
-                                        onClick = onInstagramLoginClick,
-                                    ) {
-                                        Text(stringResource(R.string.action_login_web))
-                                    }
-                                    OutlinedButton(
-                                        onClick = onImportCookiesClick,
-                                    ) {
-                                        Text(stringResource(R.string.action_import_cookies))
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = if (isInstagramLoggedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                AccountCookieItem(
+                    title = stringResource(R.string.account_instagram),
+                    isConnected = isInstagramLoggedIn,
+                    connectedText = stringResource(R.string.account_instagram_connected),
+                    disconnectedText = stringResource(R.string.account_instagram_not_connected),
+                    onLoginClick = {
+                        onPlatformLoginClick(
+                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM,
+                            "https://www.instagram.com/",
                         )
+                    },
+                    onImportCookiesClick = {
+                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM)
+                    },
+                    onLogoutClick = {
+                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM)
+                    },
+                )
+            }
+            item {
+                AccountCookieItem(
+                    title = stringResource(R.string.account_youtube),
+                    isConnected = isYouTubeLoggedIn,
+                    connectedText = stringResource(R.string.account_youtube_connected),
+                    disconnectedText = stringResource(R.string.account_youtube_not_connected),
+                    onLoginClick = {
+                        onPlatformLoginClick(
+                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE,
+                            "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
+                        )
+                    },
+                    onImportCookiesClick = {
+                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE)
+                    },
+                    onLogoutClick = {
+                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE)
+                    },
+                )
+            }
+            item {
+                AccountCookieItem(
+                    title = stringResource(R.string.account_reddit),
+                    isConnected = isRedditLoggedIn,
+                    connectedText = stringResource(R.string.account_reddit_connected),
+                    disconnectedText = stringResource(R.string.account_reddit_not_connected),
+                    onLoginClick = {
+                        onPlatformLoginClick(
+                            com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT,
+                            "https://www.reddit.com/login/",
+                        )
+                    },
+                    onImportCookiesClick = {
+                        onImportCookiesClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT)
+                    },
+                    onLogoutClick = {
+                        onPlatformLogoutClick(com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT)
                     },
                 )
             }
@@ -969,27 +1021,76 @@ fun SettingsScreen(
 
     // Dialog Pembaruan Tersedia (Update Dialog)
     if (updateInfo != null) {
+        val hasDirectApk = com.suzu.downloader.data.network.UpdateChecker.isDirectApkUrl(updateInfo.downloadUrl) ||
+            !updateInfo.apkFileName.isNullOrBlank()
         AlertDialog(
-            onDismissRequest = onDismissUpdateDialog,
+            onDismissRequest = { if (!isDownloadingUpdate) onDismissUpdateDialog() },
             title = {
                 Text("${stringResource(R.string.update_available_title)} (${updateInfo.latestVersion})")
             },
             text = {
-                Text(updateInfo.releaseNotes)
+                Column {
+                    Text(updateInfo.releaseNotes)
+                    if (isDownloadingUpdate) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (updateDownloadProgress >= 100) {
+                                stringResource(R.string.update_verifying_checksum)
+                            } else {
+                                stringResource(R.string.update_downloading_apk, updateDownloadProgress)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (updateDownloadProgress in 1..99) {
+                            LinearProgressIndicator(
+                                progress = { updateDownloadProgress / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        onOpenUpdateUrl(updateInfo.downloadUrl)
-                        onDismissUpdateDialog()
-                    },
-                ) {
-                    Text(stringResource(R.string.download_apk))
+                if (hasDirectApk) {
+                    TextButton(
+                        enabled = !isDownloadingUpdate,
+                        onClick = { onDownloadAndInstallUpdate(updateInfo) },
+                    ) {
+                        Text(stringResource(R.string.update_download_install))
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            onOpenUpdateUrl(updateInfo.downloadUrl)
+                            onDismissUpdateDialog()
+                        },
+                    ) {
+                        Text(stringResource(R.string.download_apk))
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissUpdateDialog) {
-                    Text(stringResource(R.string.close))
+                Row {
+                    if (hasDirectApk && !isDownloadingUpdate) {
+                        TextButton(
+                            onClick = {
+                                onOpenUpdateUrl(updateInfo.downloadUrl)
+                                onDismissUpdateDialog()
+                            },
+                        ) {
+                            Text(stringResource(R.string.update_open_in_browser))
+                        }
+                    }
+                    TextButton(
+                        enabled = !isDownloadingUpdate,
+                        onClick = onDismissUpdateDialog,
+                    ) {
+                        Text(stringResource(R.string.close))
+                    }
                 }
             },
         )
@@ -1475,6 +1576,26 @@ fun SettingsScreen(
             },
         )
     }
+
+    // Dialog Konfigurasi Instance Fallback YouTube (Cobalt & Invidious)
+    if (showYoutubeFallbackDialog) {
+        YouTubeFallbackDialog(
+            currentCobaltUrl = networkConfig.customCobaltUrl,
+            currentCobaltApiKey = networkConfig.customCobaltApiKey,
+            currentInvidiousUrl = networkConfig.customInvidiousUrl,
+            onDismiss = { showYoutubeFallbackDialog = false },
+            onConfirm = { cobaltUrl, cobaltApiKey, invidiousUrl ->
+                onUpdateNetworkConfig(
+                    networkConfig.copy(
+                        customCobaltUrl = cobaltUrl,
+                        customCobaltApiKey = cobaltApiKey,
+                        customInvidiousUrl = invidiousUrl,
+                    )
+                )
+                showYoutubeFallbackDialog = false
+            },
+        )
+    }
 }
 
 @Composable
@@ -1488,6 +1609,57 @@ private fun SectionHeader(
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun AccountCookieItem(
+    title: String,
+    isConnected: Boolean,
+    connectedText: String,
+    disconnectedText: String,
+    onLoginClick: () -> Unit,
+    onImportCookiesClick: () -> Unit,
+    onLogoutClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = {
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                Text(
+                    text = if (isConnected) connectedText else disconnectedText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (isConnected) {
+                    TextButton(
+                        onClick = onLogoutClick,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(R.string.action_logout))
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(onClick = onLoginClick) {
+                            Text(stringResource(R.string.action_login_web))
+                        }
+                        OutlinedButton(onClick = onImportCookiesClick) {
+                            Text(stringResource(R.string.action_import_cookies))
+                        }
+                    }
+                }
+            }
+        },
+        leadingContent = {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
     )
 }
 

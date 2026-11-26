@@ -3,6 +3,7 @@ package com.suzu.downloader.scraper
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.CookieStorageRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -47,7 +48,7 @@ class RedditScraper(
             val request = Request.Builder()
                 .url(jsonUrl)
                 .header("User-Agent", REDDIT_USER_AGENT)
-                .header("Cookie", "over18=1")
+                .header("Cookie", buildRedditCookieHeader())
                 .header("Accept", "application/json")
                 .build()
 
@@ -89,7 +90,7 @@ class RedditScraper(
             val req = Request.Builder()
                 .url(trimmed)
                 .header("User-Agent", REDDIT_USER_AGENT)
-                .header("Cookie", "over18=1")
+                .header("Cookie", buildRedditCookieHeader())
                 .build()
 
             client.newCall(req).execute().use { resp ->
@@ -174,6 +175,7 @@ class RedditScraper(
                         isVideo = true,
                         qualityLabel = qualityLabel,
                         ext = "mp4",
+                        requiresAudioMux = audioUrl != null,
                     )
                 )
 
@@ -331,7 +333,7 @@ class RedditScraper(
                     .url(cand)
                     .head()
                     .header("User-Agent", REDDIT_USER_AGENT)
-                    .header("Cookie", "over18=1")
+                    .header("Cookie", buildRedditCookieHeader())
                     .build()
 
                 client.newCall(req).execute().use { resp ->
@@ -344,5 +346,11 @@ class RedditScraper(
         }
 
         return null
+    }
+
+    private fun buildRedditCookieHeader(): String {
+        val saved = CookieStorageRepository.getSavedCookie(CookieStorageRepository.PLATFORM_REDDIT)
+        if (saved.isNullOrBlank()) return "over18=1"
+        return if (saved.contains("over18=", ignoreCase = true)) saved else "$saved; over18=1"
     }
 }

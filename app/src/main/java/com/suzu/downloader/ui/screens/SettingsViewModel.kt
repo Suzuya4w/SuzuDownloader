@@ -40,12 +40,16 @@ data class SettingsUiState(
     val standbyNotificationEnabled: Boolean = true,
     val autoDetectClipboardEnabled: Boolean = true,
     val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Int = 0,
     val updateInfo: UpdateInfo? = null,
     val downloadOnlyWifi: Boolean = false,
     val stagingCacheBytes: Long = 0L,
     val customDownloadFolderUri: String? = null,
     val customDownloadFolderLabel: String? = null,
     val isInstagramLoggedIn: Boolean = false,
+    val isYouTubeLoggedIn: Boolean = false,
+    val isRedditLoggedIn: Boolean = false,
     val networkConfig: NetworkConfig = NetworkConfig(),
     val maxConcurrentDownloads: Int = 2,
     val downloadThreads: Int = 4,
@@ -60,6 +64,8 @@ data class SettingsUiState(
 sealed interface SettingsUiEvent {
     data class ShowToast(val message: String) : SettingsUiEvent
     data class ShowToastRes(@param:StringRes val resId: Int, val formatArgs: List<Any> = emptyList()) : SettingsUiEvent
+    data class InstallUpdateApk(val apkPath: String) : SettingsUiEvent
+    data class OpenExternalUrl(val url: String) : SettingsUiEvent
 }
 
 class SettingsViewModel(
@@ -71,6 +77,8 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val _isCheckingUpdate = MutableStateFlow(false)
+    private val _isDownloadingUpdate = MutableStateFlow(false)
+    private val _updateDownloadProgress = MutableStateFlow(0)
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
     private val _stagingCacheBytes = MutableStateFlow(0L)
     private val _isUpdatingAdblock = MutableStateFlow(false)
@@ -96,8 +104,16 @@ class SettingsViewModel(
         UserPreferencesRepository.getNetworkConfigSync(application)
     } else NetworkConfig()
 
-    private val instagramCookieFlow: Flow<String?> =
-        cookieStorageRepository?.instagramCookieFlow ?: flowOf(null)
+    private val cookieStatesFlow: Flow<Triple<String?, String?, String?>> = combine(
+        cookieStorageRepository?.instagramCookieFlow ?: flowOf(null),
+        cookieStorageRepository?.youtubeCookieFlow ?: flowOf(null),
+        cookieStorageRepository?.redditCookieFlow ?: flowOf(null),
+    ) { ig, yt, reddit -> Triple(ig, yt, reddit) }
+
+    private val updateDownloadStateFlow: Flow<Pair<Boolean, Int>> = combine(
+        _isDownloadingUpdate,
+        _updateDownloadProgress,
+    ) { downloading, progress -> downloading to progress }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.themeMode,
@@ -108,7 +124,7 @@ class SettingsViewModel(
         _isCheckingUpdate,
         _updateInfo,
         _stagingCacheBytes,
-        instagramCookieFlow,
+        cookieStatesFlow,
         preferencesRepository.networkConfig,
         preferencesRepository.maxConcurrentDownloads,
         preferencesRepository.groupByPlatform,
@@ -119,9 +135,11 @@ class SettingsViewModel(
         _isUpdatingAdblock,
         _lastAdblockUpdateTimestamp,
         preferencesRepository.playerSkipDurationMs,
+        updateDownloadStateFlow,
     ) { args: Array<Any?> ->
         val customUri = args[4] as? String
-        val igCookie = args[8] as? String
+        @Suppress("UNCHECKED_CAST")
+        val cookiesTriple = args[8] as? Triple<String?, String?, String?> ?: Triple(null, null, null)
         val netCfg = args[9] as? NetworkConfig ?: NetworkConfig()
         val maxConcurrent = args[10] as? Int ?: 2
         val groupByPlat = args[11] as? Boolean ?: false
@@ -132,6 +150,8 @@ class SettingsViewModel(
         val isUpdatingAdblock = args[16] as? Boolean ?: false
         val lastAdblockUpdate = args[17] as? Long ?: 0L
         val skipMs = args[18] as? Long ?: 10000L
+        @Suppress("UNCHECKED_CAST")
+        val updateDlPair = args[19] as? Pair<Boolean, Int> ?: (false to 0)
         SettingsUiState(
             themeMode = args[0] as AppThemeMode,
             appLanguage = args[1] as AppLanguage,
@@ -141,9 +161,13 @@ class SettingsViewModel(
             customDownloadFolderUri = customUri,
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(customUri),
             isCheckingUpdate = args[5] as Boolean,
+            isDownloadingUpdate = updateDlPair.first,
+            updateDownloadProgress = updateDlPair.second,
             updateInfo = args[6] as? UpdateInfo,
             stagingCacheBytes = args[7] as Long,
-            isInstagramLoggedIn = !igCookie.isNullOrBlank(),
+            isInstagramLoggedIn = !cookiesTriple.first.isNullOrBlank(),
+            isYouTubeLoggedIn = !cookiesTriple.second.isNullOrBlank(),
+            isRedditLoggedIn = !cookiesTriple.third.isNullOrBlank(),
             networkConfig = netCfg,
             maxConcurrentDownloads = maxConcurrent,
             groupByPlatform = groupByPlat,
@@ -162,6 +186,8 @@ class SettingsViewModel(
             customDownloadFolderUri = initialFolderUri,
             customDownloadFolderLabel = UserPreferencesRepository.getReadablePathFromTreeUri(initialFolderUri),
             isInstagramLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_INSTAGRAM) == true,
+            isYouTubeLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_YOUTUBE) == true,
+            isRedditLoggedIn = cookieStorageRepository?.hasCookie(CookieStorageRepository.PLATFORM_REDDIT) == true,
             networkConfig = initialNetworkConfig,
             maxConcurrentDownloads = application?.let { UserPreferencesRepository.getMaxConcurrentDownloadsSync(it) } ?: 2,
             groupByPlatform = application?.let { UserPreferencesRepository.isGroupByPlatformSync(it) } ?: false,
@@ -360,7 +386,50 @@ class SettingsViewModel(
     }
 
     fun dismissUpdateDialog() {
-        _updateInfo.value = null
+        if (!_isDownloadingUpdate.value) {
+            _updateInfo.value = null
+        }
+    }
+
+    fun downloadAndInstallUpdate(info: UpdateInfo) {
+        val app = application
+        if (app == null || (!UpdateChecker.isDirectApkUrl(info.downloadUrl) && info.apkFileName.isNullOrBlank())) {
+            viewModelScope.launch {
+                _uiEvent.emit(SettingsUiEvent.OpenExternalUrl(info.downloadUrl))
+                _updateInfo.value = null
+            }
+            return
+        }
+        if (_isDownloadingUpdate.value) return
+        viewModelScope.launch {
+            _isDownloadingUpdate.value = true
+            _updateDownloadProgress.value = 0
+            try {
+                val result = updateChecker.downloadAndVerifyApk(
+                    context = app,
+                    updateInfo = info,
+                    onProgress = { pct -> _updateDownloadProgress.value = pct },
+                )
+                result.onSuccess { apkFile ->
+                    _updateInfo.value = null
+                    _uiEvent.emit(SettingsUiEvent.InstallUpdateApk(apkFile.absolutePath))
+                }.onFailure { err ->
+                    if (err is SecurityException) {
+                        _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.update_checksum_failed))
+                    } else {
+                        _uiEvent.emit(
+                            SettingsUiEvent.ShowToastRes(
+                                R.string.update_download_failed,
+                                listOf(err.localizedMessage ?: ""),
+                            )
+                        )
+                    }
+                }
+            } finally {
+                _isDownloadingUpdate.value = false
+                _updateDownloadProgress.value = 0
+            }
+        }
     }
 
     fun onCookiesReceived(platform: String, cookieHeader: String) {
@@ -378,9 +447,26 @@ class SettingsViewModel(
 
     fun importCookiesFromContent(content: String, platform: String = CookieStorageRepository.PLATFORM_INSTAGRAM) {
         viewModelScope.launch {
-            val filterDomain = if (platform.equals("Instagram", ignoreCase = true)) "instagram.com" else null
+            val filterDomain = when {
+                platform.equals(CookieStorageRepository.PLATFORM_INSTAGRAM, ignoreCase = true) -> "instagram.com"
+                platform.equals(CookieStorageRepository.PLATFORM_YOUTUBE, ignoreCase = true) -> "youtube.com,google.com"
+                platform.equals(CookieStorageRepository.PLATFORM_REDDIT, ignoreCase = true) -> "reddit.com"
+                else -> null
+            }
             val parsed = CookieStorageRepository.parseNetscapeCookies(content, filterDomain)
-            if (parsed.isNotBlank() && (parsed.contains("sessionid=") || parsed.contains("ds_user_id="))) {
+            val isValidSession = when {
+                platform.equals(CookieStorageRepository.PLATFORM_INSTAGRAM, ignoreCase = true) ->
+                    parsed.isNotBlank() && (parsed.contains("sessionid=") || parsed.contains("ds_user_id="))
+                platform.equals(CookieStorageRepository.PLATFORM_YOUTUBE, ignoreCase = true) ->
+                    parsed.isNotBlank() && (
+                        parsed.contains("SAPISID=") ||
+                            parsed.contains("__Secure-3PAPISID=") ||
+                            parsed.contains("SID=") ||
+                            parsed.contains("LOGIN_INFO=")
+                        )
+                else -> parsed.isNotBlank()
+            }
+            if (isValidSession) {
                 cookieStorageRepository?.saveCookie(platform, parsed)
                 val paramCount = parsed.split(";").size
                 _uiEvent.emit(
@@ -400,16 +486,20 @@ class SettingsViewModel(
         }
     }
 
-    fun logoutInstagram() {
+    fun logoutPlatform(platform: String) {
         viewModelScope.launch {
-            cookieStorageRepository?.clearCookie(CookieStorageRepository.PLATFORM_INSTAGRAM)
+            cookieStorageRepository?.clearCookie(platform)
             _uiEvent.emit(
                 SettingsUiEvent.ShowToastRes(
                     R.string.cookies_session_cleared,
-                    listOf(CookieStorageRepository.PLATFORM_INSTAGRAM),
+                    listOf(platform),
                 )
             )
         }
+    }
+
+    fun logoutInstagram() {
+        logoutPlatform(CookieStorageRepository.PLATFORM_INSTAGRAM)
     }
 
     fun setNetworkConfig(config: NetworkConfig) {

@@ -53,20 +53,30 @@ object RemoteZipReader {
         private val client: OkHttpClient = NetworkClientProvider.defaultClient,
         private val url: String,
         private val headers: Map<String, String> = emptyMap(),
+        knownTotalSize: Long = -1L,
     ) : RangeSource {
         @Volatile
-        private var cachedTotalSize: Long = -1L
+        private var cachedTotalSize: Long = knownTotalSize
+
+        private fun applyHeaders(builder: Request.Builder) {
+            var hasUa = false
+            headers.forEach { (k, v) ->
+                if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true)) {
+                    if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+                    builder.header(k, v)
+                }
+            }
+            if (!hasUa) {
+                builder.header("User-Agent", FileHosterResolver.DESKTOP_UA)
+            }
+        }
 
         override suspend fun totalSize(): Long = withContext(Dispatchers.IO) {
             if (cachedTotalSize > 0L) return@withContext cachedTotalSize
 
             // 1. Coba HEAD terlebih dahulu
             val headBuilder = Request.Builder().url(url).head()
-            headers.forEach { (k, v) ->
-                if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true)) {
-                    headBuilder.header(k, v)
-                }
-            }
+            applyHeaders(headBuilder)
             try {
                 client.newCall(headBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful) {
@@ -81,19 +91,15 @@ object RemoteZipReader {
 
             // 2. Fallback: GET bytes=0-0 untuk membaca Content-Range
             val rangeBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-0")
-            headers.forEach { (k, v) ->
-                if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true)) {
-                    rangeBuilder.header(k, v)
-                }
-            }
+            applyHeaders(rangeBuilder)
             client.newCall(rangeBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) {
-                    throw IllegalStateException("HTTP ${resp.code} saat membaca ukuran ZIP")
+                    throw IllegalStateException("HTTP ${resp.code} saat membaca ukuran arsip")
                 }
                 val cr = resp.header("Content-Range")
                 val total = cr?.substringAfterLast('/')?.toLongOrNull()
                     ?: resp.header("Content-Length")?.toLongOrNull()
-                    ?: throw IllegalStateException("Server tidak memberikan ukuran berkas ZIP")
+                    ?: throw IllegalStateException("Server tidak memberikan ukuran berkas arsip")
                 cachedTotalSize = total
                 total
             }
@@ -104,17 +110,13 @@ object RemoteZipReader {
                 .url(url)
                 .get()
                 .header("Range", "bytes=$start-$endInclusive")
-            headers.forEach { (k, v) ->
-                if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true)) {
-                    reqBuilder.header(k, v)
-                }
-            }
+            applyHeaders(reqBuilder)
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code != 206 && !resp.isSuccessful) {
                     throw IllegalStateException("Server menolak HTTP Range (HTTP ${resp.code})")
                 }
                 if (resp.code != 206 && start > 0L) {
-                    throw IllegalStateException("Server tidak mendukung HTTP Range untuk ZIP")
+                    throw IllegalStateException("Server tidak mendukung HTTP Range")
                 }
                 resp.body?.bytes() ?: ByteArray(0)
             }
@@ -147,8 +149,9 @@ object RemoteZipReader {
         url: String,
         headers: Map<String, String> = emptyMap(),
         client: OkHttpClient = NetworkClientProvider.defaultClient,
+        knownTotalSize: Long = -1L,
     ): List<RemoteZipEntry> {
-        return listMediaEntries(HttpRangeSource(client, url, headers))
+        return listMediaEntries(HttpRangeSource(client, url, headers, knownTotalSize))
     }
 
     suspend fun listMediaEntries(source: RangeSource): List<RemoteZipEntry> = withContext(Dispatchers.IO) {

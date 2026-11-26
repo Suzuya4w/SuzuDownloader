@@ -232,6 +232,7 @@ fun HomeScreen(
             } catch (_: Exception) {}
 
             val isZip = mime.contains("zip") || displayName.endsWith(".zip", ignoreCase = true)
+            val isRar = mime.contains("rar") || displayName.endsWith(".rar", ignoreCase = true)
             if (isZip) {
                 coroutineScope.launch {
                     isStreamResolving = true
@@ -245,6 +246,41 @@ fun HomeScreen(
                         MediaViewerActivity.startLocalPlaylist(context, slides, 0)
                     } else {
                         Toast.makeText(context, context.getString(R.string.local_zip_empty), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else if (isRar) {
+                coroutineScope.launch {
+                    isStreamResolving = true
+                    var errorToast: String? = null
+                    val slides = try {
+                        com.suzu.downloader.util.ZipExtractorHelper.openLocalRarSlides(context, uri, displayName)
+                    } catch (e: com.suzu.downloader.scraper.RemoteRarReader.UnsupportedRarException) {
+                        errorToast = when (e.reason) {
+                            com.suzu.downloader.scraper.RemoteRarReader.UnsupportedReason.ENCRYPTED_HEADERS,
+                            com.suzu.downloader.scraper.RemoteRarReader.UnsupportedReason.ENCRYPTED_DATA -> {
+                                context.getString(R.string.error_rar_encrypted_not_streamable)
+                            }
+                            com.suzu.downloader.scraper.RemoteRarReader.UnsupportedReason.SPLIT_ARCHIVE -> {
+                                context.getString(R.string.error_rar_split_not_streamable)
+                            }
+                            com.suzu.downloader.scraper.RemoteRarReader.UnsupportedReason.COMPRESSED_UNSUPPORTED -> {
+                                context.getString(R.string.error_rar_compressed_not_streamable)
+                            }
+                            else -> context.getString(R.string.local_rar_empty)
+                        }
+                        emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    isStreamResolving = false
+                    if (slides.isNotEmpty()) {
+                        MediaViewerActivity.startLocalPlaylist(context, slides, 0)
+                    } else {
+                        Toast.makeText(
+                            context,
+                            errorToast ?: context.getString(R.string.local_rar_empty),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             } else {

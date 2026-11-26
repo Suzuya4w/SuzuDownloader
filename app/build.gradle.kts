@@ -95,6 +95,7 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.exoplayer.dash)
+    implementation(libs.nextlib.media3ext)
 
     // Biometric Authentication
     implementation(libs.androidx.biometric)

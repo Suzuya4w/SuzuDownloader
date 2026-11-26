@@ -213,6 +213,7 @@ class DownloadWorker(
             rawMediaItem = rawMediaItem,
             preferredQuality = preferredQuality,
             customTitle = customTitle,
+            isAudioOnly = isAudioOnly,
         )
 
         // Jika mode Audio Saja aktif dan API scraper (misal TikTok) menyediakan direct audio URL
@@ -285,20 +286,12 @@ class DownloadWorker(
             if (scrapeResult.isFailure) return Pair(null, currentMediaItem)
 
             val freshItem = scrapeResult.getOrNull() ?: return Pair(null, currentMediaItem)
-            val freshAdjusted = if (!preferredQuality.isNullOrBlank() && freshItem.formatOptions.isNotEmpty()) {
-                val matched = freshItem.formatOptions.firstOrNull {
-                    it.id.equals(preferredQuality, ignoreCase = true) ||
-                    it.qualityLabel.equals(preferredQuality, ignoreCase = true) ||
-                    it.label.contains(preferredQuality, ignoreCase = true)
-                }
-                if (matched != null) {
-                    val isAudio = matched.ext in listOf("mp3", "m4a", "ogg") || !matched.isVideo
-                    freshItem.copy(
-                        downloadUrls = listOf(matched.downloadUrl),
-                        isVideo = !isAudio,
-                    )
-                } else freshItem
-            } else freshItem
+            val freshAdjusted = DownloadPostProcessor.applyPreferredQuality(
+                rawMediaItem = freshItem,
+                preferredQuality = preferredQuality,
+                customTitle = customTitle,
+                isAudioOnly = isAudioOnly,
+            )
 
             val newDirectUrl = if (isAudioOnly && !freshAdjusted.audioUrl.isNullOrBlank()) {
                 freshAdjusted.audioUrl
@@ -546,6 +539,8 @@ class DownloadWorker(
                     }
                 } catch (e: IOException) {
                     if (runAttemptCount >= 3) {
+                        com.suzu.downloader.downloader.HlsDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                        com.suzu.downloader.downloader.DashDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
                         val reason = e.message ?: localizedContext.getString(R.string.error_connection_lost)
                         val errorMsg = localizedContext.getString(R.string.error_download_retries_exhausted, reason)
                         recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, errorMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
@@ -577,7 +572,12 @@ class DownloadWorker(
                     )
                     return Result.retry()
                 } catch (e: CancellationException) {
+                    val wasPaused = DownloadWorkManager.isPaused(id.toString())
                     DownloadWorkManager.unmarkPaused(id.toString())
+                    if (!wasPaused) {
+                        com.suzu.downloader.downloader.HlsDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                        com.suzu.downloader.downloader.DashDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                    }
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                     QueueOrchestrator.dispatchNext(applicationContext)
                     throw e
@@ -585,6 +585,8 @@ class DownloadWorker(
                     if (e is CancellationException) throw e
                     tempFile.delete()
                     MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                    com.suzu.downloader.downloader.HlsDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                    com.suzu.downloader.downloader.DashDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
                     DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                     val msg = e.localizedMessage ?: "Download error"
                     recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
@@ -668,10 +670,16 @@ class DownloadWorker(
             }
 
             // Jika konten berupa Video DASH/video-only yang memerlukan audio terpisah (seperti YouTube 1080p/720p)
-            if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank()) {
+            // Pastikan video belum memiliki track audio agar tidak redundan pada stream progressive.
+            val videoAlreadyHasAudio = if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank()) {
+                com.suzu.downloader.downloader.AudioExtractor.getAudioTrackInfo(fileToSave).first != -1
+            } else {
+                false
+            }
+            if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank() && !videoAlreadyHasAudio) {
                 val audioUrlToMux = mediaItem.audioUrl!!
-                val audioTempName = "suzu_audio_${System.currentTimeMillis()}.m4a"
-                val tempAudioFile = mediaStoreManager.createStagingTempFile(audioTempName)
+                val audioBaseName = (displayName.substringBeforeLast('.').ifBlank { "suzu_audio" }) + "_audio.m4a"
+                val tempAudioFile = mediaStoreManager.createStagingTempFile(audioBaseName, taskId)
                 val audioStatus = localizedContext.getString(R.string.status_downloading_audio)
                 try {
                     DownloadNotificationManager.showActiveNotification(
@@ -768,7 +776,7 @@ class DownloadWorker(
                             sourceAudio = tempAudioFile,
                             outputFile = tempMuxedFile,
                         )
-                        if (muxResult.isSuccess) {
+                        if (muxResult.isSuccess && tempMuxedFile.exists() && tempMuxedFile.length() > 0) {
                             fileToSave.delete()
                             tempAudioFile.delete()
                             MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
@@ -777,10 +785,46 @@ class DownloadWorker(
                         } else {
                             tempAudioFile.delete()
                             tempMuxedFile.delete()
+                            fileToSave.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                            MultiThreadDownloadEngine.cleanupResumeMeta(tempAudioFile)
+                            DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                            val muxErrMsg = localizedContext.getString(R.string.error_audio_mux_failed)
+                            recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, muxErrMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
+                            showToast(muxErrMsg)
+                            return Result.failure(workDataOf(KEY_ERROR to muxErrMsg))
                         }
+                    } else {
+                        tempAudioFile.delete()
+                        fileToSave.delete()
+                        MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                        MultiThreadDownloadEngine.cleanupResumeMeta(tempAudioFile)
+                        DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                        val muxErrMsg = localizedContext.getString(R.string.error_audio_mux_failed)
+                        recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, muxErrMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
+                        showToast(muxErrMsg)
+                        return Result.failure(workDataOf(KEY_ERROR to muxErrMsg))
                     }
+                } catch (e: CancellationException) {
+                    val wasPaused = DownloadWorkManager.isPaused(id.toString())
+                    DownloadWorkManager.unmarkPaused(id.toString())
+                    if (!wasPaused) {
+                        tempAudioFile.delete()
+                        MultiThreadDownloadEngine.cleanupResumeMeta(tempAudioFile)
+                    }
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    QueueOrchestrator.dispatchNext(applicationContext)
+                    throw e
                 } catch (_: Exception) {
                     tempAudioFile.delete()
+                    fileToSave.delete()
+                    MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                    MultiThreadDownloadEngine.cleanupResumeMeta(tempAudioFile)
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    val muxErrMsg = localizedContext.getString(R.string.error_audio_mux_failed)
+                    recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, muxErrMsg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
+                    showToast(muxErrMsg)
+                    return Result.failure(workDataOf(KEY_ERROR to muxErrMsg))
                 }
             }
 

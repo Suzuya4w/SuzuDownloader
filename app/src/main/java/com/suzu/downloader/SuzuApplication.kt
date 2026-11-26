@@ -82,8 +82,9 @@ class SuzuApplication : Application(), ImageLoaderFactory {
             }
         }
 
-        // Inisialisasi StreamPlaylistRepository persisten
+        // Inisialisasi StreamPlaylistRepository & LocalZipStreamServer (rolling cache cleanup)
         com.suzu.downloader.data.repository.StreamPlaylistRepository.init(this)
+        com.suzu.downloader.sniffer.LocalZipStreamServer.init(this)
 
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {

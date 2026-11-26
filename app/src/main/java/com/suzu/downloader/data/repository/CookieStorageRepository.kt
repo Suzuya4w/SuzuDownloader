@@ -20,6 +20,12 @@ class CookieStorageRepository(context: Context) {
     private val _instagramCookieFlow = MutableStateFlow(getCookie(PLATFORM_INSTAGRAM))
     val instagramCookieFlow: StateFlow<String?> = _instagramCookieFlow.asStateFlow()
 
+    private val _youtubeCookieFlow = MutableStateFlow(getCookie(PLATFORM_YOUTUBE))
+    val youtubeCookieFlow: StateFlow<String?> = _youtubeCookieFlow.asStateFlow()
+
+    private val _redditCookieFlow = MutableStateFlow(getCookie(PLATFORM_REDDIT))
+    val redditCookieFlow: StateFlow<String?> = _redditCookieFlow.asStateFlow()
+
     fun getCookie(platform: String): String? {
         val key = getKey(platform)
         val raw = prefs.getString(key, null) ?: return null
@@ -39,15 +45,19 @@ class CookieStorageRepository(context: Context) {
         val clean = cookieHeader.trim()
         val stored = if (clean.isEmpty()) "" else SecureCryptoHelper.encrypt(clean)
         prefs.edit().putString(getKey(platform), stored).apply()
-        if (platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true)) {
-            _instagramCookieFlow.value = clean.takeIf { it.isNotBlank() }
-        }
+        updatePlatformFlow(platform, clean.takeIf { it.isNotBlank() })
     }
 
     fun clearCookie(platform: String) {
         prefs.edit().remove(getKey(platform)).apply()
-        if (platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true)) {
-            _instagramCookieFlow.value = null
+        updatePlatformFlow(platform, null)
+    }
+
+    private fun updatePlatformFlow(platform: String, value: String?) {
+        when {
+            platform.equals(PLATFORM_INSTAGRAM, ignoreCase = true) -> _instagramCookieFlow.value = value
+            platform.equals(PLATFORM_YOUTUBE, ignoreCase = true) -> _youtubeCookieFlow.value = value
+            platform.equals(PLATFORM_REDDIT, ignoreCase = true) -> _redditCookieFlow.value = value
         }
     }
 
@@ -104,10 +114,15 @@ class CookieStorageRepository(context: Context) {
                     val name = parts[5]
                     val value = parts[6]
 
-                    val domainMatches = filterDomain == null ||
-                            domain == filterDomain.lowercase() ||
-                            domain.endsWith(".${filterDomain.lowercase()}") ||
-                            domain.contains(filterDomain.lowercase())
+                    val domainFilters = filterDomain
+                        ?.split(",")
+                        ?.map { it.trim().lowercase() }
+                        ?.filter { it.isNotEmpty() }
+                        .orEmpty()
+
+                    val domainMatches = domainFilters.isEmpty() || domainFilters.any { target ->
+                        domain == target || domain.endsWith(".$target") || domain.contains(target)
+                    }
 
                     if (domainMatches && name.isNotBlank() && value.isNotBlank()) {
                         cookies[name] = value

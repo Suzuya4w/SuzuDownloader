@@ -126,6 +126,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -226,6 +227,10 @@ fun MediaViewerScreen(
                     boundNetworks = networks
                     val cellularClient = NetworkClientProvider.buildBoundDownloadClient(networks.cellularNetwork)
                     dataSourceFactory?.attachCellularClient(cellularClient)
+                    com.suzu.downloader.sniffer.LocalZipStreamServer.attachDualNetwork(
+                        cellularClient = cellularClient,
+                        bufferedDurationMs = bufferedDurationMs,
+                    )
                 }
             }
         }
@@ -233,6 +238,7 @@ fun MediaViewerScreen(
 
     DisposableEffect(boundNetworks) {
         onDispose {
+            com.suzu.downloader.sniffer.LocalZipStreamServer.detachDualNetwork()
             try {
                 boundNetworks?.cleanup?.invoke()
             } catch (_: Exception) {}
@@ -558,15 +564,36 @@ fun VideoPlayerSlide(
     }
     val skipSeconds = (skipDurationMs / 1000).toInt().coerceAtLeast(1)
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
+    var preferSoftwareDecoder by remember(slides) { mutableStateOf(false) }
+    var resumeSlideIndexOnDecoderSwitch by remember(slides) { mutableIntStateOf(safeInitialIndex) }
+    var resumePositionMsOnDecoderSwitch by remember(slides) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    val rollingProgress by com.suzu.downloader.sniffer.LocalZipStreamServer.activeRollingProgress.collectAsState()
+    val isCurrentRarRolling = currentSlide.mediaUri.contains("/rar-cache/")
 
-    val exoPlayer = remember {
+    LaunchedEffect(rollingProgress, isCurrentRarRolling) {
+        val err = rollingProgress?.errorMessage
+        if (isCurrentRarRolling && !err.isNullOrBlank() && playbackErrorMessage == null && err != "Dibatalkan") {
+            playbackErrorMessage = err
+            isBuffering = false
+        }
+    }
+
+    val exoPlayer = remember(preferSoftwareDecoder) {
         val loadControl = DefaultLoadControl.Builder()
             .setBackBuffer(
                 /* backBufferDurationMs = */ 30_000,
                 /* retainBackBufferFromKeyframe = */ true
             )
             .build()
-        val builder = ExoPlayer.Builder(context)
+        val extensionMode = if (preferSoftwareDecoder) {
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        } else {
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+        }
+        val renderersFactory = io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(context)
+            .setExtensionRendererMode(extensionMode)
+            .setEnableDecoderFallback(true)
+        val builder = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(skipDurationMs)
@@ -576,6 +603,8 @@ fun VideoPlayerSlide(
                 .setDataSourceFactory(dataSourceFactory)
             builder.setMediaSourceFactory(mediaSourceFactory)
         }
+        val startIdx = if (preferSoftwareDecoder) resumeSlideIndexOnDecoderSwitch else safeInitialIndex
+        val startPos = if (preferSoftwareDecoder) resumePositionMsOnDecoderSwitch else initialPositionMs.coerceAtLeast(0L)
         builder.build().apply {
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (slides.isNotEmpty()) {
@@ -596,7 +625,7 @@ fun VideoPlayerSlide(
                     }
                     item.build()
                 }
-                setMediaItems(mediaItems, safeInitialIndex, initialPositionMs.coerceAtLeast(0L))
+                setMediaItems(mediaItems, startIdx.coerceIn(0, slides.lastIndex), startPos)
                 repeatMode = if (mediaItems.size > 1) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
             }
         }
@@ -653,17 +682,42 @@ fun VideoPlayerSlide(
                 isBuffering = false
             }
             override fun onPlayerError(error: PlaybackException) {
+                val rollingErr = if (isCurrentRarRolling) {
+                    com.suzu.downloader.sniffer.LocalZipStreamServer.activeRollingProgress.value
+                        ?.errorMessage
+                        ?.takeIf { it.isNotBlank() && it != "Dibatalkan" }
+                } else null
+
+                val isDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                if (rollingErr == null && isDecoderFailure && !preferSoftwareDecoder) {
+                    resumeSlideIndexOnDecoderSwitch = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                    resumePositionMsOnDecoderSwitch = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    playbackErrorMessage = null
+                    isBuffering = true
+                    preferSoftwareDecoder = true
+                    return
+                }
+
                 isBuffering = false
                 val msg = error.message.orEmpty()
                 val cause = error.cause
+
                 val isHttpTokenError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                     || (cause is HttpDataSource.InvalidResponseCodeException && (cause.responseCode == 403 || cause.responseCode == 410))
                     || msg.contains("403") || msg.contains("410")
 
-                playbackErrorMessage = if (isHttpTokenError) {
-                    context.getString(R.string.player_error_token_expired)
-                } else {
-                    context.getString(R.string.player_error_playback_failed)
+                playbackErrorMessage = when {
+                    rollingErr != null -> rollingErr
+                    isHttpTokenError -> context.getString(R.string.player_error_token_expired)
+                    else -> {
+                        val detail = (cause?.localizedMessage ?: msg).take(140)
+                        if (detail.isNotBlank()) {
+                            "${context.getString(R.string.player_error_playback_failed)}\n(${error.errorCodeName}: $detail)"
+                        } else {
+                            context.getString(R.string.player_error_playback_failed)
+                        }
+                    }
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -700,6 +754,13 @@ fun VideoPlayerSlide(
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+        }
+    }
+
+    // Hentikan sesi rolling RAR & hapus cache hanya saat user benar-benar keluar dari VideoPlayerSlide
+    DisposableEffect(Unit) {
+        onDispose {
+            com.suzu.downloader.sniffer.LocalZipStreamServer.cancelAllRollingSessions()
         }
     }
 
@@ -1007,20 +1068,63 @@ fun VideoPlayerSlide(
             }
         }
 
-        // Buffering Indicator
+        // Buffering Indicator (ditampilkan saat kontrol tersembunyi, plus label progres untuk rolling RAR)
         if (isBuffering && playbackErrorMessage == null && !isInPiP) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(34.dp),
-                )
+                if (!isControlsVisible) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.size(64.dp))
+                }
+                if (isCurrentRarRolling) {
+                    Spacer(modifier = Modifier.height(26.dp))
+                    val prog = rollingProgress
+                    val statusText = when {
+                        prog == null || (prog.writtenBytes <= 0L && prog.downloadedBytes <= 0L) -> {
+                            "Menyiapkan streaming arsip RAR…"
+                        }
+                        prog.writtenBytes <= 0L && prog.downloadedBytes > 0L -> {
+                            val dlMb = String.format(Locale.US, "%.1f", prog.downloadedBytes / (1024f * 1024f))
+                            "Mengunduh header RAR ($dlMb MB)…"
+                        }
+                        prog.totalBytes > 0L -> {
+                            val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
+                            val totalMb = String.format(Locale.US, "%.1f", prog.totalBytes / (1024f * 1024f))
+                            val pct = ((prog.writtenBytes * 100L) / prog.totalBytes).coerceIn(0L, 100L)
+                            "Buffering RAR… $writtenMb / $totalMb MB ($pct%)"
+                        }
+                        else -> {
+                            val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
+                            "Buffering RAR… $writtenMb MB"
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                    ) {
+                        Text(
+                            text = statusText,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -1352,14 +1456,22 @@ fun VideoPlayerSlide(
                                 .size(64.dp)
                                 .background(MaterialTheme.colorScheme.primary, CircleShape),
                         ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = stringResource(
-                                    if (isPlaying) R.string.action_pause else R.string.watch_queue_play
-                                ),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(36.dp),
-                            )
+                            if (isBuffering && playbackErrorMessage == null && !isPlaying) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = stringResource(
+                                        if (isPlaying) R.string.action_pause else R.string.watch_queue_play
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
                         }
 
                         IconButton(

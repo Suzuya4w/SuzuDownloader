@@ -32,6 +32,7 @@ object DownloadPostProcessor {
         rawMediaItem: MediaItem,
         preferredQuality: String?,
         customTitle: String?,
+        isAudioOnly: Boolean = false,
     ): MediaItem {
         if (preferredQuality.isNullOrBlank() || rawMediaItem.formatOptions.isEmpty()) {
             return rawMediaItem
@@ -53,6 +54,7 @@ object DownloadPostProcessor {
             title = customTitle ?: resolvedTitle,
             downloadUrls = listOf(matchedOption.downloadUrl),
             isVideo = !isAudio,
+            audioUrl = if (!isAudio && !isAudioOnly && !matchedOption.requiresAudioMux) null else rawMediaItem.audioUrl,
         )
     }
 

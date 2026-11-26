@@ -5,6 +5,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.util.UrlExtractor
@@ -23,6 +24,11 @@ object StreamUrlResolver {
         data class Success(val sniffedItem: SniffedMediaItem) : ResolveResult
         data class LiveNotSupported(val message: String) : ResolveResult
         data class ImageContent(val message: String) : ResolveResult
+        data class ArchiveDetected(
+            val directUrl: String,
+            val title: String,
+            val sizeBytes: Long? = null,
+        ) : ResolveResult
         data class Error(val message: String) : ResolveResult
     }
 
@@ -54,9 +60,10 @@ object StreamUrlResolver {
                         )
                     }
                     entries.forEach { entry ->
-                        if (!FileHosterResolver.isArchiveNameOrUrl(entry.title) &&
-                            !FileHosterResolver.isArchiveNameOrUrl(entry.url)
-                        ) {
+                        val isNonStreamableArchive = (FileHosterResolver.isArchiveNameOrUrl(entry.title) ||
+                            FileHosterResolver.isArchiveNameOrUrl(entry.url)) &&
+                            !isStreamableArchiveTarget(entry.url, entry.title)
+                        if (!isNonStreamableArchive) {
                             expandedUrls.add(entry.url to entry.title)
                         }
                     }
@@ -83,24 +90,59 @@ object StreamUrlResolver {
         val resolved = mutableListOf<SniffedMediaItem>()
         var lastErrorMessage: String? = null
         for ((targetUrl, hintTitle) in expandedUrls) {
-            if (isZipTarget(targetUrl, hintTitle)) {
-                val zipItems = tryResolveRemoteZipItems(context, targetUrl)
-                if (zipItems.isNotEmpty()) {
-                    resolved.addAll(zipItems)
-                    continue
+            if (isStreamableArchiveTarget(targetUrl, hintTitle)) {
+                when (val archiveResult = tryResolveRemoteArchiveItems(context, targetUrl)) {
+                    is ArchiveResolveResult.Success -> {
+                        resolved.addAll(archiveResult.items)
+                        continue
+                    }
+                    is ArchiveResolveResult.Error -> {
+                        lastErrorMessage = archiveResult.message
+                        continue
+                    }
+                    ArchiveResolveResult.NotApplicable -> Unit
                 }
             }
             when (val single = resolveStreamItem(context, targetUrl, customTitle = hintTitle)) {
                 is ResolveResult.Success -> resolved.add(single.sniffedItem)
                 is ResolveResult.LiveNotSupported -> lastErrorMessage = single.message
                 is ResolveResult.ImageContent -> lastErrorMessage = single.message
-                is ResolveResult.Error -> {
-                    // Jika direct/hoster file ternyata berujung .zip, coba baca isi ZIP via Range
-                    if (single.message == context.getString(R.string.error_archive_not_streamable)) {
-                        val zipItems = tryResolveRemoteZipItems(context, targetUrl)
-                        if (zipItems.isNotEmpty()) {
-                            resolved.addAll(zipItems)
+                is ResolveResult.ArchiveDetected -> {
+                    when (
+                        val archiveResult = tryResolveRemoteArchiveItems(
+                            context = context,
+                            url = targetUrl,
+                            preResolvedDirectUrl = single.directUrl,
+                            preResolvedTitle = single.title,
+                            preResolvedSize = single.sizeBytes,
+                        )
+                    ) {
+                        is ArchiveResolveResult.Success -> {
+                            resolved.addAll(archiveResult.items)
                             continue
+                        }
+                        is ArchiveResolveResult.Error -> {
+                            lastErrorMessage = archiveResult.message
+                            continue
+                        }
+                        ArchiveResolveResult.NotApplicable -> {
+                            lastErrorMessage = context.getString(R.string.error_archive_not_streamable)
+                        }
+                    }
+                }
+                is ResolveResult.Error -> {
+                    // Jika direct/hoster file ternyata berujung .zip atau .rar, coba baca isinya via Range
+                    if (single.message == context.getString(R.string.error_archive_not_streamable)) {
+                        when (val archiveResult = tryResolveRemoteArchiveItems(context, targetUrl)) {
+                            is ArchiveResolveResult.Success -> {
+                                resolved.addAll(archiveResult.items)
+                                continue
+                            }
+                            is ArchiveResolveResult.Error -> {
+                                lastErrorMessage = archiveResult.message
+                                continue
+                            }
+                            ArchiveResolveResult.NotApplicable -> Unit
                         }
                     }
                     lastErrorMessage = single.message
@@ -117,36 +159,91 @@ object StreamUrlResolver {
         }
     }
 
-    private fun isZipTarget(url: String, hintTitle: String?): Boolean {
-        val cleanUrl = url.substringBefore('?').substringBefore('#').lowercase()
-        val cleanTitle = hintTitle.orEmpty().lowercase()
-        return cleanUrl.endsWith(".zip") || cleanTitle.endsWith(".zip")
+    private sealed interface ArchiveResolveResult {
+        data class Success(val items: List<SniffedMediaItem>) : ArchiveResolveResult
+        data class Error(val message: String) : ArchiveResolveResult
+        data object NotApplicable : ArchiveResolveResult
     }
 
-    private suspend fun tryResolveRemoteZipItems(
+    private fun isStreamableArchiveTarget(url: String, hintTitle: String?): Boolean {
+        val cleanUrl = url.substringBefore('?').substringBefore('#').lowercase()
+        val cleanTitle = hintTitle.orEmpty().lowercase()
+        return cleanUrl.endsWith(".zip") || cleanTitle.endsWith(".zip") ||
+            cleanUrl.endsWith(".rar") || cleanTitle.endsWith(".rar")
+    }
+
+    private suspend fun tryResolveRemoteArchiveItems(
         context: Context,
         url: String,
-    ): List<SniffedMediaItem> {
+        preResolvedDirectUrl: String? = null,
+        preResolvedTitle: String? = null,
+        preResolvedSize: Long? = null,
+    ): ArchiveResolveResult {
         return try {
             val platform = PlatformDetector.detectPlatform(url)
-            val directZipUrl = if (FileHosterResolver.isSupportedFileHoster(url)) {
+            val directArchiveUrl: String
+            val archiveNameHint: String
+            val knownSize: Long
+            if (!preResolvedDirectUrl.isNullOrBlank()) {
+                directArchiveUrl = preResolvedDirectUrl
+                archiveNameHint = "${preResolvedTitle.orEmpty()} ${directArchiveUrl.substringBefore('?')}"
+                knownSize = preResolvedSize ?: -1L
+            } else if (FileHosterResolver.isSupportedFileHoster(url)) {
                 val scraper = ScraperFactory.getScraper(platform)
-                val extracted = scraper.extract(url).getOrNull() ?: return emptyList()
-                val dlUrl = extracted.downloadUrls.firstOrNull() ?: return emptyList()
-                val isZip = extracted.title.endsWith(".zip", ignoreCase = true) ||
-                    dlUrl.substringBefore('?').endsWith(".zip", ignoreCase = true)
-                if (!isZip) return emptyList()
-                dlUrl
+                val extracted = scraper.extract(url).getOrNull() ?: return ArchiveResolveResult.NotApplicable
+                directArchiveUrl = extracted.downloadUrls.firstOrNull() ?: return ArchiveResolveResult.NotApplicable
+                archiveNameHint = "${extracted.title} ${directArchiveUrl.substringBefore('?')}"
+                knownSize = extracted.formatOptions.firstOrNull()?.fileSizeEstimate ?: -1L
             } else {
-                url
+                directArchiveUrl = url
+                archiveNameHint = url.substringBefore('?')
+                knownSize = -1L
             }
 
-            val entries = RemoteZipReader.listRemoteMediaEntries(directZipUrl)
-            if (entries.isEmpty()) return emptyList()
+            val isZip = archiveNameHint.contains(".zip", ignoreCase = true)
+            val isRar = archiveNameHint.contains(".rar", ignoreCase = true)
+            if (!isZip && !isRar) return ArchiveResolveResult.NotApplicable
 
-            entries.map { entry ->
-                val localStreamUrl = LocalZipStreamServer.registerRemoteEntry(
-                    zipUrl = directZipUrl,
+            val headers = mapOf("User-Agent" to FileHosterResolver.DESKTOP_UA)
+
+            if (isZip) {
+                val entries = RemoteZipReader.listRemoteMediaEntries(
+                    url = directArchiveUrl,
+                    headers = headers,
+                    knownTotalSize = knownSize,
+                )
+                if (entries.isEmpty()) return ArchiveResolveResult.NotApplicable
+
+                val items = entries.map { entry ->
+                    val localStreamUrl = LocalZipStreamServer.registerRemoteEntry(
+                        zipUrl = directArchiveUrl,
+                        headers = headers,
+                        entry = entry,
+                    )
+                    val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
+                    SniffedMediaItem(
+                        url = localStreamUrl,
+                        title = entry.displayName,
+                        pageUrl = url,
+                        isVideo = isVid,
+                        sizeBytes = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
+                        quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
+                    )
+                }
+                return ArchiveResolveResult.Success(items)
+            }
+
+            val rarEntries = RemoteRarReader.listRemotePlayableMediaEntries(
+                url = directArchiveUrl,
+                headers = headers,
+                knownTotalSize = knownSize,
+            )
+            if (rarEntries.isEmpty()) return ArchiveResolveResult.NotApplicable
+
+            val items = rarEntries.map { entry ->
+                val localStreamUrl = LocalZipStreamServer.registerRemoteRarEntry(
+                    rarUrl = directArchiveUrl,
+                    headers = headers,
                     entry = entry,
                 )
                 val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
@@ -155,12 +252,28 @@ object StreamUrlResolver {
                     title = entry.displayName,
                     pageUrl = url,
                     isVideo = isVid,
-                    sizeBytes = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
+                    sizeBytes = entry.unpackedSize.coerceAtLeast(entry.packedSize),
                     quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
                 )
             }
+            ArchiveResolveResult.Success(items)
+        } catch (e: RemoteRarReader.UnsupportedRarException) {
+            val msg = when (e.reason) {
+                RemoteRarReader.UnsupportedReason.ENCRYPTED_HEADERS,
+                RemoteRarReader.UnsupportedReason.ENCRYPTED_DATA -> {
+                    context.getString(R.string.error_rar_encrypted_not_streamable)
+                }
+                RemoteRarReader.UnsupportedReason.SPLIT_ARCHIVE -> {
+                    context.getString(R.string.error_rar_split_not_streamable)
+                }
+                RemoteRarReader.UnsupportedReason.COMPRESSED_UNSUPPORTED -> {
+                    context.getString(R.string.error_rar_compressed_not_streamable)
+                }
+                else -> context.getString(R.string.error_archive_not_streamable)
+            }
+            ArchiveResolveResult.Error(msg)
         } catch (_: Exception) {
-            emptyList()
+            ArchiveResolveResult.NotApplicable
         }
     }
 
@@ -240,6 +353,17 @@ object StreamUrlResolver {
 
             // Periksa apakah file hasil ekstraksi adalah arsip (.zip/.rar/.7z)
             if (!mediaItem.isVideo && FileHosterResolver.isArchiveNameOrUrl(mediaItem.title)) {
+                val directUrl = mediaItem.downloadUrls.firstOrNull()
+                if (!directUrl.isNullOrBlank() &&
+                    (mediaItem.title.endsWith(".zip", ignoreCase = true) ||
+                        mediaItem.title.endsWith(".rar", ignoreCase = true))
+                ) {
+                    return@withContext ResolveResult.ArchiveDetected(
+                        directUrl = directUrl,
+                        title = mediaItem.title,
+                        sizeBytes = mediaItem.formatOptions.firstOrNull()?.fileSizeEstimate,
+                    )
+                }
                 return@withContext ResolveResult.Error(
                     context.getString(R.string.error_archive_not_streamable)
                 )

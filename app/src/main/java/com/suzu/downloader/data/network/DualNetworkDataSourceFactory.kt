@@ -11,6 +11,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -31,6 +32,15 @@ class DualNetworkDataSourceFactory(
 
     private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>(initialHeadersMap)
     val isBoostDisabled = AtomicBoolean(false)
+
+    // Client khusus proxy lokal (127.0.0.1) dengan readTimeout panjang agar rolling cache RAR tidak putus di tengah dekompresi
+    private val localProxyClient: OkHttpClient by lazy {
+        wifiClient.newBuilder()
+            .connectTimeout(5L, TimeUnit.SECONDS)
+            .readTimeout(15L, TimeUnit.MINUTES)
+            .writeTimeout(60L, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun attachCellularClient(client: OkHttpClient?) {
         this.cellularClient = client
@@ -85,6 +95,7 @@ class DualNetworkDataSourceFactory(
     override fun createDataSource(): DataSource {
         return DualNetworkDataSource(
             wifiClient = wifiClient,
+            localProxyClient = localProxyClient,
             getCellularClient = { cellularClient },
             bufferedDurationMs = bufferedDurationMs,
             isBoostDisabled = isBoostDisabled,
@@ -141,6 +152,7 @@ class DualNetworkDataSourceFactory(
 
 private class DualNetworkDataSource(
     private val wifiClient: OkHttpClient,
+    private val localProxyClient: OkHttpClient,
     private val getCellularClient: () -> OkHttpClient?,
     private val bufferedDurationMs: AtomicLong,
     private val isBoostDisabled: AtomicBoolean,
@@ -158,6 +170,16 @@ private class DualNetworkDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val url = dataSpec.uri.toString()
+        val host = dataSpec.uri.host.orEmpty()
+        if (host == "127.0.0.1" || host.equals("localhost", ignoreCase = true)) {
+            val localSource = OkHttpDataSource.Factory(localProxyClient).createDataSource()
+            transferListeners.forEach { localSource.addTransferListener(it) }
+            val bytes = localSource.open(dataSpec)
+            activeDelegate = localSource
+            isUsingCellular = false
+            return bytes
+        }
+
         val customHeaders = findHeaders(url)
 
         val effectiveDataSpec = if (customHeaders.isNotEmpty()) {

@@ -35,10 +35,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.BandwidthLimiter
+import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.util.FileNameFormatter
 import java.util.Locale
 
@@ -489,6 +491,107 @@ internal fun FileNamingDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(text = stringResource(android.R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun YouTubeFallbackDialog(
+    currentCobaltUrl: String,
+    currentCobaltApiKey: String,
+    currentInvidiousUrl: String,
+    onDismiss: () -> Unit,
+    onConfirm: (cobaltUrl: String, cobaltApiKey: String, invidiousUrl: String) -> Unit,
+) {
+    var cobaltUrlInput by remember { mutableStateOf(currentCobaltUrl) }
+    var cobaltApiKeyInput by remember { mutableStateOf(currentCobaltApiKey) }
+    var invidiousUrlInput by remember { mutableStateOf(currentInvidiousUrl) }
+
+    val isCobaltValid = cobaltUrlInput.isBlank() || YouTubeScraper.normalizeInstanceBaseUrl(cobaltUrlInput) != null
+    val isInvidiousValid = invidiousUrlInput.isBlank() || YouTubeScraper.normalizeInstanceBaseUrl(invidiousUrlInput) != null
+    val isAllValid = isCobaltValid && isInvidiousValid
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.youtube_fallback_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = stringResource(R.string.youtube_fallback_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = cobaltUrlInput,
+                    onValueChange = { cobaltUrlInput = it },
+                    label = { Text(stringResource(R.string.youtube_fallback_cobalt_url_label)) },
+                    placeholder = { Text(stringResource(R.string.youtube_fallback_cobalt_url_hint)) },
+                    isError = !isCobaltValid,
+                    supportingText = if (!isCobaltValid) {
+                        { Text(stringResource(R.string.youtube_fallback_invalid_url)) }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = cobaltApiKeyInput,
+                    onValueChange = { cobaltApiKeyInput = it },
+                    label = { Text(stringResource(R.string.youtube_fallback_cobalt_key_label)) },
+                    placeholder = { Text(stringResource(R.string.youtube_fallback_cobalt_key_hint)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = invidiousUrlInput,
+                    onValueChange = { invidiousUrlInput = it },
+                    label = { Text(stringResource(R.string.youtube_fallback_invidious_url_label)) },
+                    placeholder = { Text(stringResource(R.string.youtube_fallback_invidious_url_hint)) },
+                    isError = !isInvidiousValid,
+                    supportingText = if (!isInvidiousValid) {
+                        { Text(stringResource(R.string.youtube_fallback_invalid_url)) }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = isAllValid,
+                onClick = {
+                    val normalizedCobalt = YouTubeScraper.normalizeInstanceBaseUrl(cobaltUrlInput).orEmpty()
+                    val normalizedInvidious = YouTubeScraper.normalizeInstanceBaseUrl(invidiousUrlInput).orEmpty()
+                    onConfirm(normalizedCobalt, cobaltApiKeyInput.trim(), normalizedInvidious)
+                },
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            Row {
+                if (cobaltUrlInput.isNotBlank() || cobaltApiKeyInput.isNotBlank() || invidiousUrlInput.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            cobaltUrlInput = ""
+                            cobaltApiKeyInput = ""
+                            invidiousUrlInput = ""
+                        },
+                    ) {
+                        Text(stringResource(R.string.youtube_fallback_reset))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
             }
         },
     )

@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.ui.util.LocaleHelper
@@ -80,25 +81,31 @@ fun SuzuDownloaderTheme(
 @Composable
 fun SuzuActivityTheme(
     syncSystemBars: Boolean = true,
+    overrideThemeMode: AppThemeMode? = null,
+    overrideAppLanguage: AppLanguage? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val initialThemeMode = remember(context) {
-        UserPreferencesRepository.getThemeModeSync(context)
+    val initialThemeMode = remember(context, overrideThemeMode) {
+        overrideThemeMode ?: UserPreferencesRepository.getThemeModeSync(context)
     }
-    val initialLanguage = remember(context) {
-        UserPreferencesRepository.getAppLanguageSync(context)
+    val initialLanguage = remember(context, overrideAppLanguage) {
+        overrideAppLanguage ?: UserPreferencesRepository.getAppLanguageSync(context)
     }
     val prefsRepo = remember(context) {
         (context.applicationContext as? SuzuApplication)?.containerOrNull?.userPreferencesRepository
     }
 
-    val themeMode by if (prefsRepo != null) {
+    val themeMode by if (overrideThemeMode != null) {
+        remember(overrideThemeMode) { androidx.compose.runtime.mutableStateOf(overrideThemeMode) }
+    } else if (prefsRepo != null) {
         prefsRepo.themeMode.collectAsState(initial = initialThemeMode)
     } else {
         remember(initialThemeMode) { androidx.compose.runtime.mutableStateOf(initialThemeMode) }
     }
-    val appLanguage by if (prefsRepo != null) {
+    val appLanguage by if (overrideAppLanguage != null) {
+        remember(overrideAppLanguage) { androidx.compose.runtime.mutableStateOf(overrideAppLanguage) }
+    } else if (prefsRepo != null) {
         prefsRepo.appLanguage.collectAsState(initial = initialLanguage)
     } else {
         remember(initialLanguage) { androidx.compose.runtime.mutableStateOf(initialLanguage) }

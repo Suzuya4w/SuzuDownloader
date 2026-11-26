@@ -212,6 +212,7 @@
     <string name="file_info_duration">Durasi</string>
     <string name="file_info_platform">Platform Sumber</string>
     <string name="file_info_source_url">Tautan Sumber</string>
+    <string name="file_info_source_not_available">Tidak tersedia (dipulihkan dari memori)</string>
     <string name="file_info_storage_path">Lokasi Penyimpanan</string>
     <string name="file_info_date">Waktu Unduh</string>
     <string name="action_copy_url">Salin Tautan</string>
@@ -376,6 +377,8 @@
     <string name="player_volume">Volume: %d%%</string>
     <string name="player_seek_forward">+10 dtk</string>
     <string name="player_seek_backward">-10 dtk</string>
+    <string name="player_fullscreen">Layar Penuh (Miring)</string>
+    <string name="player_exit_fullscreen">Keluar Layar Penuh</string>
     <string name="player_channel_name">Pemutaran Media</string>
     <string name="player_channel_desc">Notifikasi kontrol pemutaran media latar belakang</string>
 
@@ -448,6 +451,10 @@
     <string name="browser_forward">Maju</string>
     <string name="browser_home">Beranda</string>
     <string name="browser_refresh">Muat Ulang</string>
+    <string name="browser_tabs_title">Tab Terbuka (%1$d)</string>
+    <string name="browser_new_tab">Tab Baru</string>
+    <string name="browser_close_tab">Tutup Tab</string>
+    <string name="browser_close_all_tabs">Tutup Semua Tab</string>
     <string name="sniffer_title">Pencegat Media (Sniffer)</string>
     <string name="sniffer_detected_count">%1$d media terdeteksi</string>
     <string name="sniffer_clear">Bersihkan Daftar</string>
@@ -503,6 +510,7 @@
     <string name="watch_queue_play_all">Putar Semua</string>
     <string name="watch_queue_item_added">Ditambahkan ke daftar streaming</string>
     <string name="watch_queue_resolving">Mengekstrak media streaming…</string>
+    <string name="watch_queue_resolving_detail">Memeriksa tautan &amp; memindai arsip / Google Drive…</string>
     <string name="error_live_stream_not_supported">Siaran langsung (Live) belum didukung</string>
     <string name="error_stream_image_content">Tautan ini berisi gambar/foto, bukan video. Silakan gunakan tombol Unduh.</string>
     <string name="error_stream_extraction_failed">Gagal mengekstrak tautan streaming</string>
@@ -516,6 +524,15 @@
     <string name="stream_share_link">Bagikan Tautan Streaming</string>
     <string name="stream_external_unsupported_warning">Tautan streaming ini dilindungi token sesi dan anti-hotlink, sehingga tidak dapat diputar di pemutar eksternal.</string>
     <string name="more_options">Opsi Lainnya</string>
+    <string name="watch_queue_confirm_clear_title">Bersihkan Antrian Streaming?</string>
+    <string name="watch_queue_confirm_clear_message">Semua %1$d video dalam antrian streaming akan dihapus. Lanjutkan?</string>
+    <string name="watch_queue_confirm_clear_btn">Hapus Semua</string>
+    <string name="watch_queue_tip_title">Informasi Sesi &amp; Token CDN</string>
+    <string name="watch_queue_tip_desc">Tautan pihak ketiga sering kali dilindungi token sesi sementara dan anti-hotlink. Disarankan menambah episode langsung melalui Peramban internal agar sesi tersimpan utuh.</string>
+    <string name="watch_queue_move_up">Pindah ke Atas</string>
+    <string name="watch_queue_move_down">Pindah ke Bawah</string>
+    <string name="watch_queue_download">Unduh</string>
+    <string name="watch_queue_item_swiped">Episode dihapus dari antrian</string>
     <string name="section_media_player">Pemutar Media</string>
     <string name="player_skip_custom">Kustom…</string>
     <string name="player_skip_custom_label">Detik (1 - 300)</string>
@@ -538,15 +555,19 @@
     <string name="unified_preview_preview_item">Pratinjau Video</string>
     <string name="watch_queue_items_added">%1$d video ditambahkan ke Daftar Streaming</string>
     <string name="error_archive_not_streamable">File arsip (.zip/.rar/.7z) tidak dapat diputar langsung. Silakan unduh dan ekstrak terlebih dahulu.</string>
+    <string name="error_rar_compressed_not_streamable">Arsip RAR terkompresi (-m1..-m5) tidak dapat diputar langsung. Silakan unduh dan ekstrak terlebih dahulu.</string>
+    <string name="error_rar_encrypted_not_streamable">Arsip RAR terenkripsi atau ber-password tidak dapat diputar langsung.</string>
+    <string name="error_rar_split_not_streamable">Arsip RAR multi-part (terpecah) tidak dapat diputar langsung.</string>
     <string name="error_gdrive_private_or_quota">Berkas Google Drive bersifat privat atau kuota unduh terlampaui. Pastikan tautan bersifat publik.</string>
     <string name="error_hoster_extraction_failed">Gagal mengekstrak berkas dari %1$s</string>
     <string name="local_media_dialog_title">Buka Media Lokal</string>
-    <string name="local_media_option_file">Pilih Berkas (Video / Audio / ZIP)</string>
-    <string name="local_media_option_file_desc">Putar 1 video/audio atau putar episode di dalam arsip .zip lokal</string>
+    <string name="local_media_option_file">Pilih Berkas (Video / Audio / ZIP / RAR)</string>
+    <string name="local_media_option_file_desc">Putar 1 video/audio atau putar episode di dalam arsip .zip / .rar lokal</string>
     <string name="local_media_option_folder">Nonton 1 Folder</string>
     <string name="local_media_option_folder_desc">Pilih folder untuk memutar seluruh video secara berurutan</string>
     <string name="local_folder_empty">Tidak ada video yang dapat diputar di folder tersebut</string>
     <string name="local_zip_empty">Tidak ada video yang dapat diputar di dalam arsip .zip tersebut</string>
+    <string name="local_rar_empty">Tidak ada video yang dapat diputar di dalam arsip .rar tersebut</string>
     <string name="spotlight_eta_format">Sisa ~%1$s</string>
     <string name="player_episode_list_title">Daftar Episode (%1$d)</string>
     <string name="player_now_playing">Sedang Diputar</string>
@@ -593,4 +614,34 @@
     <string name="player_next_episode">Episode Berikutnya</string>
     <string name="player_rewind_seconds">Mundur %1$d Detik</string>
     <string name="player_forward_seconds">Maju %1$d Detik</string>
+
+    <!-- Engine, Updater & Multi-Platform Auth -->
+    <string name="error_audio_mux_failed">Gagal mengunduh atau menggabungkan trek audio. Unduhan dibatalkan agar video tidak tersimpan tanpa suara.</string>
+    <string name="update_downloading_apk">Mengunduh pembaruan (%1$d%%)…</string>
+    <string name="update_verifying_checksum">Memverifikasi integritas APK (SHA-256)…</string>
+    <string name="update_checksum_failed">Verifikasi pembaruan gagal: checksum SHA-256 tidak cocok.</string>
+    <string name="update_download_failed">Gagal mengunduh pembaruan: %1$s</string>
+    <string name="update_install_permission_required">Izinkan \'Instal aplikasi tidak dikenal\' untuk Suzu Downloader, lalu ketuk Unduh &amp; Pasang kembali.</string>
+    <string name="update_open_in_browser">Buka di Browser</string>
+    <string name="update_download_install">Unduh &amp; Pasang</string>
+    <string name="account_youtube">YouTube</string>
+    <string name="account_youtube_connected">Terhubung (Session cookies aktif untuk konten terbatas)</string>
+    <string name="account_youtube_not_connected">Belum terhubung (Opsional: login untuk video terbatas)</string>
+    <string name="account_reddit">Reddit</string>
+    <string name="account_reddit_connected">Terhubung (Session cookies aktif)</string>
+    <string name="account_reddit_not_connected">Belum terhubung (Opsional: login untuk postingan privat/NSFW)</string>
+    <string name="login_platform_title">Login %1$s</string>
+    <string name="youtube_fallback_title">Instance Fallback YouTube</string>
+    <string name="youtube_fallback_desc">Server Cobalt &amp; Invidious kustom saat ekstraksi native gagal</string>
+    <string name="youtube_fallback_configured">Kustom: %1$s</string>
+    <string name="youtube_fallback_default">Default bawaan</string>
+    <string name="youtube_fallback_dialog_desc">URL dasar Cobalt / Invidious kustom (opsional) yang dicoba sebelum fallback bawaan. Gunakan https:// (atau http://localhost untuk server lokal).</string>
+    <string name="youtube_fallback_cobalt_url_label">URL Cobalt Kustom</string>
+    <string name="youtube_fallback_cobalt_url_hint">https://cobalt.example.com</string>
+    <string name="youtube_fallback_cobalt_key_label">API Key Cobalt (Opsional)</string>
+    <string name="youtube_fallback_cobalt_key_hint">Api-Key atau token Bearer untuk Cobalt v10+</string>
+    <string name="youtube_fallback_invidious_url_label">URL Invidious Kustom</string>
+    <string name="youtube_fallback_invidious_url_hint">https://invidious.example.com</string>
+    <string name="youtube_fallback_invalid_url">URL tidak valid. Harus diawali https:// (atau http://localhost / IP lokal).</string>
+    <string name="youtube_fallback_reset">Reset</string>
 </resources>

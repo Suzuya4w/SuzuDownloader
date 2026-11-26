@@ -61,6 +61,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.AppLanguage
+import com.suzu.downloader.data.model.AppThemeMode
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.ui.theme.SuzuActivityTheme
 import com.suzu.downloader.ui.util.LocaleHelper
 
@@ -89,9 +92,18 @@ class LoginActivity : ComponentActivity() {
 
         val platform = intent.getStringExtra(EXTRA_PLATFORM) ?: "Instagram"
         val loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL) ?: "https://www.instagram.com/"
+        val overrideThemeMode = intent.getStringExtra(EXTRA_THEME_MODE)?.let { modeName ->
+            runCatching { AppThemeMode.valueOf(modeName) }.getOrNull()
+        }
+        val overrideAppLanguage = intent.getStringExtra(EXTRA_APP_LANGUAGE)?.let { langCode ->
+            AppLanguage.fromCode(langCode)
+        }
 
         setContent {
-            SuzuActivityTheme {
+            SuzuActivityTheme(
+                overrideThemeMode = overrideThemeMode,
+                overrideAppLanguage = overrideAppLanguage,
+            ) {
                 LoginScreen(
                     platform = platform,
                     initialUrl = loginUrl,
@@ -118,6 +130,24 @@ class LoginActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing && isRunningInAuthProcess()) {
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+
+    private fun isRunningInAuthProcess(): Boolean {
+        val procName = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            android.app.Application.getProcessName()
+        } else {
+            val pid = android.os.Process.myPid()
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
+        }
+        return procName?.endsWith(":auth") == true
+    }
+
     /**
      * Menghapus semua cookies di WebView Chromium setelah ekstraksi session,
      * melakukan flush ke disk, lalu menutup aktivitas login.
@@ -138,11 +168,21 @@ class LoginActivity : ComponentActivity() {
         const val EXTRA_PLATFORM = "extra_platform"
         const val EXTRA_LOGIN_URL = "extra_login_url"
         const val EXTRA_COOKIES = "extra_cookies"
+        const val EXTRA_THEME_MODE = "extra_theme_mode"
+        const val EXTRA_APP_LANGUAGE = "extra_app_language"
 
-        fun createIntent(context: Context, platform: String = "Instagram", loginUrl: String? = null): Intent {
+        fun createIntent(
+            context: Context,
+            platform: String = "Instagram",
+            loginUrl: String? = null,
+            themeMode: AppThemeMode = UserPreferencesRepository.getThemeModeSync(context),
+            appLanguage: AppLanguage = UserPreferencesRepository.getAppLanguageSync(context),
+        ): Intent {
             return Intent(context, LoginActivity::class.java).apply {
                 putExtra(EXTRA_PLATFORM, platform)
                 putExtra(EXTRA_LOGIN_URL, loginUrl ?: "https://www.instagram.com/")
+                putExtra(EXTRA_THEME_MODE, themeMode.name)
+                putExtra(EXTRA_APP_LANGUAGE, appLanguage.code)
             }
         }
     }
@@ -173,7 +213,7 @@ private fun LoginScreen(
                 title = {
                     Column {
                         Text(
-                            text = stringResource(R.string.login_instagram_title),
+                            text = stringResource(R.string.login_platform_title, platform),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
@@ -337,7 +377,7 @@ private fun LoginScreen(
                                     isLoading = false
                                     hasError = true
                                     errorMessage = error?.description?.toString()
-                                        ?: context.getString(R.string.login_load_error_short)
+                                        ?: LocaleHelper.getLocalizedContext(context).getString(R.string.login_load_error_short)
                                 }
                             }
 
@@ -345,21 +385,41 @@ private fun LoginScreen(
                                 handler?.cancel()
                                 isLoading = false
                                 hasError = true
-                                errorMessage = context.getString(R.string.ssl_error_login_blocked)
+                                errorMessage = LocaleHelper.getLocalizedContext(context).getString(R.string.ssl_error_login_blocked)
                             }
 
                             private fun checkSessionCookies(currentUrl: String?) {
-                                val targetUrl = currentUrl ?: "https://www.instagram.com/"
-                                val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
+                                val targetUrl = currentUrl ?: initialUrl
                                 val targetCookies = cookieManager.getCookie(targetUrl) ?: ""
-                                val combinedCookies = "$mainCookies; $targetCookies"
-                                if (platform.equals("Instagram", ignoreCase = true)) {
-                                    if (combinedCookies.contains("sessionid=") && (combinedCookies.contains("ds_user_id=") || combinedCookies.contains("csrftoken="))) {
-                                        onLoginSuccess(combinedCookies)
+                                when {
+                                    platform.equals("Instagram", ignoreCase = true) -> {
+                                        val mainCookies = cookieManager.getCookie("https://www.instagram.com/") ?: ""
+                                        val combined = "$mainCookies; $targetCookies"
+                                        if (combined.contains("sessionid=") && (combined.contains("ds_user_id=") || combined.contains("csrftoken="))) {
+                                            onLoginSuccess(combined)
+                                        }
                                     }
-                                } else {
-                                    if (combinedCookies.isNotBlank()) {
-                                        onLoginSuccess(combinedCookies)
+                                    platform.equals("YouTube", ignoreCase = true) -> {
+                                        val ytCookies = cookieManager.getCookie("https://www.youtube.com/") ?: ""
+                                        val combined = "$ytCookies; $targetCookies"
+                                        val hasAuthCookie = combined.contains("SAPISID=") ||
+                                            combined.contains("__Secure-3PAPISID=") ||
+                                            (combined.contains("SID=") && combined.contains("SSID="))
+                                        if (hasAuthCookie && targetUrl.contains("youtube.com", ignoreCase = true)) {
+                                            onLoginSuccess(ytCookies.ifBlank { combined })
+                                        }
+                                    }
+                                    platform.equals("Reddit", ignoreCase = true) -> {
+                                        val redditCookies = cookieManager.getCookie("https://www.reddit.com/") ?: ""
+                                        val combined = "$redditCookies; $targetCookies"
+                                        if (combined.contains("reddit_session=") || combined.contains("token_v2=")) {
+                                            onLoginSuccess(redditCookies.ifBlank { combined })
+                                        }
+                                    }
+                                    else -> {
+                                        if (targetCookies.isNotBlank()) {
+                                            onLoginSuccess(targetCookies)
+                                        }
                                     }
                                 }
                             }

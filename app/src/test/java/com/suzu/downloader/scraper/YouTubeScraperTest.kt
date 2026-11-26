@@ -1,6 +1,14 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.data.model.NetworkConfig
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,5 +184,114 @@ class YouTubeScraperTest {
             thumbUrl = null
         )
         assertNull(media)
+    }
+
+    @Test
+    fun parseInvidiousJson_formatStreams_doNotRequireAudioMux() {
+        val invidiousJson = """
+            {
+                "title": "Sample Video",
+                "videoId": "dQw4w9WgXcQ",
+                "formatStreams": [
+                    {
+                        "url": "https://googlevideo.com/videoplayback?itag=18",
+                        "qualityLabel": "360p",
+                        "container": "mp4"
+                    }
+                ],
+                "adaptiveFormats": [
+                    {
+                        "url": "https://googlevideo.com/videoplayback?itag=140",
+                        "type": "audio/mp4",
+                        "container": "m4a"
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val media = scraper.parseInvidiousJson(
+            jsonString = invidiousJson,
+            videoId = "dQw4w9WgXcQ",
+            fileName = "sample.mp4",
+            thumbUrl = null,
+        )
+        assertNotNull(media)
+        val videoOpt = media!!.formatOptions.first { it.isVideo }
+        assertFalse(videoOpt.requiresAudioMux)
+    }
+
+    @Test
+    fun normalizeInstanceBaseUrl_validatesAndNormalizesUrls() {
+        assertEquals(
+            "https://cobalt.example.com",
+            YouTubeScraper.normalizeInstanceBaseUrl("https://cobalt.example.com/")
+        )
+        assertEquals(
+            "http://localhost:9000",
+            YouTubeScraper.normalizeInstanceBaseUrl("http://localhost:9000/")
+        )
+        assertEquals(
+            "http://192.168.1.50:3000",
+            YouTubeScraper.normalizeInstanceBaseUrl("http://192.168.1.50:3000/")
+        )
+        assertNull(YouTubeScraper.normalizeInstanceBaseUrl("http://public.example.com"))
+        assertNull(YouTubeScraper.normalizeInstanceBaseUrl("   "))
+    }
+
+    @Test
+    fun customCobaltInstance_isTriedFirstWithApiKeyHeader() {
+        val recordedAuthHeaders = mutableListOf<String?>()
+        val recordedUrls = mutableListOf<String>()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    val req = chain.request()
+                    val url = req.url.toString()
+                    recordedUrls.add(url)
+                    if (url.startsWith("https://my-cobalt.example.com")) {
+                        recordedAuthHeaders.add(req.header("Authorization"))
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(
+                                """{"status":"tunnel","url":"https://cdn.example.com/out.mp4"}"""
+                                    .toResponseBody("application/json".toMediaType())
+                            )
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(404)
+                            .message("Not Found")
+                            .body("".toResponseBody(null))
+                            .build()
+                    }
+                }
+            )
+            .build()
+
+        val customScraper = YouTubeScraper(
+            client = mockClient,
+            fallbackConfigProvider = {
+                NetworkConfig(
+                    customCobaltUrl = "https://my-cobalt.example.com/",
+                    customCobaltApiKey = "secret-token-123",
+                )
+            },
+            nativeExtractor = { _, _ -> null },
+        )
+
+        val media = kotlinx.coroutines.runBlocking {
+            customScraper.extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ").getOrNull()
+        }
+
+        assertNotNull(media)
+        assertEquals("https://cdn.example.com/out.mp4", media?.downloadUrls?.first())
+        assertTrue(recordedUrls.any { it.startsWith("https://my-cobalt.example.com") })
+        assertEquals(listOf("Api-Key secret-token-123"), recordedAuthHeaders)
     }
 }

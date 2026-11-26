@@ -1,10 +1,17 @@
 package com.suzu.downloader.data.network
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class UpdateCheckerTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun isNewerVersion_detectsNewerMajorMinorPatch() {
@@ -21,5 +28,37 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewerVersion("0.9.9", "1.0.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.0.0", "1.1.0"))
         assertFalse(UpdateChecker.isNewerVersion("", "1.0.0"))
+    }
+
+    @Test
+    fun isDirectApkUrl_validatesExtensionIgnoringQuery() {
+        assertTrue(UpdateChecker.isDirectApkUrl("https://github.com/org/repo/releases/download/v1.0/app-release.apk"))
+        assertTrue(UpdateChecker.isDirectApkUrl("https://cdn.example.com/app.APK?token=abc"))
+        assertFalse(UpdateChecker.isDirectApkUrl("https://github.com/org/repo/releases/tag/v1.0"))
+    }
+
+    @Test
+    fun parseSha256FromChecksumText_matchesFilenameAndStandaloneHash() {
+        val hashA = "a".repeat(64)
+        val hashB = "b".repeat(64)
+        val checksumsTxt = """
+            $hashA  app-debug.apk
+            $hashB  SuzuDownloader-v2.0-release.apk
+        """.trimIndent()
+
+        assertEquals(hashB, UpdateChecker.parseSha256FromChecksumText(checksumsTxt, "SuzuDownloader-v2.0-release.apk"))
+        assertEquals(hashA, UpdateChecker.parseSha256FromChecksumText("$hashA\n", "SuzuDownloader-v2.0-release.apk"))
+        assertNull(UpdateChecker.parseSha256FromChecksumText("not-a-valid-sha", "SuzuDownloader-v2.0-release.apk"))
+    }
+
+    @Test
+    fun computeSha256_computesExpectedHexDigest() {
+        val file = tempFolder.newFile("sample.bin")
+        file.writeBytes("abc".toByteArray(Charsets.UTF_8))
+        // SHA-256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            UpdateChecker.computeSha256(file),
+        )
     }
 }

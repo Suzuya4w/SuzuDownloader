@@ -30,6 +30,7 @@ import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.sniffer.LocalZipStreamServer
@@ -737,13 +738,21 @@ class HomeViewModel(
                             val rawMediaItem = extractionResult.getOrThrow()
                             val mediaItem = rawMediaItem.copy(sourceUrl = targetUrl)
 
-                            val directZipUrl = mediaItem.downloadUrls.firstOrNull() ?: targetUrl
+                            val directArchiveUrl = mediaItem.downloadUrls.firstOrNull() ?: targetUrl
                             val isZipArchive = mediaItem.title.endsWith(".zip", ignoreCase = true) ||
-                                directZipUrl.substringBefore('?').endsWith(".zip", ignoreCase = true)
+                                directArchiveUrl.substringBefore('?').endsWith(".zip", ignoreCase = true)
+                            val isRarArchive = mediaItem.title.endsWith(".rar", ignoreCase = true) ||
+                                directArchiveUrl.substringBefore('?').endsWith(".rar", ignoreCase = true)
+                            val archiveHeaders = mapOf("User-Agent" to FileHosterResolver.DESKTOP_UA)
 
+                            val knownArchiveSize = mediaItem.formatOptions.firstOrNull()?.fileSizeEstimate ?: -1L
                             if (isZipArchive && !isAudioOnly) {
                                 val zipEntries = try {
-                                    RemoteZipReader.listRemoteMediaEntries(directZipUrl)
+                                    RemoteZipReader.listRemoteMediaEntries(
+                                        url = directArchiveUrl,
+                                        headers = archiveHeaders,
+                                        knownTotalSize = knownArchiveSize,
+                                    )
                                 } catch (_: Exception) {
                                     emptyList()
                                 }
@@ -752,7 +761,8 @@ class HomeViewModel(
                                         val isEntryVideo = FileHosterResolver.inferIsVideo(entry.displayName)
                                         val ext = FileHosterResolver.inferExtension(entry.displayName, fallbackIsVideo = isEntryVideo)
                                         val streamUrl = LocalZipStreamServer.registerRemoteEntry(
-                                            zipUrl = directZipUrl,
+                                            zipUrl = directArchiveUrl,
+                                            headers = archiveHeaders,
                                             entry = entry,
                                         )
                                         val modeBadge = if (entry.isStoredUncompressed) "ZIP Store" else "ZIP Deflate"
@@ -763,6 +773,57 @@ class HomeViewModel(
                                             isVideo = isEntryVideo,
                                             qualityLabel = modeBadge,
                                             fileSizeEstimate = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
+                                            ext = ext,
+                                        )
+                                        PreviewItemState(
+                                            sourceUrl = targetUrl,
+                                            platform = platform,
+                                            title = entry.displayName,
+                                            thumbnailUri = mediaItem.thumbnailUri,
+                                            isVideo = isEntryVideo,
+                                            formatOptions = listOf(opt),
+                                            selectedFormat = opt,
+                                            isAudioOnly = !isEntryVideo,
+                                            mediaItem = mediaItem.copy(
+                                                title = entry.displayName,
+                                                downloadUrls = listOf(streamUrl),
+                                                isVideo = isEntryVideo,
+                                                formatOptions = listOf(opt),
+                                            ),
+                                        )
+                                    }
+                                }
+                            } else if (isRarArchive && !isAudioOnly) {
+                                val rarEntries = try {
+                                    RemoteRarReader.listRemotePlayableMediaEntries(
+                                        url = directArchiveUrl,
+                                        headers = archiveHeaders,
+                                        knownTotalSize = knownArchiveSize,
+                                    )
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                if (rarEntries.isNotEmpty()) {
+                                    return@async rarEntries.map { entry ->
+                                        val isEntryVideo = FileHosterResolver.inferIsVideo(entry.displayName)
+                                        val ext = FileHosterResolver.inferExtension(entry.displayName, fallbackIsVideo = isEntryVideo)
+                                        val streamUrl = LocalZipStreamServer.registerRemoteRarEntry(
+                                            rarUrl = directArchiveUrl,
+                                            headers = archiveHeaders,
+                                            entry = entry,
+                                        )
+                                        val modeBadge = if (entry.isStreamable) {
+                                            "${entry.version.name} Store"
+                                        } else {
+                                            "${entry.version.name} Stream"
+                                        }
+                                        val opt = MediaFormatOption(
+                                            id = "rar_entry_${entry.headerOffset}",
+                                            label = "${if (isEntryVideo) "Video" else "Audio"} ($ext • $modeBadge)",
+                                            downloadUrl = streamUrl,
+                                            isVideo = isEntryVideo,
+                                            qualityLabel = modeBadge,
+                                            fileSizeEstimate = entry.unpackedSize.coerceAtLeast(entry.packedSize),
                                             ext = ext,
                                         )
                                         PreviewItemState(
@@ -1011,6 +1072,12 @@ class HomeViewModel(
                     else -> "${item.title}$ext"
                 }
 
+                val resolvedAudioUrl = if (!isAudio && (opt == null || opt.id == "default_media" || opt.requiresAudioMux)) {
+                    mediaItem?.audioUrl
+                } else {
+                    null
+                }
+
                 QueueOrchestrator.enqueue(
                     context = app,
                     url = item.sourceUrl,
@@ -1018,7 +1085,7 @@ class HomeViewModel(
                     customTitle = resolvedTitle,
                     directMediaUrl = opt?.downloadUrl,
                     thumbnailUri = item.thumbnailUri,
-                    audioUrl = mediaItem?.audioUrl,
+                    audioUrl = resolvedAudioUrl,
                     preferredQuality = opt?.qualityLabel ?: opt?.label,
                     isVault = current.isSaveToVault,
                 )
@@ -1065,6 +1132,12 @@ class HomeViewModel(
                     else -> "${item.title}$ext"
                 }
 
+                val resolvedAudioUrl = if (!isAudio && (opt == null || opt.id == "default_media" || opt.requiresAudioMux)) {
+                    mediaItem?.audioUrl
+                } else {
+                    null
+                }
+
                 QueueOrchestrator.enqueue(
                     context = app,
                     url = item.sourceUrl,
@@ -1072,7 +1145,7 @@ class HomeViewModel(
                     customTitle = resolvedTitle,
                     directMediaUrl = opt?.downloadUrl,
                     thumbnailUri = item.thumbnailUri,
-                    audioUrl = mediaItem?.audioUrl,
+                    audioUrl = resolvedAudioUrl,
                     scheduledTime = targetTimestamp,
                     networkRequirement = networkRequirement,
                     preferredQuality = opt?.qualityLabel ?: opt?.label,
@@ -1212,6 +1285,12 @@ class HomeViewModel(
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: option.downloadUrl
 
+            val resolvedAudioUrl = if (!isAudio && (option.id == "default_media" || option.requiresAudioMux)) {
+                mediaItem.audioUrl
+            } else {
+                null
+            }
+
             QueueOrchestrator.enqueue(
                 context = application,
                 url = originalUrl,
@@ -1219,7 +1298,7 @@ class HomeViewModel(
                 customTitle = title,
                 directMediaUrl = option.downloadUrl,
                 thumbnailUri = mediaItem.thumbnailUri,
-                audioUrl = if (!isAudio) mediaItem.audioUrl else null,
+                audioUrl = resolvedAudioUrl,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))

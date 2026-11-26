@@ -141,6 +141,10 @@ class HlsDownloadEngine(
             cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec)
             return cipher.doFinal(encryptedData)
         }
+
+        fun cleanupStaging(destinationFile: File, cacheDir: File? = null) {
+            SegmentCheckpointHelper.cleanupStagingDir(destinationFile, cacheDir, "hls")
+        }
     }
 
     /**
@@ -154,12 +158,12 @@ class HlsDownloadEngine(
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
         headers: Map<String, String>? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
-        val baseStaging = cacheDir ?: destinationFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-        val stagingDir = File(baseStaging, "hls_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val stagingDir = SegmentCheckpointHelper.resolveStagingDir(destinationFile, cacheDir, "hls").apply { mkdirs() }
 
         var currentPlaylistUrl = url
         var refreshAttempts = 0
         val maxRefreshAttempts = 3
+        var shouldPreserveStaging = false
 
         try {
             while (true) {
@@ -189,10 +193,11 @@ class HlsDownloadEngine(
                     }
 
                     // 3. Unduh segmen video ke folder staging
-                    val videoDir = File(stagingDir, "video").apply { mkdirs() }
+                    val videoDir = File(stagingDir, "video")
                     val rawVideoCombined = downloadAndCombineSegments(
                         playlist = videoMediaPlaylist,
                         targetDir = videoDir,
+                        trackKey = "video_${videoMediaPlaylist.segments.size}",
                         progressPrefix = 0L,
                         totalProgressTarget = if (separateAudioUrl != null) 80 else 100,
                         onProgress = onProgress,
@@ -201,7 +206,7 @@ class HlsDownloadEngine(
 
                     // 4. Jika ada track audio terpisah (#EXT-X-MEDIA:TYPE=AUDIO)
                     if (!separateAudioUrl.isNullOrBlank()) {
-                        val audioDir = File(stagingDir, "audio").apply { mkdirs() }
+                        val audioDir = File(stagingDir, "audio")
                         val audioMediaPlaylistText = fetchText(separateAudioUrl, headers)
                         val audioMediaPlaylist = parseMediaPlaylist(audioMediaPlaylistText, separateAudioUrl)
 
@@ -209,6 +214,7 @@ class HlsDownloadEngine(
                             val rawAudioCombined = downloadAndCombineSegments(
                                 playlist = audioMediaPlaylist,
                                 targetDir = audioDir,
+                                trackKey = "audio_${audioMediaPlaylist.segments.size}",
                                 progressPrefix = 80L,
                                 totalProgressTarget = 100,
                                 onProgress = onProgress,
@@ -222,8 +228,13 @@ class HlsDownloadEngine(
                                 outputFile = destinationFile,
                             )
 
-                            if (muxResult.isSuccess) {
+                            if (muxResult.isSuccess && destinationFile.exists() && destinationFile.length() > 0) {
                                 return@withContext Result.success(destinationFile)
+                            } else {
+                                throw IOException(
+                                    "Gagal menggabungkan trek video dan audio HLS.",
+                                    muxResult.exceptionOrNull(),
+                                )
                             }
                         }
                     }
@@ -243,6 +254,9 @@ class HlsDownloadEngine(
                     } else {
                         return@withContext Result.failure(IOException("Gagal menyusun berkas media dari stream HLS."))
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    shouldPreserveStaging = true
+                    throw e
                 } catch (e: ExpiredUrlException) {
                     if (onRefreshUrl != null && refreshAttempts < maxRefreshAttempts) {
                         refreshAttempts++
@@ -254,13 +268,18 @@ class HlsDownloadEngine(
                     }
                     destinationFile.delete()
                     return@withContext Result.failure(e)
+                } catch (e: IOException) {
+                    shouldPreserveStaging = true
+                    return@withContext Result.failure(e)
                 } catch (e: Exception) {
                     destinationFile.delete()
                     return@withContext Result.failure(e)
                 }
             }
         } finally {
-            stagingDir.deleteRecursively()
+            if (!shouldPreserveStaging) {
+                stagingDir.deleteRecursively()
+            }
         }
         @Suppress("UNREACHABLE_CODE")
         error("Unreachable")
@@ -448,11 +467,13 @@ class HlsDownloadEngine(
     private suspend fun downloadAndCombineSegments(
         playlist: HlsMediaPlaylist,
         targetDir: File,
+        trackKey: String,
         progressPrefix: Long,
         totalProgressTarget: Int,
         onProgress: (bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
         headers: Map<String, String>? = null,
     ): File = coroutineScope {
+        SegmentCheckpointHelper.prepareTrackCheckpoint(targetDir, trackKey, playlist.segments.size)
         val keyCache = mutableMapOf<String, ByteArray>()
 
         // 1. Ambil seluruh kunci enkripsi unik jika ada
@@ -509,7 +530,7 @@ class HlsDownloadEngine(
                         rawBytes
                     }
 
-                    segFile.writeBytes(finalBytes)
+                    SegmentCheckpointHelper.writeBytesAtomically(segFile, finalBytes)
 
                     val count = downloadedCount.incrementAndGet()
                     val curBytes = totalBytesDownloaded.addAndGet(finalBytes.size.toLong())
