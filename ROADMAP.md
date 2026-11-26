@@ -227,8 +227,28 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 - [x] **8.4. In-App Update Checker via GitHub Releases (Fitur C)**
   - [x] Buat `UpdateChecker.kt` untuk memeriksa tag rilis terbaru dari endpoint GitHub Releases API.
   - [x] Integrasikan tombol "Periksa Pembaruan" dan dialog update APK di `SettingsScreen.kt`.
-- [ ] **8.5. In-App Media Player (Fitur D - Ditolak/Ditunda)**
-  - [x] Diputuskan untuk tidak diimplementasikan demi menjaga ukuran APK tetap di bawah 5 MB. Pemutaran diserahkan ke pemutar audio/video bawaan sistem (`ACTION_VIEW`).
+- [x] **8.5. In-App Media Player (Fitur D - Terimplementasi Penuh)**
+  - [x] Diimplementasikan menggunakan **Jetpack Media3 (ExoPlayer)** + **NextLib Media3Ext (FFmpeg)** di `MediaViewerScreen` & `PlaybackService` untuk pemutaran video/audio lokal dan streaming online (termasuk kontrol gesture, kecepatan putar, fullscreen, dan Watch Queue).
+
+---
+
+### 🟢 FASE 9: Browser Sniffer, Rust Adblock, Streaming Arsip, Vault & Hardening (SELESAI ✅)
+> **Tujuan:** Memperluas kemampuan ekstraksi web dinamis, pemutaran media langsung dari arsip, isolasi keamanan, dan dukungan multi-platform lengkap.
+
+- [x] **9.1. In-App Browser, WebMediaSniffer & Brave Adblock JNI (`suzu-adblock-jni`)**
+  - [x] `BrowserActivity` multi-tab dengan deteksi stream media otomatis (`WebMediaSniffer`, `StreamUrlResolver`).
+  - [x] Integrasi Rust `adblock` crate via `BraveAdblockBridge` / `BraveAdblockManager` serta pembaruan filter berkala (`AdblockUpdateWorker`).
+- [x] **9.2. Streaming Arsip ZIP & RAR (`suzu-rar-jni`)**
+  - [x] `RemoteZipReader`, `RemoteRarReader`, `LocalZipStreamServer`, dan `RarRollingStreamSession`.
+  - [x] Fallback native `libarchive` (`RarArchiveBridge` / `libsuzu_rar_jni.so`) untuk RAR terkompresi/solid dan pemutaran arsip lokal.
+- [x] **9.3. Keamanan, Vault & Isolasi Proses `:auth`**
+  - [x] Private Vault (`VaultManager`) dengan proteksi biometrik.
+  - [x] Enkripsi kredensial & cookie berbasis Keystore AES-GCM (`SecureCryptoHelper`).
+  - [x] Isolasi WebView login di proses `:auth` (`LoginActivity` + `SuzuApplication.isAuthProcess()`).
+- [x] **9.4. Jaringan Lanjutan, Ekspansi Scraper & Kepatuhan 64-bit**
+  - [x] Dukungan 14+ platform (termasuk `Threads`, `Bluesky`, `SoundCloud`, `Bandcamp`, `Twitch`, `Dailymotion`, `Vimeo`, dan file hoster).
+  - [x] DNS-over-HTTPS (DoH), Proxy HTTP/SOCKS5 (Tor/Orbot), Speed Limiter, Dual-Network eksperimental, dan konfigurasi instance fallback YouTube (Cobalt/Invidious) kustom.
+  - [x] Penargetan ABI 64-bit (`arm64-v8a`, `x86_64`), sinkronisasi lokalisasi `values-id`/`values-in`, serta unit test paritas XML.
 
 ---
 

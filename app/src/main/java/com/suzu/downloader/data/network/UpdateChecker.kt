@@ -33,7 +33,7 @@ data class UpdateInfo(
  */
 class UpdateChecker(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
-    private val repoOwner: String = "alfin-suzu",
+    private val repoOwner: String = "Suzuya4w",
     private val repoName: String = "SuzuDownloader",
 ) {
     suspend fun checkForUpdates(): Result<UpdateInfo> = withContext(Dispatchers.IO) {
