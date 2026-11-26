@@ -8,6 +8,7 @@ import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
+import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.util.UrlExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,6 +50,7 @@ object StreamUrlResolver {
         }
 
         val hosterResolver = FileHosterResolver()
+        val youTubeScraper = YouTubeScraper()
         val expandedUrls = mutableListOf<Pair<String, String?>>()
         for (url in extractedUrls) {
             if (FileHosterResolver.isFolderUrl(url)) {
@@ -75,6 +77,23 @@ object StreamUrlResolver {
                     return@withContext BatchResolveResult.Error(
                         e.message ?: context.getString(R.string.error_stream_extraction_failed)
                     )
+                }
+            } else if (YouTubeScraper.isCollectionUrl(url)) {
+                val collectionResult = youTubeScraper.expandCollection(url)
+                if (collectionResult.isFailure) {
+                    val ex = collectionResult.exceptionOrNull()
+                    return@withContext BatchResolveResult.Error(
+                        ex?.message ?: context.getString(R.string.error_stream_extraction_failed)
+                    )
+                }
+                val entries = collectionResult.getOrNull()?.entries.orEmpty()
+                if (entries.isEmpty()) {
+                    return@withContext BatchResolveResult.Error(
+                        context.getString(R.string.error_stream_no_video_url)
+                    )
+                }
+                entries.forEach { entry ->
+                    expandedUrls.add(entry.url to entry.title)
                 }
             } else {
                 expandedUrls.add(url to null)

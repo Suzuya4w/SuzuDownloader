@@ -24,10 +24,22 @@ data class PreviewItemState(
     val errorMessage: String? = null,
     val mediaItem: MediaItem? = null,
 ) {
+    val hasResolvedStreamUrl: Boolean
+        get() {
+            val opt = selectedFormat ?: formatOptions.firstOrNull()
+            val optUrl = opt?.downloadUrl?.trim().orEmpty()
+            if (optUrl.isNotBlank() && !opt!!.id.startsWith("deferred_") && !opt.id.startsWith("default_")) {
+                return true
+            }
+            return mediaItem?.downloadUrls?.firstOrNull()?.isNotBlank() == true
+        }
+
     val isStreamable: Boolean
         get() {
             val opt = selectedFormat ?: formatOptions.firstOrNull()
-            val url = opt?.downloadUrl ?: mediaItem?.downloadUrls?.firstOrNull() ?: sourceUrl
+            val url = opt?.downloadUrl?.takeIf { it.isNotBlank() }
+                ?: mediaItem?.downloadUrls?.firstOrNull()
+                ?: sourceUrl
             if (FileHosterResolver.isArchiveNameOrUrl(title) || FileHosterResolver.isArchiveNameOrUrl(url)) {
                 return false
             }
@@ -35,7 +47,7 @@ data class PreviewItemState(
         }
 
     fun toSniffedMediaItem(): SniffedMediaItem? {
-        if (!isStreamable) return null
+        if (!isStreamable || !hasResolvedStreamUrl) return null
         val preferredOpt = selectedFormat?.takeIf {
             !it.id.contains("_vo_") && !it.id.contains("video_only")
         } ?: formatOptions.firstOrNull {

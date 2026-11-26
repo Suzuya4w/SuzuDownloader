@@ -20,6 +20,7 @@ import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.PreviewItemState
+import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.model.UnifiedPreviewSheetState
 import com.suzu.downloader.data.model.toEntity
 import com.suzu.downloader.data.model.toHistoryItem
@@ -28,11 +29,13 @@ import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.scraper.DirectLinkScraper
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.scraper.PlatformDetector
 import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
+import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.util.UrlExtractor
@@ -713,17 +716,44 @@ class HomeViewModel(
 
         viewModelScope.launch {
             val hosterResolver = FileHosterResolver()
+            val youTubeScraper = YouTubeScraper()
+            val deferredCollectionItems = mutableListOf<PreviewItemState>()
             val expandedUrls = withContext(Dispatchers.IO) {
                 validUrls.flatMap { url ->
-                    if (FileHosterResolver.isFolderUrl(url)) {
-                        try {
-                            val entries = hosterResolver.expandFolderIfNeeded(url).orEmpty()
-                            if (entries.isNotEmpty()) entries.map { it.url } else listOf(url)
-                        } catch (_: Exception) {
-                            listOf(url)
+                    when {
+                        FileHosterResolver.isFolderUrl(url) -> {
+                            try {
+                                val entries = hosterResolver.expandFolderIfNeeded(url).orEmpty()
+                                if (entries.isNotEmpty()) entries.map { it.url } else listOf(url)
+                            } catch (_: Exception) {
+                                listOf(url)
+                            }
                         }
-                    } else {
-                        listOf(url)
+                        YouTubeScraper.isCollectionUrl(url) -> {
+                            val collectionRes = youTubeScraper.expandCollection(url)
+                            if (collectionRes.isSuccess) {
+                                val expanded = collectionRes.getOrThrow()
+                                expanded.entries.forEach { entry ->
+                                    deferredCollectionItems.add(
+                                        buildDeferredYouTubePreviewItem(entry, isAudioOnly)
+                                    )
+                                }
+                                emptyList()
+                            } else {
+                                deferredCollectionItems.add(
+                                    PreviewItemState(
+                                        sourceUrl = url,
+                                        platform = SupportedPlatform.YOUTUBE,
+                                        title = if (YouTubeScraper.isPlaylistUrl(url)) "YouTube Playlist" else "YouTube Channel",
+                                        isVideo = !isAudioOnly,
+                                        isAudioOnly = isAudioOnly,
+                                        errorMessage = collectionRes.exceptionOrNull()?.message,
+                                    )
+                                )
+                                emptyList()
+                            }
+                        }
+                        else -> listOf(url)
                     }
                 }.distinct()
             }
@@ -956,7 +986,8 @@ class HomeViewModel(
                 }
             }
 
-            val extractedItems = deferredItems.awaitAll().flatten()
+            val extractedItems = (deferredItems.awaitAll().flatten() + deferredCollectionItems)
+                .distinctBy { it.sourceUrl }
             _isExtracting.value = false
             _unifiedPreviewState.value = UnifiedPreviewSheetState(
                 items = extractedItems,
@@ -965,6 +996,70 @@ class HomeViewModel(
 
             probeSizesForUnifiedPreview(extractedItems)
         }
+    }
+
+    private fun buildDeferredYouTubePreviewItem(
+        entry: YouTubeScraper.ExpandedCollectionEntry,
+        isAudioOnly: Boolean,
+    ): PreviewItemState {
+        val deferredOptions = listOf(
+            MediaFormatOption(
+                id = "deferred_auto",
+                label = "Video Kualitas Terbaik (MP4)",
+                downloadUrl = "",
+                isVideo = true,
+                qualityLabel = "Terbaik",
+                ext = "mp4",
+            ),
+            MediaFormatOption(
+                id = "deferred_1080p",
+                label = "1080p (MP4)",
+                downloadUrl = "",
+                isVideo = true,
+                qualityLabel = "1080p",
+                ext = "mp4",
+            ),
+            MediaFormatOption(
+                id = "deferred_720p",
+                label = "720p (MP4)",
+                downloadUrl = "",
+                isVideo = true,
+                qualityLabel = "720p",
+                ext = "mp4",
+            ),
+            MediaFormatOption(
+                id = "deferred_360p",
+                label = "360p (MP4)",
+                downloadUrl = "",
+                isVideo = true,
+                qualityLabel = "360p",
+                ext = "mp4",
+            ),
+            MediaFormatOption(
+                id = "deferred_audio",
+                label = "Audio Saja (M4A)",
+                downloadUrl = "",
+                isVideo = false,
+                qualityLabel = "Audio",
+                ext = "m4a",
+            ),
+        )
+        val selected = if (isAudioOnly) {
+            deferredOptions.last()
+        } else {
+            deferredOptions.first()
+        }
+        return PreviewItemState(
+            sourceUrl = entry.url,
+            platform = SupportedPlatform.YOUTUBE,
+            title = entry.title,
+            thumbnailUri = entry.thumbnailUrl,
+            isVideo = !isAudioOnly,
+            formatOptions = deferredOptions,
+            selectedFormat = selected,
+            isAudioOnly = isAudioOnly,
+            mediaItem = null,
+        )
     }
 
     private fun probeSizesForUnifiedPreview(items: List<PreviewItemState>) {
@@ -980,6 +1075,7 @@ class HomeViewModel(
 
                 for (optIndex in updatedOptions.indices) {
                     val opt = updatedOptions[optIndex]
+                    if (opt.downloadUrl.isBlank() || opt.id.startsWith("deferred_")) continue
                     if (opt.fileSizeEstimate != null && opt.fileSizeEstimate > 0L) continue
 
                     val size = if (probedCache.containsKey(opt.downloadUrl)) {
@@ -1050,6 +1146,64 @@ class HomeViewModel(
         _unifiedPreviewState.value = current.copy(isSaveToVault = isVault)
     }
 
+    private data class ResolvedEnqueueParams(
+        val isAudio: Boolean,
+        val customTitle: String,
+        val directMediaUrl: String?,
+        val audioUrl: String?,
+        val preferredQuality: String?,
+    )
+
+    private fun resolveEnqueueParams(item: PreviewItemState): ResolvedEnqueueParams {
+        val mediaItem = item.mediaItem
+        val opt = item.selectedFormat
+        val isAudio = item.isAudioOnly || (opt?.isVideo == false)
+
+        val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
+        val cleanTitle = DirectLinkScraper.sanitizeFileName(item.title).ifBlank { "Download" }
+        val suffixAfterDot = cleanTitle.substringAfterLast('.', "")
+        val hasKnownExt = cleanTitle.contains('.') && suffixAfterDot.length in 1..5 && suffixAfterDot.all { it.isLetterOrDigit() }
+
+        val resolvedTitle = when {
+            opt?.id == "tiktok_dynamic_video" -> {
+                val base = if (hasKnownExt) cleanTitle.substringBeforeLast('.') else cleanTitle
+                "${base}_dynamic$ext"
+            }
+            opt?.id?.startsWith("tiktok_photo_") == true -> {
+                val idx = opt.id.substringAfter("tiktok_photo_")
+                val base = if (hasKnownExt) cleanTitle.substringBeforeLast('.') else cleanTitle
+                "${base}_slide_$idx$ext"
+            }
+            hasKnownExt -> cleanTitle.substringBeforeLast('.') + ext
+            else -> "$cleanTitle$ext"
+        }
+
+        val isDeferredOrError = opt == null ||
+            opt.id.startsWith("deferred_") ||
+            opt.id.startsWith("default_") ||
+            opt.downloadUrl.isBlank() ||
+            item.errorMessage != null
+
+        val directUrl = if (isDeferredOrError) null else opt?.downloadUrl
+        val resolvedAudioUrl = if (!isDeferredOrError && !isAudio && (opt?.id == "default_media" || opt?.requiresAudioMux == true)) {
+            mediaItem?.audioUrl
+        } else {
+            null
+        }
+        val preferredQuality = when {
+            opt == null || opt.id == "deferred_auto" || opt.id.startsWith("default_") -> null
+            else -> opt.qualityLabel ?: opt.label
+        }
+
+        return ResolvedEnqueueParams(
+            isAudio = isAudio,
+            customTitle = resolvedTitle,
+            directMediaUrl = directUrl,
+            audioUrl = resolvedAudioUrl,
+            preferredQuality = preferredQuality,
+        )
+    }
+
     fun confirmUnifiedDownloadNow() {
         val current = _unifiedPreviewState.value ?: return
         dismissUnifiedPreview()
@@ -1062,45 +1216,21 @@ class HomeViewModel(
             for (item in selectedItems) {
                 val mediaItem = item.mediaItem
                 val opt = item.selectedFormat
-                val isAudio = item.isAudioOnly || (opt?.isVideo == false)
-
                 if (mediaItem != null && (opt?.id == "tiktok_all_photos" || opt?.id == "instagram_all_photos")) {
                     QueueOrchestrator.enqueueCarousel(app, mediaItem, isVault = current.isSaveToVault)
                     continue
                 }
 
-                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
-                val resolvedTitle = when {
-                    opt?.id == "tiktok_dynamic_video" -> {
-                        val base = item.title.substringBeforeLast('.')
-                        "${base}_dynamic$ext"
-                    }
-                    opt?.id?.startsWith("tiktok_photo_") == true -> {
-                        val idx = opt.id.substringAfter("tiktok_photo_")
-                        val base = item.title.substringBeforeLast('.')
-                        "${base}_slide_$idx$ext"
-                    }
-                    item.title.contains('.') -> {
-                        item.title.substringBeforeLast('.') + ext
-                    }
-                    else -> "${item.title}$ext"
-                }
-
-                val resolvedAudioUrl = if (!isAudio && (opt == null || opt.id == "default_media" || opt.requiresAudioMux)) {
-                    mediaItem?.audioUrl
-                } else {
-                    null
-                }
-
+                val params = resolveEnqueueParams(item)
                 QueueOrchestrator.enqueue(
                     context = app,
                     url = item.sourceUrl,
-                    isAudioOnly = isAudio,
-                    customTitle = resolvedTitle,
-                    directMediaUrl = opt?.downloadUrl,
+                    isAudioOnly = params.isAudio,
+                    customTitle = params.customTitle,
+                    directMediaUrl = params.directMediaUrl,
                     thumbnailUri = item.thumbnailUri,
-                    audioUrl = resolvedAudioUrl,
-                    preferredQuality = opt?.qualityLabel ?: opt?.label,
+                    audioUrl = params.audioUrl,
+                    preferredQuality = params.preferredQuality,
                     isVault = current.isSaveToVault,
                 )
             }
@@ -1125,44 +1255,18 @@ class HomeViewModel(
 
         viewModelScope.launch {
             for (item in selectedItems) {
-                val mediaItem = item.mediaItem
-                val opt = item.selectedFormat
-                val isAudio = item.isAudioOnly || (opt?.isVideo == false)
-
-                val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
-                val resolvedTitle = when {
-                    opt?.id == "tiktok_dynamic_video" -> {
-                        val base = item.title.substringBeforeLast('.')
-                        "${base}_dynamic$ext"
-                    }
-                    opt?.id?.startsWith("tiktok_photo_") == true -> {
-                        val idx = opt.id.substringAfter("tiktok_photo_")
-                        val base = item.title.substringBeforeLast('.')
-                        "${base}_slide_$idx$ext"
-                    }
-                    item.title.contains('.') -> {
-                        item.title.substringBeforeLast('.') + ext
-                    }
-                    else -> "${item.title}$ext"
-                }
-
-                val resolvedAudioUrl = if (!isAudio && (opt == null || opt.id == "default_media" || opt.requiresAudioMux)) {
-                    mediaItem?.audioUrl
-                } else {
-                    null
-                }
-
+                val params = resolveEnqueueParams(item)
                 QueueOrchestrator.enqueue(
                     context = app,
                     url = item.sourceUrl,
-                    isAudioOnly = isAudio,
-                    customTitle = resolvedTitle,
-                    directMediaUrl = opt?.downloadUrl,
+                    isAudioOnly = params.isAudio,
+                    customTitle = params.customTitle,
+                    directMediaUrl = params.directMediaUrl,
                     thumbnailUri = item.thumbnailUri,
-                    audioUrl = resolvedAudioUrl,
+                    audioUrl = params.audioUrl,
                     scheduledTime = targetTimestamp,
                     networkRequirement = networkRequirement,
-                    preferredQuality = opt?.qualityLabel ?: opt?.label,
+                    preferredQuality = params.preferredQuality,
                     isVault = current.isSaveToVault,
                 )
             }

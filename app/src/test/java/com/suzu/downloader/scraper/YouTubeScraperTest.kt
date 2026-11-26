@@ -295,4 +295,178 @@ class YouTubeScraperTest {
         assertTrue(recordedUrls.any { it.startsWith("https://my-cobalt.example.com") })
         assertEquals(listOf("Api-Key secret-token-123"), recordedAuthHeaders)
     }
+
+    @Test
+    fun isPlaylistUrl_detectsPlaylistUrlsAndExcludesSingleWatchWithList() {
+        assertTrue(YouTubeScraper.isPlaylistUrl("https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf"))
+        assertTrue(YouTubeScraper.isPlaylistUrl("https://music.youtube.com/playlist?list=OLAK5uy_k1234567890"))
+        assertTrue(YouTubeScraper.isPlaylistUrl("https://youtube.com/watch?list=PL1234567890"))
+
+        assertFalse(YouTubeScraper.isPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ"))
+        assertFalse(YouTubeScraper.isPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertFalse(YouTubeScraper.isPlaylistUrl("https://example.com/playlist?list=PL123"))
+    }
+
+    @Test
+    fun isChannelUrl_detectsHandlesChannelIdsCustomAndUserUrls() {
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/@MrBeast"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/@MrBeast/videos"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://youtube.com/@MrBeast/shorts"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://m.youtube.com/@MrBeast/streams"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/videos"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/c/GoogleDevelopers"))
+        assertTrue(YouTubeScraper.isChannelUrl("https://www.youtube.com/user/Google"))
+
+        assertFalse(YouTubeScraper.isChannelUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertFalse(YouTubeScraper.isChannelUrl("https://www.youtube.com/shorts/abcdefghijk"))
+        assertFalse(YouTubeScraper.isChannelUrl("https://www.youtube.com/playlist?list=PL123456"))
+        assertFalse(YouTubeScraper.isChannelUrl("https://www.youtube.com/results?search_query=kotlin"))
+    }
+
+    @Test
+    fun channelHelpers_extractTabFilterAndNormalizeBaseUrl() {
+        assertEquals(
+            org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.SHORTS,
+            YouTubeScraper.extractChannelTabFilter("https://www.youtube.com/@Creator/shorts")
+        )
+        assertEquals(
+            org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.VIDEOS,
+            YouTubeScraper.extractChannelTabFilter("https://www.youtube.com/@Creator/videos")
+        )
+        assertEquals(
+            org.schabi.newpipe.extractor.channel.tabs.ChannelTabs.LIVESTREAMS,
+            YouTubeScraper.extractChannelTabFilter("https://www.youtube.com/@Creator/streams")
+        )
+        assertNull(YouTubeScraper.extractChannelTabFilter("https://www.youtube.com/@Creator"))
+        assertEquals(
+            "https://www.youtube.com/@Creator",
+            YouTubeScraper.normalizeChannelBaseUrl("https://www.youtube.com/@Creator/shorts")
+        )
+        assertEquals(
+            "https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA",
+            YouTubeScraper.normalizeChannelBaseUrl("https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/videos/")
+        )
+    }
+
+    @Test
+    fun expandCollection_usesInjectedNativeCollectionExtractor() {
+        val fakeResult = YouTubeScraper.ExpandedCollectionResult(
+            collectionTitle = "My Kotlin Playlist",
+            isChannel = false,
+            entries = listOf(
+                YouTubeScraper.ExpandedCollectionEntry(
+                    url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    title = "Episode 1",
+                    thumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                ),
+                YouTubeScraper.ExpandedCollectionEntry(
+                    url = "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+                    title = "Episode 2",
+                    thumbnailUrl = "https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg",
+                ),
+            ),
+            hasMore = false,
+        )
+        val customScraper = YouTubeScraper(
+            nativeCollectionExtractor = { _, _ -> fakeResult },
+        )
+
+        val expanded = kotlinx.coroutines.runBlocking {
+            customScraper.expandCollection("https://www.youtube.com/playlist?list=PL123456").getOrNull()
+        }
+
+        assertNotNull(expanded)
+        assertEquals("My Kotlin Playlist", expanded?.collectionTitle)
+        assertEquals(2, expanded?.entries?.size)
+        assertEquals("Episode 1", expanded?.entries?.get(0)?.title)
+
+        val directMedia = kotlinx.coroutines.runBlocking {
+            customScraper.extract("https://www.youtube.com/playlist?list=PL123456").getOrNull()
+        }
+        assertNotNull(directMedia)
+        assertTrue(directMedia?.isCarousel == true)
+        assertEquals(2, directMedia?.downloadUrls?.size)
+    }
+
+    @Test
+    fun parseInvidiousPlaylistAndChannelJson_parsesDeduplicatesAndCapsItems() {
+        val playlistJson = """
+            {
+              "title": "Sample Playlist",
+              "videos": [
+                {"videoId": "aaaaaaaaaaa", "title": "Video A", "author": "Channel X", "lengthSeconds": 120},
+                {"videoId": "aaaaaaaaaaa", "title": "Duplicate A", "author": "Channel X", "lengthSeconds": 120},
+                {"videoId": "bbbbbbbbbbb", "title": "Video B", "author": "Channel X", "lengthSeconds": 240},
+                {"videoId": "ccccccccccc", "title": "Video C", "author": "Channel X", "lengthSeconds": 360}
+              ]
+            }
+        """.trimIndent()
+
+        val parsedPlaylist = scraper.parseInvidiousPlaylistJson(playlistJson, maxItems = 2)
+        assertNotNull(parsedPlaylist)
+        assertEquals("Sample Playlist", parsedPlaylist?.collectionTitle)
+        assertFalse(parsedPlaylist?.isChannel ?: true)
+        assertEquals(2, parsedPlaylist?.entries?.size)
+        assertEquals("https://www.youtube.com/watch?v=aaaaaaaaaaa", parsedPlaylist?.entries?.get(0)?.url)
+        assertEquals("https://www.youtube.com/watch?v=bbbbbbbbbbb", parsedPlaylist?.entries?.get(1)?.url)
+        assertTrue(parsedPlaylist?.hasMore == true)
+
+        val channelJson = """
+            {
+              "author": "Tech Channel",
+              "videos": [
+                {"videoId": "ddddddddddd", "title": "Review 1", "lengthSeconds": 300}
+              ]
+            }
+        """.trimIndent()
+        val parsedChannel = scraper.parseInvidiousChannelVideosJson(channelJson, maxItems = 10)
+        assertNotNull(parsedChannel)
+        assertTrue(parsedChannel?.isChannel == true)
+        assertEquals("Tech Channel", parsedChannel?.collectionTitle)
+        assertEquals(1, parsedChannel?.entries?.size)
+    }
+
+    @Test
+    fun expandCollection_fallsBackToCustomInvidiousWhenNativeFails() {
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                if (url == "https://inv.example.com/api/v1/playlists/PLabc123") {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(
+                            """{"title":"Fallback Playlist","videos":[{"videoId":"dQw4w9WgXcQ","title":"Never Gonna"}]}"""
+                                .toResponseBody("application/json".toMediaType())
+                        )
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody(null))
+                        .build()
+                }
+            }
+            .build()
+
+        val fallbackScraper = YouTubeScraper(
+            client = mockClient,
+            fallbackConfigProvider = { NetworkConfig(customInvidiousUrl = "https://inv.example.com") },
+            nativeCollectionExtractor = { _, _ -> null },
+        )
+
+        val result = kotlinx.coroutines.runBlocking {
+            fallbackScraper.expandCollection("https://www.youtube.com/playlist?list=PLabc123").getOrNull()
+        }
+        assertNotNull(result)
+        assertEquals("Fallback Playlist", result?.collectionTitle)
+        assertEquals(1, result?.entries?.size)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", result?.entries?.first()?.url)
+    }
 }

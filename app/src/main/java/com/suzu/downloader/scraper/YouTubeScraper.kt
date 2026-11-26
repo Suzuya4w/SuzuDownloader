@@ -11,26 +11,72 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
 import java.net.URI
 import java.util.regex.Pattern
 
 /**
- * Scraper untuk mengekstraksi video dan audio dari YouTube (Video reguler & YouTube Shorts)
- * menggunakan NewPipeExtractor native on-device secara langsung tanpa perlu mem-bundle binary python/yt-dlp.
+ * Scraper untuk mengekstraksi video dan audio dari YouTube (Video reguler, YouTube Shorts,
+ * serta ekspansi Playlist & Channel) menggunakan NewPipeExtractor native on-device secara langsung
+ * tanpa perlu mem-bundle binary python/yt-dlp.
  */
 class YouTubeScraper(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
     private val fallbackConfigProvider: () -> NetworkConfig = { NetworkClientProvider.currentConfig },
     private val nativeExtractor: ((canonicalUrl: String, videoId: String) -> MediaItem?)? = null,
+    private val nativeCollectionExtractor: ((url: String, maxItems: Int) -> ExpandedCollectionResult?)? = null,
 ) : MediaScraper {
 
+    data class ExpandedCollectionEntry(
+        val url: String,
+        val title: String,
+        val thumbnailUrl: String? = null,
+        val durationSeconds: Long = -1L,
+        val uploader: String? = null,
+    )
+
+    data class ExpandedCollectionResult(
+        val collectionTitle: String,
+        val isChannel: Boolean,
+        val entries: List<ExpandedCollectionEntry>,
+        val hasMore: Boolean = false,
+    )
+
     companion object {
+        const val DEFAULT_COLLECTION_ITEM_LIMIT = 50
+
         private val YOUTUBE_ID_PATTERN = Pattern.compile(
             "(?:v=|youtu\\.be/|shorts/|embed/|live/)([a-zA-Z0-9_-]{11})"
+        )
+
+        private val PLAYLIST_ID_REGEX = Regex(
+            "(?:[?&]|^)list=([a-zA-Z0-9_-]+)"
+        )
+
+        private val CHANNEL_ID_REGEX = Regex(
+            "^/channel/(UC[a-zA-Z0-9_-]+)",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val CHANNEL_PATH_REGEX = Regex(
+            "^/(?:@[^/?#]+|channel/UC[a-zA-Z0-9_-]+|c/[^/?#]+|user/[^/?#]+)(?:/(?:videos|shorts|streams|live|featured|releases))?/?$",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val CHANNEL_TAB_SUFFIX_REGEX = Regex(
+            "/(videos|shorts|streams|live|featured|releases)/?$",
+            RegexOption.IGNORE_CASE,
         )
 
         val COBALT_INSTANCES = listOf(
@@ -79,6 +125,94 @@ class YouTubeScraper(
             val matcher = YOUTUBE_ID_PATTERN.matcher(url)
             return if (matcher.find()) matcher.group(1) else null
         }
+
+        private fun isYouTubeDomainHost(host: String?): Boolean {
+            val lower = host?.lowercase()?.removePrefix("www.") ?: return false
+            return lower == "youtube.com" ||
+                lower == "m.youtube.com" ||
+                lower == "music.youtube.com" ||
+                lower == "youtube-nocookie.com"
+        }
+
+        fun extractPlaylistId(url: String): String? {
+            return try {
+                val uri = URI(url.trim())
+                if (!isYouTubeDomainHost(uri.host)) return null
+                val query = uri.rawQuery ?: return null
+                PLAYLIST_ID_REGEX.find(query)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            } catch (_: Exception) {
+                PLAYLIST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            }
+        }
+
+        fun extractChannelId(url: String): String? {
+            return try {
+                val path = URI(url.trim()).rawPath ?: return null
+                CHANNEL_ID_REGEX.find(path)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun isPlaylistUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return false
+            return try {
+                val uri = URI(trimmed)
+                if (!isYouTubeDomainHost(uri.host)) return false
+                val playlistId = extractPlaylistId(trimmed) ?: return false
+                val path = uri.rawPath.orEmpty().lowercase()
+                val hasVideoId = extractVideoId(trimmed) != null
+                playlistId.isNotBlank() && (path.startsWith("/playlist") || !hasVideoId)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun isChannelUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return false
+            if (extractVideoId(trimmed) != null || isPlaylistUrl(trimmed)) return false
+            return try {
+                val uri = URI(trimmed)
+                if (!isYouTubeDomainHost(uri.host)) return false
+                val path = uri.rawPath.orEmpty()
+                CHANNEL_PATH_REGEX.matches(path)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun isCollectionUrl(url: String): Boolean = isPlaylistUrl(url) || isChannelUrl(url)
+
+        fun extractChannelTabFilter(url: String): String? {
+            return try {
+                val path = URI(url.trim()).rawPath.orEmpty().lowercase()
+                val suffix = CHANNEL_TAB_SUFFIX_REGEX.find(path)?.groupValues?.getOrNull(1) ?: return null
+                when (suffix) {
+                    "shorts" -> ChannelTabs.SHORTS
+                    "streams", "live" -> ChannelTabs.LIVESTREAMS
+                    "releases" -> ChannelTabs.ALBUMS
+                    "videos" -> ChannelTabs.VIDEOS
+                    else -> null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun normalizeChannelBaseUrl(url: String): String {
+            val trimmed = url.trim()
+            return try {
+                val uri = URI(trimmed)
+                val scheme = uri.scheme?.lowercase() ?: "https"
+                val host = uri.host ?: "www.youtube.com"
+                val rawPath = uri.rawPath.orEmpty().replace(CHANNEL_TAB_SUFFIX_REGEX, "").trimEnd('/')
+                "$scheme://$host$rawPath"
+            } catch (_: Exception) {
+                trimmed.replace(CHANNEL_TAB_SUFFIX_REGEX, "").trimEnd('/')
+            }
+        }
     }
 
     private fun ensureNewPipeInitialized() {
@@ -93,9 +227,329 @@ class YouTubeScraper(
         }
     }
 
+    private fun resolveInvidiousTargets(): List<String> {
+        val customInvidiousUrl = normalizeInstanceBaseUrl(fallbackConfigProvider().customInvidiousUrl)
+        return buildList {
+            if (customInvidiousUrl != null) {
+                add(customInvidiousUrl)
+            }
+            INVIDIOUS_INSTANCES.filterNot { it.equals(customInvidiousUrl, ignoreCase = true) }.forEach {
+                add(it)
+            }
+        }
+    }
+
+    /**
+     * Mengekspansi tautan Playlist atau Channel YouTube menjadi daftar item video individual.
+     */
+    suspend fun expandCollection(
+        url: String,
+        maxItems: Int = DEFAULT_COLLECTION_ITEM_LIMIT,
+    ): Result<ExpandedCollectionResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = url.trim()
+            if (!isCollectionUrl(trimmed)) {
+                throw IllegalArgumentException("Tautan bukan playlist atau channel YouTube yang valid.")
+            }
+            val effectiveLimit = maxItems.coerceAtLeast(1)
+
+            // 1. Prioritas Utama: Ekstraksi Native via NewPipeExtractor (atau test hook)
+            try {
+                val nativeResult = if (nativeCollectionExtractor != null) {
+                    nativeCollectionExtractor.invoke(trimmed, effectiveLimit)
+                } else {
+                    ensureNewPipeInitialized()
+                    expandCollectionViaNewPipe(trimmed, effectiveLimit)
+                }
+                if (nativeResult != null && nativeResult.entries.isNotEmpty()) {
+                    return@runCatching nativeResult
+                }
+            } catch (_: Exception) {
+                // Lanjut ke fallback Invidious jika tersedia
+            }
+
+            // 2. Fallback: Invidious API untuk Playlist atau Channel ID (/channel/UC...)
+            val invidiousTargets = resolveInvidiousTargets()
+            val playlistId = extractPlaylistId(trimmed)
+            if (isPlaylistUrl(trimmed) && !playlistId.isNullOrBlank()) {
+                for (instance in invidiousTargets) {
+                    try {
+                        val res = extractPlaylistFromInvidious(instance, playlistId, effectiveLimit)
+                        if (res != null && res.entries.isNotEmpty()) {
+                            return@runCatching res
+                        }
+                    } catch (_: Exception) {}
+                }
+            } else {
+                val channelId = extractChannelId(trimmed)
+                if (!channelId.isNullOrBlank()) {
+                    for (instance in invidiousTargets) {
+                        try {
+                            val res = extractChannelFromInvidious(instance, channelId, effectiveLimit)
+                            if (res != null && res.entries.isNotEmpty()) {
+                                return@runCatching res
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+
+            throw IOException("Gagal memuat daftar video dari playlist atau channel YouTube. Pastikan bersifat publik dan koneksi stabil.")
+        }
+    }
+
+    private fun expandCollectionViaNewPipe(
+        url: String,
+        maxItems: Int,
+    ): ExpandedCollectionResult? {
+        return if (isPlaylistUrl(url)) {
+            val playlistId = extractPlaylistId(url)
+            val canonicalPlaylistUrl = if (!playlistId.isNullOrBlank()) {
+                "https://www.youtube.com/playlist?list=$playlistId"
+            } else {
+                url
+            }
+            val playlistInfo = PlaylistInfo.getInfo(ServiceList.YouTube, canonicalPlaylistUrl)
+            val entries = mutableListOf<ExpandedCollectionEntry>()
+            val seenUrls = mutableSetOf<String>()
+
+            fun appendItems(items: List<StreamInfoItem>?) {
+                if (items == null) return
+                for (item in items) {
+                    if (entries.size >= maxItems) break
+                    val itemUrl = item.url?.trim().orEmpty()
+                    if (itemUrl.isBlank() || !seenUrls.add(itemUrl)) continue
+                    entries.add(
+                        ExpandedCollectionEntry(
+                            url = itemUrl,
+                            title = item.name?.takeIf { it.isNotBlank() } ?: "YouTube Video",
+                            thumbnailUrl = item.thumbnails?.firstOrNull()?.url,
+                            durationSeconds = item.duration,
+                            uploader = item.uploaderName?.takeIf { it.isNotBlank() },
+                        )
+                    )
+                }
+            }
+
+            appendItems(playlistInfo.relatedItems)
+            var nextPage: Page? = playlistInfo.nextPage
+            while (entries.size < maxItems && nextPage != null) {
+                val pageResult = PlaylistInfo.getMoreItems(ServiceList.YouTube, canonicalPlaylistUrl, nextPage)
+                val beforeSize = entries.size
+                appendItems(pageResult.items)
+                nextPage = if (pageResult.hasNextPage() && entries.size > beforeSize) pageResult.nextPage else null
+            }
+
+            if (entries.isEmpty()) return null
+            ExpandedCollectionResult(
+                collectionTitle = playlistInfo.name?.takeIf { it.isNotBlank() } ?: "YouTube Playlist",
+                isChannel = false,
+                entries = entries,
+                hasMore = nextPage != null,
+            )
+        } else {
+            val baseChannelUrl = normalizeChannelBaseUrl(url)
+            val requestedTab = extractChannelTabFilter(url)
+            val channelInfo = ChannelInfo.getInfo(ServiceList.YouTube, baseChannelUrl)
+            val tabs = channelInfo.tabs.orEmpty()
+            val targetTab = if (requestedTab != null) {
+                tabs.firstOrNull { tab ->
+                    tab.contentFilters.any { it.equals(requestedTab, ignoreCase = true) }
+                }
+            } else {
+                null
+            } ?: tabs.firstOrNull { tab ->
+                tab.contentFilters.any { it.equals(ChannelTabs.VIDEOS, ignoreCase = true) }
+            } ?: tabs.firstOrNull { tab ->
+                tab.contentFilters.any { it.equals(ChannelTabs.SHORTS, ignoreCase = true) }
+            } ?: tabs.firstOrNull { tab ->
+                tab.contentFilters.any {
+                    it.equals(ChannelTabs.TRACKS, ignoreCase = true) ||
+                        it.equals(ChannelTabs.LIVESTREAMS, ignoreCase = true)
+                }
+            } ?: tabs.firstOrNull() ?: return null
+
+            val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, targetTab)
+            val entries = mutableListOf<ExpandedCollectionEntry>()
+            val seenUrls = mutableSetOf<String>()
+
+            fun appendTabItems(items: List<org.schabi.newpipe.extractor.InfoItem>?) {
+                if (items == null) return
+                for (item in items) {
+                    if (entries.size >= maxItems) break
+                    if (item is StreamInfoItem) {
+                        val itemUrl = item.url?.trim().orEmpty()
+                        if (itemUrl.isBlank() || !seenUrls.add(itemUrl)) continue
+                        entries.add(
+                            ExpandedCollectionEntry(
+                                url = itemUrl,
+                                title = item.name?.takeIf { it.isNotBlank() } ?: "YouTube Video",
+                                thumbnailUrl = item.thumbnails?.firstOrNull()?.url,
+                                durationSeconds = item.duration,
+                                uploader = item.uploaderName?.takeIf { it.isNotBlank() }
+                                    ?: channelInfo.name?.takeIf { it.isNotBlank() },
+                            )
+                        )
+                    }
+                }
+            }
+
+            appendTabItems(tabInfo.relatedItems)
+            var nextPage: Page? = tabInfo.nextPage
+            while (entries.size < maxItems && nextPage != null) {
+                val pageResult = ChannelTabInfo.getMoreItems(ServiceList.YouTube, targetTab, nextPage)
+                val beforeSize = entries.size
+                appendTabItems(pageResult.items)
+                nextPage = if (pageResult.hasNextPage() && entries.size > beforeSize) pageResult.nextPage else null
+            }
+
+            if (entries.isEmpty()) return null
+            ExpandedCollectionResult(
+                collectionTitle = channelInfo.name?.takeIf { it.isNotBlank() } ?: "YouTube Channel",
+                isChannel = true,
+                entries = entries,
+                hasMore = nextPage != null,
+            )
+        }
+    }
+
+    private fun extractPlaylistFromInvidious(
+        instance: String,
+        playlistId: String,
+        maxItems: Int,
+    ): ExpandedCollectionResult? {
+        val request = Request.Builder()
+            .url("$instance/api/v1/playlists/$playlistId")
+            .header("Accept", "application/json")
+            .header("User-Agent", "SuzuDownloader/1.0")
+            .build()
+
+        return client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val respString = resp.body?.string().orEmpty()
+            parseInvidiousPlaylistJson(respString, maxItems)
+        }
+    }
+
+    private fun extractChannelFromInvidious(
+        instance: String,
+        channelId: String,
+        maxItems: Int,
+    ): ExpandedCollectionResult? {
+        val request = Request.Builder()
+            .url("$instance/api/v1/channels/$channelId/videos")
+            .header("Accept", "application/json")
+            .header("User-Agent", "SuzuDownloader/1.0")
+            .build()
+
+        return client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val respString = resp.body?.string().orEmpty()
+            parseInvidiousChannelVideosJson(respString, maxItems)
+        }
+    }
+
+    fun parseInvidiousPlaylistJson(
+        jsonString: String,
+        maxItems: Int = DEFAULT_COLLECTION_ITEM_LIMIT,
+    ): ExpandedCollectionResult? {
+        if (jsonString.isBlank()) return null
+        val json = JSONObject(jsonString)
+        val title = json.optString("title").takeIf { it.isNotBlank() } ?: "YouTube Playlist"
+        val videos = json.optJSONArray("videos") ?: return null
+        val entries = parseInvidiousVideoArray(videos, maxItems)
+        if (entries.isEmpty()) return null
+        return ExpandedCollectionResult(
+            collectionTitle = title,
+            isChannel = false,
+            entries = entries,
+            hasMore = videos.length() > entries.size,
+        )
+    }
+
+    fun parseInvidiousChannelVideosJson(
+        jsonString: String,
+        maxItems: Int = DEFAULT_COLLECTION_ITEM_LIMIT,
+    ): ExpandedCollectionResult? {
+        if (jsonString.isBlank()) return null
+        val trimmed = jsonString.trim()
+        val (videos, authorName) = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed) to null
+        } else {
+            val obj = JSONObject(trimmed)
+            val arr = obj.optJSONArray("videos") ?: return null
+            arr to obj.optString("author").takeIf { it.isNotBlank() }
+        }
+        val entries = parseInvidiousVideoArray(videos, maxItems)
+        if (entries.isEmpty()) return null
+        return ExpandedCollectionResult(
+            collectionTitle = authorName ?: entries.firstNotNullOfOrNull { it.uploader } ?: "YouTube Channel",
+            isChannel = true,
+            entries = entries,
+            hasMore = videos.length() > entries.size,
+        )
+    }
+
+    private fun parseInvidiousVideoArray(
+        videos: JSONArray,
+        maxItems: Int,
+    ): List<ExpandedCollectionEntry> {
+        val entries = mutableListOf<ExpandedCollectionEntry>()
+        val seenIds = mutableSetOf<String>()
+        for (i in 0 until videos.length()) {
+            if (entries.size >= maxItems) break
+            val item = videos.optJSONObject(i) ?: continue
+            val videoId = item.optString("videoId").trim()
+            if (videoId.isBlank() || !seenIds.add(videoId)) continue
+            val title = item.optString("title").takeIf { it.isNotBlank() } ?: "YouTube_$videoId"
+            val author = item.optString("author").takeIf { it.isNotBlank() }
+            val duration = item.optLong("lengthSeconds", -1L)
+            val thumb = item.optJSONArray("videoThumbnails")
+                ?.optJSONObject(0)
+                ?.optString("url")
+                ?.takeIf { it.isNotBlank() }
+                ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            entries.add(
+                ExpandedCollectionEntry(
+                    url = "https://www.youtube.com/watch?v=$videoId",
+                    title = title,
+                    thumbnailUrl = thumb,
+                    durationSeconds = duration,
+                    uploader = author,
+                )
+            )
+        }
+        return entries
+    }
+
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
-            val videoId = extractVideoId(url)
+            val trimmedUrl = url.trim()
+            if (isCollectionUrl(trimmedUrl)) {
+                val expanded = expandCollection(trimmedUrl).getOrThrow()
+                val firstEntry = expanded.entries.first()
+                val options = expanded.entries.mapIndexed { idx, entry ->
+                    MediaFormatOption(
+                        id = "yt_collection_item_$idx",
+                        label = entry.title,
+                        downloadUrl = entry.url,
+                        isVideo = true,
+                        ext = "mp4",
+                    )
+                }
+                return@runCatching MediaItem(
+                    title = expanded.collectionTitle,
+                    downloadUrls = expanded.entries.map { it.url },
+                    isVideo = true,
+                    sourcePlatform = "YouTube",
+                    thumbnailUri = firstEntry.thumbnailUrl,
+                    formatOptions = options,
+                    isCarousel = expanded.entries.size > 1,
+                    sourceUrl = trimmedUrl,
+                )
+            }
+
+            val videoId = extractVideoId(trimmedUrl)
                 ?: throw IllegalArgumentException("Format tautan YouTube tidak valid atau ID video tidak ditemukan.")
 
             val canonicalUrl = "https://www.youtube.com/watch?v=$videoId"
@@ -146,15 +600,7 @@ class YouTubeScraper(
                 } catch (_: Exception) {}
             }
 
-            val customInvidiousUrl = normalizeInstanceBaseUrl(fallbackConfig.customInvidiousUrl)
-            val invidiousTargets = buildList {
-                if (customInvidiousUrl != null) {
-                    add(customInvidiousUrl)
-                }
-                INVIDIOUS_INSTANCES.filterNot { it.equals(customInvidiousUrl, ignoreCase = true) }.forEach {
-                    add(it)
-                }
-            }
+            val invidiousTargets = resolveInvidiousTargets()
 
             // 3. Fallback: Coba Invidious instances (custom terlebih dahulu jika disetel)
             for (instance in invidiousTargets) {

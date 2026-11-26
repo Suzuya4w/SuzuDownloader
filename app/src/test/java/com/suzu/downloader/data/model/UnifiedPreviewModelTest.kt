@@ -95,4 +95,28 @@ class UnifiedPreviewModelTest {
         assertEquals(0, updatedState.selectedCount)
         assertEquals(0L, updatedState.totalEstimatedBytes)
     }
+
+    @Test
+    fun deferredYouTubeItem_isStreamableWithoutExposingRawWatchUrlInSniffedItem() {
+        val deferredOpt = MediaFormatOption(
+            id = "deferred_auto",
+            label = "Video Kualitas Terbaik (MP4)",
+            downloadUrl = "",
+            isVideo = true,
+            qualityLabel = "Terbaik",
+            ext = "mp4",
+        )
+        val item = PreviewItemState(
+            sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            platform = SupportedPlatform.YOUTUBE,
+            title = "Rick Astley - Never Gonna Give You Up",
+            formatOptions = listOf(deferredOpt),
+            selectedFormat = deferredOpt,
+            isVideo = true,
+        )
+
+        assertTrue(item.isStreamable)
+        assertFalse(item.hasResolvedStreamUrl)
+        assertEquals(null, item.toSniffedMediaItem())
+    }
 }

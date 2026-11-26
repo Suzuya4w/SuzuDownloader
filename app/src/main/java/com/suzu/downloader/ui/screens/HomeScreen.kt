@@ -1866,45 +1866,140 @@ fun HomeScreen(
             onSelectFormat = onSelectPreviewFormat,
             onToggleSaveToVault = onToggleSaveToVault,
             onWatchNowClick = {
-                val streamableItems = unifiedPreviewState.items
-                    .filter { it.isSelected }
-                    .mapNotNull { it.toSniffedMediaItem() }
-                if (streamableItems.isEmpty()) {
+                val selectedStreamable = unifiedPreviewState.items.filter { it.isSelected && it.isStreamable }
+                if (selectedStreamable.isEmpty()) {
                     Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
-                } else if (streamableItems.size == 1) {
-                    onDismissUnifiedPreview()
-                    MediaViewerActivity.startOnlineStream(context, streamableItems.first())
                 } else {
-                    StreamPlaylistRepository.addItems(streamableItems)
-                    val firstUrl = streamableItems.first().url
-                    val startIdx = StreamPlaylistRepository.getPlaylist().indexOfFirst { it.url == firstUrl }.coerceAtLeast(0)
-                    onDismissUnifiedPreview()
-                    MediaViewerActivity.startPlaylist(context, initialIndex = startIdx)
+                    val immediateItems = selectedStreamable.mapNotNull { it.toSniffedMediaItem() }
+                    if (immediateItems.size == selectedStreamable.size) {
+                        if (immediateItems.size == 1) {
+                            onDismissUnifiedPreview()
+                            MediaViewerActivity.startOnlineStream(context, immediateItems.first())
+                        } else {
+                            StreamPlaylistRepository.addItems(immediateItems)
+                            val firstUrl = immediateItems.first().url
+                            val startIdx = StreamPlaylistRepository.getPlaylist().indexOfFirst { it.url == firstUrl }.coerceAtLeast(0)
+                            onDismissUnifiedPreview()
+                            MediaViewerActivity.startPlaylist(context, initialIndex = startIdx)
+                        }
+                    } else {
+                        coroutineScope.launch {
+                            isStreamResolving = true
+                            val resolvedList = mutableListOf<com.suzu.downloader.sniffer.SniffedMediaItem>()
+                            var lastErr: String? = null
+                            for (item in selectedStreamable) {
+                                val immediate = item.toSniffedMediaItem()
+                                if (immediate != null) {
+                                    resolvedList.add(immediate)
+                                } else {
+                                    when (val res = StreamUrlResolver.resolveStreamItem(context, item.sourceUrl, customTitle = item.title)) {
+                                        is StreamUrlResolver.ResolveResult.Success -> resolvedList.add(res.sniffedItem)
+                                        is StreamUrlResolver.ResolveResult.Error -> lastErr = res.message
+                                        is StreamUrlResolver.ResolveResult.LiveNotSupported -> lastErr = res.message
+                                        is StreamUrlResolver.ResolveResult.ImageContent -> lastErr = res.message
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                            isStreamResolving = false
+                            if (resolvedList.isEmpty()) {
+                                Toast.makeText(context, lastErr ?: context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_LONG).show()
+                            } else if (resolvedList.size == 1) {
+                                onDismissUnifiedPreview()
+                                MediaViewerActivity.startOnlineStream(context, resolvedList.first())
+                            } else {
+                                StreamPlaylistRepository.addItems(resolvedList)
+                                val firstUrl = resolvedList.first().url
+                                val startIdx = StreamPlaylistRepository.getPlaylist().indexOfFirst { it.url == firstUrl }.coerceAtLeast(0)
+                                onDismissUnifiedPreview()
+                                MediaViewerActivity.startPlaylist(context, initialIndex = startIdx)
+                            }
+                        }
+                    }
                 }
             },
             onAddToWatchQueueClick = {
-                val streamableItems = unifiedPreviewState.items
-                    .filter { it.isSelected }
-                    .mapNotNull { it.toSniffedMediaItem() }
-                if (streamableItems.isEmpty()) {
+                val selectedStreamable = unifiedPreviewState.items.filter { it.isSelected && it.isStreamable }
+                if (selectedStreamable.isEmpty()) {
                     Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
                 } else {
-                    val before = StreamPlaylistRepository.size()
-                    StreamPlaylistRepository.addItems(streamableItems)
-                    val addedCount = (StreamPlaylistRepository.size() - before).coerceAtLeast(0)
-                    val msg = if (addedCount > 0) {
-                        context.getString(R.string.unified_preview_queue_added, addedCount)
+                    val immediateItems = selectedStreamable.mapNotNull { it.toSniffedMediaItem() }
+                    if (immediateItems.size == selectedStreamable.size) {
+                        val before = StreamPlaylistRepository.size()
+                        StreamPlaylistRepository.addItems(immediateItems)
+                        val addedCount = (StreamPlaylistRepository.size() - before).coerceAtLeast(0)
+                        val msg = if (addedCount > 0) {
+                            context.getString(R.string.unified_preview_queue_added, addedCount)
+                        } else {
+                            "Semua video sudah ada di antrian"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onDismissUnifiedPreview()
                     } else {
-                        "Semua video sudah ada di antrian"
+                        coroutineScope.launch {
+                            isStreamResolving = true
+                            val resolvedList = mutableListOf<com.suzu.downloader.sniffer.SniffedMediaItem>()
+                            var lastErr: String? = null
+                            for (item in selectedStreamable) {
+                                val immediate = item.toSniffedMediaItem()
+                                if (immediate != null) {
+                                    resolvedList.add(immediate)
+                                } else {
+                                    when (val res = StreamUrlResolver.resolveStreamItem(context, item.sourceUrl, customTitle = item.title)) {
+                                        is StreamUrlResolver.ResolveResult.Success -> resolvedList.add(res.sniffedItem)
+                                        is StreamUrlResolver.ResolveResult.Error -> lastErr = res.message
+                                        is StreamUrlResolver.ResolveResult.LiveNotSupported -> lastErr = res.message
+                                        is StreamUrlResolver.ResolveResult.ImageContent -> lastErr = res.message
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                            isStreamResolving = false
+                            if (resolvedList.isEmpty()) {
+                                Toast.makeText(context, lastErr ?: context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_LONG).show()
+                            } else {
+                                val before = StreamPlaylistRepository.size()
+                                StreamPlaylistRepository.addItems(resolvedList)
+                                val addedCount = (StreamPlaylistRepository.size() - before).coerceAtLeast(0)
+                                val msg = if (addedCount > 0) {
+                                    context.getString(R.string.unified_preview_queue_added, addedCount)
+                                } else {
+                                    "Semua video sudah ada di antrian"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                onDismissUnifiedPreview()
+                            }
+                        }
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    onDismissUnifiedPreview()
                 }
             },
             onPreviewItemClick = { item ->
                 val sniffed = item.toSniffedMediaItem()
                 if (sniffed != null) {
                     MediaViewerActivity.startOnlineStream(context, sniffed)
+                } else if (item.isStreamable) {
+                    coroutineScope.launch {
+                        isStreamResolving = true
+                        when (val res = StreamUrlResolver.resolveStreamItem(context, item.sourceUrl, customTitle = item.title)) {
+                            is StreamUrlResolver.ResolveResult.Success -> {
+                                isStreamResolving = false
+                                MediaViewerActivity.startOnlineStream(context, res.sniffedItem)
+                            }
+                            is StreamUrlResolver.ResolveResult.Error -> {
+                                isStreamResolving = false
+                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                            }
+                            is StreamUrlResolver.ResolveResult.LiveNotSupported -> {
+                                isStreamResolving = false
+                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                            }
+                            is StreamUrlResolver.ResolveResult.ImageContent -> {
+                                isStreamResolving = false
+                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                            }
+                            else -> isStreamResolving = false
+                        }
+                    }
                 } else {
                     Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
                 }

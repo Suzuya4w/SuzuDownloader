@@ -162,6 +162,50 @@ class DownloadWorker(
         val dashEngine = com.suzu.downloader.downloader.DashDownloadEngine(cacheDir = applicationContext.cacheDir)
 
         // 2. Dapatkan MediaItem (langsung dari directMediaUrl jika tersedia, atau ekstrak via Scraper)
+        var effectiveExtractUrl = targetUrl
+        if (directMediaUrl.isNullOrBlank() &&
+            com.suzu.downloader.scraper.YouTubeScraper.isCollectionUrl(targetUrl)
+        ) {
+            val collectionResult = com.suzu.downloader.scraper.YouTubeScraper().expandCollection(targetUrl)
+            if (collectionResult.isFailure) {
+                val errorMsg = collectionResult.exceptionOrNull()?.message
+                    ?: localizedContext.getString(R.string.error_extract_media_failed)
+                showToast(errorMsg)
+                DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "YouTube"
+                recordFailure(repository, fallbackTitle, platform.displayName, effectiveTargetUrl, errorMsg, isAudioOnly, taskId = taskId, isVault = isVault)
+                return Result.failure(workDataOf(KEY_ERROR to errorMsg))
+            }
+
+            val entries = collectionResult.getOrThrow().entries
+            effectiveExtractUrl = entries.first().url
+            val nowTs = System.currentTimeMillis()
+            for (i in 1 until entries.size) {
+                val entry = entries[i]
+                val childEntity = DownloadHistoryEntity(
+                    fileName = entry.title,
+                    platform = platform.displayName,
+                    thumbnailUri = entry.thumbnailUrl,
+                    mediaUri = "",
+                    isVideo = !isAudioOnly,
+                    timestamp = nowTs + i,
+                    status = "QUEUED",
+                    sourceUrl = entry.url,
+                    isAudioOnly = isAudioOnly,
+                    directMediaUrl = null,
+                    customTitle = null,
+                    parentTaskId = if (taskId > 0L) taskId else null,
+                    preferredQuality = preferredQuality,
+                    isVault = isVault,
+                    headersJson = headersJson,
+                )
+                repository.insert(childEntity)
+            }
+            if (entries.size > 1) {
+                QueueOrchestrator.dispatchNext(applicationContext)
+            }
+        }
+
         val rawMediaItem = if (!directMediaUrl.isNullOrBlank()) {
             val title = customTitle?.takeIf { it.isNotBlank() }
                 ?: (targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
@@ -181,7 +225,7 @@ class DownloadWorker(
             )
         } else {
             val scraper = ScraperFactory.getScraper(platform)
-            val extractionResult = scraper.extract(targetUrl)
+            val extractionResult = scraper.extract(effectiveExtractUrl)
 
             if (extractionResult.isFailure) {
                 val exception = extractionResult.exceptionOrNull()
@@ -277,12 +321,12 @@ class DownloadWorker(
             oldExpiredUrl: String,
             currentMediaItem: com.suzu.downloader.data.model.MediaItem,
         ): Pair<String?, com.suzu.downloader.data.model.MediaItem> {
-            if (targetUrl.isBlank()) return Pair(null, currentMediaItem)
-            val rePlatform = PlatformDetector.detectPlatform(targetUrl)
+            if (effectiveExtractUrl.isBlank()) return Pair(null, currentMediaItem)
+            val rePlatform = PlatformDetector.detectPlatform(effectiveExtractUrl)
             if (rePlatform == SupportedPlatform.UNKNOWN) return Pair(null, currentMediaItem)
 
             val scraper = ScraperFactory.getScraper(rePlatform)
-            val scrapeResult = scraper.extract(targetUrl)
+            val scrapeResult = scraper.extract(effectiveExtractUrl)
             if (scrapeResult.isFailure) return Pair(null, currentMediaItem)
 
             val freshItem = scrapeResult.getOrNull() ?: return Pair(null, currentMediaItem)
