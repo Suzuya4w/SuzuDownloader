@@ -254,7 +254,7 @@ class LocalDohProxyServer(
         for (addr in addresses) {
             val sock = Socket()
             try {
-                sock.connect(InetSocketAddress(addr, targetPort), 10_000)
+                sock.connect(InetSocketAddress(addr, targetPort), 6_000)
                 return sock
             } catch (_: Exception) {
                 try { sock.close() } catch (_: Exception) {}
@@ -267,15 +267,37 @@ class LocalDohProxyServer(
         if (host.equals("localhost", ignoreCase = true) || host == "127.0.0.1") {
             return listOf(InetAddress.getByName("127.0.0.1"))
         }
+        if (isIpAddressLiteral(host)) {
+            return try {
+                listOf(InetAddress.getByName(host))
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        val cacheKey = "${config.dohMode.name}|${config.customDohUrl}|${host.lowercase()}"
+        val now = System.currentTimeMillis()
+        val cached = dnsCache[cacheKey]
+        if (cached != null && now - cached.timestampMs < DNS_CACHE_TTL_MS) {
+            return cached.addresses
+        }
+
         val dnsResolved = try {
             dohDns?.lookup(host)
         } catch (_: Exception) {
             null
         }
-        if (!dnsResolved.isNullOrEmpty()) return dnsResolved
+        if (!dnsResolved.isNullOrEmpty()) {
+            cacheDnsEntry(cacheKey, dnsResolved, now)
+            return dnsResolved
+        }
 
         return try {
-            InetAddress.getAllByName(host).toList()
+            val systemAddrs = InetAddress.getAllByName(host).toList()
+            if (systemAddrs.isNotEmpty()) {
+                cacheDnsEntry(cacheKey, systemAddrs, now)
+            }
+            systemAddrs
         } catch (_: Exception) {
             emptyList()
         }
@@ -314,6 +336,32 @@ class LocalDohProxyServer(
 
     companion object {
         private const val MAX_HEADER_BYTES = 32 * 1024
+        private const val DNS_CACHE_TTL_MS = 60_000L
+        private const val DNS_CACHE_MAX_ENTRIES = 256
+
+        private data class CachedDnsEntry(
+            val addresses: List<InetAddress>,
+            val timestampMs: Long,
+        )
+
+        private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+
+        private fun cacheDnsEntry(key: String, addresses: List<InetAddress>, nowMs: Long) {
+            if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+                dnsCache.clear()
+            }
+            dnsCache[key] = CachedDnsEntry(addresses, nowMs)
+        }
+
+        private fun isIpAddressLiteral(host: String): Boolean {
+            if (host.contains(':')) return true // IPv6 literal
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            return parts.all { part ->
+                val n = part.toIntOrNull()
+                n != null && n in 0..255
+            }
+        }
 
         /**
          * Membaca header HTTP mentah byte-by-byte sampai urutan `\r\n\r\n` ditemukan

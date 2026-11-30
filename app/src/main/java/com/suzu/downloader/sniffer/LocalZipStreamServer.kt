@@ -130,7 +130,11 @@ object LocalZipStreamServer {
                 call.cancel()
             } catch (_: Exception) {}
         }
-        appCacheDir?.let { cleanupStaleRollingCache(it) }
+        appCacheDir?.let { dir ->
+            executor.execute {
+                cleanupStaleRollingCache(dir)
+            }
+        }
     }
 
     private fun cleanupStaleRollingCache(cacheRoot: File) {

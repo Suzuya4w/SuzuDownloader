@@ -145,35 +145,50 @@ class BrowserActivity : ComponentActivity() {
 
         fun createIntent(context: Context, initialUrl: String? = null): Intent {
             return Intent(context, BrowserActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 if (!initialUrl.isNullOrBlank()) {
                     putExtra(EXTRA_INITIAL_URL, initialUrl)
                 }
             }
         }
+
+        private fun normalizeInitialUrl(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank()) return null
+            return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
     }
+
+    private var pendingExternalNavigation by mutableStateOf<Pair<Long, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val rawUrl = intent.getStringExtra(EXTRA_INITIAL_URL)?.trim()
-        val initialUrl = if (!rawUrl.isNullOrBlank()) {
-            if (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)) {
-                rawUrl
-            } else {
-                "https://$rawUrl"
-            }
-        } else {
-            DEFAULT_HOME_URL
-        }
+        val initialUrl = normalizeInitialUrl(intent.getStringExtra(EXTRA_INITIAL_URL)) ?: DEFAULT_HOME_URL
 
         setContent {
             SuzuActivityTheme {
                 BrowserScreen(
                     initialUrl = initialUrl,
+                    pendingExternalNavigation = pendingExternalNavigation,
+                    onExternalNavigationConsumed = { pendingExternalNavigation = null },
                     onClose = { finish() },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val targetUrl = normalizeInitialUrl(intent.getStringExtra(EXTRA_INITIAL_URL))
+        if (!targetUrl.isNullOrBlank()) {
+            pendingExternalNavigation = System.nanoTime() to targetUrl
         }
     }
 }
@@ -182,6 +197,8 @@ class BrowserActivity : ComponentActivity() {
 @Composable
 fun BrowserScreen(
     initialUrl: String,
+    pendingExternalNavigation: Pair<Long, String>? = null,
+    onExternalNavigationConsumed: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -383,6 +400,17 @@ fun BrowserScreen(
             activeTabId = tab.id
             inputUrlText = tab.url
         }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(pendingExternalNavigation) {
+        val targetUrl = pendingExternalNavigation?.second ?: return@LaunchedEffect
+        val existingTab = tabs.firstOrNull { it.url == targetUrl }
+        if (existingTab != null) {
+            selectTab(existingTab)
+        } else {
+            openNewTab(targetUrl)
+        }
+        onExternalNavigationConsumed()
     }
 
     fun closeTab(tabToClose: BrowserTab) {
@@ -816,7 +844,7 @@ fun BrowserScreen(
                     if (!url.isNullOrBlank() && !isWafChallengeUrl(url)) {
                         coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             try {
-                                val cosmetic = adblockManager.getCosmeticResources(url)
+                                val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
                                 val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
                                 if (cosmeticScript.isNotBlank()) {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -898,7 +926,7 @@ fun BrowserScreen(
                         if (!isWafChallengeUrl(url)) {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                                 try {
-                                    val cosmetic = adblockManager.getCosmeticResources(url)
+                                    val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
                                     val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
                                     if (cosmeticScript.isNotBlank()) {
                                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -974,14 +1002,25 @@ fun BrowserScreen(
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         val directDetected = tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
                         if (directDetected == null && !isChallengePath) {
-                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                tabSniffer.probeCandidateInBackground(
-                                    request = request,
-                                    pageUrl = userPageUrl,
-                                    pageTitle = title,
-                                    customUserAgent = ua,
-                                    initialThumbnailUri = poster,
+                            val hasRangeHeader = headers.keys.any { it.equals("Range", ignoreCase = true) }
+                            if (WebMediaSniffer.shouldProbeForMediaContentType(
+                                    url = reqUrl,
+                                    method = method,
+                                    isForMainFrame = request.isForMainFrame,
+                                    secFetchDest = secFetchDest,
+                                    acceptHeader = acceptHeader,
+                                    hasRangeHeader = hasRangeHeader,
                                 )
+                            ) {
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    tabSniffer.probeCandidateInBackground(
+                                        request = request,
+                                        pageUrl = userPageUrl,
+                                        pageTitle = title,
+                                        customUserAgent = ua,
+                                        initialThumbnailUri = poster,
+                                    )
+                                }
                             }
                         }
                     }

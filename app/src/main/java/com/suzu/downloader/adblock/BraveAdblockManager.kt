@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
@@ -27,8 +26,10 @@ class BraveAdblockManager private constructor(context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile
     private var enginePtr: Long = 0L
+    @Volatile
     private var readySignal = CompletableDeferred<Boolean>()
     private val lock = Any()
+    private val initLock = Any()
 
     init {
         scope.launch {
@@ -165,12 +166,12 @@ class BraveAdblockManager private constructor(context: Context) {
         }
     }
 
-    private fun initEngine(appContext: Context) {
+    private fun initEngine(appContext: Context, forceRebuild: Boolean = false) {
         try {
             if (!BraveAdblockBridge.isAvailable()) return
 
-            synchronized(lock) {
-                if (enginePtr != 0L) return
+            synchronized(initLock) {
+                if (!forceRebuild && enginePtr != 0L) return
 
                 // Bersihkan cache lama (v1) bila ada
                 val oldCache = File(appContext.filesDir, "adblock_rules.dat")
@@ -194,17 +195,18 @@ class BraveAdblockManager private constructor(context: Context) {
                     cacheFile.delete()
                 }
 
-                if (cacheFile.exists() && cacheFile.length() > 0) {
+                var newPtr = 0L
+                if (!forceRebuild && cacheFile.exists() && cacheFile.length() > 0) {
                     try {
                         val bytes = cacheFile.readBytes()
-                        enginePtr = BraveAdblockBridge.createEngineFromSerialized(bytes, resourcesJson)
+                        newPtr = BraveAdblockBridge.createEngineFromSerialized(bytes, resourcesJson)
                     } catch (_: Throwable) {
-                        enginePtr = 0L
+                        newPtr = 0L
                         cacheFile.delete()
                     }
                 }
 
-                if (enginePtr == 0L) {
+                if (newPtr == 0L) {
                     try {
                         // Prioritaskan dynamic_adblock_rules.txt jika ada dan tidak kosong, fallback ke assets
                         val rulesText = if (dynamicRulesFile.exists() && dynamicRulesFile.length() > 0) {
@@ -214,16 +216,28 @@ class BraveAdblockManager private constructor(context: Context) {
                                 .bufferedReader()
                                 .use { it.readText() }
                         }
-                        val ptr = BraveAdblockBridge.createEngineFromRules(rulesText, resourcesJson)
-                        enginePtr = ptr
+                        newPtr = BraveAdblockBridge.createEngineFromRules(rulesText, resourcesJson)
 
-                        if (ptr != 0L) {
-                            val serialized = BraveAdblockBridge.serializeEngine(ptr)
+                        if (newPtr != 0L) {
+                            val serialized = BraveAdblockBridge.serializeEngine(newPtr)
                             if (serialized != null && serialized.isNotEmpty()) {
                                 cacheFile.writeBytes(serialized)
                             }
                         }
                     } catch (_: Throwable) {}
+                }
+
+                if (newPtr != 0L || forceRebuild) {
+                    val previousPtr = synchronized(lock) {
+                        val old = enginePtr
+                        enginePtr = newPtr
+                        old
+                    }
+                    if (previousPtr != 0L && previousPtr != newPtr) {
+                        try {
+                            BraveAdblockBridge.destroyEngine(previousPtr)
+                        } catch (_: Throwable) {}
+                    }
                 }
             }
         } finally {
@@ -303,39 +317,22 @@ class BraveAdblockManager private constructor(context: Context) {
             name.startsWith("adblock_rules") && name.endsWith(".dat")
         }?.forEach { it.delete() }
 
-        // Inisialisasi ulang Rust Engine secara thread-safe
-        synchronized(lock) {
-            val oldPtr = enginePtr
-            enginePtr = 0L
-            if (oldPtr != 0L) {
-                try {
-                    BraveAdblockBridge.destroyEngine(oldPtr)
-                } catch (_: Throwable) {}
-            }
-            if (readySignal.isCompleted) {
-                readySignal = CompletableDeferred()
-            }
-            initEngine(appContext)
+        // Inisialisasi ulang Rust Engine secara thread-safe tanpa memblokir thread UI/WebView
+        if (readySignal.isCompleted) {
+            readySignal = CompletableDeferred()
         }
+        initEngine(appContext, forceRebuild = true)
 
         UserPreferencesRepository.saveLastAdblockUpdateTimestampSync(appContext, System.currentTimeMillis())
         Result.success(totalValidRules)
-    }
-
-    private fun ensureEngineReady() {
-        if (enginePtr == 0L && !readySignal.isCompleted) {
-            runBlocking {
-                withTimeoutOrNull(5000L) {
-                    readySignal.await()
-                }
-            }
-        }
     }
 
     fun isEngineReady(): Boolean = enginePtr != 0L
 
     /**
      * Memeriksa apakah request jaringan harus diblokir oleh filter Brave adblock.
+     * Bersifat non-blocking: bila engine masih dalam proses inisialisasi awal,
+     * langsung mengembalikan false agar thread UI maupun WebView tidak macet.
      */
     fun shouldBlockRequest(
         url: String,
@@ -343,16 +340,16 @@ class BraveAdblockManager private constructor(context: Context) {
         requestType: String = "other",
         method: String = "GET",
     ): Boolean {
-        if (url.isBlank()) return false
+        if (url.isBlank() || enginePtr == 0L) return false
         // Jangan blokir endpoint verifikasi bot / CAPTCHA (Cloudflare / DDoS-Guard)
         if (isChallengeUrl(url) || isChallengeUrl(sourceUrl)) return false
-        ensureEngineReady()
         val safeSource = if (sourceUrl.isBlank()) url else sourceUrl
         return synchronized(lock) {
-            if (enginePtr == 0L) return@synchronized false
+            val ptr = enginePtr
+            if (ptr == 0L) return@synchronized false
             try {
                 BraveAdblockBridge.shouldBlock(
-                    enginePtr = enginePtr,
+                    enginePtr = ptr,
                     url = url,
                     sourceUrl = safeSource,
                     requestType = requestType.ifBlank { "other" },
@@ -364,17 +361,27 @@ class BraveAdblockManager private constructor(context: Context) {
         }
     }
 
+    suspend fun awaitAndGetCosmeticResources(url: String): CosmeticResources? {
+        if (url.isBlank() || isChallengeUrl(url)) return null
+        if (enginePtr == 0L && !readySignal.isCompleted) {
+            withTimeoutOrNull(5000L) {
+                readySignal.await()
+            }
+        }
+        return getCosmeticResources(url)
+    }
+
     /**
      * Mengambil sumber daya kosmetik (CSS selectors yang harus disembunyikan dan scriptlet defuser)
      * untuk halaman target.
      */
     fun getCosmeticResources(url: String): CosmeticResources? {
-        if (url.isBlank() || isChallengeUrl(url)) return null
-        ensureEngineReady()
+        if (url.isBlank() || isChallengeUrl(url) || enginePtr == 0L) return null
         val jsonStr = synchronized(lock) {
-            if (enginePtr == 0L) return@synchronized null
+            val ptr = enginePtr
+            if (ptr == 0L) return@synchronized null
             try {
-                BraveAdblockBridge.getCosmeticResources(enginePtr, url)
+                BraveAdblockBridge.getCosmeticResources(ptr, url)
             } catch (_: Throwable) {
                 null
             }

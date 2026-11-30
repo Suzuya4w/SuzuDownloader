@@ -80,6 +80,11 @@ class SuzuApplication : Application(), ImageLoaderFactory {
                 userPreferencesRepository.migrateSensitivePreferencesIfNeeded()
             } catch (_: Exception) {
             }
+            // Pre-inisialisasi mesin Adblock di background agar In-App WebView tidak menunggu saat dibuka
+            try {
+                container.adblockManager
+            } catch (_: Throwable) {
+            }
         }
 
         // Inisialisasi StreamPlaylistRepository & LocalZipStreamServer (rolling cache cleanup)

@@ -255,6 +255,7 @@ fun MediaViewerScreen(
 
     if (isStreaming || (slides.size > 1 && slides.all { it.isVideo })) {
         var showFileInfo by remember { mutableStateOf(false) }
+        var forcePauseVideo by remember { mutableStateOf(false) }
         val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
         var activeSlide by remember { mutableStateOf(slides.getOrElse(safeInitialIndex) { slides[0] }) }
 
@@ -269,18 +270,28 @@ fun MediaViewerScreen(
                 isInPiP = isInPiP,
                 onBackPressed = onBackPressed,
                 onPipRequested = onPipRequested,
-                onOpenExternal = { s -> onOpenExternal(s) },
-                onShare = { s -> onShare(s) },
+                onOpenExternal = { s ->
+                    forcePauseVideo = true
+                    onOpenExternal(s)
+                },
+                onShare = { s ->
+                    forcePauseVideo = true
+                    onShare(s)
+                },
                 onInfoRequested = { s ->
                     activeSlide = s
                     showFileInfo = true
                 },
+                onOpenSourceUrl = onOpenSourceUrl,
+                forcePause = forcePauseVideo,
+                onPlayRequested = { forcePauseVideo = false },
                 isStreaming = isStreaming,
                 dataSourceFactory = if (isStreaming) dataSourceFactory else null,
                 bufferedDurationMs = bufferedDurationMs,
                 isDualBoostActive = isStreaming && boundNetworks != null,
                 onSlideChanged = { s ->
                     activeSlide = s
+                    forcePauseVideo = false
                     onActiveSlideIsVideoChanged(s.isVideo)
                 },
                 initialPositionMs = initialPositionMs,
@@ -293,6 +304,7 @@ fun MediaViewerScreen(
                     slide = activeSlide,
                     onDismiss = { showFileInfo = false },
                     onOpenUrl = { url ->
+                        forcePauseVideo = true
                         onOpenSourceUrl?.invoke(url)
                     },
                 )
@@ -348,6 +360,7 @@ fun MediaViewerScreen(
                     onShare(currentSlide)
                 },
                 onInfoRequested = { showFileInfo = true },
+                onOpenSourceUrl = onOpenSourceUrl,
                 forcePause = forcePauseVideo,
                 onPlayRequested = { forcePauseVideo = false },
                 initialPositionMs = initialPositionMs,
@@ -412,6 +425,7 @@ fun VideoPlayerSlide(
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onInfoRequested: () -> Unit = {},
+    onOpenSourceUrl: ((String) -> Unit)? = null,
     forcePause: Boolean = false,
     onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -428,6 +442,7 @@ fun VideoPlayerSlide(
         onOpenExternal = { onOpenExternal() },
         onShare = { onShare() },
         onInfoRequested = { onInfoRequested() },
+        onOpenSourceUrl = onOpenSourceUrl,
         forcePause = forcePause,
         onPlayRequested = onPlayRequested,
         modifier = modifier,
@@ -458,6 +473,7 @@ fun VideoPlayerSlide(
     bufferedDurationMs: AtomicLong = remember { AtomicLong(0L) },
     isDualBoostActive: Boolean = false,
     onSlideChanged: (MediaSlide) -> Unit = {},
+    onOpenSourceUrl: ((String) -> Unit)? = null,
     initialPositionMs: Long = 0L,
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
@@ -1712,10 +1728,21 @@ fun VideoPlayerSlide(
                             if (!sourcePage.isNullOrBlank()) {
                                 Button(
                                     onClick = {
-                                        val intent = BrowserActivity.createIntent(context, sourcePage).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        if (onOpenSourceUrl != null) {
+                                            onOpenSourceUrl(sourcePage)
+                                        } else {
+                                            val mainAct = context.findMainActivity()
+                                            if (mainAct != null) {
+                                                MediaViewerHelper.openSourceUrl(mainAct, sourcePage) {
+                                                    mainAct.isNavigatingAwayFromViewer = it
+                                                }
+                                            } else {
+                                                val intent = BrowserActivity.createIntent(context, sourcePage).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(intent)
+                                            }
                                         }
-                                        context.startActivity(intent)
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
