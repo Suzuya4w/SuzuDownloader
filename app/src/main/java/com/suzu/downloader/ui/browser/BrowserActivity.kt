@@ -76,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,6 +114,7 @@ import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.SnifferCacheRepository
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.sniffer.SnifferMetadataResolver
@@ -205,6 +207,11 @@ fun BrowserScreen(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val sessionStartMs = remember { System.currentTimeMillis() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        SnifferCacheRepository.init(context.applicationContext)
+    }
+    val cachedSnifferItems by SnifferCacheRepository.cachedItems.collectAsState()
     val adblockManager = remember {
         (context.applicationContext as? com.suzu.downloader.SuzuApplication)?.container?.adblockManager
             ?: BraveAdblockManager.getInstance(context)
@@ -565,6 +572,7 @@ fun BrowserScreen(
                         tab.detectedMediaList.add(0, detectedItem)
                         detectedItem
                     }
+                    SnifferCacheRepository.upsertItem(targetItem)
                     showSnifferSheet = true
 
                     if (isVideoMedia || initialSize == null) {
@@ -580,6 +588,7 @@ fun BrowserScreen(
                                 if (idx >= 0) {
                                     tab.detectedMediaList[idx] = resolved
                                 }
+                                SnifferCacheRepository.upsertItem(resolved)
                                 com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                             }
                         }
@@ -608,6 +617,7 @@ fun BrowserScreen(
                             tab.detectedMediaList.add(0, initial)
                             initial
                         }
+                        SnifferCacheRepository.upsertItem(targetItem)
 
                         if (existingIdx < 0) {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -622,6 +632,7 @@ fun BrowserScreen(
                                     if (idx >= 0) {
                                         tab.detectedMediaList[idx] = resolved
                                     }
+                                    SnifferCacheRepository.upsertItem(resolved)
                                     com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                                 }
                             }
@@ -1338,15 +1349,21 @@ fun BrowserScreen(
                     Spacer(modifier = Modifier.weight(1f))
 
                     // Media Sniffer Pill / Trigger Button
+                    val currentTabUrls = activeTab.detectedMediaList.map { it.url }.toSet()
+                    val savedPreviousItems = cachedSnifferItems.filter {
+                        it.timestamp < sessionStartMs && it.url !in currentTabUrls
+                    }
+                    val hasCurrentMedia = activeTab.detectedMediaList.isNotEmpty()
+                    val badgeCount = if (hasCurrentMedia) activeTab.detectedMediaList.size else savedPreviousItems.size
                     BadgedBox(
                         badge = {
-                            if (activeTab.detectedMediaList.isNotEmpty()) {
+                            if (badgeCount > 0) {
                                 Badge(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = if (hasCurrentMedia) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                    contentColor = if (hasCurrentMedia) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondary,
                                 ) {
                                     Text(
-                                        text = activeTab.detectedMediaList.size.toString(),
+                                        text = badgeCount.toString(),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     )
                                 }
@@ -1355,8 +1372,16 @@ fun BrowserScreen(
                     ) {
                         ExtendedFloatingActionButton(
                             onClick = { showSnifferSheet = true },
-                            containerColor = if (activeTab.detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (activeTab.detectedMediaList.isNotEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerColor = when {
+                                hasCurrentMedia -> MaterialTheme.colorScheme.primaryContainer
+                                savedPreviousItems.isNotEmpty() -> MaterialTheme.colorScheme.secondaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = when {
+                                hasCurrentMedia -> MaterialTheme.colorScheme.onPrimaryContainer
+                                savedPreviousItems.isNotEmpty() -> MaterialTheme.colorScheme.onSecondaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.height(44.dp),
                             icon = {
@@ -1368,10 +1393,10 @@ fun BrowserScreen(
                             },
                             text = {
                                 Text(
-                                    text = if (activeTab.detectedMediaList.isNotEmpty()) {
-                                        stringResource(R.string.sniffer_media_found, activeTab.detectedMediaList.size)
-                                    } else {
-                                        stringResource(R.string.sniffer_sniff)
+                                    text = when {
+                                        hasCurrentMedia -> stringResource(R.string.sniffer_media_found, activeTab.detectedMediaList.size)
+                                        savedPreviousItems.isNotEmpty() -> stringResource(R.string.sniffer_filter_saved, savedPreviousItems.size)
+                                        else -> stringResource(R.string.sniffer_sniff)
                                     },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 )
@@ -1438,18 +1463,35 @@ fun BrowserScreen(
     }
 
     if (showSnifferSheet) {
+        val currentTabUrls = activeTab.detectedMediaList.map { it.url }.toSet()
+        val savedPreviousItems = cachedSnifferItems.filter {
+            it.timestamp < sessionStartMs && it.url !in currentTabUrls
+        }
         SnifferBottomSheet(
             items = activeTab.detectedMediaList,
+            savedItems = savedPreviousItems,
             onDismiss = { showSnifferSheet = false },
             onClearAll = {
                 activeTab.detectedMediaList.clear()
+                SnifferCacheRepository.clearAll()
+            },
+            onClearSaved = {
+                SnifferCacheRepository.clearOlderThan(sessionStartMs)
             },
             onDeleteItem = { item ->
                 activeTab.detectedMediaList.remove(item)
+                SnifferCacheRepository.removeItem(item.id, item.url)
+            },
+            onDeleteSavedItem = { item ->
+                SnifferCacheRepository.removeItem(item.id, item.url)
             },
             onRestoreItem = { index, item ->
                 val target = index.coerceIn(0, activeTab.detectedMediaList.size)
                 activeTab.detectedMediaList.add(target, item)
+                SnifferCacheRepository.upsertItem(item)
+            },
+            onRestoreSavedItem = { item ->
+                SnifferCacheRepository.upsertItem(item)
             },
             onMoveItem = { fromIndex, toIndex ->
                 val list = activeTab.detectedMediaList

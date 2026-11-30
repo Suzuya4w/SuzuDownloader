@@ -15,11 +15,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +63,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +81,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -114,41 +118,70 @@ import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import kotlinx.coroutines.launch
 
+private enum class SnifferFilter {
+    ALL,
+    CURRENT,
+    SAVED,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SnifferBottomSheet(
     items: List<SniffedMediaItem>,
+    savedItems: List<SniffedMediaItem> = emptyList(),
     onDismiss: () -> Unit,
     onDownload: (item: SniffedMediaItem, saveToVault: Boolean) -> Unit,
     onClearAll: () -> Unit,
+    onClearSaved: () -> Unit = {},
     onDeleteItem: (item: SniffedMediaItem) -> Unit = {},
+    onDeleteSavedItem: (item: SniffedMediaItem) -> Unit = {},
     onRestoreItem: ((index: Int, item: SniffedMediaItem) -> Unit)? = null,
+    onRestoreSavedItem: ((item: SniffedMediaItem) -> Unit)? = null,
     onMoveItem: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
     val queuedItems by StreamPlaylistRepository.playlist.collectAsState()
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var selectedFilter by remember { mutableStateOf(SnifferFilter.ALL) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var deletingIds by remember { mutableStateOf(setOf<String>()) }
+    val totalCount = items.size + savedItems.size
 
-    fun performDeleteItem(index: Int, item: SniffedMediaItem, withExitAnim: Boolean = false) {
+    LaunchedEffect(savedItems.isEmpty(), items.isEmpty()) {
+        if (savedItems.isEmpty() && selectedFilter == SnifferFilter.SAVED) {
+            selectedFilter = SnifferFilter.ALL
+        } else if (items.isEmpty() && selectedFilter == SnifferFilter.CURRENT) {
+            selectedFilter = SnifferFilter.ALL
+        }
+    }
+
+    fun performDeleteItem(
+        index: Int,
+        item: SniffedMediaItem,
+        isFromSaved: Boolean,
+        withExitAnim: Boolean = false,
+    ) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val deleteAction = {
+            if (isFromSaved) onDeleteSavedItem(item) else onDeleteItem(item)
+        }
         if (withExitAnim) {
             if (item.id in deletingIds) return
             deletingIds = deletingIds + item.id
             coroutineScope.launch {
                 kotlinx.coroutines.delay(220L)
-                onDeleteItem(item)
+                deleteAction()
                 deletingIds = deletingIds - item.id
             }
         } else {
-            onDeleteItem(item)
+            deleteAction()
         }
-        if (onRestoreItem != null) {
+        val canUndo = if (isFromSaved) onRestoreSavedItem != null else onRestoreItem != null
+        if (canUndo) {
             undoJob?.cancel()
             undoJob = coroutineScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
@@ -159,7 +192,11 @@ fun SnifferBottomSheet(
                         duration = SnackbarDuration.Short,
                     )
                     if (result == SnackbarResult.ActionPerformed) {
-                        onRestoreItem(index, item)
+                        if (isFromSaved) {
+                            onRestoreSavedItem?.invoke(item)
+                        } else {
+                            onRestoreItem?.invoke(index, item)
+                        }
                     }
                 }
                 // Otomatis hilang cepat dalam 3 detik agar tidak mengganggu tampilan
@@ -182,7 +219,7 @@ fun SnifferBottomSheet(
             },
             text = {
                 Text(
-                    text = stringResource(R.string.sniffer_confirm_clear_message, items.size),
+                    text = stringResource(R.string.sniffer_confirm_clear_message, totalCount),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -257,7 +294,7 @@ fun SnifferBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = stringResource(R.string.sniffer_detected_count, items.size),
+                                text = stringResource(R.string.sniffer_detected_count, totalCount),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -292,7 +329,7 @@ fun SnifferBottomSheet(
                             Spacer(modifier = Modifier.width(4.dp))
                         }
 
-                        if (items.isNotEmpty()) {
+                        if (totalCount > 0) {
                             IconButton(onClick = { showClearConfirmDialog = true }) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteSweep,
@@ -304,9 +341,52 @@ fun SnifferBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (savedItems.isNotEmpty() && totalCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = selectedFilter == SnifferFilter.ALL,
+                            onClick = { selectedFilter = SnifferFilter.ALL },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.sniffer_filter_all, totalCount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                        )
+                        if (items.isNotEmpty()) {
+                            FilterChip(
+                                selected = selectedFilter == SnifferFilter.CURRENT,
+                                onClick = { selectedFilter = SnifferFilter.CURRENT },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.sniffer_filter_current, items.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                },
+                            )
+                        }
+                        FilterChip(
+                            selected = selectedFilter == SnifferFilter.SAVED,
+                            onClick = { selectedFilter = SnifferFilter.SAVED },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.sniffer_filter_saved, savedItems.size),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                        )
+                    }
+                }
 
-                if (items.isEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (totalCount == 0) {
                     // Empty state
                     Column(
                         modifier = Modifier
@@ -339,7 +419,10 @@ fun SnifferBottomSheet(
                     var draggedItemKey by remember { mutableStateOf<String?>(null) }
                     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
                     val currentOnMoveItem by rememberUpdatedState(onMoveItem)
-                    val canReorder = onMoveItem != null && items.size > 1
+                    val canReorderCurrent = onMoveItem != null && items.size > 1
+                    val showSectionHeaders = savedItems.isNotEmpty()
+                    val showCurrentSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.CURRENT) && items.isNotEmpty()
+                    val showSavedSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.SAVED) && savedItems.isNotEmpty()
 
                     LazyColumn(
                         state = listState,
@@ -347,247 +430,126 @@ fun SnifferBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                            val isQueued = queuedItems.any { it.url == item.url }
-                            val isDragging = draggedItemKey == item.id
-                            val isDeleting = item.id in deletingIds
-
-                            fun handleVerticalDragStep(dragAmount: Float) {
-                                draggingOffsetY += dragAmount
-                                val visibleItems = listState.layoutInfo.visibleItemsInfo
-                                val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
-                                val currentIdx = currentInfo.index
-                                val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
-
-                                val targetInfo = if (draggingOffsetY > 0f) {
-                                    visibleItems.firstOrNull { info ->
-                                        info.index == currentIdx + 1 &&
-                                            draggedCenterY > info.offset + info.size / 2f
-                                    }
-                                } else if (draggingOffsetY < 0f) {
-                                    visibleItems.firstOrNull { info ->
-                                        info.index == currentIdx - 1 &&
-                                            draggedCenterY < info.offset + info.size / 2f
-                                    }
-                                } else null
-
-                                if (targetInfo != null) {
-                                    val targetIdx = targetInfo.index
-                                    val stepDelta = if (targetIdx > currentIdx) {
-                                        (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
-                                    } else {
-                                        targetInfo.offset - currentInfo.offset
-                                    }
-                                    currentOnMoveItem?.invoke(currentIdx, targetIdx)
-                                    draggingOffsetY -= stepDelta
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-
-                            @Suppress("DEPRECATION")
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = { value ->
-                                    if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        performDeleteItem(index, item, withExitAnim = false)
-                                        true
-                                    } else false
-                                },
-                                positionalThreshold = { totalDistance -> totalDistance * 0.65f },
-                            )
-
-                            val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-                            val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
-
-                            LaunchedEffect(isPastThreshold) {
-                                if (isPastThreshold) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                            }
-
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (isPastThreshold) 1.25f else if (isSwiping) 0.95f else 0.4f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessLow,
-                                ),
-                                label = "sniffer_trash_scale",
-                            )
-                            val iconRotation by animateFloatAsState(
-                                targetValue = if (isPastThreshold) -12f else 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                                label = "sniffer_trash_rot",
-                            )
-                            val iconAlpha by animateFloatAsState(
-                                targetValue = if (isSwiping) 1f else 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                                label = "sniffer_trash_alpha",
-                            )
-
-                            val cardScale by animateFloatAsState(
-                                targetValue = when {
-                                    isDragging -> 1.02f
-                                    isPastThreshold -> 0.90f
-                                    isSwiping -> 0.96f
-                                    else -> 1f
-                                },
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                                label = "sniffer_card_scale",
-                            )
-                            val cardCornerRadius by animateDpAsState(
-                                targetValue = if (isSwiping) 20.dp else 16.dp,
-                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                                label = "sniffer_card_corner",
-                            )
-
-                            val itemModifier = if (isDragging) {
-                                Modifier.zIndex(1f)
-                            } else {
-                                Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    fadeOutSpec = tween(220),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                            }
-
-                            val dragHandleModifier = if (canReorder) {
-                                Modifier.pointerInput(item.id) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        down.consume()
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        draggedItemKey = item.id
-                                        draggingOffsetY = 0f
-
-                                        val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                                            change.consume()
-                                            handleVerticalDragStep(overSlop)
-                                        }
-                                        if (drag != null) {
-                                            verticalDrag(drag.id) { change ->
-                                                val dragAmount = change.positionChange().y
-                                                change.consume()
-                                                handleVerticalDragStep(dragAmount)
-                                            }
-                                        }
-                                        draggedItemKey = null
-                                        draggingOffsetY = 0f
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
-
-                            val longPressCardDragModifier = if (canReorder) {
-                                Modifier.pointerInput(item.id) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            draggedItemKey = item.id
-                                            draggingOffsetY = 0f
-                                        },
-                                        onDragEnd = {
-                                            draggedItemKey = null
-                                            draggingOffsetY = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggedItemKey = null
-                                            draggingOffsetY = 0f
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            handleVerticalDragStep(dragAmount.y)
-                                        },
+                        if (showCurrentSection) {
+                            if (showSectionHeaders) {
+                                item(key = "header_current_session") {
+                                    Text(
+                                        text = stringResource(R.string.sniffer_section_current),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 2.dp),
                                     )
                                 }
-                            } else {
-                                Modifier
                             }
-
-                            AnimatedVisibility(
-                                visible = !isDeleting,
-                                modifier = itemModifier,
-                                exit = shrinkVertically(
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
-                                    targetOffsetX = { -it / 2 },
-                                    animationSpec = tween(220),
-                                ),
-                            ) {
-                                SwipeToDismissBox(
-                                    state = dismissState,
-                                    enableDismissFromStartToEnd = false,
-                                    enableDismissFromEndToStart = draggedItemKey == null,
-                                    backgroundContent = {
-                                        val color = if (isPastThreshold) {
-                                            MaterialTheme.colorScheme.errorContainer
-                                        } else if (isSwiping) {
-                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                            itemsIndexed(items, key = { _, item -> "cur_${item.id}" }) { index, item ->
+                                val itemKey = "cur_${item.id}"
+                                val isQueued = queuedItems.any { it.url == item.url }
+                                SnifferDismissibleItemRow(
+                                    item = item,
+                                    itemKey = itemKey,
+                                    listState = listState,
+                                    isQueued = isQueued,
+                                    canReorder = canReorderCurrent,
+                                    showSessionTag = showSectionHeaders,
+                                    isFromSavedSession = false,
+                                    draggedItemKey = draggedItemKey,
+                                    draggingOffsetY = draggingOffsetY,
+                                    isDeleting = item.id in deletingIds,
+                                    onDragStart = { key ->
+                                        draggedItemKey = key
+                                        draggingOffsetY = 0f
+                                    },
+                                    onDragDelta = { deltaY -> draggingOffsetY += deltaY },
+                                    onDragOffsetAdjust = { adj -> draggingOffsetY -= adj },
+                                    onDragEnd = {
+                                        draggedItemKey = null
+                                        draggingOffsetY = 0f
+                                    },
+                                    onMoveByKeys = { fromKey, toKey ->
+                                        val fromIdx = items.indexOfFirst { "cur_${it.id}" == fromKey }
+                                        val toIdx = items.indexOfFirst { "cur_${it.id}" == toKey }
+                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                            currentOnMoveItem?.invoke(fromIdx, toIdx)
+                                            true
                                         } else {
-                                            Color.Transparent
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(color)
-                                                .padding(horizontal = 20.dp),
-                                            contentAlignment = Alignment.CenterEnd,
-                                        ) {
-                                            if (isSwiping) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = stringResource(R.string.delete_history_item),
-                                                    tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
-                                                    modifier = Modifier.graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                        rotationZ = iconRotation
-                                                    },
-                                                )
-                                            }
+                                            false
                                         }
                                     },
+                                    onDeleteSwipe = {
+                                        performDeleteItem(index, item, isFromSaved = false, withExitAnim = false)
+                                    },
+                                    onDeleteButton = {
+                                        performDeleteItem(index, item, isFromSaved = false, withExitAnim = true)
+                                    },
+                                    onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                    onCopyUrl = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
+                                        Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                    },
+                                )
+                            }
+                        }
+
+                        if (showSavedSection) {
+                            item(key = "header_saved_session") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = if (showCurrentSection) 6.dp else 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Box(
-                                        modifier = longPressCardDragModifier.graphicsLayer {
-                                            translationY = if (isDragging) draggingOffsetY else 0f
-                                            scaleX = cardScale
-                                            scaleY = cardScale
-                                            clip = true
-                                            shape = RoundedCornerShape(cardCornerRadius)
-                                        }
+                                    Text(
+                                        text = stringResource(R.string.sniffer_section_saved),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = onClearSaved,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(28.dp),
                                     ) {
-                                        SniffedItemCard(
-                                            item = item,
-                                            isQueued = isQueued,
-                                            showDragHandle = canReorder,
-                                            dragHandleModifier = dragHandleModifier,
-                                            onDownload = { saveToVault ->
-                                                onDownload(item, saveToVault)
-                                            },
-                                            onCopyUrl = {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
-                                                Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
-                                            },
-                                            onDelete = {
-                                                performDeleteItem(index, item, withExitAnim = true)
-                                            },
+                                        Text(
+                                            text = stringResource(R.string.sniffer_clear_saved),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.error,
                                         )
                                     }
                                 }
+                            }
+                            itemsIndexed(savedItems, key = { _, item -> "sav_${item.id}" }) { index, item ->
+                                val itemKey = "sav_${item.id}"
+                                val isQueued = queuedItems.any { it.url == item.url }
+                                SnifferDismissibleItemRow(
+                                    item = item,
+                                    itemKey = itemKey,
+                                    listState = listState,
+                                    isQueued = isQueued,
+                                    canReorder = false,
+                                    showSessionTag = true,
+                                    isFromSavedSession = true,
+                                    draggedItemKey = draggedItemKey,
+                                    draggingOffsetY = draggingOffsetY,
+                                    isDeleting = item.id in deletingIds,
+                                    onDragStart = {},
+                                    onDragDelta = {},
+                                    onDragOffsetAdjust = {},
+                                    onDragEnd = {},
+                                    onMoveByKeys = { _, _ -> false },
+                                    onDeleteSwipe = {
+                                        performDeleteItem(index, item, isFromSaved = true, withExitAnim = false)
+                                    },
+                                    onDeleteButton = {
+                                        performDeleteItem(index, item, isFromSaved = true, withExitAnim = true)
+                                    },
+                                    onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                    onCopyUrl = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
+                                        Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                    },
+                                )
                             }
                         }
                     }
@@ -624,6 +586,259 @@ fun SnifferBottomSheet(
     }
 }
 
+@Composable
+private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleItemRow(
+    item: SniffedMediaItem,
+    itemKey: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    isQueued: Boolean,
+    canReorder: Boolean,
+    showSessionTag: Boolean,
+    isFromSavedSession: Boolean,
+    draggedItemKey: String?,
+    draggingOffsetY: Float,
+    isDeleting: Boolean,
+    onDragStart: (String) -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragOffsetAdjust: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onMoveByKeys: (fromKey: String, toKey: String) -> Boolean,
+    onDeleteSwipe: () -> Unit,
+    onDeleteButton: () -> Unit,
+    onDownload: (saveToVault: Boolean) -> Unit,
+    onCopyUrl: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val isDragging = draggedItemKey == itemKey
+    val currentDraggingOffsetY by rememberUpdatedState(draggingOffsetY)
+
+    fun handleVerticalDragStep(dragAmount: Float) {
+        onDragDelta(dragAmount)
+        val totalOffsetY = currentDraggingOffsetY + dragAmount
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val currentInfo = visibleItems.firstOrNull { it.key == itemKey } ?: return
+        val currentIdx = currentInfo.index
+        val draggedCenterY = currentInfo.offset + totalOffsetY + currentInfo.size / 2f
+
+        val targetInfo = if (totalOffsetY > 0f) {
+            visibleItems.firstOrNull { info ->
+                info.index == currentIdx + 1 &&
+                    draggedCenterY > info.offset + info.size / 2f
+            }
+        } else if (totalOffsetY < 0f) {
+            visibleItems.firstOrNull { info ->
+                info.index == currentIdx - 1 &&
+                    draggedCenterY < info.offset + info.size / 2f
+            }
+        } else null
+
+        if (targetInfo != null) {
+            val targetKey = targetInfo.key as? String ?: return
+            if (onMoveByKeys(itemKey, targetKey)) {
+                val targetIdx = targetInfo.index
+                val stepDelta = if (targetIdx > currentIdx) {
+                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                } else {
+                    targetInfo.offset - currentInfo.offset
+                }
+                onDragOffsetAdjust(stepDelta.toFloat())
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onDeleteSwipe()
+                true
+            } else false
+        },
+        positionalThreshold = { totalDistance -> totalDistance * 0.65f },
+    )
+
+    val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+    val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+
+    LaunchedEffect(isPastThreshold) {
+        if (isPastThreshold) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (isPastThreshold) 1.25f else if (isSwiping) 0.95f else 0.4f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "sniffer_trash_scale",
+    )
+    val iconRotation by animateFloatAsState(
+        targetValue = if (isPastThreshold) -12f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "sniffer_trash_rot",
+    )
+    val iconAlpha by animateFloatAsState(
+        targetValue = if (isSwiping) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "sniffer_trash_alpha",
+    )
+
+    val cardScale by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 1.02f
+            isPastThreshold -> 0.90f
+            isSwiping -> 0.96f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "sniffer_card_scale",
+    )
+    val cardCornerRadius by animateDpAsState(
+        targetValue = if (isSwiping) 20.dp else 16.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "sniffer_card_corner",
+    )
+
+    val itemModifier = if (isDragging) {
+        Modifier.zIndex(1f)
+    } else {
+        Modifier.animateItem(
+            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            fadeOutSpec = tween(220),
+            placementSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+
+    val dragHandleModifier = if (canReorder) {
+        Modifier.pointerInput(itemKey) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onDragStart(itemKey)
+
+                val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                    change.consume()
+                    handleVerticalDragStep(overSlop)
+                }
+                if (drag != null) {
+                    verticalDrag(drag.id) { change ->
+                        val dragAmount = change.positionChange().y
+                        change.consume()
+                        handleVerticalDragStep(dragAmount)
+                    }
+                }
+                onDragEnd()
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    val longPressCardDragModifier = if (canReorder) {
+        Modifier.pointerInput(itemKey) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onDragStart(itemKey)
+                },
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragEnd,
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    handleVerticalDragStep(dragAmount.y)
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    AnimatedVisibility(
+        visible = !isDeleting,
+        modifier = itemModifier,
+        exit = shrinkVertically(
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+        ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
+            targetOffsetX = { -it / 2 },
+            animationSpec = tween(220),
+        ),
+    ) {
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = false,
+            enableDismissFromEndToStart = draggedItemKey == null,
+            backgroundContent = {
+                val color = if (isPastThreshold) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else if (isSwiping) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                } else {
+                    Color.Transparent
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(color)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    if (isSwiping) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = stringResource(R.string.delete_history_item),
+                            tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                                rotationZ = iconRotation
+                            },
+                        )
+                    }
+                }
+            },
+        ) {
+            Box(
+                modifier = longPressCardDragModifier.graphicsLayer {
+                    translationY = if (isDragging) draggingOffsetY else 0f
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    clip = true
+                    shape = RoundedCornerShape(cardCornerRadius)
+                }
+            ) {
+                SniffedItemCard(
+                    item = item,
+                    isQueued = isQueued,
+                    showDragHandle = canReorder,
+                    dragHandleModifier = dragHandleModifier,
+                    showSessionTag = showSessionTag,
+                    isFromSavedSession = isFromSavedSession,
+                    onDownload = onDownload,
+                    onCopyUrl = onCopyUrl,
+                    onDelete = onDeleteButton,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SniffedItemCard(
@@ -631,6 +846,8 @@ private fun SniffedItemCard(
     isQueued: Boolean = false,
     showDragHandle: Boolean = false,
     dragHandleModifier: Modifier = Modifier,
+    showSessionTag: Boolean = false,
+    isFromSavedSession: Boolean = false,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
@@ -778,7 +995,44 @@ private fun SniffedItemCard(
                                 }
                             }
 
-                            // Badge 4: Status Memindai Metadata
+                            // Badge 4: Penanda Sesi (Baru vs Tersimpan + umur)
+                            if (isFromSavedSession) {
+                                val ageMinutes = ((System.currentTimeMillis() - item.timestamp).coerceAtLeast(0L) / 60_000L).toInt()
+                                val ageLabel = when {
+                                    ageMinutes < 1 -> stringResource(R.string.sniffer_badge_saved_just_now)
+                                    ageMinutes < 60 -> stringResource(R.string.sniffer_badge_saved_minutes, ageMinutes)
+                                    else -> stringResource(R.string.sniffer_badge_saved_hours, (ageMinutes / 60).coerceAtLeast(1))
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        text = ageLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            } else if (showSessionTag) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sniffer_badge_new),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+
+                            // Badge 5: Status Memindai Metadata
                             if (item.isResolvingMetadata) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),

@@ -330,6 +330,7 @@ fun HomeScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var isShowingWatchQueueSheet by remember { mutableStateOf(false) }
+    var showClearWatchQueueConfirmDialog by remember { mutableStateOf(false) }
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -921,7 +922,7 @@ fun HomeScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        StreamPlaylistRepository.clearPlaylist()
+                                        showClearWatchQueueConfirmDialog = true
                                     },
                                     modifier = Modifier.size(32.dp),
                                 ) {
@@ -2166,6 +2167,52 @@ fun HomeScreen(
     if (isShowingWatchQueueSheet) {
         WatchQueueBottomSheet(
             onDismissRequest = { isShowingWatchQueueSheet = false },
+        )
+    }
+
+    if (showClearWatchQueueConfirmDialog) {
+        val queueCount = StreamPlaylistRepository.size()
+        AlertDialog(
+            onDismissRequest = { showClearWatchQueueConfirmDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.watch_queue_confirm_clear_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.watch_queue_confirm_clear_message, queueCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        StreamPlaylistRepository.clearPlaylist()
+                        showClearWatchQueueConfirmDialog = false
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.watch_queue_clear),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(stringResource(R.string.watch_queue_confirm_clear_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearWatchQueueConfirmDialog = false },
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 }

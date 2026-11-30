@@ -665,4 +665,14 @@
     <string name="account_threads">Threads</string>
     <string name="account_threads_connected">Connected (Session cookies active for restricted posts)</string>
     <string name="account_threads_not_connected">Not connected (Optional: login for restricted posts)</string>
+    <string name="sniffer_filter_all">All (%1$d)</string>
+    <string name="sniffer_filter_current">This Session (%1$d)</string>
+    <string name="sniffer_filter_saved">Saved (%1$d)</string>
+    <string name="sniffer_section_current">This Session</string>
+    <string name="sniffer_section_saved">Previous Session (Saved)</string>
+    <string name="sniffer_badge_new">New</string>
+    <string name="sniffer_badge_saved_just_now">Saved · Just now</string>
+    <string name="sniffer_badge_saved_minutes">Saved · %1$dm ago</string>
+    <string name="sniffer_badge_saved_hours">Saved · %1$dh ago</string>
+    <string name="sniffer_clear_saved">Clear Old</string>
 </resources>
