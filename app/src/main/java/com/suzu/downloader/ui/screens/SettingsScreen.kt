@@ -1267,7 +1267,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = customInputText,
                                 onValueChange = { newText ->
-                                    if (newText.all { it.isDigit() } && newText.length <= 4) {
+                                    if (newText.all { it in '0'..'9' } && newText.length <= 3) {
                                         customInputText = newText
                                     }
                                 },

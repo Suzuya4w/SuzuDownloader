@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Replay30
@@ -514,6 +516,10 @@ fun VideoPlayerSlide(
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isControlsVisible by remember { mutableStateOf(true) }
+    val controlsVisibleState = remember { MutableTransitionState(true) }
+    LaunchedEffect(isControlsVisible) {
+        controlsVisibleState.targetState = isControlsVisible
+    }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
 
@@ -690,11 +696,14 @@ fun VideoPlayerSlide(
 
     var isBoostDisabledState by remember { mutableStateOf(false) }
 
-    // Thread-Safe Buffer Tracking: update AtomicLong setiap 500ms dari Main Thread
+        // Thread-Safe Buffer Tracking: update AtomicLong setiap 500ms dari Main Thread
     LaunchedEffect(exoPlayer) {
         while (true) {
             val buf = exoPlayer.totalBufferedDuration.coerceAtLeast(0L)
             bufferedDurationMs.set(buf)
+            if (isBuffering && (exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_READY)) {
+                isBuffering = false
+            }
             if (dataSourceFactory?.isBoostDisabled?.get() == true && !isBoostDisabledState) {
                 isBoostDisabledState = true
             }
@@ -719,11 +728,13 @@ fun VideoPlayerSlide(
                 if (playing) {
                     playbackErrorMessage = null
                     isBuffering = false
+                } else if (exoPlayer.playbackState == Player.STATE_BUFFERING) {
+                    isBuffering = true
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
-                isBuffering = (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE)
                 isPlaying = exoPlayer.isPlaying
+                isBuffering = !isPlaying && (state == Player.STATE_BUFFERING || (state == Player.STATE_IDLE && exoPlayer.playWhenReady))
                 if (state == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     currentTracks = exoPlayer.currentTracks
@@ -783,7 +794,13 @@ fun VideoPlayerSlide(
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 hasRenderedFirstFrame = false
-                isBuffering = true
+                val state = exoPlayer.playbackState
+                val playingNow = exoPlayer.isPlaying
+                isPlaying = playingNow
+                isBuffering = !playingNow && (state == Player.STATE_BUFFERING || (state == Player.STATE_IDLE && exoPlayer.playWhenReady))
+                if (state == Player.STATE_READY) {
+                    playbackErrorMessage = null
+                }
                 val newIndex = exoPlayer.currentMediaItemIndex
                 if (newIndex in slides.indices) {
                     currentSlideIndex = newIndex
@@ -850,8 +867,23 @@ fun VideoPlayerSlide(
         }
     }
 
-    LaunchedEffect(isControlsVisible, isPlaying, isDraggingSlider) {
-        if (isControlsVisible && isPlaying && !isDraggingSlider && !isInPiP) {
+    val seekByDelta: (Long) -> Unit = { deltaMs ->
+        val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
+        val rawTarget = exoPlayer.currentPosition + deltaMs
+        val targetPos = if (deltaMs < 0L) {
+            rawTarget.coerceAtLeast(0L)
+        } else if (maxPos > 0L) {
+            rawTarget.coerceAtMost(maxPos)
+        } else {
+            rawTarget.coerceAtLeast(0L)
+        }
+        exoPlayer.setSeekParameters(SeekParameters.EXACT)
+        exoPlayer.seekTo(targetPos)
+        currentPositionMs = targetPos
+    }
+
+    LaunchedEffect(isControlsVisible, isPlaying, isBuffering, isDraggingSlider) {
+        if (isControlsVisible && isPlaying && !isBuffering && !isDraggingSlider && !isInPiP) {
             delay(3500)
             isControlsVisible = false
         }
@@ -949,15 +981,10 @@ fun VideoPlayerSlide(
                             } else {
                                 val isLeft = offset.x < size.width / 2
                                 if (isLeft) {
-                                    val newPos = (exoPlayer.currentPosition - skipDurationMs).coerceAtLeast(0L)
-                                    exoPlayer.seekTo(newPos)
-                                    currentPositionMs = newPos
+                                    seekByDelta(-skipDurationMs)
                                     doubleTapSeekBackward = true
                                 } else {
-                                    val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-                                    val newPos = (exoPlayer.currentPosition + skipDurationMs).coerceAtMost(maxPos)
-                                    exoPlayer.seekTo(newPos)
-                                    currentPositionMs = newPos
+                                    seekByDelta(skipDurationMs)
                                     doubleTapSeekForward = true
                                 }
                             }
@@ -1093,12 +1120,13 @@ fun VideoPlayerSlide(
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val replayIcon = when (skipSeconds) {
-                        5 -> Icons.Default.Replay5
-                        30 -> Icons.Default.Replay30
-                        else -> Icons.Default.Replay10
-                    }
-                    Icon(imageVector = replayIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    SkipSeekIcon(
+                        seconds = skipSeconds,
+                        isForward = false,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
+                    )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("-$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
                 }
@@ -1119,23 +1147,25 @@ fun VideoPlayerSlide(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("+$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.width(4.dp))
-                    val forwardIcon = when (skipSeconds) {
-                        5 -> Icons.Default.Forward5
-                        30 -> Icons.Default.Forward30
-                        else -> Icons.Default.Forward10
-                    }
-                    Icon(imageVector = forwardIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    SkipSeekIcon(
+                        seconds = skipSeconds,
+                        isForward = true,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
+                    )
                 }
             }
         }
 
-        // Buffering Indicator (ditampilkan saat kontrol tersembunyi, plus label progres untuk rolling RAR)
+        // Buffering Indicator (hanya tampil setelah kontrol benar-benar selesai fade-out agar tidak double spinner)
+        val isControlsFullyHidden = !controlsVisibleState.currentState && !controlsVisibleState.targetState
         if (isBuffering && playbackErrorMessage == null && !isInPiP) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (!isControlsVisible) {
+                if (isControlsFullyHidden) {
                     Box(
                         modifier = Modifier
                             .size(64.dp)
@@ -1192,7 +1222,7 @@ fun VideoPlayerSlide(
         // Overlay controls
         if (!isInPiP) {
             AnimatedVisibility(
-                visible = isControlsVisible,
+                visibleState = controlsVisibleState,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize(),
@@ -1509,22 +1539,14 @@ fun VideoPlayerSlide(
                         }
 
                         IconButton(
-                            onClick = {
-                                val newPos = (exoPlayer.currentPosition - skipDurationMs).coerceAtLeast(0L)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                            },
+                            onClick = { seekByDelta(-skipDurationMs) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                         ) {
-                            val replayIcon = when (skipSeconds) {
-                                5 -> Icons.Default.Replay5
-                                30 -> Icons.Default.Replay30
-                                else -> Icons.Default.Replay10
-                            }
-                            Icon(
-                                imageVector = replayIcon,
+                            SkipSeekIcon(
+                                seconds = skipSeconds,
+                                isForward = false,
                                 contentDescription = stringResource(R.string.player_rewind_seconds, skipSeconds),
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
@@ -1563,23 +1585,14 @@ fun VideoPlayerSlide(
                         }
 
                         IconButton(
-                            onClick = {
-                                val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-                                val newPos = (exoPlayer.currentPosition + skipDurationMs).coerceAtMost(maxPos)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                            },
+                            onClick = { seekByDelta(skipDurationMs) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                         ) {
-                            val forwardIcon = when (skipSeconds) {
-                                5 -> Icons.Default.Forward5
-                                30 -> Icons.Default.Forward30
-                                else -> Icons.Default.Forward10
-                            }
-                            Icon(
-                                imageVector = forwardIcon,
+                            SkipSeekIcon(
+                                seconds = skipSeconds,
+                                isForward = true,
                                 contentDescription = stringResource(R.string.player_forward_seconds, skipSeconds),
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
@@ -1667,6 +1680,7 @@ fun VideoPlayerSlide(
                                 sliderPositionMs = newVal
                             },
                             onValueChangeFinished = {
+                                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                                 exoPlayer.seekTo(sliderPositionMs.toLong())
                                 currentPositionMs = sliderPositionMs.toLong()
                                 isDraggingSlider = false
@@ -2681,13 +2695,9 @@ fun AudioPlayerSlide(
                     .size(48.dp)
                     .background(Color.White.copy(alpha = 0.1f), CircleShape),
             ) {
-                val replayIcon = when (audioSkipSec) {
-                    5 -> Icons.Default.Replay5
-                    30 -> Icons.Default.Replay30
-                    else -> Icons.Default.Replay10
-                }
-                Icon(
-                    imageVector = replayIcon,
+                SkipSeekIcon(
+                    seconds = audioSkipSec,
+                    isForward = false,
                     contentDescription = stringResource(R.string.player_rewind_seconds, audioSkipSec),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
@@ -2731,7 +2741,8 @@ fun AudioPlayerSlide(
                 onClick = {
                     PlaybackService.activePlayer?.let { player ->
                         val maxPos = if (durationMs > 0) durationMs else player.duration
-                        val newPos = (player.currentPosition + audioSkipMs).coerceAtMost(maxPos)
+                        val rawTarget = player.currentPosition + audioSkipMs
+                        val newPos = if (maxPos > 0L) rawTarget.coerceAtMost(maxPos) else rawTarget.coerceAtLeast(0L)
                         player.seekTo(newPos)
                         currentPositionMs = newPos
                     }
@@ -2740,13 +2751,9 @@ fun AudioPlayerSlide(
                     .size(48.dp)
                     .background(Color.White.copy(alpha = 0.1f), CircleShape),
             ) {
-                val forwardIcon = when (audioSkipSec) {
-                    5 -> Icons.Default.Forward5
-                    30 -> Icons.Default.Forward30
-                    else -> Icons.Default.Forward10
-                }
-                Icon(
-                    imageVector = forwardIcon,
+                SkipSeekIcon(
+                    seconds = audioSkipSec,
+                    isForward = true,
                     contentDescription = stringResource(R.string.player_forward_seconds, audioSkipSec),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
@@ -3010,7 +3017,7 @@ private fun PlayerSkipDurationDialog(
                         OutlinedTextField(
                             value = customInputText,
                             onValueChange = { newText ->
-                                if (newText.all { it.isDigit() } && newText.length <= 4) {
+                                if (newText.all { it in '0'..'9' } && newText.length <= 3) {
                                     customInputText = newText
                                 }
                             },
@@ -3042,6 +3049,62 @@ private fun PlayerSkipDurationDialog(
             }
         },
     )
+}
+
+@Composable
+private fun SkipSeekIcon(
+    seconds: Int,
+    isForward: Boolean,
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    when (seconds) {
+        5 -> Icon(
+            imageVector = if (isForward) Icons.Default.Forward5 else Icons.Default.Replay5,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier,
+        )
+        10 -> Icon(
+            imageVector = if (isForward) Icons.Default.Forward10 else Icons.Default.Replay10,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier,
+        )
+        30 -> Icon(
+            imageVector = if (isForward) Icons.Default.Forward30 else Icons.Default.Replay30,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier,
+        )
+        else -> Box(
+            modifier = modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Replay,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isForward) Modifier.graphicsLayer(scaleX = -1f) else Modifier),
+            )
+            Text(
+                text = seconds.toString(),
+                color = tint,
+                fontSize = when {
+                    seconds >= 100 -> 7.sp
+                    seconds >= 10 -> 8.5.sp
+                    else -> 9.5.sp
+                },
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+    }
 }
 
 @Composable
