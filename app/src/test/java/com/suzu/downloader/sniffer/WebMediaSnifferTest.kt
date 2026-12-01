@@ -209,4 +209,83 @@ class WebMediaSnifferTest {
             )
         )
     }
+
+    @Test
+    fun parseHlsMasterVariants_resolvesAndSortsDescending() {
+        val master = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+            360p/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080
+            1080p/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+            https://cdn.example.com/alt/720p.m3u8
+        """.trimIndent()
+
+        val (bestQuality, variants) = SnifferMetadataResolver.parseHlsMasterVariants(
+            masterUrl = "https://cdn.example.com/hls/master.m3u8",
+            playlistBody = master,
+        )
+
+        assertEquals("1080p FHD", bestQuality)
+        assertEquals(3, variants.size)
+        assertEquals("1080p FHD", variants[0].label)
+        assertEquals("https://cdn.example.com/hls/1080p/index.m3u8", variants[0].url)
+        assertEquals("720p HD", variants[1].label)
+        assertEquals("https://cdn.example.com/alt/720p.m3u8", variants[1].url)
+        assertEquals("360p", variants[2].label)
+    }
+
+    @Test
+    fun filterAndSortSnifferItems_filtersByTypeAndQueryAndSortsBySize() {
+        val vid = SniffedMediaItem(
+            id = "1",
+            url = "https://example.com/movie.mp4",
+            title = "Movie Trailer",
+            pageUrl = "https://example.com",
+            isVideo = true,
+            sizeBytes = 10_000_000L,
+        )
+        val hls = SniffedMediaItem(
+            id = "2",
+            url = "https://example.com/stream.m3u8",
+            title = "Live Stream",
+            pageUrl = "https://example.com",
+            isHls = true,
+            isVideo = true,
+            sizeBytes = 50_000_000L,
+        )
+        val aud = SniffedMediaItem(
+            id = "3",
+            url = "https://example.com/song.mp3",
+            title = "Soundtrack",
+            pageUrl = "https://example.com",
+            isVideo = false,
+            sizeBytes = 5_000_000L,
+        )
+
+        val streamOnly = com.suzu.downloader.ui.browser.filterAndSortSnifferItems(
+            source = listOf(vid, hls, aud),
+            query = "",
+            typeFilter = com.suzu.downloader.ui.browser.SnifferMediaTypeFilter.STREAM,
+            sortOrder = com.suzu.downloader.ui.browser.SnifferSortOrder.DEFAULT,
+        )
+        assertEquals(listOf("2"), streamOnly.map { it.id })
+
+        val largestFirst = com.suzu.downloader.ui.browser.filterAndSortSnifferItems(
+            source = listOf(vid, hls, aud),
+            query = "",
+            typeFilter = com.suzu.downloader.ui.browser.SnifferMediaTypeFilter.ALL,
+            sortOrder = com.suzu.downloader.ui.browser.SnifferSortOrder.LARGEST,
+        )
+        assertEquals(listOf("2", "1", "3"), largestFirst.map { it.id })
+
+        val searchQuery = com.suzu.downloader.ui.browser.filterAndSortSnifferItems(
+            source = listOf(vid, hls, aud),
+            query = "soundtrack",
+            typeFilter = com.suzu.downloader.ui.browser.SnifferMediaTypeFilter.ALL,
+            sortOrder = com.suzu.downloader.ui.browser.SnifferSortOrder.DEFAULT,
+        )
+        assertEquals(listOf("3"), searchQuery.map { it.id })
+    }
 }

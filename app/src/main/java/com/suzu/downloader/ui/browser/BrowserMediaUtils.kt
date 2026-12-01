@@ -3,6 +3,7 @@ package com.suzu.downloader.ui.browser
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsClient
@@ -10,9 +11,35 @@ import androidx.browser.customtabs.CustomTabsIntent
 import com.suzu.downloader.R
 import com.suzu.downloader.adblock.BraveAdblockManager
 import com.suzu.downloader.scraper.DirectLinkScraper
+import org.json.JSONObject
 import java.net.URI
 
 internal object BrowserMediaUtils {
+
+    fun collectSessionHeaders(
+        targetUrl: String,
+        pageUrl: String,
+        userAgent: String?,
+    ): Map<String, String> {
+        val headersMap = mutableMapOf<String, String>()
+        if (!userAgent.isNullOrBlank()) headersMap["User-Agent"] = userAgent
+        if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
+        try {
+            val cm = CookieManager.getInstance()
+            val cookies = cm.getCookie(targetUrl) ?: cm.getCookie(pageUrl)
+            if (!cookies.isNullOrBlank()) {
+                headersMap["Cookie"] = cookies
+            }
+        } catch (_: Exception) {}
+        return headersMap
+    }
+
+    fun headersToJson(headers: Map<String, String>): String {
+        if (headers.isEmpty()) return "{}"
+        return JSONObject().apply {
+            headers.forEach { (k, v) -> put(k, v) }
+        }.toString()
+    }
 
     fun openInCustomTabsOrExternal(context: Context, url: String) {
         try {

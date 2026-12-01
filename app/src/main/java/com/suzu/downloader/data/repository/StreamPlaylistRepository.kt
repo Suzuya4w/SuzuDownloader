@@ -82,6 +82,7 @@ object StreamPlaylistRepository {
                         quality = obj.optString("quality").takeIf { it.isNotBlank() },
                         durationMs = if (obj.has("durationMs")) obj.optLong("durationMs") else null,
                         thumbnailUri = obj.optString("thumbnailUri").takeIf { it.isNotBlank() },
+                        selectedVariantUrl = obj.optString("selectedVariantUrl").takeIf { it.isNotBlank() },
                     )
                 )
             }
@@ -112,6 +113,7 @@ object StreamPlaylistRepository {
                     item.quality?.let { put("quality", it) }
                     item.durationMs?.let { put("durationMs", it) }
                     item.thumbnailUri?.let { put("thumbnailUri", it) }
+                    item.selectedVariantUrl?.let { put("selectedVariantUrl", it) }
                 }
                 jsonArray.put(obj)
             }
@@ -160,6 +162,8 @@ object StreamPlaylistRepository {
             quality = updated.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
             durationMs = updated.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
             thumbnailUri = updated.thumbnailUri?.takeIf { it.isNotBlank() } ?: existing.thumbnailUri,
+            hlsVariants = updated.hlsVariants.ifEmpty { existing.hlsVariants },
+            selectedVariantUrl = updated.selectedVariantUrl ?: existing.selectedVariantUrl,
             isResolvingMetadata = false,
         )
         if (merged == existing) return false
@@ -171,14 +175,17 @@ object StreamPlaylistRepository {
     }
 
     @Synchronized
-    fun addItems(items: List<SniffedMediaItem>) {
+    fun addItems(items: List<SniffedMediaItem>): Int {
         val current = _playlist.value
-        val existingUrls = current.map { it.url }.toSet()
-        val toAdd = items.filter { it.url !in existingUrls }
+        val existingUrls = current.map { it.effectiveMediaUrl }.toSet() + current.map { it.url }.toSet()
+        val toAdd = items.map { it.copy(isResolvingMetadata = false) }
+            .filter { it.effectiveMediaUrl !in existingUrls && it.url !in existingUrls }
+            .distinctBy { it.effectiveMediaUrl }
         if (toAdd.isNotEmpty()) {
             _playlist.value = current + toAdd
             savePersistedPlaylist()
         }
+        return toAdd.size
     }
 
     @Synchronized

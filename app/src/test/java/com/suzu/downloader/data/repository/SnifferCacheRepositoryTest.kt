@@ -1,5 +1,6 @@
 package com.suzu.downloader.data.repository
 
+import com.suzu.downloader.sniffer.HlsVariantOption
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,5 +87,34 @@ class SnifferCacheRepositoryTest {
         assertEquals(1_440_000L, restored.durationMs)
         assertEquals("https://example.com/watch/a", restored.headers["Referer"])
         assertTrue(restored.isHls)
+    }
+
+    @Test
+    fun serializeAndParseRoundTrip_preservesHlsVariantsSelectedVariantAndStatusCode() {
+        val variants = listOf(
+            HlsVariantOption("1080p FHD", "https://cdn.example.com/1080p.m3u8", 5_000_000L),
+            HlsVariantOption("720p HD", "https://cdn.example.com/720p.m3u8", 2_500_000L),
+        )
+        val items = listOf(
+            makeItem("v", "https://cdn.example.com/master.m3u8", 123_456_789L)
+                .copy(
+                    hlsVariants = variants,
+                    selectedVariantUrl = "https://cdn.example.com/720p.m3u8",
+                    httpStatusCode = 403,
+                )
+        )
+
+        val json = SnifferCacheRepository.serializeToJson(items)
+        val parsed = SnifferCacheRepository.parseFromJson(json)
+
+        assertEquals(1, parsed.size)
+        val restored = parsed.first()
+        assertEquals(2, restored.hlsVariants.size)
+        assertEquals("720p HD", restored.hlsVariants[1].label)
+        assertEquals("https://cdn.example.com/720p.m3u8", restored.selectedVariantUrl)
+        assertEquals("https://cdn.example.com/720p.m3u8", restored.effectiveMediaUrl)
+        assertEquals("720p HD", restored.effectiveQuality)
+        assertEquals(403, restored.httpStatusCode)
+        assertTrue(restored.isLinkExpired)
     }
 }

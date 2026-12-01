@@ -199,12 +199,13 @@ class MainActivity : FragmentActivity() {
     }
 
     fun openOnlineStreamInViewer(item: SniffedMediaItem) {
+        val streamUrl = item.effectiveMediaUrl
         val hMap = DualNetworkDataSourceFactory.parseHeadersJson(item.headersJson)
-        val headersMap = if (hMap.isNotEmpty()) mapOf(item.url to hMap) else emptyMap()
+        val headersMap = if (hMap.isNotEmpty()) mapOf(streamUrl to hMap) else emptyMap()
         val slide = MediaSlide(
             id = item.id.hashCode().toLong(),
             fileName = item.title,
-            mediaUri = item.url,
+            mediaUri = streamUrl,
             isVideo = item.isVideo,
             thumbnailUri = item.thumbnailUri,
             platform = item.displayExt,
@@ -227,14 +228,15 @@ class MainActivity : FragmentActivity() {
         if (playlist.isEmpty()) return
         val headersMap = mutableMapOf<String, Map<String, String>>()
         val slideList = playlist.map { sniffed ->
+            val streamUrl = sniffed.effectiveMediaUrl
             val hMap = DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
             if (hMap.isNotEmpty()) {
-                headersMap[sniffed.url] = hMap
+                headersMap[streamUrl] = hMap
             }
             MediaSlide(
                 id = sniffed.id.hashCode().toLong(),
                 fileName = sniffed.title,
-                mediaUri = sniffed.url,
+                mediaUri = streamUrl,
                 isVideo = sniffed.isVideo,
                 thumbnailUri = sniffed.thumbnailUri,
                 platform = sniffed.displayExt,

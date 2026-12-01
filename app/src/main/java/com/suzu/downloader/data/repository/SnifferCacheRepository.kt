@@ -2,6 +2,7 @@ package com.suzu.downloader.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.suzu.downloader.sniffer.HlsVariantOption
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -163,6 +164,9 @@ object SnifferCacheRepository {
                 quality = sanitized.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
                 durationMs = sanitized.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
                 thumbnailUri = sanitized.thumbnailUri?.takeIf { it.isNotBlank() } ?: existing.thumbnailUri,
+                hlsVariants = sanitized.hlsVariants.ifEmpty { existing.hlsVariants },
+                selectedVariantUrl = sanitized.selectedVariantUrl ?: existing.selectedVariantUrl,
+                httpStatusCode = sanitized.httpStatusCode ?: existing.httpStatusCode,
                 timestamp = maxOf(sanitized.timestamp, existing.timestamp),
             )
         } else {
@@ -190,6 +194,21 @@ object SnifferCacheRepository {
                 item.quality?.let { put("quality", it) }
                 item.durationMs?.let { put("durationMs", it) }
                 item.thumbnailUri?.let { put("thumbnailUri", it) }
+                item.selectedVariantUrl?.let { put("selectedVariantUrl", it) }
+                item.httpStatusCode?.let { put("httpStatusCode", it) }
+                if (item.hlsVariants.isNotEmpty()) {
+                    val vArr = JSONArray()
+                    item.hlsVariants.forEach { v ->
+                        vArr.put(
+                            JSONObject().apply {
+                                put("label", v.label)
+                                put("url", v.url)
+                                put("bandwidth", v.bandwidth)
+                            }
+                        )
+                    }
+                    put("hlsVariants", vArr)
+                }
             }
             jsonArray.put(obj)
         }
@@ -219,6 +238,24 @@ object SnifferCacheRepository {
                 }
             }
 
+            val variants = mutableListOf<HlsVariantOption>()
+            val vArr = obj.optJSONArray("hlsVariants")
+            if (vArr != null) {
+                for (j in 0 until vArr.length()) {
+                    val vObj = vArr.optJSONObject(j) ?: continue
+                    val vUrl = vObj.optString("url")
+                    if (vUrl.isNotBlank()) {
+                        variants.add(
+                            HlsVariantOption(
+                                label = vObj.optString("label", "Stream"),
+                                url = vUrl,
+                                bandwidth = vObj.optLong("bandwidth", 0L),
+                            )
+                        )
+                    }
+                }
+            }
+
             restored.add(
                 SniffedMediaItem(
                     id = obj.optString("id", java.util.UUID.randomUUID().toString()),
@@ -236,6 +273,9 @@ object SnifferCacheRepository {
                     durationMs = if (obj.has("durationMs")) obj.optLong("durationMs") else null,
                     thumbnailUri = obj.optString("thumbnailUri").takeIf { it.isNotBlank() },
                     isResolvingMetadata = false,
+                    hlsVariants = variants,
+                    selectedVariantUrl = obj.optString("selectedVariantUrl").takeIf { it.isNotBlank() },
+                    httpStatusCode = if (obj.has("httpStatusCode")) obj.optInt("httpStatusCode") else null,
                 )
             )
         }

@@ -95,7 +95,7 @@ class MediaViewerActivity : ComponentActivity() {
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, item.id.hashCode().toLong())
                 putExtra(EXTRA_FILE_NAME, item.title)
-                putExtra(EXTRA_MEDIA_URI, item.url)
+                putExtra(EXTRA_MEDIA_URI, item.effectiveMediaUrl)
                 putExtra(EXTRA_IS_VIDEO, item.isVideo)
                 putExtra(EXTRA_SOURCE_PLATFORM, item.displayExt)
                 putExtra(EXTRA_SOURCE_URL, item.pageUrl)
@@ -121,7 +121,7 @@ class MediaViewerActivity : ComponentActivity() {
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, initialItem.id.hashCode().toLong())
                 putExtra(EXTRA_FILE_NAME, initialItem.title)
-                putExtra(EXTRA_MEDIA_URI, initialItem.url)
+                putExtra(EXTRA_MEDIA_URI, initialItem.effectiveMediaUrl)
                 putExtra(EXTRA_IS_VIDEO, initialItem.isVideo)
                 putExtra(EXTRA_SOURCE_PLATFORM, initialItem.displayExt)
                 putExtra(EXTRA_SOURCE_URL, initialItem.pageUrl)
@@ -257,14 +257,15 @@ class MediaViewerActivity : ComponentActivity() {
             val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
             if (playlist.isNotEmpty()) {
                 val slideList = playlist.map { sniffed ->
+                    val streamUrl = sniffed.effectiveMediaUrl
                     val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
                     if (hMap.isNotEmpty()) {
-                        streamHeadersMap[sniffed.url] = hMap
+                        streamHeadersMap[streamUrl] = hMap
                     }
                     MediaSlide(
                         id = sniffed.id.hashCode().toLong(),
                         fileName = sniffed.title,
-                        mediaUri = sniffed.url,
+                        mediaUri = streamUrl,
                         isVideo = sniffed.isVideo,
                         thumbnailUri = sniffed.thumbnailUri,
                         platform = sniffed.displayExt,

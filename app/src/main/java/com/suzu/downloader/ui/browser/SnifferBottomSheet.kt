@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -44,31 +45,45 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -114,7 +129,9 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
+import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.ui.components.ScheduleDownloadDialog
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import kotlinx.coroutines.launch
 
@@ -122,6 +139,65 @@ private enum class SnifferFilter {
     ALL,
     CURRENT,
     SAVED,
+}
+
+internal enum class SnifferMediaTypeFilter {
+    ALL,
+    VIDEO,
+    AUDIO,
+    STREAM,
+    ARCHIVE,
+}
+
+internal enum class SnifferSortOrder {
+    DEFAULT,
+    NEWEST,
+    LARGEST,
+    DURATION,
+    NAME,
+}
+
+internal fun isSniffedArchive(item: SniffedMediaItem): Boolean {
+    return FileHosterResolver.isArchiveNameOrUrl(item.title) ||
+        FileHosterResolver.isArchiveNameOrUrl(item.url) ||
+        item.displayExt in setOf("RAR", "ZIP", "7Z", "File")
+}
+
+internal fun matchesSnifferTypeFilter(
+    item: SniffedMediaItem,
+    typeFilter: SnifferMediaTypeFilter,
+): Boolean {
+    return when (typeFilter) {
+        SnifferMediaTypeFilter.ALL -> true
+        SnifferMediaTypeFilter.ARCHIVE -> isSniffedArchive(item)
+        SnifferMediaTypeFilter.STREAM -> item.isHls || item.isDash
+        SnifferMediaTypeFilter.AUDIO -> !item.isVideo && !isSniffedArchive(item)
+        SnifferMediaTypeFilter.VIDEO -> item.isVideo && !isSniffedArchive(item)
+    }
+}
+
+internal fun filterAndSortSnifferItems(
+    source: List<SniffedMediaItem>,
+    query: String,
+    typeFilter: SnifferMediaTypeFilter,
+    sortOrder: SnifferSortOrder,
+): List<SniffedMediaItem> {
+    val cleanQuery = query.trim()
+    val filtered = source.filter { item ->
+        val matchesType = matchesSnifferTypeFilter(item, typeFilter)
+        val matchesQuery = cleanQuery.isBlank() ||
+            item.title.contains(cleanQuery, ignoreCase = true) ||
+            item.url.contains(cleanQuery, ignoreCase = true) ||
+            (item.effectiveQuality?.contains(cleanQuery, ignoreCase = true) == true)
+        matchesType && matchesQuery
+    }
+    return when (sortOrder) {
+        SnifferSortOrder.DEFAULT -> filtered
+        SnifferSortOrder.NEWEST -> filtered.sortedByDescending { it.timestamp }
+        SnifferSortOrder.LARGEST -> filtered.sortedByDescending { it.sizeBytes ?: -1L }
+        SnifferSortOrder.DURATION -> filtered.sortedByDescending { it.durationMs ?: -1L }
+        SnifferSortOrder.NAME -> filtered.sortedBy { it.title.lowercase() }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,18 +214,39 @@ fun SnifferBottomSheet(
     onRestoreItem: ((index: Int, item: SniffedMediaItem) -> Unit)? = null,
     onRestoreSavedItem: ((item: SniffedMediaItem) -> Unit)? = null,
     onMoveItem: ((fromIndex: Int, toIndex: Int) -> Unit)? = null,
+    onBatchDownload: ((items: List<SniffedMediaItem>, saveToVault: Boolean) -> Unit)? = null,
+    onScheduleDownload: ((items: List<SniffedMediaItem>, saveToVault: Boolean, targetTimestamp: Long, networkRequirement: String) -> Unit)? = null,
+    onUpdateItem: ((updated: SniffedMediaItem) -> Unit)? = null,
+    onRefreshItemMetadata: ((item: SniffedMediaItem) -> Unit)? = null,
+    onRescanPage: (() -> Unit)? = null,
+    onDeleteBatch: ((items: List<SniffedMediaItem>) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
     val queuedItems by StreamPlaylistRepository.playlist.collectAsState()
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(SnifferFilter.ALL) }
+    var selectedTypeFilter by remember { mutableStateOf(SnifferMediaTypeFilter.ALL) }
+    var selectedSort by remember { mutableStateOf(SnifferSortOrder.DEFAULT) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var batchSaveToVault by remember { mutableStateOf(false) }
+
+    var renamingItem by remember { mutableStateOf<SniffedMediaItem?>(null) }
+    var pendingScheduleTarget by remember { mutableStateOf<Pair<List<SniffedMediaItem>, Boolean>?>(null) }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var deletingIds by remember { mutableStateOf(setOf<String>()) }
     val totalCount = items.size + savedItems.size
+    val allCombined = remember(items, savedItems) { items + savedItems }
 
     LaunchedEffect(savedItems.isEmpty(), items.isEmpty()) {
         if (savedItems.isEmpty() && selectedFilter == SnifferFilter.SAVED) {
@@ -159,6 +256,41 @@ fun SnifferBottomSheet(
         }
     }
 
+    LaunchedEffect(totalCount) {
+        if (totalCount == 0) {
+            isSelectionMode = false
+            selectedIds = emptySet()
+            showSearchBar = false
+            searchQuery = ""
+        } else {
+            val validIds = allCombined.map { it.id }.toSet()
+            selectedIds = selectedIds.intersect(validIds)
+        }
+    }
+
+    val filteredCurrentItems = remember(items, searchQuery, selectedTypeFilter, selectedSort) {
+        filterAndSortSnifferItems(items, searchQuery, selectedTypeFilter, selectedSort)
+    }
+    val filteredSavedItems = remember(savedItems, searchQuery, selectedTypeFilter, selectedSort) {
+        filterAndSortSnifferItems(savedItems, searchQuery, selectedTypeFilter, selectedSort)
+    }
+
+    val showCurrentSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.CURRENT) && filteredCurrentItems.isNotEmpty()
+    val showSavedSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.SAVED) && filteredSavedItems.isNotEmpty()
+    val visibleItems = remember(showCurrentSection, showSavedSection, filteredCurrentItems, filteredSavedItems) {
+        buildList {
+            if (showCurrentSection) addAll(filteredCurrentItems)
+            if (showSavedSection) addAll(filteredSavedItems)
+        }
+    }
+    val selectedItemsList = remember(allCombined, selectedIds) {
+        allCombined.filter { it.id in selectedIds }
+    }
+
+    fun toggleSelection(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
     fun performDeleteItem(
         index: Int,
         item: SniffedMediaItem,
@@ -166,6 +298,7 @@ fun SnifferBottomSheet(
         withExitAnim: Boolean = false,
     ) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        selectedIds = selectedIds - item.id
         val deleteAction = {
             if (isFromSaved) onDeleteSavedItem(item) else onDeleteItem(item)
         }
@@ -227,6 +360,8 @@ fun SnifferBottomSheet(
                 Button(
                     onClick = {
                         onClearAll()
+                        selectedIds = emptySet()
+                        isSelectionMode = false
                         showClearConfirmDialog = false
                         Toast.makeText(context, context.getString(R.string.sniffer_clear), Toast.LENGTH_SHORT).show()
                     },
@@ -250,6 +385,83 @@ fun SnifferBottomSheet(
         )
     }
 
+    if (showBatchDeleteConfirm && selectedItemsList.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.sniffer_confirm_delete_selected_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.sniffer_confirm_delete_selected_msg, selectedItemsList.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = selectedItemsList.toList()
+                        if (onDeleteBatch != null) {
+                            onDeleteBatch(toDelete)
+                        } else {
+                            val currentIds = items.map { it.id }.toSet()
+                            toDelete.forEach { target ->
+                                if (target.id in currentIds) onDeleteItem(target) else onDeleteSavedItem(target)
+                            }
+                        }
+                        selectedIds = emptySet()
+                        isSelectionMode = false
+                        showBatchDeleteConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(stringResource(R.string.sniffer_delete_confirm_btn))
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showBatchDeleteConfirm = false },
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    renamingItem?.let { target ->
+        RenameSnifferItemDialog(
+            initialTitle = target.title,
+            onConfirm = { newTitle ->
+                onUpdateItem?.invoke(target.copy(title = newTitle))
+                renamingItem = null
+            },
+            onDismiss = { renamingItem = null },
+        )
+    }
+
+    pendingScheduleTarget?.let { (targetItems, saveToVault) ->
+        ScheduleDownloadDialog(
+            itemCount = targetItems.size,
+            onDismiss = { pendingScheduleTarget = null },
+            onConfirmSchedule = { timestamp, networkReq ->
+                onScheduleDownload?.invoke(targetItems, saveToVault, timestamp, networkReq)
+                pendingScheduleTarget = null
+                if (isSelectionMode) {
+                    selectedIds = emptySet()
+                    isSelectionMode = false
+                }
+            },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -260,7 +472,7 @@ fun SnifferBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
+                    .padding(bottom = 24.dp),
             ) {
                 // Header
                 Row(
@@ -270,7 +482,7 @@ fun SnifferBottomSheet(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Box(
                             modifier = Modifier
@@ -280,7 +492,7 @@ fun SnifferBottomSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Download,
+                                imageVector = if (isSelectionMode) Icons.Default.Checklist else Icons.Default.Download,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp),
@@ -292,17 +504,23 @@ fun SnifferBottomSheet(
                                 text = stringResource(R.string.sniffer_title),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = stringResource(R.string.sniffer_detected_count, totalCount),
+                                text = if (isSelectionMode) {
+                                    stringResource(R.string.sniffer_selected_count, selectedIds.size)
+                                } else {
+                                    stringResource(R.string.sniffer_detected_count, totalCount)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (queuedItems.isNotEmpty()) {
+                        if (!isSelectionMode && queuedItems.isNotEmpty()) {
                             Button(
                                 onClick = {
                                     MediaViewerActivity.startPlaylist(context)
@@ -326,15 +544,178 @@ fun SnifferBottomSheet(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                        }
+
+                        if (!isSelectionMode && onRescanPage != null) {
+                            IconButton(
+                                onClick = {
+                                    onRescanPage()
+                                    Toast.makeText(context, context.getString(R.string.sniffer_rescan_triggered), Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.sniffer_rescan_page),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
 
                         if (totalCount > 0) {
-                            IconButton(onClick = { showClearConfirmDialog = true }) {
+                            IconButton(
+                                onClick = {
+                                    showSearchBar = !showSearchBar
+                                    if (!showSearchBar) searchQuery = ""
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.sniffer_search_hint),
+                                    tint = if (showSearchBar || searchQuery.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        if (totalCount > 1) {
+                            Box {
+                                IconButton(
+                                    onClick = { showSortMenu = true },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = stringResource(R.string.sniffer_sort_default),
+                                        tint = if (selectedSort != SnifferSortOrder.DEFAULT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                ) {
+                                    val sortOptions = listOf(
+                                        SnifferSortOrder.DEFAULT to R.string.sniffer_sort_default,
+                                        SnifferSortOrder.NEWEST to R.string.sniffer_sort_newest,
+                                        SnifferSortOrder.LARGEST to R.string.sniffer_sort_largest,
+                                        SnifferSortOrder.DURATION to R.string.sniffer_sort_duration,
+                                        SnifferSortOrder.NAME to R.string.sniffer_sort_name,
+                                    )
+                                    sortOptions.forEach { (order, labelRes) ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(labelRes)) },
+                                            trailingIcon = if (selectedSort == order) {
+                                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                selectedSort = order
+                                                showSortMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (totalCount > 0) {
+                            IconButton(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        isSelectionMode = false
+                                        selectedIds = emptySet()
+                                    } else {
+                                        isSelectionMode = true
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
+                                    contentDescription = stringResource(R.string.sniffer_select_mode),
+                                    tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        if (!isSelectionMode && totalCount > 0) {
+                            IconButton(
+                                onClick = { showClearConfirmDialog = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteSweep,
                                     contentDescription = stringResource(R.string.sniffer_clear),
                                     tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showSearchBar && totalCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(stringResource(R.string.sniffer_search_hint), style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (isSelectionMode && visibleItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val allVisibleSelected = visibleItems.all { it.id in selectedIds }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val visibleIds = visibleItems.map { it.id }.toSet()
+                                selectedIds = if (allVisibleSelected) {
+                                    selectedIds - visibleIds
+                                } else {
+                                    selectedIds + visibleIds
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (allVisibleSelected) R.string.sniffer_deselect_all else R.string.sniffer_select_all
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                        if (selectedIds.isNotEmpty()) {
+                            TextButton(
+                                onClick = { selectedIds = emptySet() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sniffer_deselect_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -342,7 +723,7 @@ fun SnifferBottomSheet(
                 }
 
                 if (savedItems.isNotEmpty() && totalCount > 0) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -384,7 +765,45 @@ fun SnifferBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                if (totalCount > 1) {
+                    val hasVideo = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.VIDEO) }
+                    val hasAudio = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.AUDIO) }
+                    val hasStream = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.STREAM) }
+                    val hasArchive = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.ARCHIVE) }
+                    val availableTypeChips = buildList {
+                        add(SnifferMediaTypeFilter.ALL to R.string.sniffer_type_all)
+                        if (hasVideo) add(SnifferMediaTypeFilter.VIDEO to R.string.sniffer_type_video)
+                        if (hasAudio) add(SnifferMediaTypeFilter.AUDIO to R.string.sniffer_type_audio)
+                        if (hasStream) add(SnifferMediaTypeFilter.STREAM to R.string.sniffer_type_stream)
+                        if (hasArchive) add(SnifferMediaTypeFilter.ARCHIVE to R.string.sniffer_type_archive)
+                    }
+                    if (availableTypeChips.size > 2) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            availableTypeChips.forEach { (typeFilter, labelRes) ->
+                                FilterChip(
+                                    selected = selectedTypeFilter == typeFilter,
+                                    onClick = { selectedTypeFilter = typeFilter },
+                                    label = {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    } else if (selectedTypeFilter != SnifferMediaTypeFilter.ALL) {
+                        selectedTypeFilter = SnifferMediaTypeFilter.ALL
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 if (totalCount == 0) {
                     // Empty state
@@ -414,20 +833,38 @@ fun SnifferBottomSheet(
                             modifier = Modifier.padding(horizontal = 24.dp),
                         )
                     }
+                } else if (visibleItems.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sniffer_no_filter_matches),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 } else {
                     val listState = rememberLazyListState()
                     var draggedItemKey by remember { mutableStateOf<String?>(null) }
                     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
                     val currentOnMoveItem by rememberUpdatedState(onMoveItem)
-                    val canReorderCurrent = onMoveItem != null && items.size > 1
+                    val canReorderCurrent = !isSelectionMode &&
+                        onMoveItem != null &&
+                        items.size > 1 &&
+                        searchQuery.isBlank() &&
+                        selectedTypeFilter == SnifferMediaTypeFilter.ALL &&
+                        selectedSort == SnifferSortOrder.DEFAULT
                     val showSectionHeaders = savedItems.isNotEmpty()
-                    val showCurrentSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.CURRENT) && items.isNotEmpty()
-                    val showSavedSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.SAVED) && savedItems.isNotEmpty()
 
                     LazyColumn(
                         state = listState,
                         userScrollEnabled = draggedItemKey == null,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (showCurrentSection) {
@@ -441,9 +878,9 @@ fun SnifferBottomSheet(
                                     )
                                 }
                             }
-                            itemsIndexed(items, key = { _, item -> "cur_${item.id}" }) { index, item ->
+                            itemsIndexed(filteredCurrentItems, key = { _, item -> "cur_${item.id}" }) { index, item ->
                                 val itemKey = "cur_${item.id}"
-                                val isQueued = queuedItems.any { it.url == item.url }
+                                val isQueued = queuedItems.any { it.url == item.url || it.effectiveMediaUrl == item.effectiveMediaUrl }
                                 SnifferDismissibleItemRow(
                                     item = item,
                                     itemKey = itemKey,
@@ -452,6 +889,9 @@ fun SnifferBottomSheet(
                                     canReorder = canReorderCurrent,
                                     showSessionTag = showSectionHeaders,
                                     isFromSavedSession = false,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = item.id in selectedIds,
+                                    onToggleSelect = { toggleSelection(item.id) },
                                     draggedItemKey = draggedItemKey,
                                     draggingOffsetY = draggingOffsetY,
                                     isDeleting = item.id in deletingIds,
@@ -484,9 +924,21 @@ fun SnifferBottomSheet(
                                     onDownload = { saveToVault -> onDownload(item, saveToVault) },
                                     onCopyUrl = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
                                         Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
                                     },
+                                    onRenameClick = if (onUpdateItem != null) {
+                                        { renamingItem = item }
+                                    } else null,
+                                    onScheduleClick = if (onScheduleDownload != null) {
+                                        { saveToVault -> pendingScheduleTarget = listOf(item) to saveToVault }
+                                    } else null,
+                                    onRefreshMetadataClick = if (onRefreshItemMetadata != null) {
+                                        { onRefreshItemMetadata(item) }
+                                    } else null,
+                                    onSelectVariant = if (onUpdateItem != null) {
+                                        { variantUrl -> onUpdateItem(item.copy(selectedVariantUrl = variantUrl)) }
+                                    } else null,
                                 )
                             }
                         }
@@ -518,9 +970,9 @@ fun SnifferBottomSheet(
                                     }
                                 }
                             }
-                            itemsIndexed(savedItems, key = { _, item -> "sav_${item.id}" }) { index, item ->
+                            itemsIndexed(filteredSavedItems, key = { _, item -> "sav_${item.id}" }) { index, item ->
                                 val itemKey = "sav_${item.id}"
-                                val isQueued = queuedItems.any { it.url == item.url }
+                                val isQueued = queuedItems.any { it.url == item.url || it.effectiveMediaUrl == item.effectiveMediaUrl }
                                 SnifferDismissibleItemRow(
                                     item = item,
                                     itemKey = itemKey,
@@ -529,6 +981,9 @@ fun SnifferBottomSheet(
                                     canReorder = false,
                                     showSessionTag = true,
                                     isFromSavedSession = true,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = item.id in selectedIds,
+                                    onToggleSelect = { toggleSelection(item.id) },
                                     draggedItemKey = draggedItemKey,
                                     draggingOffsetY = draggingOffsetY,
                                     isDeleting = item.id in deletingIds,
@@ -546,12 +1001,76 @@ fun SnifferBottomSheet(
                                     onDownload = { saveToVault -> onDownload(item, saveToVault) },
                                     onCopyUrl = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.url))
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
                                         Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
                                     },
+                                    onRenameClick = if (onUpdateItem != null) {
+                                        { renamingItem = item }
+                                    } else null,
+                                    onScheduleClick = if (onScheduleDownload != null) {
+                                        { saveToVault -> pendingScheduleTarget = listOf(item) to saveToVault }
+                                    } else null,
+                                    onRefreshMetadataClick = if (onRefreshItemMetadata != null) {
+                                        { onRefreshItemMetadata(item) }
+                                    } else null,
+                                    onSelectVariant = if (onUpdateItem != null) {
+                                        { variantUrl -> onUpdateItem(item.copy(selectedVariantUrl = variantUrl)) }
+                                    } else null,
                                 )
                             }
                         }
+                    }
+
+                    // Batch Action Bar (saat Selection Mode aktif & ada item terpilih)
+                    if (isSelectionMode && selectedItemsList.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SnifferBatchActionBar(
+                            selectedItems = selectedItemsList,
+                            saveToVault = batchSaveToVault,
+                            onSaveToVaultChange = { batchSaveToVault = it },
+                            onDownloadSelected = {
+                                val targets = selectedItemsList.toList()
+                                if (onBatchDownload != null) {
+                                    onBatchDownload(targets, batchSaveToVault)
+                                } else {
+                                    targets.forEach { onDownload(it, batchSaveToVault) }
+                                }
+                                selectedIds = emptySet()
+                                isSelectionMode = false
+                            },
+                            onQueueSelected = {
+                                val streamable = selectedItemsList.filter { !isSniffedArchive(it) }
+                                if (streamable.isEmpty()) {
+                                    Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val addedCount = StreamPlaylistRepository.addItems(streamable)
+                                    val msg = if (addedCount > 0) {
+                                        context.getString(R.string.sniffer_batch_queue_added, addedCount)
+                                    } else {
+                                        context.getString(R.string.sniffer_batch_queue_all_exist)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                                selectedIds = emptySet()
+                                isSelectionMode = false
+                            },
+                            onScheduleSelected = if (onScheduleDownload != null) {
+                                {
+                                    pendingScheduleTarget = selectedItemsList.toList() to batchSaveToVault
+                                }
+                            } else null,
+                            onCopySelectedUrls = {
+                                val urls = selectedItemsList.joinToString("\n") { it.effectiveMediaUrl }
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Media URLs", urls))
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.sniffer_batch_urls_copied, selectedItemsList.size),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onDeleteSelected = { showBatchDeleteConfirm = true },
+                        )
                     }
                 }
             }
@@ -595,6 +1114,9 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     canReorder: Boolean,
     showSessionTag: Boolean,
     isFromSavedSession: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
     draggedItemKey: String?,
     draggingOffsetY: Float,
     isDeleting: Boolean,
@@ -607,6 +1129,10 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     onDeleteButton: () -> Unit,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
+    onRenameClick: (() -> Unit)? = null,
+    onScheduleClick: ((saveToVault: Boolean) -> Unit)? = null,
+    onRefreshMetadataClick: (() -> Unit)? = null,
+    onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val isDragging = draggedItemKey == itemKey
@@ -782,7 +1308,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
         SwipeToDismissBox(
             state = dismissState,
             enableDismissFromStartToEnd = false,
-            enableDismissFromEndToStart = draggedItemKey == null,
+            enableDismissFromEndToStart = draggedItemKey == null && !isSelectionMode,
             backgroundContent = {
                 val color = if (isPastThreshold) {
                     MaterialTheme.colorScheme.errorContainer
@@ -830,9 +1356,16 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     dragHandleModifier = dragHandleModifier,
                     showSessionTag = showSessionTag,
                     isFromSavedSession = isFromSavedSession,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    onToggleSelect = onToggleSelect,
                     onDownload = onDownload,
                     onCopyUrl = onCopyUrl,
                     onDelete = onDeleteButton,
+                    onRenameClick = onRenameClick,
+                    onScheduleClick = onScheduleClick,
+                    onRefreshMetadataClick = onRefreshMetadataClick,
+                    onSelectVariant = onSelectVariant,
                 )
             }
         }
@@ -848,19 +1381,42 @@ private fun SniffedItemCard(
     dragHandleModifier: Modifier = Modifier,
     showSessionTag: Boolean = false,
     isFromSavedSession: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
+    onRenameClick: (() -> Unit)? = null,
+    onScheduleClick: ((saveToVault: Boolean) -> Unit)? = null,
+    onRefreshMetadataClick: (() -> Unit)? = null,
+    onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var saveToVault by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isSelectionMode) {
+                    Modifier.clickable(onClick = onToggleSelect)
+                } else {
+                    Modifier
+                }
+            ),
         shape = RoundedCornerShape(16.dp),
+        border = if (isSelectionMode && isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else null,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            containerColor = if (isSelectionMode && isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            },
         ),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -868,6 +1424,14 @@ private fun SniffedItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isSelectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+
                 // Visual Preview: Box thumbnail dengan fallback icon dan duration badge
                 val previewWidth = if (item.isVideo) 68.dp else 48.dp
                 Box(
@@ -962,13 +1526,13 @@ private fun SniffedItemCard(
                             }
 
                             // Badge 2: Kualitas / Resolusi (1080p FHD, 720p HD, dll)
-                            if (!item.quality.isNullOrBlank()) {
+                            if (!item.effectiveQuality.isNullOrBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
                                 ) {
                                     Text(
-                                        text = item.quality!!,
+                                        text = item.effectiveQuality!!,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.tertiary,
                                         maxLines = 1,
@@ -1032,7 +1596,35 @@ private fun SniffedItemCard(
                                 }
                             }
 
-                            // Badge 5: Status Memindai Metadata
+                            // Badge 5: Link Kedaluwarsa (HTTP 401/403/404/410)
+                            if (item.isLinkExpired && item.httpStatusCode != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = stringResource(R.string.sniffer_link_expired_badge, item.httpStatusCode),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Badge 6: Status Memindai Metadata
                             if (item.isResolvingMetadata) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -1060,35 +1652,109 @@ private fun SniffedItemCard(
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (showDragHandle) {
-                                Box(
-                                    modifier = dragHandleModifier
-                                        .size(width = 38.dp, height = 30.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-                                    contentAlignment = Alignment.Center,
+                        if (!isSelectionMode) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (showDragHandle) {
+                                    Box(
+                                        modifier = dragHandleModifier
+                                            .size(width = 36.dp, height = 28.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DragHandle,
+                                            contentDescription = stringResource(R.string.sniffer_drag_reorder),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                }
+
+                                if (onRenameClick != null || onScheduleClick != null || onRefreshMetadataClick != null) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { showOverflowMenu = true },
+                                            modifier = Modifier.size(26.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = stringResource(R.string.more_options),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showOverflowMenu,
+                                            onDismissRequest = { showOverflowMenu = false },
+                                        ) {
+                                            if (onRenameClick != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.sniffer_rename_title)) },
+                                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onRenameClick()
+                                                    },
+                                                )
+                                            }
+                                            if (onScheduleClick != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.sniffer_schedule_download)) },
+                                                    leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onScheduleClick(saveToVault)
+                                                    },
+                                                )
+                                            }
+                                            if (onRefreshMetadataClick != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.sniffer_refresh_metadata)) },
+                                                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onRefreshMetadataClick()
+                                                    },
+                                                )
+                                            }
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(R.string.delete_history_item),
+                                                        color = MaterialTheme.colorScheme.error,
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showOverflowMenu = false
+                                                    onDelete()
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = onDelete,
+                                    modifier = Modifier.size(24.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.DragHandle,
-                                        contentDescription = stringResource(R.string.sniffer_drag_reorder),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp),
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.delete_history_item),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-
-                            IconButton(
-                                onClick = onDelete,
-                                modifier = Modifier.size(24.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.delete_history_item),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(16.dp),
-                                )
                             }
                         }
                     }
@@ -1101,13 +1767,13 @@ private fun SniffedItemCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = item.url,
+                        text = item.effectiveMediaUrl,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (item.pageUrl.isNotBlank()) {
+                    if (!isSelectionMode && item.pageUrl.isNotBlank()) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1138,15 +1804,244 @@ private fun SniffedItemCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            if (!isSelectionMode) {
+                // Pemilih Varian Resolusi HLS Master Playlist jika tersedia > 1 varian
+                if (item.isHls && item.hlsVariants.size > 1 && onSelectVariant != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.sniffer_hls_quality_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val bestLabel = item.hlsVariants.firstOrNull()?.label ?: "Best"
+                        FilterChip(
+                            selected = item.selectedVariantUrl == null,
+                            onClick = { onSelectVariant(null) },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.sniffer_hls_quality_auto, bestLabel),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                        item.hlsVariants.forEach { variant ->
+                            FilterChip(
+                                selected = item.selectedVariantUrl == variant.url,
+                                onClick = { onSelectVariant(variant.url) },
+                                label = {
+                                    Text(
+                                        text = variant.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
 
-            // Switch Simpan ke Brankas
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Switch Simpan ke Brankas
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (saveToVault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.sniffer_save_to_vault),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Switch(
+                        checked = saveToVault,
+                        onCheckedChange = { saveToVault = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
+                        modifier = Modifier.size(width = 44.dp, height = 24.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Streaming / Watch Playlist Actions (sembunyikan untuk berkas arsip/dokumen non-media)
+                val isArchiveItem = isSniffedArchive(item)
+                if (!isArchiveItem) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                MediaViewerActivity.startOnlineStream(context, item)
+                            },
+                            modifier = Modifier.weight(1.1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.sniffer_stream_now),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                            )
+                        }
+
+                        val isQueueLocked = item.isResolvingMetadata && !isQueued
+                        OutlinedButton(
+                            onClick = {
+                                if (isQueued) {
+                                    StreamPlaylistRepository.removeItem(item.id)
+                                    Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    StreamPlaylistRepository.addItem(item)
+                                    Toast.makeText(context, context.getString(R.string.sniffer_queue_added), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = !isQueueLocked,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            if (isQueueLocked) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_scanning_btn),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isQueued) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (isQueued) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(if (isQueued) R.string.sniffer_in_queue else R.string.sniffer_add_to_queue),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // Download & Copy URL Actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCopyUrl,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.sniffer_copy_url),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            if (!isSubmitting) {
+                                isSubmitting = true
+                                onDownload(saveToVault)
+                            }
+                        },
+                        enabled = !isSubmitting,
+                        modifier = Modifier.weight(1.1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.sniffer_download_now),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnifferBatchActionBar(
+    selectedItems: List<SniffedMediaItem>,
+    saveToVault: Boolean,
+    onSaveToVaultChange: (Boolean) -> Unit,
+    onDownloadSelected: () -> Unit,
+    onQueueSelected: () -> Unit,
+    onScheduleSelected: (() -> Unit)?,
+    onCopySelectedUrls: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    val count = selectedItems.size
+    val hasStreamable = selectedItems.any { !isSniffedArchive(it) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1154,155 +2049,146 @@ private fun SniffedItemCard(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(15.dp),
                         tint = if (saveToVault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.sniffer_save_to_vault),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 }
                 Switch(
                     checked = saveToVault,
-                    onCheckedChange = { saveToVault = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.primary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
-                    modifier = Modifier.size(width = 44.dp, height = 24.dp),
+                    onCheckedChange = onSaveToVaultChange,
+                    modifier = Modifier.size(width = 40.dp, height = 22.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Streaming / Watch Playlist Actions (sembunyikan untuk berkas arsip/dokumen non-media)
-            val isArchiveItem = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) ||
-                com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) ||
-                item.displayExt in setOf("RAR", "ZIP", "7Z", "File")
-            if (!isArchiveItem) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
-                    onClick = {
-                        MediaViewerActivity.startOnlineStream(context, item)
-                    },
-                    modifier = Modifier.weight(1.1f),
+                    onClick = onDownloadSelected,
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                    ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = stringResource(R.string.sniffer_stream_now),
+                        text = stringResource(R.string.sniffer_download_selected, count),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                     )
                 }
 
-                val isQueueLocked = item.isResolvingMetadata && !isQueued
-                OutlinedButton(
-                    onClick = {
-                        if (isQueued) {
-                            StreamPlaylistRepository.removeItem(item.id)
-                            Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
-                        } else {
-                            StreamPlaylistRepository.addItem(item)
-                            Toast.makeText(context, context.getString(R.string.sniffer_queue_added), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = !isQueueLocked,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    if (isQueueLocked) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                if (hasStreamable) {
+                    OutlinedButton(
+                        onClick = onQueueSelected,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.sniffer_scanning_btn),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isQueued) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = if (isQueued) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(if (isQueued) R.string.sniffer_in_queue else R.string.sniffer_add_to_queue),
+                            text = stringResource(R.string.sniffer_queue_selected, count),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                         )
                     }
                 }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Download & Copy URL Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = onCopyUrl,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.sniffer_copy_url),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                if (onScheduleSelected != null) {
+                    OutlinedButton(
+                        onClick = onScheduleSelected,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.sniffer_schedule_download),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
-                Button(
-                    onClick = {
-                        if (!isSubmitting) {
-                            isSubmitting = true
-                            onDownload(saveToVault)
-                        }
-                    },
-                    enabled = !isSubmitting,
-                    modifier = Modifier.weight(1.1f),
+                OutlinedButton(
+                    onClick = onCopySelectedUrls,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                }
+
+                OutlinedButton(
+                    onClick = onDeleteSelected,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
                     ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.sniffer_download_now),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    )
+                    Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.sniffer_delete_selected, count), modifier = Modifier.size(15.dp))
                 }
             }
         }
     }
+}
+
+@Composable
+private fun RenameSnifferItemDialog(
+    initialTitle: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(initialTitle) { mutableStateOf(initialTitle) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.sniffer_rename_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text(stringResource(R.string.sniffer_rename_label)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = text.trim()
+                    if (clean.isNotEmpty()) {
+                        onConfirm(clean)
+                    }
+                },
+                enabled = text.trim().isNotEmpty(),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(stringResource(R.string.sniffer_rename_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }

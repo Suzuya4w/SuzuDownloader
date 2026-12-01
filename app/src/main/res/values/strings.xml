@@ -675,4 +675,60 @@
     <string name="sniffer_badge_saved_minutes">Saved · %1$dm ago</string>
     <string name="sniffer_badge_saved_hours">Saved · %1$dh ago</string>
     <string name="sniffer_clear_saved">Clear Old</string>
+
+    <!-- WebView Long-Press Context Menu -->
+    <string name="browser_context_link_title">Link Options</string>
+    <string name="browser_context_image_title">Image Options</string>
+    <string name="browser_open_in_new_tab">Open in New Tab</string>
+    <string name="browser_open_in_bg_tab">Open in Background Tab</string>
+    <string name="browser_tab_opened_bg">Opened in background tab</string>
+    <string name="browser_copy_link">Copy Link</string>
+    <string name="browser_link_copied">Link copied to clipboard</string>
+    <string name="browser_download_link">Download Link / Media</string>
+    <string name="browser_open_image_new_tab">Open Image in New Tab</string>
+    <string name="browser_download_image">Download Image</string>
+
+    <!-- Sniffer Multi-Select, Filters, HLS Quality & Actions -->
+    <string name="sniffer_select_mode">Select</string>
+    <string name="sniffer_select_all">Select All</string>
+    <string name="sniffer_deselect_all">Clear Selection</string>
+    <string name="sniffer_selected_count">%1$d selected</string>
+    <string name="sniffer_download_selected">Download (%1$d)</string>
+    <string name="sniffer_queue_selected">+ Queue (%1$d)</string>
+    <string name="sniffer_delete_selected">Delete (%1$d)</string>
+    <string name="sniffer_copy_selected_urls">Copy URLs (%1$d)</string>
+    <string name="sniffer_batch_downloaded">%1$d downloads added to queue</string>
+    <string name="sniffer_batch_downloaded_vault">%1$d downloads queued to Private Vault</string>
+    <string name="sniffer_batch_queue_added">%1$d items added to Watch Queue</string>
+    <string name="sniffer_batch_queue_all_exist">All selected items are already in queue</string>
+    <string name="sniffer_batch_urls_copied">%1$d URLs copied to clipboard</string>
+    <string name="sniffer_confirm_delete_selected_title">Delete Selected Media?</string>
+    <string name="sniffer_confirm_delete_selected_msg">Remove %1$d selected items from the sniffer list?</string>
+    <string name="sniffer_delete_confirm_btn">Delete</string>
+    <string name="sniffer_search_hint">Search title or URL…</string>
+    <string name="sniffer_type_all">All Types</string>
+    <string name="sniffer_type_video">Video</string>
+    <string name="sniffer_type_audio">Audio</string>
+    <string name="sniffer_type_stream">HLS/DASH</string>
+    <string name="sniffer_type_archive">Archive/File</string>
+    <string name="sniffer_sort_default">Default Order</string>
+    <string name="sniffer_sort_newest">Newest First</string>
+    <string name="sniffer_sort_largest">Largest Size</string>
+    <string name="sniffer_sort_duration">Longest Duration</string>
+    <string name="sniffer_sort_name">Name (A–Z)</string>
+    <string name="sniffer_no_filter_matches">No media matches the current filter</string>
+    <string name="sniffer_rename_title">Rename File</string>
+    <string name="sniffer_rename_label">File name / title</string>
+    <string name="sniffer_rename_save">Save</string>
+    <string name="sniffer_schedule_download">Schedule Download</string>
+    <string name="sniffer_schedule_enqueued">Download scheduled</string>
+    <string name="sniffer_batch_scheduled">%1$d downloads scheduled</string>
+    <string name="sniffer_rescan_page">Rescan Page</string>
+    <string name="sniffer_rescan_triggered">Rescanning page for media…</string>
+    <string name="sniffer_refresh_metadata">Recheck Info &amp; Status</string>
+    <string name="sniffer_hls_quality_auto">Auto (%1$s)</string>
+    <string name="sniffer_hls_quality_label">Stream Quality</string>
+    <string name="sniffer_link_expired_badge">Expired (HTTP %1$d)</string>
+    <string name="sniffer_link_active_toast">Link active (%1$s)</string>
+    <string name="sniffer_link_expired_toast">Link expired (HTTP %1$d). Open source page to refresh.</string>
 </resources>

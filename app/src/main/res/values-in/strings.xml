@@ -675,4 +675,60 @@
     <string name="sniffer_badge_saved_minutes">Tersimpan · %1$dm lalu</string>
     <string name="sniffer_badge_saved_hours">Tersimpan · %1$dj lalu</string>
     <string name="sniffer_clear_saved">Hapus Lama</string>
+
+    <!-- WebView Long-Press Context Menu -->
+    <string name="browser_context_link_title">Opsi Tautan</string>
+    <string name="browser_context_image_title">Opsi Gambar</string>
+    <string name="browser_open_in_new_tab">Buka di Tab Baru</string>
+    <string name="browser_open_in_bg_tab">Buka di Tab Latar Belakang</string>
+    <string name="browser_tab_opened_bg">Dibuka di tab latar belakang</string>
+    <string name="browser_copy_link">Salin Tautan</string>
+    <string name="browser_link_copied">Tautan disalin ke papan klip</string>
+    <string name="browser_download_link">Unduh Tautan / Media</string>
+    <string name="browser_open_image_new_tab">Buka Gambar di Tab Baru</string>
+    <string name="browser_download_image">Unduh Gambar</string>
+
+    <!-- Sniffer Multi-Select, Filters, HLS Quality & Actions -->
+    <string name="sniffer_select_mode">Pilih</string>
+    <string name="sniffer_select_all">Pilih Semua</string>
+    <string name="sniffer_deselect_all">Batal Pilih</string>
+    <string name="sniffer_selected_count">%1$d dipilih</string>
+    <string name="sniffer_download_selected">Unduh (%1$d)</string>
+    <string name="sniffer_queue_selected">+ Antrian (%1$d)</string>
+    <string name="sniffer_delete_selected">Hapus (%1$d)</string>
+    <string name="sniffer_copy_selected_urls">Salin URL (%1$d)</string>
+    <string name="sniffer_batch_downloaded">%1$d unduhan ditambahkan ke antrean</string>
+    <string name="sniffer_batch_downloaded_vault">%1$d unduhan masuk antrean Brankas Pribadi</string>
+    <string name="sniffer_batch_queue_added">%1$d media ditambahkan ke antrian tonton</string>
+    <string name="sniffer_batch_queue_all_exist">Semua item terpilih sudah ada di antrian</string>
+    <string name="sniffer_batch_urls_copied">%1$d tautan disalin ke papan klip</string>
+    <string name="sniffer_confirm_delete_selected_title">Hapus Media Terpilih?</string>
+    <string name="sniffer_confirm_delete_selected_msg">Hapus %1$d media yang dipilih dari daftar sniffer?</string>
+    <string name="sniffer_delete_confirm_btn">Hapus</string>
+    <string name="sniffer_search_hint">Cari judul atau URL…</string>
+    <string name="sniffer_type_all">Semua Tipe</string>
+    <string name="sniffer_type_video">Video</string>
+    <string name="sniffer_type_audio">Audio</string>
+    <string name="sniffer_type_stream">HLS/DASH</string>
+    <string name="sniffer_type_archive">Arsip/File</string>
+    <string name="sniffer_sort_default">Urutan Default</string>
+    <string name="sniffer_sort_newest">Terbaru</string>
+    <string name="sniffer_sort_largest">Ukuran Terbesar</string>
+    <string name="sniffer_sort_duration">Durasi Terpanjang</string>
+    <string name="sniffer_sort_name">Nama (A–Z)</string>
+    <string name="sniffer_no_filter_matches">Tidak ada media yang cocok dengan filter</string>
+    <string name="sniffer_rename_title">Ubah Nama File</string>
+    <string name="sniffer_rename_label">Nama file / judul</string>
+    <string name="sniffer_rename_save">Simpan</string>
+    <string name="sniffer_schedule_download">Jadwalkan Unduhan</string>
+    <string name="sniffer_schedule_enqueued">Unduhan dijadwalkan</string>
+    <string name="sniffer_batch_scheduled">%1$d unduhan dijadwalkan</string>
+    <string name="sniffer_rescan_page">Pindai Ulang Halaman</string>
+    <string name="sniffer_rescan_triggered">Memindai ulang media di halaman…</string>
+    <string name="sniffer_refresh_metadata">Cek Ulang Info &amp; Status</string>
+    <string name="sniffer_hls_quality_auto">Auto (%1$s)</string>
+    <string name="sniffer_hls_quality_label">Kualitas Stream</string>
+    <string name="sniffer_link_expired_badge">Kedaluwarsa (HTTP %1$d)</string>
+    <string name="sniffer_link_active_toast">Tautan aktif (%1$s)</string>
+    <string name="sniffer_link_expired_toast">Tautan kedaluwarsa (HTTP %1$d). Buka halaman asal untuk memperbarui.</string>
 </resources>

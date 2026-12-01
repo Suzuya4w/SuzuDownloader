@@ -80,11 +80,13 @@ object SnifferMetadataResolver {
         val sizeBytes: Long? = null,
         val contentType: String? = null,
         val fileName: String? = null,
+        val httpStatusCode: Int? = null,
     )
 
     suspend fun resolveMetadata(
         context: Context,
         item: SniffedMediaItem,
+        forceRefresh: Boolean = false,
     ): SniffedMediaItem = withContext(Dispatchers.IO) {
         var title = item.title
         var sizeBytes = item.sizeBytes
@@ -95,12 +97,16 @@ object SnifferMetadataResolver {
         var quality = item.quality ?: extractQualityFromText("${item.title} ${item.url}")
         var durationMs = item.durationMs
         var thumbnailUri = item.thumbnailUri
+        var hlsVariants = item.hlsVariants
+        var selectedVariantUrl = item.selectedVariantUrl
+        var httpStatusCode = if (forceRefresh) null else item.httpStatusCode
 
         // 1. Ekstrak Ukuran File (Content-Length), Content-Disposition, & Content-Type sebenarnya
         val needsNameFix = title.endsWith(".bin", ignoreCase = true) || !title.contains('.')
-        if (sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash) || needsNameFix) {
+        if (forceRefresh || sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash) || needsNameFix) {
             val probe = probeContentLengthAndType(item)
-            if ((sizeBytes == null || sizeBytes <= 0) && probe.sizeBytes != null && probe.sizeBytes > 0) {
+            httpStatusCode = probe.httpStatusCode
+            if ((sizeBytes == null || sizeBytes <= 0 || forceRefresh) && probe.sizeBytes != null && probe.sizeBytes > 0) {
                 sizeBytes = probe.sizeBytes
             }
             if (needsNameFix && !probe.fileName.isNullOrBlank() && !probe.fileName.endsWith(".bin", ignoreCase = true)) {
@@ -137,9 +143,21 @@ object SnifferMetadataResolver {
             }
         }
 
-        // 2. Jika HLS (.m3u8), periksa Master Playlist untuk resolusi varian stream
-        if (isHls && quality == null) {
-            quality = probeHlsMasterPlaylist(item)
+        // 2. Jika HLS (.m3u8), periksa Master Playlist untuk resolusi & daftar varian stream
+        if (isHls && (quality == null || hlsVariants.isEmpty() || forceRefresh)) {
+            val (bestQuality, variants, statusCode) = probeHlsMasterPlaylist(item)
+            if (statusCode != null && httpStatusCode == null) {
+                httpStatusCode = statusCode
+            }
+            if (bestQuality != null && (quality == null || forceRefresh)) {
+                quality = bestQuality
+            }
+            if (variants.isNotEmpty()) {
+                hlsVariants = variants
+                if (selectedVariantUrl != null && variants.none { it.url == selectedVariantUrl }) {
+                    selectedVariantUrl = null
+                }
+            }
         }
 
         // 3. Jika berkas video biner langsung (.mp4, .mkv, .webm), gunakan MediaMetadataRetriever berbatas waktu
@@ -170,12 +188,16 @@ object SnifferMetadataResolver {
             quality = quality,
             durationMs = durationMs,
             thumbnailUri = thumbnailUri,
+            hlsVariants = hlsVariants,
+            selectedVariantUrl = selectedVariantUrl,
+            httpStatusCode = httpStatusCode,
         )
     }
 
     private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
         var discoveredMime: String? = null
         var discoveredName: String? = null
+        var lastStatusCode: Int? = null
         return try {
             val cleanHeaders = item.headers.filterKeys {
                 !it.equals("Range", ignoreCase = true) &&
@@ -188,12 +210,13 @@ object SnifferMetadataResolver {
             cleanHeaders.forEach { (k, v) -> headReq.header(k, v) }
             val headResponse = client.newCall(headReq.build()).execute()
             headResponse.use { resp ->
+                lastStatusCode = resp.code
                 if (resp.isSuccessful) {
                     discoveredMime = resp.header("Content-Type") ?: discoveredMime
                     discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
                     val len = resp.header("Content-Length")?.toLongOrNull()
                     if (len != null && len > 0) {
-                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName)
+                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
                     }
                 }
             }
@@ -202,52 +225,94 @@ object SnifferMetadataResolver {
             val rangeReq = Request.Builder().url(item.url).get().header("Range", "bytes=0-0")
             cleanHeaders.forEach { (k, v) -> rangeReq.header(k, v) }
             client.newCall(rangeReq.build()).execute().use { resp ->
+                lastStatusCode = resp.code
                 discoveredMime = resp.header("Content-Type") ?: discoveredMime
                 discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
                 val contentRange = resp.header("Content-Range")
                 if (!contentRange.isNullOrBlank()) {
                     val total = contentRange.substringAfterLast('/').toLongOrNull()
                     if (total != null && total > 0) {
-                        return HttpProbeResult(sizeBytes = total, contentType = discoveredMime, fileName = discoveredName)
+                        return HttpProbeResult(sizeBytes = total, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
                     }
                 }
                 val len = resp.header("Content-Length")?.toLongOrNull()
                 if (len != null && len > 1) {
-                    return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName)
+                    return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
                 }
             }
-            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName)
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = lastStatusCode)
         } catch (_: Exception) {
-            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName)
+            HttpProbeResult(sizeBytes = null, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = lastStatusCode)
         }
     }
 
-    private fun probeHlsMasterPlaylist(item: SniffedMediaItem): String? {
+    private data class HlsProbeResult(
+        val bestQuality: String? = null,
+        val variants: List<HlsVariantOption> = emptyList(),
+        val httpStatusCode: Int? = null,
+    )
+
+    internal fun parseHlsMasterVariants(masterUrl: String, playlistBody: String): Pair<String?, List<HlsVariantOption>> {
+        if (!playlistBody.contains("#EXT-X-STREAM-INF")) return null to emptyList()
+        val lines = playlistBody.lines()
+        val parsed = mutableListOf<Triple<Int, HlsVariantOption, Long>>()
+        var pendingAttrLine: String? = null
+
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                pendingAttrLine = line
+                continue
+            }
+            if (line.startsWith("#")) continue
+            val attrs = pendingAttrLine ?: continue
+            pendingAttrLine = null
+
+            val resolvedUrl = com.suzu.downloader.downloader.HlsDownloadEngine.resolveUrl(masterUrl, line)
+            val resMatch = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE).find(attrs)
+            val height = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+            val bwMatch = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE).find(attrs)
+            val bandwidth = bwMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+
+            val label = when {
+                height > 0 -> formatHeightToQuality(height)
+                bandwidth > 0L -> "${(bandwidth / 1000L).coerceAtLeast(1L)} kbps"
+                else -> "Stream"
+            }
+            parsed.add(Triple(height, HlsVariantOption(label = label, url = resolvedUrl, bandwidth = bandwidth), bandwidth))
+        }
+
+        if (parsed.isEmpty()) return null to emptyList()
+
+        // Deduplikasi label/resolusi yang sama, utamakan bandwidth tertinggi lalu urutkan dari kualitas tertinggi
+        val deduped = parsed
+            .groupBy { it.second.label }
+            .mapValues { (_, group) -> group.maxBy { it.third } }
+            .values
+            .sortedWith(compareByDescending<Triple<Int, HlsVariantOption, Long>> { it.first }.thenByDescending { it.third })
+
+        val variants = deduped.map { it.second }
+        val bestQuality = deduped.firstOrNull { it.first > 0 }?.second?.label
+        return bestQuality to variants
+    }
+
+    private fun probeHlsMasterPlaylist(item: SniffedMediaItem): HlsProbeResult {
         return try {
             val req = Request.Builder().url(item.url).get()
             item.headers.forEach { (k, v) ->
                 if (!k.equals("Range", ignoreCase = true)) req.header(k, v)
             }
             client.newCall(req.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                if (body.contains("#EXT-X-STREAM-INF")) {
-                    val resolutions = Regex("""RESOLUTION=(\d+x\d+)""").findAll(body)
-                        .map { it.groupValues[1] }
-                        .toList()
-                    val highest = resolutions.maxByOrNull { res ->
-                        val h = res.substringAfter('x').toIntOrNull() ?: 0
-                        h
-                    }
-                    if (highest != null) {
-                        val h = highest.substringAfter('x').toIntOrNull() ?: 0
-                        return formatHeightToQuality(h)
-                    }
+                if (!resp.isSuccessful) {
+                    return HlsProbeResult(httpStatusCode = resp.code)
                 }
-                null
+                val body = resp.body?.string() ?: return HlsProbeResult(httpStatusCode = resp.code)
+                val (bestQuality, variants) = parseHlsMasterVariants(item.url, body)
+                HlsProbeResult(bestQuality = bestQuality, variants = variants, httpStatusCode = resp.code)
             }
         } catch (_: Exception) {
-            null
+            HlsProbeResult()
         }
     }
 

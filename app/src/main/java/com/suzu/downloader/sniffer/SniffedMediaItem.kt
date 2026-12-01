@@ -2,6 +2,12 @@ package com.suzu.downloader.sniffer
 
 import com.suzu.downloader.downloader.DownloadFormatUtils
 
+data class HlsVariantOption(
+    val label: String,
+    val url: String,
+    val bandwidth: Long = 0L,
+)
+
 data class SniffedMediaItem(
     val id: String = java.util.UUID.randomUUID().toString(),
     val url: String,
@@ -18,7 +24,20 @@ data class SniffedMediaItem(
     val durationMs: Long? = null,
     val thumbnailUri: String? = null,
     val isResolvingMetadata: Boolean = false,
+    val hlsVariants: List<HlsVariantOption> = emptyList(),
+    val selectedVariantUrl: String? = null,
+    val httpStatusCode: Int? = null,
 ) {
+    val effectiveMediaUrl: String
+        get() = selectedVariantUrl?.takeIf { it.isNotBlank() } ?: url
+
+    val effectiveQuality: String?
+        get() = selectedVariantUrl?.let { sel ->
+            hlsVariants.firstOrNull { it.url == sel }?.label
+        } ?: quality
+
+    val isLinkExpired: Boolean
+        get() = httpStatusCode != null && httpStatusCode in setOf(401, 403, 404, 410)
     val headersJson: String
         get() {
             if (headers.isEmpty()) return "{}"

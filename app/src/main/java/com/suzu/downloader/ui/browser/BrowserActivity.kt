@@ -289,11 +289,39 @@ fun BrowserScreen(
     var showSnifferSheet by remember { mutableStateOf(false) }
     var showTabSwitcherSheet by remember { mutableStateOf(false) }
     var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
+    var pendingLinkContext by remember { mutableStateOf<WebViewLinkContextTarget?>(null) }
     val trustedSslHosts = remember { mutableStateListOf<String>() }
 
     // Hybrid LRU Cache untuk maksimum 2 instance WebView aktif di memori
     val liveWebViews = remember { mutableMapOf<String, WebView>() }
     val liveTabLruList = remember { mutableListOf<String>() }
+    val tabSniffers = remember { mutableMapOf<String, WebMediaSniffer>() }
+
+    val linkHrefHandler = remember {
+        android.os.Handler(android.os.Looper.getMainLooper()) { msg ->
+            val hitType = msg.arg1
+            val fallbackExtra = msg.obj as? String
+            val hrefUrl = msg.data?.getString("url")?.takeIf { it.isNotBlank() }
+                ?: if (hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE) fallbackExtra else null
+            val imageSrc = msg.data?.getString("src")?.takeIf { it.isNotBlank() }
+                ?: if (hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) fallbackExtra else null
+            val linkTitle = msg.data?.getString("title")?.takeIf { it.isNotBlank() }
+            val validLink = hrefUrl?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            val validImage = imageSrc?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            if (validLink != null || validImage != null) {
+                pendingLinkContext = WebViewLinkContextTarget(
+                    linkUrl = validLink,
+                    imageUrl = validImage,
+                    title = linkTitle,
+                )
+            }
+            true
+        }
+    }
 
     // Local DoH / Upstream Proxy Tunnel via ProxyController agar seluruh request GET & POST memakai TLS BoringSSL Chromium asli
     val netConfig = remember { NetworkClientProvider.currentConfig }
@@ -358,6 +386,7 @@ fun BrowserScreen(
         while (liveTabLruList.size > 2) {
             val oldestId = liveTabLruList.firstOrNull { it != excludeTabId } ?: break
             liveTabLruList.remove(oldestId)
+            tabSniffers.remove(oldestId)
             val oldWv = liveWebViews.remove(oldestId) ?: continue
             val oldTab = tabs.find { it.id == oldestId }
             if (oldTab != null) {
@@ -379,19 +408,102 @@ fun BrowserScreen(
         }
     }
 
-    fun openNewTab(url: String = BrowserActivity.DEFAULT_HOME_URL) {
-        val curWv = liveWebViews[activeTab.id]
-        if (curWv != null) {
-            val thumb = captureThumbnail(curWv)
-            if (thumb != null) {
-                activeTab.previewBitmap?.recycle()
-                activeTab.previewBitmap = thumb
+    fun openNewTab(
+        url: String = BrowserActivity.DEFAULT_HOME_URL,
+        switchToTab: Boolean = true,
+    ) {
+        val newTab = BrowserTab(initialUrl = url)
+        if (switchToTab) {
+            val curWv = liveWebViews[activeTab.id]
+            if (curWv != null) {
+                val thumb = captureThumbnail(curWv)
+                if (thumb != null) {
+                    activeTab.previewBitmap?.recycle()
+                    activeTab.previewBitmap = thumb
+                }
+            }
+            tabs.add(newTab)
+            activeTabId = newTab.id
+            inputUrlText = url
+        } else {
+            val activeIdx = tabs.indexOfFirst { it.id == activeTabId }
+            if (activeIdx >= 0 && activeIdx < tabs.size) {
+                tabs.add(activeIdx + 1, newTab)
+            } else {
+                tabs.add(newTab)
             }
         }
-        val newTab = BrowserTab(initialUrl = url)
-        tabs.add(newTab)
-        activeTabId = newTab.id
-        inputUrlText = url
+    }
+
+    fun scanDomForMedia(
+        webView: WebView,
+        tab: BrowserTab,
+        tabSniffer: WebMediaSniffer,
+        currentPageUrl: String,
+    ) {
+        webView.evaluateJavascript(
+            """(function() {
+                var poster = '';
+                var og = document.querySelector('meta[property="og:image"]');
+                if (og && og.content) poster = og.content;
+                if (!poster) {
+                    var v = document.querySelector('video');
+                    if (v && v.poster) poster = v.poster;
+                }
+                var mediaUrls = [];
+                var els = document.querySelectorAll('video, video source, audio, audio source');
+                for (var i = 0; i < els.length; i++) {
+                    var src = els[i].currentSrc || els[i].src || '';
+                    if (src && (src.indexOf('http://') === 0 || src.indexOf('https://') === 0)) {
+                        if (mediaUrls.indexOf(src) === -1) mediaUrls.push(src);
+                    }
+                }
+                var links = document.querySelectorAll('a[href]');
+                var extRe = /\.(mp4|m3u8|mpd|mkv|webm|mov|mp3|m4a|flac|aac)(?:[?#].*)?$/i;
+                for (var j = 0; j < links.length; j++) {
+                    var href = links[j].href || '';
+                    if (href && (href.indexOf('http://') === 0 || href.indexOf('https://') === 0) && extRe.test(href)) {
+                        if (mediaUrls.indexOf(href) === -1) mediaUrls.push(href);
+                    }
+                }
+                return JSON.stringify({ poster: poster, media: mediaUrls });
+            })()"""
+        ) { res ->
+            try {
+                val cleanJson = res?.trim()
+                    ?.removeSurrounding("\"")
+                    ?.replace("\\\"", "\"")
+                    ?.replace("\\\\", "\\")
+                    .orEmpty()
+                if (cleanJson.startsWith("{")) {
+                    val obj = org.json.JSONObject(cleanJson)
+                    val cleanPoster = obj.optString("poster").trim()
+                    if (cleanPoster.isNotBlank() && cleanPoster != "null" &&
+                        (cleanPoster.startsWith("http://") || cleanPoster.startsWith("https://"))
+                    ) {
+                        tab.activePosterRef.set(cleanPoster)
+                    }
+                    val mediaArr = obj.optJSONArray("media")
+                    if (mediaArr != null) {
+                        val pageTitle = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
+                        val ua = userAgentRef.get()
+                        val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
+                        for (i in 0 until mediaArr.length()) {
+                            val mUrl = mediaArr.optString(i).trim()
+                            if (mUrl.isNotBlank()) {
+                                tabSniffer.reportDirectMediaUrl(
+                                    url = mUrl,
+                                    pageUrl = currentPageUrl,
+                                    pageTitle = pageTitle,
+                                    customUserAgent = ua,
+                                    initialThumbnailUri = posterUri,
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     fun selectTab(tab: BrowserTab) {
@@ -422,6 +534,7 @@ fun BrowserScreen(
 
     fun closeTab(tabToClose: BrowserTab) {
         liveTabLruList.remove(tabToClose.id)
+        tabSniffers.remove(tabToClose.id)
         val wv = liveWebViews.remove(tabToClose.id)
         if (wv != null) {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -640,6 +753,7 @@ fun BrowserScreen(
                     }
                 }
             )
+            tabSniffers[tab.id] = tabSniffer
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -877,61 +991,9 @@ fun BrowserScreen(
                             inputUrlText = url
                         }
 
-                        // Ekstrak poster video atau OpenGraph image serta URL <video>/<source> langsung dari DOM
-                        view?.evaluateJavascript(
-                            """(function() {
-                                var poster = '';
-                                var og = document.querySelector('meta[property="og:image"]');
-                                if (og && og.content) poster = og.content;
-                                if (!poster) {
-                                    var v = document.querySelector('video');
-                                    if (v && v.poster) poster = v.poster;
-                                }
-                                var mediaUrls = [];
-                                var els = document.querySelectorAll('video, video source, audio, audio source');
-                                for (var i = 0; i < els.length; i++) {
-                                    var src = els[i].currentSrc || els[i].src || '';
-                                    if (src && (src.indexOf('http://') === 0 || src.indexOf('https://') === 0)) {
-                                        if (mediaUrls.indexOf(src) === -1) mediaUrls.push(src);
-                                    }
-                                }
-                                return JSON.stringify({ poster: poster, media: mediaUrls });
-                            })()"""
-                        ) { res ->
-                            try {
-                                val cleanJson = res?.trim()
-                                    ?.removeSurrounding("\"")
-                                    ?.replace("\\\"", "\"")
-                                    ?.replace("\\\\", "\\")
-                                    .orEmpty()
-                                if (cleanJson.startsWith("{")) {
-                                    val obj = org.json.JSONObject(cleanJson)
-                                    val cleanPoster = obj.optString("poster").trim()
-                                    if (cleanPoster.isNotBlank() && cleanPoster != "null" &&
-                                        (cleanPoster.startsWith("http://") || cleanPoster.startsWith("https://"))
-                                    ) {
-                                        tab.activePosterRef.set(cleanPoster)
-                                    }
-                                    val mediaArr = obj.optJSONArray("media")
-                                    if (mediaArr != null) {
-                                        val pageTitle = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
-                                        val ua = userAgentRef.get()
-                                        val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
-                                        for (i in 0 until mediaArr.length()) {
-                                            val mUrl = mediaArr.optString(i).trim()
-                                            if (mUrl.isNotBlank()) {
-                                                tabSniffer.reportDirectMediaUrl(
-                                                    url = mUrl,
-                                                    pageUrl = url,
-                                                    pageTitle = pageTitle,
-                                                    customUserAgent = ua,
-                                                    initialThumbnailUri = posterUri,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (_: Throwable) {}
+                        // Ekstrak poster video, OpenGraph image, tag <video>/<audio>, dan tautan media langsung dari DOM
+                        if (view != null) {
+                            scanDomForMedia(view, tab, tabSniffer, url)
                         }
 
                         if (!isWafChallengeUrl(url)) {
@@ -1069,6 +1131,46 @@ fun BrowserScreen(
                 }
             }
 
+            setOnLongClickListener {
+                val hitTest = hitTestResult
+                val hitType = hitTest.type
+                val extra = hitTest.extra
+                when (hitType) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                        if (!extra.isNullOrBlank() &&
+                            (extra.startsWith("http://", ignoreCase = true) || extra.startsWith("https://", ignoreCase = true))
+                        ) {
+                            val msg = android.os.Message.obtain(linkHrefHandler, hitType, hitType, 0, extra)
+                            requestFocusNodeHref(msg)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        val msg = android.os.Message.obtain(linkHrefHandler, hitType, hitType, 0, extra)
+                        requestFocusNodeHref(msg)
+                        true
+                    }
+                    WebView.HitTestResult.IMAGE_TYPE -> {
+                        val validImage = extra?.takeIf {
+                            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                        }
+                        if (validImage != null) {
+                            pendingLinkContext = WebViewLinkContextTarget(
+                                linkUrl = null,
+                                imageUrl = validImage,
+                                title = null,
+                            )
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+
             if (tab.savedState != null) {
                 restoreState(tab.savedState!!)
             } else {
@@ -1120,6 +1222,7 @@ fun BrowserScreen(
             }
             liveWebViews.clear()
             liveTabLruList.clear()
+            tabSniffers.clear()
             tabs.forEach { tab ->
                 tab.previewBitmap?.recycle()
                 tab.previewBitmap = null
@@ -1462,6 +1565,31 @@ fun BrowserScreen(
         )
     }
 
+    suspend fun enqueueSniffedItem(
+        item: SniffedMediaItem,
+        saveToVault: Boolean,
+        scheduledTime: Long? = null,
+        networkRequirement: String = "ANY",
+    ) {
+        val isAudioItem = !item.isVideo && (
+            item.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
+                item.displayExt in setOf("MP3", "M4A", "Audio")
+            )
+        QueueOrchestrator.enqueue(
+            context = context,
+            url = item.pageUrl.ifBlank { item.effectiveMediaUrl },
+            isAudioOnly = isAudioItem,
+            customTitle = item.title,
+            directMediaUrl = item.effectiveMediaUrl,
+            thumbnailUri = item.thumbnailUri,
+            preferredQuality = item.effectiveQuality,
+            scheduledTime = scheduledTime,
+            networkRequirement = networkRequirement,
+            isVault = saveToVault,
+            headersJson = item.headersJson,
+        )
+    }
+
     if (showSnifferSheet) {
         val currentTabUrls = activeTab.detectedMediaList.map { it.url }.toSet()
         val savedPreviousItems = cachedSnifferItems.filter {
@@ -1473,6 +1601,7 @@ fun BrowserScreen(
             onDismiss = { showSnifferSheet = false },
             onClearAll = {
                 activeTab.detectedMediaList.clear()
+                tabSniffers[activeTab.id]?.clear()
                 SnifferCacheRepository.clearAll()
             },
             onClearSaved = {
@@ -1480,6 +1609,7 @@ fun BrowserScreen(
             },
             onDeleteItem = { item ->
                 activeTab.detectedMediaList.remove(item)
+                tabSniffers[activeTab.id]?.removeItem(item)
                 SnifferCacheRepository.removeItem(item.id, item.url)
             },
             onDeleteSavedItem = { item ->
@@ -1500,24 +1630,63 @@ fun BrowserScreen(
                     list.add(toIndex, moved)
                 }
             },
+            onUpdateItem = { updated ->
+                val idx = activeTab.detectedMediaList.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) {
+                    activeTab.detectedMediaList[idx] = updated
+                }
+                SnifferCacheRepository.upsertItem(updated)
+                com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(updated)
+            },
+            onRefreshItemMetadata = { targetItem ->
+                val idx = activeTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                if (idx >= 0) {
+                    activeTab.detectedMediaList[idx] = targetItem.copy(isResolvingMetadata = true)
+                }
+                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val refreshed = try {
+                        SnifferMetadataResolver.resolveMetadata(context, targetItem, forceRefresh = true)
+                    } catch (_: Throwable) {
+                        targetItem
+                    }.copy(isResolvingMetadata = false)
+
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        val curIdx = activeTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                        if (curIdx >= 0) {
+                            activeTab.detectedMediaList[curIdx] = refreshed
+                        }
+                        SnifferCacheRepository.upsertItem(refreshed)
+                        com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(refreshed)
+                        val msg = if (refreshed.isLinkExpired && refreshed.httpStatusCode != null) {
+                            context.getString(R.string.sniffer_link_expired_toast, refreshed.httpStatusCode)
+                        } else {
+                            val sizePart = refreshed.formattedSize ?: refreshed.effectiveQuality ?: "OK"
+                            context.getString(R.string.sniffer_link_active_toast, sizePart)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onRescanPage = {
+                val activeWv = liveWebViews[activeTab.id]
+                val sniffer = tabSniffers[activeTab.id]
+                val currentUrl = activeTab.activeUrlRef.get().orEmpty().ifBlank { activeTab.url }
+                if (activeWv != null && sniffer != null && currentUrl.isNotBlank()) {
+                    scanDomForMedia(activeWv, activeTab, sniffer, currentUrl)
+                }
+            },
+            onDeleteBatch = { targets ->
+                val sniffer = tabSniffers[activeTab.id]
+                targets.forEach { target ->
+                    activeTab.detectedMediaList.remove(target)
+                    sniffer?.removeItem(target)
+                    SnifferCacheRepository.removeItem(target.id, target.url)
+                }
+            },
             onDownload = { item, saveToVault ->
-                val isAudioItem = !item.isVideo && (
-                    item.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
-                        item.displayExt in setOf("MP3", "M4A", "Audio")
-                    )
                 coroutineScope.launch {
                     try {
-                        QueueOrchestrator.enqueue(
-                            context = context,
-                            url = item.pageUrl.ifBlank { item.url },
-                            isAudioOnly = isAudioItem,
-                            customTitle = item.title,
-                            directMediaUrl = item.url,
-                            thumbnailUri = item.thumbnailUri,
-                            preferredQuality = item.quality,
-                            isVault = saveToVault,
-                            headersJson = item.headersJson,
-                        )
+                        enqueueSniffedItem(item, saveToVault)
                         val msg = if (saveToVault) {
                             context.getString(R.string.sniffer_download_enqueued_vault)
                         } else {
@@ -1534,6 +1703,99 @@ fun BrowserScreen(
                 }
                 showSnifferSheet = false
             },
+            onBatchDownload = { targets, saveToVault ->
+                coroutineScope.launch {
+                    var enqueuedCount = 0
+                    targets.forEach { target ->
+                        try {
+                            enqueueSniffedItem(target, saveToVault)
+                            enqueuedCount++
+                        } catch (_: Exception) {}
+                    }
+                    if (enqueuedCount > 0) {
+                        val msg = if (saveToVault) {
+                            context.getString(R.string.sniffer_batch_downloaded_vault, enqueuedCount)
+                        } else {
+                            context.getString(R.string.sniffer_batch_downloaded, enqueuedCount)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onScheduleDownload = { targets, saveToVault, targetTimestamp, networkReq ->
+                coroutineScope.launch {
+                    var scheduledCount = 0
+                    targets.forEach { target ->
+                        try {
+                            enqueueSniffedItem(
+                                item = target,
+                                saveToVault = saveToVault,
+                                scheduledTime = targetTimestamp,
+                                networkRequirement = networkReq,
+                            )
+                            scheduledCount++
+                        } catch (_: Exception) {}
+                    }
+                    if (scheduledCount > 0) {
+                        val msg = if (scheduledCount == 1) {
+                            context.getString(R.string.sniffer_schedule_enqueued)
+                        } else {
+                            context.getString(R.string.sniffer_batch_scheduled, scheduledCount)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    pendingLinkContext?.let { target ->
+        WebViewLinkContextSheet(
+            target = target,
+            onOpenInNewTab = { url -> openNewTab(url, switchToTab = true) },
+            onOpenInBackgroundTab = { url ->
+                openNewTab(url, switchToTab = false)
+                Toast.makeText(context, context.getString(R.string.browser_tab_opened_bg), Toast.LENGTH_SHORT).show()
+            },
+            onCopyUrl = { url ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link URL", url))
+                Toast.makeText(context, context.getString(R.string.browser_link_copied), Toast.LENGTH_SHORT).show()
+            },
+            onDownloadUrl = { url, suggestedTitle ->
+                val pageUrl = activeTab.activeUrlRef.get().orEmpty()
+                val headers = BrowserMediaUtils.collectSessionHeaders(
+                    targetUrl = url,
+                    pageUrl = pageUrl,
+                    userAgent = userAgentRef.get(),
+                )
+                val headersJson = BrowserMediaUtils.headersToJson(headers)
+                val resolvedTitle = suggestedTitle?.takeIf { it.isNotBlank() }
+                    ?: resolveDownloadFileName(
+                        downloadUrl = url,
+                        contentDisposition = null,
+                        mimeType = null,
+                        pageTitle = activeTab.activeTitleRef.get(),
+                    )
+                coroutineScope.launch {
+                    try {
+                        QueueOrchestrator.enqueue(
+                            context = context,
+                            url = url,
+                            customTitle = resolvedTitle,
+                            headersJson = headersJson,
+                        )
+                        Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.error_add_failed, e.message ?: ""),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+            onDismiss = { pendingLinkContext = null },
         )
     }
 
