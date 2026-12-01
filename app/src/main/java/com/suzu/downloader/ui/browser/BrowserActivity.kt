@@ -1608,7 +1608,7 @@ fun BrowserScreen(
                 SnifferCacheRepository.clearOlderThan(sessionStartMs)
             },
             onDeleteItem = { item ->
-                activeTab.detectedMediaList.remove(item)
+                activeTab.detectedMediaList.removeAll { it.id == item.id || isSameMediaUrl(it.url, item.url) }
                 tabSniffers[activeTab.id]?.removeItem(item)
                 SnifferCacheRepository.removeItem(item.id, item.url)
             },
@@ -1616,8 +1616,10 @@ fun BrowserScreen(
                 SnifferCacheRepository.removeItem(item.id, item.url)
             },
             onRestoreItem = { index, item ->
-                val target = index.coerceIn(0, activeTab.detectedMediaList.size)
-                activeTab.detectedMediaList.add(target, item)
+                if (activeTab.detectedMediaList.none { it.id == item.id || isSameMediaUrl(it.url, item.url) }) {
+                    val target = index.coerceIn(0, activeTab.detectedMediaList.size)
+                    activeTab.detectedMediaList.add(target, item)
+                }
                 SnifferCacheRepository.upsertItem(item)
             },
             onRestoreSavedItem = { item ->
@@ -1677,8 +1679,11 @@ fun BrowserScreen(
             },
             onDeleteBatch = { targets ->
                 val sniffer = tabSniffers[activeTab.id]
+                val targetIds = targets.map { it.id }.toSet()
+                activeTab.detectedMediaList.removeAll { candidate ->
+                    candidate.id in targetIds || targets.any { isSameMediaUrl(candidate.url, it.url) }
+                }
                 targets.forEach { target ->
-                    activeTab.detectedMediaList.remove(target)
                     sniffer?.removeItem(target)
                     SnifferCacheRepository.removeItem(target.id, target.url)
                 }

@@ -215,7 +215,7 @@ class WebMediaSniffer(
     }
 
     fun removeItem(item: SniffedMediaItem) {
-        detectedItems.remove(item)
+        detectedItems.removeAll { it.id == item.id || it.url == item.url }
         val dedupKey = item.url.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
         seenUrlKeys.remove(dedupKey)
         seenUrlKeys.remove(item.url)

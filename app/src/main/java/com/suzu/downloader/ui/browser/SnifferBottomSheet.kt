@@ -1137,6 +1137,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     val haptic = LocalHapticFeedback.current
     val isDragging = draggedItemKey == itemKey
     val currentDraggingOffsetY by rememberUpdatedState(draggingOffsetY)
+    val currentOnDeleteSwipe by rememberUpdatedState(onDeleteSwipe)
 
     fun handleVerticalDragStep(dragAmount: Float) {
         onDragDelta(dragAmount)
@@ -1177,12 +1178,18 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDeleteSwipe()
+                currentOnDeleteSwipe()
                 true
             } else false
         },
         positionalThreshold = { totalDistance -> totalDistance * 0.65f },
     )
+
+    LaunchedEffect(itemKey) {
+        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+        }
+    }
 
     val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
     val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
