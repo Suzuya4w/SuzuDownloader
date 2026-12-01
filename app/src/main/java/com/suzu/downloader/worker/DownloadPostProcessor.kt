@@ -155,15 +155,35 @@ object DownloadPostProcessor {
         }
     }
 
+    fun isExplicitHtmlTarget(url: String, fileName: String? = null): Boolean {
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        val cleanName = fileName?.trim()?.lowercase().orEmpty()
+        return cleanPath.endsWith(".html") ||
+            cleanPath.endsWith(".htm") ||
+            cleanPath.endsWith(".xhtml") ||
+            cleanName.endsWith(".html") ||
+            cleanName.endsWith(".htm") ||
+            cleanName.endsWith(".xhtml")
+    }
+
     /**
-     * Memvalidasi file hasil unduhan tidak kosong, tidak korup (< 1KB), dan bukan halaman web HTML.
+     * Memvalidasi file hasil unduhan tidak kosong, tidak korup (< 1KB untuk biner/media),
+     * dan bukan halaman web HTML kecuali targetnya memang eksplisit file HTML.
      * Mengembalikan pesan error jika tidak valid, atau null jika file valid.
      */
-    fun validateDownloadedFile(tempFile: File, context: Context? = null): String? {
-        if (!tempFile.exists() || tempFile.length() < 1024) {
+    fun validateDownloadedFile(
+        tempFile: File,
+        context: Context? = null,
+        allowHtml: Boolean = false,
+    ): String? {
+        val minSizeBytes = if (allowHtml) 1L else 1024L
+        if (!tempFile.exists() || tempFile.length() < minSizeBytes) {
             val size = if (tempFile.exists()) tempFile.length() else 0L
             return context?.getString(R.string.error_downloaded_file_corrupt, size)
                 ?: "Downloaded file is invalid or corrupt ($size B)"
+        }
+        if (allowHtml) {
+            return null
         }
         val fileHeader = try {
             tempFile.inputStream().use { input ->

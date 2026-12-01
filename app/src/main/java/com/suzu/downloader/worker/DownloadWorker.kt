@@ -213,7 +213,8 @@ class DownloadWorker(
             val isNonMediaArchiveOrDoc = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(title) ||
                 title.endsWith(".bin", ignoreCase = true) ||
                 title.endsWith(".pdf", ignoreCase = true) ||
-                title.endsWith(".apk", ignoreCase = true)
+                title.endsWith(".apk", ignoreCase = true) ||
+                DownloadPostProcessor.isExplicitHtmlTarget(directMediaUrl, title)
             com.suzu.downloader.data.model.MediaItem(
                 title = title,
                 downloadUrls = listOf(directMediaUrl),
@@ -429,6 +430,7 @@ class DownloadWorker(
                 downloadAttempts++
                 val isHls = currentDirectUrl.contains(".m3u8", ignoreCase = true)
                 val isDash = currentDirectUrl.contains(".mpd", ignoreCase = true)
+                val allowHtmlTarget = DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, displayName)
 
                 val onProgressUpdate: (Long, Long, Long) -> Unit = { bytesRead, totalBytes, speedBytesPerSec ->
                     if (isStopped) {
@@ -556,6 +558,7 @@ class DownloadWorker(
                                 onRefreshUrl = refreshCallback,
                                 headers = requestHeaders,
                                 secondaryClient = cellularClient,
+                                allowHtml = allowHtmlTarget,
                             )
                         } finally {
                             boundNetworks?.cleanup?.invoke()
@@ -581,6 +584,20 @@ class DownloadWorker(
                         showToast(msg)
                         return Result.failure(workDataOf(KEY_ERROR to msg))
                     }
+                } catch (e: com.suzu.downloader.downloader.NonRetryableDownloadException) {
+                    tempFile.delete()
+                    MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
+                    com.suzu.downloader.downloader.HlsDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                    com.suzu.downloader.downloader.DashDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    val msg = if (e.isUnexpectedHtml) {
+                        localizedContext.getString(R.string.error_downloaded_html_page)
+                    } else {
+                        e.localizedMessage ?: "Download error"
+                    }
+                    recordFailure(repository, displayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, mediaItem.isVideo, taskId = taskId, isVault = isVault)
+                    showToast(localizedContext.getString(R.string.error_generic_prefix, msg))
+                    return Result.failure(workDataOf(KEY_ERROR to msg))
                 } catch (e: IOException) {
                     if (runAttemptCount >= 3) {
                         com.suzu.downloader.downloader.HlsDownloadEngine.cleanupStaging(tempFile, applicationContext.cacheDir)
@@ -639,8 +656,13 @@ class DownloadWorker(
                 }
             }
 
-            // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML
-            val validationError = DownloadPostProcessor.validateDownloadedFile(tempFile, localizedContext)
+            // Validasi file unduhan tidak kosong, tidak korup, dan bukan halaman web HTML (kecuali target eksplisit HTML)
+            val allowHtmlFile = DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, displayName)
+            val validationError = DownloadPostProcessor.validateDownloadedFile(
+                tempFile = tempFile,
+                context = localizedContext,
+                allowHtml = allowHtmlFile,
+            )
             if (validationError != null) {
                 tempFile.delete()
                 MultiThreadDownloadEngine.cleanupResumeMeta(tempFile)
@@ -670,7 +692,8 @@ class DownloadWorker(
                 finalDisplayName.endsWith(".bin", ignoreCase = true) ||
                 finalDisplayName.endsWith(".pdf", ignoreCase = true) ||
                 finalDisplayName.endsWith(".apk", ignoreCase = true) ||
-                finalDisplayName.endsWith(".exe", ignoreCase = true)
+                finalDisplayName.endsWith(".exe", ignoreCase = true) ||
+                DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, finalDisplayName)
 
             var finalIsVideo = mediaItem.isVideo && !isArchiveOrDoc
             if (!finalDisplayName.contains('.') || finalDisplayName.substringAfterLast('.').length > 5) {

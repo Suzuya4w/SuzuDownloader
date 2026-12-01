@@ -1755,6 +1755,38 @@ fun BrowserScreen(
     }
 
     pendingLinkContext?.let { target ->
+        fun enqueueWebLinkDownload(
+            url: String,
+            customTitle: String?,
+            directMediaUrl: String? = null,
+        ) {
+            val pageUrl = activeTab.activeUrlRef.get().orEmpty()
+            val headers = BrowserMediaUtils.collectSessionHeaders(
+                targetUrl = url,
+                pageUrl = pageUrl,
+                userAgent = userAgentRef.get(),
+            )
+            val headersJson = BrowserMediaUtils.headersToJson(headers)
+            coroutineScope.launch {
+                try {
+                    QueueOrchestrator.enqueue(
+                        context = context,
+                        url = url,
+                        customTitle = customTitle,
+                        directMediaUrl = directMediaUrl,
+                        headersJson = headersJson,
+                    )
+                    Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.error_add_failed, e.message ?: ""),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+
         WebViewLinkContextSheet(
             target = target,
             onOpenInNewTab = { url -> openNewTab(url, switchToTab = true) },
@@ -1768,37 +1800,29 @@ fun BrowserScreen(
                 Toast.makeText(context, context.getString(R.string.browser_link_copied), Toast.LENGTH_SHORT).show()
             },
             onDownloadUrl = { url, suggestedTitle ->
-                val pageUrl = activeTab.activeUrlRef.get().orEmpty()
-                val headers = BrowserMediaUtils.collectSessionHeaders(
-                    targetUrl = url,
-                    pageUrl = pageUrl,
-                    userAgent = userAgentRef.get(),
-                )
-                val headersJson = BrowserMediaUtils.headersToJson(headers)
-                val resolvedTitle = suggestedTitle?.takeIf { it.isNotBlank() }
-                    ?: resolveDownloadFileName(
-                        downloadUrl = url,
-                        contentDisposition = null,
-                        mimeType = null,
-                        pageTitle = activeTab.activeTitleRef.get(),
-                    )
-                coroutineScope.launch {
-                    try {
-                        QueueOrchestrator.enqueue(
-                            context = context,
-                            url = url,
-                            customTitle = resolvedTitle,
-                            headersJson = headersJson,
-                        )
-                        Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.error_add_failed, e.message ?: ""),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+                val cleanTitle = suggestedTitle?.takeIf { it.isNotBlank() }?.let { raw ->
+                    com.suzu.downloader.scraper.DirectLinkScraper.sanitizeFileName(raw).takeIf { it.isNotBlank() }
                 }
+                enqueueWebLinkDownload(url = url, customTitle = cleanTitle)
+            },
+            onSaveHtmlUrl = { url, suggestedTitle ->
+                val rawStem = (suggestedTitle?.takeIf { it.isNotBlank() }
+                    ?: android.net.Uri.parse(url).lastPathSegment?.substringBeforeLast('.')
+                    ?: android.net.Uri.parse(url).host
+                    ?: "page")
+                val cleanStem = com.suzu.downloader.scraper.DirectLinkScraper.sanitizeFileName(rawStem)
+                    .ifBlank { "page_${System.currentTimeMillis()}" }
+                    .take(80)
+                val htmlTitle = if (cleanStem.endsWith(".html", ignoreCase = true) || cleanStem.endsWith(".htm", ignoreCase = true)) {
+                    cleanStem
+                } else {
+                    "$cleanStem.html"
+                }
+                enqueueWebLinkDownload(
+                    url = url,
+                    customTitle = htmlTitle,
+                    directMediaUrl = url,
+                )
             },
             onDismiss = { pendingLinkContext = null },
         )

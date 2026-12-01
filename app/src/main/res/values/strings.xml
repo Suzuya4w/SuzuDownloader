@@ -685,6 +685,7 @@
     <string name="browser_copy_link">Copy Link</string>
     <string name="browser_link_copied">Link copied to clipboard</string>
     <string name="browser_download_link">Download Link / Media</string>
+    <string name="browser_save_html_page">Save Page (HTML)</string>
     <string name="browser_open_image_new_tab">Open Image in New Tab</string>
     <string name="browser_download_image">Download Image</string>
 

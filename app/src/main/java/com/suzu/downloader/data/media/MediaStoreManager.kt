@@ -73,7 +73,10 @@ class MediaStoreManager(private val context: Context) {
                     lower.endsWith(".apk") ||
                     lower.endsWith(".exe") ||
                     lower.endsWith(".iso") ||
-                    lower.endsWith(".bin")
+                    lower.endsWith(".bin") ||
+                    lower.endsWith(".html") ||
+                    lower.endsWith(".htm") ||
+                    lower.endsWith(".xhtml")
             val baseDir = when {
                 isAudio -> "Music/SuzuDownloader"
                 isArchiveOrDoc -> "Download/SuzuDownloader"
@@ -561,7 +564,10 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".apk") ||
                 lower.endsWith(".exe") ||
                 lower.endsWith(".iso") ||
-                lower.endsWith(".bin")
+                lower.endsWith(".bin") ||
+                lower.endsWith(".html") ||
+                lower.endsWith(".htm") ||
+                lower.endsWith(".xhtml")
 
         val category = when {
             isAudio -> StorageCategory.AUDIO
@@ -588,6 +594,7 @@ class MediaStoreManager(private val context: Context) {
                 lower.endsWith(".rar") -> "application/vnd.rar"
                 lower.endsWith(".7z") -> "application/x-7z-compressed"
                 lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+                lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".xhtml") -> "text/html"
                 else -> "application/octet-stream"
             }
         }

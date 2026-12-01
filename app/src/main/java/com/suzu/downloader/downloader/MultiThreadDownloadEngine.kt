@@ -227,6 +227,7 @@ class MultiThreadDownloadEngine(
         onRefreshUrl: (suspend (expiredUrl: String) -> String?)? = null,
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
+        allowHtml: Boolean = false,
     ): DownloadResult = withContext(Dispatchers.IO) {
         var currentUrl = url
         var refreshAttempts = 0
@@ -241,6 +242,7 @@ class MultiThreadDownloadEngine(
                     onProgress = onProgress,
                     headers = headers,
                     secondaryClient = secondaryClient,
+                    allowHtml = allowHtml,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -267,6 +269,7 @@ class MultiThreadDownloadEngine(
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)? = null,
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
+        allowHtml: Boolean = false,
     ): DownloadResult {
         destinationFile.parentFile?.mkdirs()
 
@@ -337,7 +340,7 @@ class MultiThreadDownloadEngine(
 
         return if (useMultiThread) {
             try {
-                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers, secondaryClient)
+                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers, secondaryClient, allowHtml)
                 DownloadResult(
                     success = true,
                     totalBytes = contentLength,
@@ -349,6 +352,8 @@ class MultiThreadDownloadEngine(
                 throw e
             } catch (e: ExpiredUrlException) {
                 throw e
+            } catch (e: NonRetryableDownloadException) {
+                throw e
             } catch (e: SingleStreamResumeException) {
                 // Melanjutkan unduhan single-stream yang sudah berjalan tanpa menghapus berkas parsial
                 val (singleBytes, singleResumed) = downloadSingleStream(
@@ -358,6 +363,7 @@ class MultiThreadDownloadEngine(
                     acceptRanges = acceptRanges,
                     onProgress = onProgress,
                     headers = headers,
+                    allowHtml = allowHtml,
                 )
                 DownloadResult(
                     success = true,
@@ -379,6 +385,7 @@ class MultiThreadDownloadEngine(
                     acceptRanges = acceptRanges,
                     onProgress = onProgress,
                     headers = headers,
+                    allowHtml = allowHtml,
                 )
                 DownloadResult(
                     success = true,
@@ -389,7 +396,7 @@ class MultiThreadDownloadEngine(
                 )
             }
         } else {
-            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers)
+            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers, allowHtml)
             DownloadResult(
                 success = true,
                 totalBytes = totalBytes,
@@ -408,6 +415,7 @@ class MultiThreadDownloadEngine(
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
+        allowHtml: Boolean = false,
     ): Boolean = coroutineScope {
         val metaFile = getMetaFile(destinationFile)
         var metadata = ResumeMetadata.loadFromFile(metaFile)
@@ -499,8 +507,11 @@ class MultiThreadDownloadEngine(
                             metadata = safeMetadata,
                             onProgress = notifyProgress,
                             headers = headers,
+                            allowHtml = allowHtml,
                         )
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: NonRetryableDownloadException) {
                         throw e
                     } catch (e: Exception) {
                         // Jika jalur seluler ditolak (403 IP-lock) atau putus, oper sisa byte ke Wi-Fi (client default)
@@ -520,6 +531,7 @@ class MultiThreadDownloadEngine(
                                     metadata = safeMetadata,
                                     onProgress = notifyProgress,
                                     headers = headers,
+                                    allowHtml = allowHtml,
                                 )
                             }
                         } else {
@@ -551,6 +563,7 @@ class MultiThreadDownloadEngine(
         metadata: ResumeMetadata,
         onProgress: (currentTotal: Long, force: Boolean) -> Unit,
         headers: Map<String, String>? = null,
+        allowHtml: Boolean = false,
     ) {
         val cleanHeaders = sanitizeHeaders(headers)
         val reqBuilder = Request.Builder().url(url)
@@ -566,12 +579,18 @@ class MultiThreadDownloadEngine(
                     throw ExpiredUrlException(response.code, "Segmen CDN kadaluwarsa (HTTP ${response.code})", url)
                 }
                 if (response.code != 206) {
+                    if (response.code in 400..499 && response.code != 408 && response.code != 429) {
+                        throw NonRetryableDownloadException("Server menolak permintaan (HTTP ${response.code})")
+                    }
                     throw IOException("Server tidak merespons Range dengan HTTP 206 Partial Content (kode: ${response.code})")
                 }
 
                 val contentType = response.header("Content-Type").orEmpty().lowercase()
-                if (contentType.contains("text/html")) {
-                    throw IOException("Server mengembalikan halaman web HTML alih-alih media binary.")
+                if (!allowHtml && contentType.contains("text/html")) {
+                    throw NonRetryableDownloadException(
+                        "Server mengembalikan halaman web HTML alih-alih media binary.",
+                        isUnexpectedHtml = true,
+                    )
                 }
 
                 val body = response.body ?: throw IOException("Empty response body for range $startByte-$endByte")
@@ -615,6 +634,7 @@ class MultiThreadDownloadEngine(
         acceptRanges: Boolean,
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
         headers: Map<String, String>? = null,
+        allowHtml: Boolean = false,
     ): Pair<Long, Boolean> {
         val existingBytes = if (destinationFile.exists()) destinationFile.length() else 0L
         val canResume = acceptRanges && knownLength > 0 && existingBytes > 0 && existingBytes < knownLength
@@ -632,12 +652,18 @@ class MultiThreadDownloadEngine(
                 throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
             }
             if (!response.isSuccessful) {
+                if (response.code in 400..499 && response.code != 408 && response.code != 429) {
+                    throw NonRetryableDownloadException("Gagal mengunduh file, HTTP kode: ${response.code}")
+                }
                 throw IOException("Gagal mengunduh file, HTTP kode: ${response.code}")
             }
 
             val contentType = response.header("Content-Type").orEmpty().lowercase()
-            if (contentType.contains("text/html")) {
-                throw IOException("Server mengembalikan halaman web HTML alih-alih media biner.")
+            if (!allowHtml && contentType.contains("text/html")) {
+                throw NonRetryableDownloadException(
+                    "Server mengembalikan halaman web HTML alih-alih media biner.",
+                    isUnexpectedHtml = true,
+                )
             }
 
             val isPartial = response.code == 206
@@ -700,7 +726,7 @@ class MultiThreadDownloadEngine(
 
             notifyProgress(totalRead, true)
 
-            if (totalRead <= 512) {
+            if (!allowHtml && totalRead <= 512) {
                 val header = try {
                     val sample = ByteArray(minOf(128, totalRead.toInt()))
                     java.io.FileInputStream(destinationFile).use { it.read(sample) }
@@ -710,7 +736,10 @@ class MultiThreadDownloadEngine(
                 }
                 if (header.contains("<html", ignoreCase = true) || header.contains("<!doctype", ignoreCase = true)) {
                     destinationFile.delete()
-                    throw IOException("Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).")
+                    throw NonRetryableDownloadException(
+                        "Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).",
+                        isUnexpectedHtml = true,
+                    )
                 }
             }
 

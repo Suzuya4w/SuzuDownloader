@@ -240,4 +240,84 @@ class MultiThreadDownloadEngineTest {
             }
         }
     }
+
+    @Test(expected = NonRetryableDownloadException::class)
+    fun download_unexpectedHtmlWhenAllowHtmlFalse_throwsNonRetryableException() {
+        kotlinx.coroutines.runBlocking {
+            val htmlBytes = "<!DOCTYPE html><html><body>Webpage</body></html>".toByteArray()
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Content-Length", htmlBytes.size.toString())
+                        .body(htmlBytes.toResponseBody("text/html".toMediaType()))
+                        .build()
+                }
+                .build()
+
+            val tempFolder = java.nio.file.Files.createTempDirectory("suzu_html_reject_test").toFile()
+            val destFile = java.io.File(tempFolder, "article.bin")
+            val customEngine = MultiThreadDownloadEngine(client = mockClient)
+
+            try {
+                customEngine.download(url = "https://example.com/article", destinationFile = destFile, allowHtml = false)
+            } finally {
+                tempFolder.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun download_explicitHtmlWhenAllowHtmlTrue_savesHtmlFileSuccessfully() {
+        kotlinx.coroutines.runBlocking {
+            val htmlBytes = "<!DOCTYPE html><html><body><h1>Saved Page</h1></body></html>".toByteArray()
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.method.equals("HEAD", ignoreCase = true)) {
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "text/html")
+                            .header("Content-Length", htmlBytes.size.toString())
+                            .body("".toResponseBody())
+                            .build()
+                    } else {
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "text/html; charset=utf-8")
+                            .header("Content-Length", htmlBytes.size.toString())
+                            .body(htmlBytes.toResponseBody("text/html".toMediaType()))
+                            .build()
+                    }
+                }
+                .build()
+
+            val tempFolder = java.nio.file.Files.createTempDirectory("suzu_html_allow_test").toFile()
+            val destFile = java.io.File(tempFolder, "saved_page.html")
+            val customEngine = MultiThreadDownloadEngine(client = mockClient)
+
+            try {
+                val result = customEngine.download(
+                    url = "https://example.com/saved_page.html",
+                    destinationFile = destFile,
+                    allowHtml = true,
+                )
+                assertTrue(result.success)
+                assertEquals(htmlBytes.size.toLong(), destFile.length())
+                assertTrue(destFile.readText().contains("Saved Page"))
+            } finally {
+                tempFolder.deleteRecursively()
+            }
+        }
+    }
 }

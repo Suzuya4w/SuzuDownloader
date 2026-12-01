@@ -192,4 +192,20 @@ class DownloadPostProcessorTest {
         webmFile.writeBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x9F.toByte(), 0x42, 0x86.toByte(), 0x81.toByte()))
         assertEquals("webm", DownloadPostProcessor.detectAudioMagicExtension(webmFile))
     }
+
+    @Test
+    fun isExplicitHtmlTarget_and_validateDownloadedFileAllowHtml_handleHtmlTargetsProperly() {
+        assertTrue(DownloadPostProcessor.isExplicitHtmlTarget("https://example.com/guide.html?ref=1"))
+        assertTrue(DownloadPostProcessor.isExplicitHtmlTarget("https://example.com/index.HTM"))
+        assertTrue(DownloadPostProcessor.isExplicitHtmlTarget("https://example.com/article", "Article.html"))
+        assertFalse(DownloadPostProcessor.isExplicitHtmlTarget("https://example.com/article", "video.mp4"))
+
+        val smallHtml = tempFolder.newFile("saved.html")
+        smallHtml.writeBytes("<!DOCTYPE html><html><body>Hi</body></html>".toByteArray())
+        assertNotNull(DownloadPostProcessor.validateDownloadedFile(smallHtml, allowHtml = false))
+        assertNull(DownloadPostProcessor.validateDownloadedFile(smallHtml, allowHtml = true))
+
+        val emptyHtml = tempFolder.newFile("empty.html")
+        assertNotNull(DownloadPostProcessor.validateDownloadedFile(emptyHtml, allowHtml = true))
+    }
 }

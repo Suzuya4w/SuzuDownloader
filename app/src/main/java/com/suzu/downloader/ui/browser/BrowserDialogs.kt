@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Tab
@@ -49,6 +50,7 @@ internal fun WebViewLinkContextSheet(
     onOpenInBackgroundTab: (url: String) -> Unit,
     onCopyUrl: (url: String) -> Unit,
     onDownloadUrl: (url: String, suggestedTitle: String?) -> Unit,
+    onSaveHtmlUrl: (url: String, suggestedTitle: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val primaryUrl = target.linkUrl ?: target.imageUrl ?: return
@@ -124,6 +126,14 @@ internal fun WebViewLinkContextSheet(
                     label = stringResource(R.string.browser_download_link),
                     onClick = {
                         onDownloadUrl(primaryUrl, target.title)
+                        onDismiss()
+                    },
+                )
+                ContextMenuActionRow(
+                    icon = Icons.Default.Description,
+                    label = stringResource(R.string.browser_save_html_page),
+                    onClick = {
+                        onSaveHtmlUrl(primaryUrl, target.title)
                         onDismiss()
                     },
                 )
