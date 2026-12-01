@@ -98,9 +98,10 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         } catch (_: Exception) {
         }
 
-        // Jadwalkan pembaruan berkala filter Adblock (7 hari)
+        // Jadwalkan pembaruan berkala filter Adblock (3 hari) & langsung perbarui jika masih kosong/kedaluwarsa
         try {
             com.suzu.downloader.worker.AdblockUpdateWorker.schedulePeriodic(this)
+            com.suzu.downloader.worker.AdblockUpdateWorker.triggerImmediateIfStale(this)
         } catch (_: Exception) {
         }
     }

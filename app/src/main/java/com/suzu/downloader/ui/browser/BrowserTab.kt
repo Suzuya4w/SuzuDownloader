@@ -21,6 +21,10 @@ class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     initialUrl: String,
     initialTitle: String = "",
+    val openerTabId: String? = null,
+    val openerUrl: String? = null,
+    val isAutoOpenedPopup: Boolean = false,
+    val openedAtMs: Long = System.currentTimeMillis(),
 ) {
     var url by mutableStateOf(initialUrl)
     var title by mutableStateOf(initialTitle.ifBlank { "Tab Baru" })

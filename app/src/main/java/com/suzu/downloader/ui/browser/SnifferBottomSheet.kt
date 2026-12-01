@@ -225,6 +225,7 @@ fun SnifferBottomSheet(
     val context = LocalContext.current
     val queuedItems by StreamPlaylistRepository.playlist.collectAsState()
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showClearSavedConfirmDialog by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(SnifferFilter.ALL) }
     var selectedTypeFilter by remember { mutableStateOf(SnifferMediaTypeFilter.ALL) }
@@ -379,6 +380,50 @@ fun SnifferBottomSheet(
             dismissButton = {
                 OutlinedButton(
                     onClick = { showClearConfirmDialog = false },
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showClearSavedConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearSavedConfirmDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.sniffer_confirm_clear_saved_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.sniffer_confirm_clear_saved_message, savedItemsSnapshot.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val savedIds = savedItemsSnapshot.map { it.id }.toSet()
+                        selectedIds = selectedIds - savedIds
+                        onClearSaved()
+                        showClearSavedConfirmDialog = false
+                        Toast.makeText(context, context.getString(R.string.sniffer_saved_cleared), Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(stringResource(R.string.sniffer_clear_saved))
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showClearSavedConfirmDialog = false },
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Text(stringResource(R.string.cancel))
@@ -960,7 +1005,7 @@ fun SnifferBottomSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     TextButton(
-                                        onClick = onClearSaved,
+                                        onClick = { showClearSavedConfirmDialog = true },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                         modifier = Modifier.height(28.dp),
                                     ) {

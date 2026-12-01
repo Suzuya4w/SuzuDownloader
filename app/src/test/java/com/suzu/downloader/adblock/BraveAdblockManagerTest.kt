@@ -47,4 +47,48 @@ class BraveAdblockManagerTest {
     fun dynamicRulesFileName_matchesExpected() {
         assertEquals("dynamic_adblock_rules.txt", BraveAdblockManager.DYNAMIC_RULES_FILE)
     }
+
+    @Test
+    fun isPopupHijackUrl_blocksAffiliateAndAdRedirectsFromStreamingButAllowsSearchAndSameOrigin() {
+        // Cross-origin popup to Shopee / affiliate / popunder from a streaming site must be blocked
+        assertTrue(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "https://s.shopee.co.id/9f0abc123",
+                sourceUrl = "https://stream-site.example.com/watch/ep1",
+            )
+        )
+        assertTrue(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "https://shope.ee/xyz",
+                sourceUrl = "https://stream-site.example.com/watch/ep1",
+            )
+        )
+        assertTrue(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "intent://scan/#Intent;scheme=shopee;end",
+                sourceUrl = "https://stream-site.example.com/watch/ep1",
+            )
+        )
+
+        // Clicking Shopee from Google Search or navigating inside Shopee itself must be allowed
+        assertFalse(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "https://shopee.co.id/product/123",
+                sourceUrl = "https://www.google.com/search?q=laptop",
+            )
+        )
+        assertFalse(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "https://s.shopee.co.id/promo",
+                sourceUrl = "https://shopee.co.id/flash_sale",
+            )
+        )
+        // Normal same-site or unrelated site navigation must be allowed
+        assertFalse(
+            BraveAdblockManager.isPopupHijackUrl(
+                targetUrl = "https://drive.google.com/file/d/123/view",
+                sourceUrl = "https://stream-site.example.com/watch/ep1",
+            )
+        )
+    }
 }

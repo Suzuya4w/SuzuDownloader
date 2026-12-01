@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
@@ -30,6 +32,7 @@ class BraveAdblockManager private constructor(context: Context) {
     private var readySignal = CompletableDeferred<Boolean>()
     private val lock = Any()
     private val initLock = Any()
+    private val updateMutex = Mutex()
 
     init {
         scope.launch {
@@ -93,6 +96,102 @@ class BraveAdblockManager private constructor(context: Context) {
             return lower.contains("/cdn-cgi/") ||
                 lower.contains("challenges.cloudflare.com") ||
                 lower.contains("/.well-known/ddos-guard")
+        }
+
+        private val SEARCH_OR_COMMERCE_SOURCE_HOSTS = listOf(
+            "google.",
+            "bing.com",
+            "duckduckgo.com",
+            "yahoo.com",
+            "yandex.",
+            "ecosia.org",
+            "search.brave.com",
+            "shopee.",
+            "tokopedia.",
+            "lazada.",
+            "blibli.",
+        )
+
+        private val POPUP_AFFILIATE_OR_AD_DOMAINS = setOf(
+            "shopee.co.id",
+            "s.shopee.co.id",
+            "shope.ee",
+            "shp.ee",
+            "shopee.com",
+            "tokopedia.link",
+            "c.lazada.co.id",
+            "invol.co",
+            "goeco.mobi",
+            "adf.ly",
+            "ouo.io",
+            "ouo.press",
+            "shorte.st",
+            "clk.sh",
+            "linkvertise.com",
+            "popads.net",
+            "popcash.net",
+            "exoclick.com",
+            "adsterra.com",
+            "propellerads.com",
+            "hilltopads.net",
+            "clickadu.com",
+            "monetag.com",
+            "acscdn.com",
+            "profitablecpmrate.com",
+            "highperformanceformat.com",
+            "effectiveratecpm.com",
+            "tsyndicate.com",
+            "realsrv.com",
+            "a-ads.com",
+            "juicyads.com",
+            "trafficjunky.com",
+        )
+
+        private fun extractHostLower(url: String): String {
+            return try {
+                java.net.URI(url.trim()).host?.lowercase()?.removePrefix("www.").orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        private fun hostMatchesDomain(host: String, domain: String): Boolean {
+            return host == domain || host.endsWith(".$domain")
+        }
+
+        /**
+         * Mendeteksi popup / redirect lintas-domain ke tautan afiliasi e-commerce (misal Shopee/Tokopedia)
+         * atau domain rotator iklan saat dipicu dari halaman non-pencarian (misal klik Play video streaming).
+         * Tidak memblokir jika user memang menelusuri dari mesin pencari atau membuka dari situs e-commerce itu sendiri.
+         */
+        fun isPopupHijackUrl(targetUrl: String, sourceUrl: String): Boolean {
+            val trimmed = targetUrl.trim()
+            if (trimmed.isBlank()) return false
+            val lower = trimmed.lowercase()
+            if (lower.startsWith("intent://") ||
+                lower.startsWith("market://") ||
+                lower.startsWith("shopee://") ||
+                lower.startsWith("tokopedia://") ||
+                lower.startsWith("lazada://")
+            ) {
+                return true
+            }
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+
+            val targetHost = extractHostLower(trimmed)
+            if (targetHost.isBlank()) return false
+            val sourceHost = extractHostLower(sourceUrl)
+
+            if (sourceHost.isNotBlank()) {
+                if (targetHost == sourceHost || targetHost.endsWith(".$sourceHost") || sourceHost.endsWith(".$targetHost")) {
+                    return false
+                }
+                if (SEARCH_OR_COMMERCE_SOURCE_HOSTS.any { sourceHost.contains(it) }) {
+                    return false
+                }
+            }
+
+            return POPUP_AFFILIATE_OR_AD_DOMAINS.any { domain -> hostMatchesDomain(targetHost, domain) }
         }
 
         fun getInstance(context: Context): BraveAdblockManager {
@@ -253,7 +352,8 @@ class BraveAdblockManager private constructor(context: Context) {
      * membersihkan cache .dat lama, dan menginisialisasi ulang engine Rust secara thread-safe.
      */
     suspend fun updateFilterLists(context: Context): Result<Int> = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
+        updateMutex.withLock {
+            val appContext = context.applicationContext
         val filterUrls = listOf(
             "https://easylist.to/easylist/easylist.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
@@ -323,8 +423,9 @@ class BraveAdblockManager private constructor(context: Context) {
         }
         initEngine(appContext, forceRebuild = true)
 
-        UserPreferencesRepository.saveLastAdblockUpdateTimestampSync(appContext, System.currentTimeMillis())
-        Result.success(totalValidRules)
+            UserPreferencesRepository.saveLastAdblockUpdateTimestampSync(appContext, System.currentTimeMillis())
+            Result.success(totalValidRules)
+        }
     }
 
     fun isEngineReady(): Boolean = enginePtr != 0L

@@ -288,6 +288,11 @@ fun BrowserScreen(
     var inputUrlText by remember { mutableStateOf(activeTab.url) }
     var showSnifferSheet by remember { mutableStateOf(false) }
     var showTabSwitcherSheet by remember { mutableStateOf(false) }
+    var showShieldsDialog by remember { mutableStateOf(false) }
+    var isUpdatingAdblock by remember { mutableStateOf(false) }
+    var lastAdblockUpdateTs by remember {
+        mutableStateOf(com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context))
+    }
     var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
     var pendingLinkContext by remember { mutableStateOf<WebViewLinkContextTarget?>(null) }
     val trustedSslHosts = remember { mutableStateListOf<String>() }
@@ -411,8 +416,16 @@ fun BrowserScreen(
     fun openNewTab(
         url: String = BrowserActivity.DEFAULT_HOME_URL,
         switchToTab: Boolean = true,
+        openerTabId: String? = null,
+        openerUrl: String? = null,
+        isAutoOpenedPopup: Boolean = false,
     ) {
-        val newTab = BrowserTab(initialUrl = url)
+        val newTab = BrowserTab(
+            initialUrl = url,
+            openerTabId = openerTabId,
+            openerUrl = openerUrl,
+            isAutoOpenedPopup = isAutoOpenedPopup,
+        )
         if (switchToTab) {
             val curWv = liveWebViews[activeTab.id]
             if (curWv != null) {
@@ -433,6 +446,19 @@ fun BrowserScreen(
                 tabs.add(newTab)
             }
         }
+    }
+
+    fun isBlockedAdOrHijack(
+        targetUrl: String,
+        sourceUrl: String,
+        requestType: String,
+        method: String,
+        checkPopupHijack: Boolean,
+    ): Boolean {
+        if (adblockManager.shouldBlockRequest(url = targetUrl, sourceUrl = sourceUrl, requestType = requestType, method = method)) {
+            return true
+        }
+        return checkPopupHijack && BraveAdblockManager.isPopupHijackUrl(targetUrl, sourceUrl)
     }
 
     fun scanDomForMedia(
@@ -560,6 +586,22 @@ fun BrowserScreen(
             activeTabId = nextTab.id
             inputUrlText = nextTab.url
         }
+    }
+
+    fun closePopupTabAndReturn(popupTab: BrowserTab) {
+        val opener = popupTab.openerTabId?.let { id -> tabs.firstOrNull { it.id == id } }
+        if (opener != null) {
+            opener.blockedAdsCount++
+        } else {
+            popupTab.blockedAdsCount++
+        }
+        if (tabs.size > 1 && tabs.any { it.id == popupTab.id }) {
+            closeTab(popupTab)
+            if (opener != null && tabs.any { it.id == opener.id }) {
+                selectTab(opener)
+            }
+        }
+        Toast.makeText(context, context.getString(R.string.browser_ad_redirect_blocked), Toast.LENGTH_SHORT).show()
     }
 
     fun getOrCreateLiveWebView(tab: BrowserTab): WebView {
@@ -790,14 +832,23 @@ fun BrowserScreen(
                     if (isRealLink && !targetUrl.isNullOrBlank() &&
                         (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
                     ) {
-                        val isAd = adblockManager.shouldBlockRequest(
-                            url = targetUrl,
-                            sourceUrl = tab.activeUrlRef.get().orEmpty(),
+                        val sourcePage = tab.activeUrlRef.get().orEmpty()
+                        val isAd = isBlockedAdOrHijack(
+                            targetUrl = targetUrl,
+                            sourceUrl = sourcePage,
                             requestType = "main_frame",
-                            method = "GET"
+                            method = "GET",
+                            checkPopupHijack = true,
                         )
                         if (!isAd) {
-                            mainHandler.post { openNewTab(targetUrl) }
+                            mainHandler.post {
+                                openNewTab(
+                                    url = targetUrl,
+                                    openerTabId = tab.id,
+                                    openerUrl = sourcePage,
+                                    isAutoOpenedPopup = true,
+                                )
+                            }
                             return false
                         }
                         mainHandler.post { tab.blockedAdsCount++ }
@@ -866,14 +917,16 @@ fun BrowserScreen(
                                     if (!popupUrl.startsWith("http://", ignoreCase = true) &&
                                         !popupUrl.startsWith("https://", ignoreCase = true)
                                     ) {
+                                        mainHandler.post { tab.blockedAdsCount++ }
                                         wv?.destroy()
                                         return true
                                     }
-                                    val isAd = adblockManager.shouldBlockRequest(
-                                        url = popupUrl,
+                                    val isAd = isBlockedAdOrHijack(
+                                        targetUrl = popupUrl,
                                         sourceUrl = sourcePageUrl,
                                         requestType = "main_frame",
                                         method = req?.method ?: "GET",
+                                        checkPopupHijack = true,
                                     )
                                     if (isAd) {
                                         mainHandler.post { tab.blockedAdsCount++ }
@@ -882,7 +935,12 @@ fun BrowserScreen(
                                     }
                                     if ((req?.method ?: "GET").equals("GET", ignoreCase = true)) {
                                         mainHandler.post {
-                                            openNewTab(popupUrl)
+                                            openNewTab(
+                                                url = popupUrl,
+                                                openerTabId = tab.id,
+                                                openerUrl = sourcePageUrl,
+                                                isAutoOpenedPopup = true,
+                                            )
                                             wv?.stopLoading()
                                             wv?.destroy()
                                         }
@@ -893,11 +951,12 @@ fun BrowserScreen(
 
                                 override fun onPageStarted(wv: WebView?, popupUrl: String?, favicon: Bitmap?) {
                                     if (popupUrl.isNullOrBlank() || popupUrl == "about:blank") return
-                                    val isAd = adblockManager.shouldBlockRequest(
-                                        url = popupUrl,
+                                    val isAd = isBlockedAdOrHijack(
+                                        targetUrl = popupUrl,
                                         sourceUrl = sourcePageUrl,
                                         requestType = "main_frame",
                                         method = "GET",
+                                        checkPopupHijack = true,
                                     )
                                     mainHandler.post {
                                         if (isAd) {
@@ -905,7 +964,12 @@ fun BrowserScreen(
                                         } else if (popupUrl.startsWith("http://", ignoreCase = true) ||
                                             popupUrl.startsWith("https://", ignoreCase = true)
                                         ) {
-                                            openNewTab(popupUrl)
+                                            openNewTab(
+                                                url = popupUrl,
+                                                openerTabId = tab.id,
+                                                openerUrl = sourcePageUrl,
+                                                isAutoOpenedPopup = true,
+                                            )
                                         }
                                         wv?.stopLoading()
                                         wv?.destroy()
@@ -931,27 +995,67 @@ fun BrowserScreen(
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val url = request?.url?.toString() ?: return false
+                    val isRecentPopup = tab.isAutoOpenedPopup && (System.currentTimeMillis() - tab.openedAtMs) <= 15_000L
 
-                    // Blokir skema eksternal/iklan
-                    if (url.startsWith("intent://") || url.startsWith("market://") ||
+                    // Blokir skema eksternal/iklan (intent://, market://, shopee://, dll.)
+                    if (url.startsWith("intent://", ignoreCase = true) ||
+                        url.startsWith("market://", ignoreCase = true) ||
                         (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))
                     ) {
+                        mainHandler.post {
+                            if (isRecentPopup) {
+                                closePopupTabAndReturn(tab)
+                            } else {
+                                tab.blockedAdsCount++
+                            }
+                        }
                         return true
                     }
 
-                    // Cegat redirect iklan/tracker pada frame utama
-                    if (request.isForMainFrame) {
-                        val sourcePage = tab.activeUrlRef.get().orEmpty()
-                        if (adblockManager.shouldBlockRequest(url = url, sourceUrl = sourcePage, requestType = "main_frame", method = request.method ?: "GET")) {
-                            mainHandler.post { tab.blockedAdsCount++ }
-                            return true
+                    // Cegat redirect iklan/tracker/affiliate (baik main_frame maupun subframe iframe player)
+                    val sourcePage = tab.openerUrl?.takeIf { isRecentPopup } ?: tab.activeUrlRef.get().orEmpty()
+                    val reqType = if (request.isForMainFrame) "main_frame" else "sub_frame"
+                    val shouldCheckHijack = isRecentPopup || request.isRedirect || !request.isForMainFrame
+                    if (isBlockedAdOrHijack(
+                            targetUrl = url,
+                            sourceUrl = sourcePage,
+                            requestType = reqType,
+                            method = request.method ?: "GET",
+                            checkPopupHijack = shouldCheckHijack,
+                        )
+                    ) {
+                        mainHandler.post {
+                            if (isRecentPopup && request.isForMainFrame) {
+                                closePopupTabAndReturn(tab)
+                            } else {
+                                tab.blockedAdsCount++
+                            }
                         }
+                        return true
                     }
                     return false
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (!url.isNullOrBlank() &&
+                        tab.isAutoOpenedPopup &&
+                        (System.currentTimeMillis() - tab.openedAtMs) <= 15_000L
+                    ) {
+                        val origin = tab.openerUrl ?: tab.activeUrlRef.get().orEmpty()
+                        if (isBlockedAdOrHijack(
+                                targetUrl = url,
+                                sourceUrl = origin,
+                                requestType = "main_frame",
+                                method = "GET",
+                                checkPopupHijack = true,
+                            )
+                        ) {
+                            view?.stopLoading()
+                            mainHandler.post { closePopupTabAndReturn(tab) }
+                            return
+                        }
+                    }
                     tab.isLoading = true
                     if (!url.isNullOrBlank()) {
                         tab.url = url
@@ -1303,13 +1407,10 @@ fun BrowserScreen(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        // Brave Shields Indicator
+                        // Brave Shields Indicator & Quick Filter Update
                         IconButton(onClick = {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.brave_shields_status, activeTab.blockedAdsCount),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            lastAdblockUpdateTs = com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context)
+                            showShieldsDialog = true
                         }) {
                             BadgedBox(
                                 badge = {
@@ -1825,6 +1926,44 @@ fun BrowserScreen(
                 )
             },
             onDismiss = { pendingLinkContext = null },
+        )
+    }
+
+    if (showShieldsDialog) {
+        BraveShieldsDialog(
+            blockedCount = activeTab.blockedAdsCount,
+            lastUpdatedTimestamp = lastAdblockUpdateTs,
+            isUpdating = isUpdatingAdblock,
+            onUpdateFilters = {
+                if (!isUpdatingAdblock) {
+                    isUpdatingAdblock = true
+                    coroutineScope.launch {
+                        try {
+                            val result = adblockManager.updateFilterLists(context)
+                            if (result.isSuccess) {
+                                val count = result.getOrNull() ?: 0
+                                lastAdblockUpdateTs = com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.adblock_update_success, count),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                val err = result.exceptionOrNull()?.message
+                                val msg = if (err.isNullOrBlank()) {
+                                    context.getString(R.string.adblock_update_failed_generic)
+                                } else {
+                                    context.getString(R.string.adblock_update_failed, err)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isUpdatingAdblock = false
+                        }
+                    }
+                }
+            },
+            onDismiss = { showShieldsDialog = false },
         )
     }
 

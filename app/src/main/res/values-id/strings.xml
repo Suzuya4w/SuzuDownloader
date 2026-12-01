@@ -684,6 +684,10 @@
     <string name="browser_link_copied">Tautan disalin ke papan klip</string>
     <string name="browser_download_link">Unduh Tautan / Media</string>
     <string name="browser_save_html_page">Simpan Halaman (HTML)</string>
+    <string name="browser_ad_redirect_blocked">Redirect iklan diblokir</string>
+    <string name="sniffer_confirm_clear_saved_title">Bersihkan Media Tersimpan Lama?</string>
+    <string name="sniffer_confirm_clear_saved_message">Hapus %1$d media dari sesi sebelumnya?</string>
+    <string name="sniffer_saved_cleared">Media tersimpan lama dibersihkan</string>
     <string name="browser_open_image_new_tab">Buka Gambar di Tab Baru</string>
     <string name="browser_download_image">Unduh Gambar</string>
 

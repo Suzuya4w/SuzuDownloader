@@ -686,6 +686,10 @@
     <string name="browser_link_copied">Link copied to clipboard</string>
     <string name="browser_download_link">Download Link / Media</string>
     <string name="browser_save_html_page">Save Page (HTML)</string>
+    <string name="browser_ad_redirect_blocked">Ad redirect blocked</string>
+    <string name="sniffer_confirm_clear_saved_title">Clear Old Saved Media?</string>
+    <string name="sniffer_confirm_clear_saved_message">Remove %1$d media items from previous sessions?</string>
+    <string name="sniffer_saved_cleared">Old saved media cleared</string>
     <string name="browser_open_image_new_tab">Open Image in New Tab</string>
     <string name="browser_download_image">Download Image</string>
 
