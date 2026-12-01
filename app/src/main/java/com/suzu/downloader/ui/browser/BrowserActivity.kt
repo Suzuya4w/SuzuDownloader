@@ -1596,7 +1596,7 @@ fun BrowserScreen(
             it.timestamp < sessionStartMs && it.url !in currentTabUrls
         }
         SnifferBottomSheet(
-            items = activeTab.detectedMediaList,
+            items = activeTab.detectedMediaList.toList(),
             savedItems = savedPreviousItems,
             onDismiss = { showSnifferSheet = false },
             onClearAll = {

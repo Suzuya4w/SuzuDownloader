@@ -245,13 +245,15 @@ fun SnifferBottomSheet(
     val haptic = LocalHapticFeedback.current
     var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var deletingIds by remember { mutableStateOf(setOf<String>()) }
-    val totalCount = items.size + savedItems.size
-    val allCombined = remember(items, savedItems) { items + savedItems }
+    val currentItemsSnapshot = items.toList()
+    val savedItemsSnapshot = savedItems.toList()
+    val totalCount = currentItemsSnapshot.size + savedItemsSnapshot.size
+    val allCombined = remember(currentItemsSnapshot, savedItemsSnapshot) { currentItemsSnapshot + savedItemsSnapshot }
 
-    LaunchedEffect(savedItems.isEmpty(), items.isEmpty()) {
-        if (savedItems.isEmpty() && selectedFilter == SnifferFilter.SAVED) {
+    LaunchedEffect(savedItemsSnapshot.isEmpty(), currentItemsSnapshot.isEmpty()) {
+        if (savedItemsSnapshot.isEmpty() && selectedFilter == SnifferFilter.SAVED) {
             selectedFilter = SnifferFilter.ALL
-        } else if (items.isEmpty() && selectedFilter == SnifferFilter.CURRENT) {
+        } else if (currentItemsSnapshot.isEmpty() && selectedFilter == SnifferFilter.CURRENT) {
             selectedFilter = SnifferFilter.ALL
         }
     }
@@ -268,11 +270,11 @@ fun SnifferBottomSheet(
         }
     }
 
-    val filteredCurrentItems = remember(items, searchQuery, selectedTypeFilter, selectedSort) {
-        filterAndSortSnifferItems(items, searchQuery, selectedTypeFilter, selectedSort)
+    val filteredCurrentItems = remember(currentItemsSnapshot, searchQuery, selectedTypeFilter, selectedSort) {
+        filterAndSortSnifferItems(currentItemsSnapshot, searchQuery, selectedTypeFilter, selectedSort)
     }
-    val filteredSavedItems = remember(savedItems, searchQuery, selectedTypeFilter, selectedSort) {
-        filterAndSortSnifferItems(savedItems, searchQuery, selectedTypeFilter, selectedSort)
+    val filteredSavedItems = remember(savedItemsSnapshot, searchQuery, selectedTypeFilter, selectedSort) {
+        filterAndSortSnifferItems(savedItemsSnapshot, searchQuery, selectedTypeFilter, selectedSort)
     }
 
     val showCurrentSection = (selectedFilter == SnifferFilter.ALL || selectedFilter == SnifferFilter.CURRENT) && filteredCurrentItems.isNotEmpty()
@@ -1174,14 +1176,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
         }
     }
 
-    @Suppress("DEPRECATION")
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                currentOnDeleteSwipe()
-                true
-            } else false
-        },
         positionalThreshold = { totalDistance -> totalDistance * 0.65f },
     )
 
@@ -1316,6 +1311,11 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
             state = dismissState,
             enableDismissFromStartToEnd = false,
             enableDismissFromEndToStart = draggedItemKey == null && !isSelectionMode,
+            onDismiss = { direction ->
+                if (direction == SwipeToDismissBoxValue.EndToStart) {
+                    currentOnDeleteSwipe()
+                }
+            },
             backgroundContent = {
                 val color = if (isPastThreshold) {
                     MaterialTheme.colorScheme.errorContainer

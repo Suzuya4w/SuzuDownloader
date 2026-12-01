@@ -507,6 +507,13 @@ fun VideoPlayerSlide(
     DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.window?.let { win ->
+                val lp = win.attributes
+                if (lp.screenBrightness >= 0f) {
+                    lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    win.attributes = lp
+                }
+            }
         }
     }
 
@@ -1018,7 +1025,11 @@ fun VideoPlayerSlide(
                                 val window = activity?.window
                                 if (window != null) {
                                     val lp = window.attributes
-                                    val currentB = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                    val currentB = if (lp.screenBrightness < 0f) {
+                                        readSystemBrightnessNormalized(context)
+                                    } else {
+                                        lp.screenBrightness
+                                    }
                                     // Damping factor 0.65f: membutuhkan sapuan jari yang terukur dan tidak licin
                                     val delta = (-dragAmount / size.height.toFloat()) * 0.65f
                                     val newB = (currentB + delta).coerceIn(0.01f, 1.0f)
@@ -3134,5 +3145,34 @@ private fun SkipOptionItem(
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
         )
+    }
+}
+
+private fun readSystemBrightnessNormalized(context: Context): Float {
+    return try {
+        val raw = android.provider.Settings.System.getInt(
+            context.contentResolver,
+            android.provider.Settings.System.SCREEN_BRIGHTNESS,
+            128,
+        )
+        val maxResId = context.resources.getIdentifier(
+            "config_screenBrightnessSettingMaximum",
+            "integer",
+            "android",
+        )
+        val maxSetting = if (maxResId != 0) {
+            runCatching { context.resources.getInteger(maxResId) }.getOrDefault(255)
+        } else {
+            255
+        }
+        val effectiveMax = when {
+            raw > maxSetting && raw <= 4095 -> 4095f
+            raw > 4095 -> raw.toFloat()
+            maxSetting > 0 -> maxSetting.toFloat()
+            else -> 255f
+        }
+        (raw.toFloat() / effectiveMax).coerceIn(0.01f, 1.0f)
+    } catch (_: Exception) {
+        0.5f
     }
 }
