@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -102,8 +104,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -113,6 +117,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
@@ -143,7 +148,6 @@ import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
-import com.suzu.downloader.ui.components.SmartMusicHubSheet
 import com.suzu.downloader.ui.components.SpotlightHistoryItemDialog
 import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
@@ -177,6 +181,7 @@ fun HomeScreen(
     onToggleViewMode: () -> Unit = {},
     onSortModeChange: (HistorySortMode) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
+    onOpenMusicHub: (Int, String?) -> Unit = { _, _ -> },
     onDownloadUrl: (String, Boolean) -> Unit = { _, _ -> },
     onPauseDownload: (ActiveDownloadTask) -> Unit = {},
     onResumeDownload: (ActiveDownloadTask) -> Unit = {},
@@ -341,9 +346,29 @@ fun HomeScreen(
     var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var isShowingWatchQueueSheet by remember { mutableStateOf(false) }
     var showClearWatchQueueConfirmDialog by remember { mutableStateOf(false) }
-    var isShowingMusicHubSheet by remember { mutableStateOf(false) }
-    var musicHubInitialTab by remember { mutableStateOf(0) }
-    var musicHubInitialSeed by remember { mutableStateOf<String?>(null) }
+    var showTopBarMoreMenu by remember { mutableStateOf(false) }
+
+    fun openPrivateVaultWithAuth() {
+        val activity = context as? FragmentActivity
+        if (activity != null && BiometricHelper.canAuthenticate(activity)) {
+            BiometricHelper.authenticate(
+                activity = activity,
+                title = context.getString(R.string.vault_auth_prompt_title),
+                subtitle = context.getString(R.string.vault_auth_prompt_subtitle),
+                onSuccess = { isShowingVaultBottomSheet = true },
+                onError = { _, err ->
+                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                },
+            )
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.vault_no_lockscreen_warning),
+                Toast.LENGTH_LONG,
+            ).show()
+            isShowingVaultBottomSheet = true
+        }
+    }
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -714,79 +739,38 @@ fun HomeScreen(
                     actions = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             IconButton(
                                 onClick = {
-                                    showLocalMediaOptionsDialog = true
+                                    onOpenMusicHub(
+                                        if (audioPlaybackState.isQueueMode) 1 else 0,
+                                        null,
+                                    )
                                 },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.VideoLibrary,
-                                    contentDescription = stringResource(R.string.open_local_video),
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    musicHubInitialTab = if (audioPlaybackState.isQueueMode) 1 else 0
-                                    musicHubInitialSeed = null
-                                    isShowingMusicHubSheet = true
-                                },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                                     contentDescription = stringResource(R.string.music_hub_title),
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                             IconButton(
                                 onClick = {
                                     context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
                                 },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Public,
                                     contentDescription = stringResource(R.string.browser_title),
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    val activity = context as? FragmentActivity
-                                    if (activity != null && BiometricHelper.canAuthenticate(activity)) {
-                                        BiometricHelper.authenticate(
-                                            activity = activity,
-                                            title = context.getString(R.string.vault_auth_prompt_title),
-                                            subtitle = context.getString(R.string.vault_auth_prompt_subtitle),
-                                            onSuccess = { isShowingVaultBottomSheet = true },
-                                            onError = { _, err ->
-                                                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
-                                            },
-                                        )
-                                    } else {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            context.getString(R.string.vault_no_lockscreen_warning),
-                                            android.widget.Toast.LENGTH_LONG,
-                                        ).show()
-                                        isShowingVaultBottomSheet = true
-                                    }
-                                },
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = stringResource(R.string.vault_title),
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
                             IconButton(
                                 onClick = { isSearchActive = true },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
@@ -794,33 +778,89 @@ fun HomeScreen(
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
-                            IconButton(
-                                onClick = onToggleViewMode,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (viewMode == HistoryViewMode.GRID) {
-                                        Icons.AutoMirrored.Filled.ViewList
-                                    } else {
-                                        Icons.Default.GridView
-                                    },
-                                    contentDescription = if (viewMode == HistoryViewMode.GRID) {
-                                        stringResource(R.string.view_mode_list)
-                                    } else {
-                                        stringResource(R.string.view_mode_grid)
-                                    },
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = onNavigateToSettings,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = stringResource(R.string.settings),
-                                    modifier = Modifier.size(22.dp),
-                                )
+                            Box {
+                                IconButton(
+                                    onClick = { showTopBarMoreMenu = true },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = stringResource(R.string.more_options),
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showTopBarMoreMenu,
+                                    onDismissRequest = { showTopBarMoreMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.open_local_video)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.VideoLibrary,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopBarMoreMenu = false
+                                            showLocalMediaOptionsDialog = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.vault_title)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Lock,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopBarMoreMenu = false
+                                            openPrivateVaultWithAuth()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (viewMode == HistoryViewMode.GRID) {
+                                                        R.string.view_mode_list
+                                                    } else {
+                                                        R.string.view_mode_grid
+                                                    }
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (viewMode == HistoryViewMode.GRID) {
+                                                    Icons.AutoMirrored.Filled.ViewList
+                                                } else {
+                                                    Icons.Default.GridView
+                                                },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopBarMoreMenu = false
+                                            onToggleViewMode()
+                                        },
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.settings)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopBarMoreMenu = false
+                                            onNavigateToSettings()
+                                        },
+                                    )
+                                }
                             }
                         }
                     },
@@ -837,9 +877,7 @@ fun HomeScreen(
                     onStop = { PlaybackService.stopPlayback(context) },
                     onOpenPlayer = {
                         if (audioPlaybackState.isQueueMode) {
-                            musicHubInitialTab = 1
-                            musicHubInitialSeed = null
-                            isShowingMusicHubSheet = true
+                            onOpenMusicHub(1, null)
                         } else {
                             val matched = currentHistoryList.firstOrNull {
                                 !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
@@ -2220,30 +2258,10 @@ fun HomeScreen(
             },
             onStartSmartRadio = if (item.mediaTypeCategory == MediaTypeCategory.AUDIO) {
                 {
-                    musicHubInitialTab = 1
-                    musicHubInitialSeed = item.fileName
-                    isShowingMusicHubSheet = true
+                    onOpenMusicHub(1, item.fileName)
                     spotlightHistoryItem = null
                 }
             } else null,
-        )
-    }
-
-    if (isShowingMusicHubSheet) {
-        SmartMusicHubSheet(
-            localHistory = currentHistoryList,
-            initialTab = musicHubInitialTab,
-            initialRadioSeed = musicHubInitialSeed,
-            onDownloadSingleAudio = { audioUrl, _ ->
-                onDownloadUrl(audioUrl, true)
-            },
-            onDownloadBatchAudio = { urls ->
-                onDownloadBatch(urls, true)
-            },
-            onDismissRequest = {
-                isShowingMusicHubSheet = false
-                musicHubInitialSeed = null
-            },
         )
     }
 
@@ -2329,15 +2347,18 @@ private fun AudioMiniPlayerBar(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                    .size(40.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (state.isResolvingTrack) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                if (!state.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = state.thumbnailUrl,
+                        contentDescription = state.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
                     )
                 } else {
                     Icon(
@@ -2346,6 +2367,20 @@ private fun AudioMiniPlayerBar(
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(20.dp),
                     )
+                }
+                if (state.isResolvingTrack) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

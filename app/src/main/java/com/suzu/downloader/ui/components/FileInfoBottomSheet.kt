@@ -217,6 +217,7 @@ fun FileInfoBottomSheet(
     }
 
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    val scrollState = rememberScrollState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -229,8 +230,9 @@ fun FileInfoBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxSheetHeight)
+                .preventSheetBounceOnScroll { scrollState.canScrollBackward }
                 .verticalScroll(
-                    state = rememberScrollState(),
+                    state = scrollState,
                     overscrollEffect = null,
                 )
                 .padding(horizontal = 20.dp)

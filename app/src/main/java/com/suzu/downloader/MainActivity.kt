@@ -74,7 +74,9 @@ import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.ui.screens.HomeScreen
 import com.suzu.downloader.ui.screens.HomeUiEvent
+import com.suzu.downloader.ui.screens.HomeUiState
 import com.suzu.downloader.ui.screens.HomeViewModel
+import com.suzu.downloader.ui.screens.MusicHubScreen
 import com.suzu.downloader.ui.screens.SettingsScreen
 import com.suzu.downloader.ui.screens.SettingsUiEvent
 import com.suzu.downloader.ui.screens.SettingsViewModel
@@ -93,6 +95,7 @@ import java.io.File
 
 enum class Screen {
     HOME,
+    MUSIC_HUB,
     SETTINGS,
 }
 
@@ -400,6 +403,8 @@ fun MainApp(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var currentScreen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var musicHubInitialTab by rememberSaveable { mutableStateOf(0) }
+    var musicHubInitialSeed by rememberSaveable { mutableStateOf<String?>(null) }
 
     val homeUiState by homeViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
@@ -758,6 +763,11 @@ fun MainApp(
                     onToggleViewMode = homeViewModel::toggleViewMode,
                     onSortModeChange = homeViewModel::setSortMode,
                     onNavigateToSettings = { currentScreen = Screen.SETTINGS },
+                    onOpenMusicHub = { initialTab, initialSeed ->
+                        musicHubInitialTab = initialTab
+                        musicHubInitialSeed = initialSeed
+                        currentScreen = Screen.MUSIC_HUB
+                    },
                     onDownloadUrl = homeViewModel::downloadUrl,
                     onDownloadBatch = homeViewModel::downloadBatchUrls,
                     onScheduleDownload = homeViewModel::scheduleDownload,
@@ -782,6 +792,43 @@ fun MainApp(
                         openInExternalApp(context, item)
                     },
                 )
+
+                AnimatedVisibility(
+                    visible = currentScreen == Screen.MUSIC_HUB,
+                    enter = slideInHorizontally(
+                        initialOffsetX = { fullWidth -> fullWidth },
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                    ),
+                    exit = slideOutHorizontally(
+                        targetOffsetX = { fullWidth -> fullWidth },
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                    ),
+                ) {
+                    BackHandler {
+                        currentScreen = Screen.HOME
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shadowElevation = 8.dp,
+                        color = backgroundColor,
+                    ) {
+                        val historyForMusic = (homeUiState as? HomeUiState.Success)?.history.orEmpty()
+                        MusicHubScreen(
+                            localHistory = historyForMusic,
+                            initialTab = musicHubInitialTab,
+                            initialRadioSeed = musicHubInitialSeed,
+                            onConsumeInitialSeed = { musicHubInitialSeed = null },
+                            onDownloadSingleAudio = { audioUrl, _ ->
+                                homeViewModel.downloadUrl(audioUrl, isAudioOnly = true)
+                            },
+                            onDownloadBatchAudio = { urls ->
+                                homeViewModel.downloadBatchUrls(urls, isAudioOnly = true)
+                            },
+                            onNavigateBack = { currentScreen = Screen.HOME },
+                        )
+                    }
+                }
 
                 AnimatedVisibility(
                     visible = currentScreen == Screen.SETTINGS,

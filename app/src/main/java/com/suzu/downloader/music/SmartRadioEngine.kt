@@ -491,7 +491,7 @@ class SmartRadioEngine(
                 title = chosen.optString("title_short").ifBlank { chosen.optString("title") },
                 durationSec = chosen.optInt("duration", 0).takeIf { it > 0 },
                 isrc = chosen.optString("isrc").takeIf { it.isNotBlank() },
-                thumbnailUrl = chosen.optJSONObject("album")?.optString("cover_medium")?.takeIf { it.isNotBlank() },
+                thumbnailUrl = extractDeezerCoverUrl(chosen),
             )
         } catch (_: Exception) {
             null
@@ -596,7 +596,7 @@ class SmartRadioEngine(
                             score = 78.0 - i * 0.6,
                             source = "DeezerRadio",
                             durationSec = t.optInt("duration", 0).takeIf { it > 0 },
-                            thumbnailUrl = t.optJSONObject("album")?.optString("cover_medium")?.takeIf { it.isNotBlank() },
+                            thumbnailUrl = extractDeezerCoverUrl(t),
                         )
                     )
                 }
@@ -624,7 +624,7 @@ class SmartRadioEngine(
                                 score = 72.0 - rIdx * 1.5 - tIdx * 2.0,
                                 source = "DeezerRelated",
                                 durationSec = t.optInt("duration", 0).takeIf { it > 0 },
-                                thumbnailUrl = t.optJSONObject("album")?.optString("cover_medium")?.takeIf { it.isNotBlank() },
+                                thumbnailUrl = extractDeezerCoverUrl(t),
                             )
                         )
                     }
@@ -633,6 +633,13 @@ class SmartRadioEngine(
             }
         }
         return out
+    }
+
+    private fun extractDeezerCoverUrl(trackObj: JSONObject): String? {
+        val albumObj = trackObj.optJSONObject("album") ?: return null
+        return albumObj.optString("cover_big")
+            .ifBlank { albumObj.optString("cover_medium") }
+            .takeIf { it.isNotBlank() }
     }
 
     private fun httpGet(url: String): String? {

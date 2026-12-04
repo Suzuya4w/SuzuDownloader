@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -189,10 +190,13 @@ fun PrivateVaultBottomSheet(
                     )
                 }
             } else {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(380.dp),
+                        .height(380.dp)
+                        .preventSheetBounceOnScroll { listState.canScrollBackward },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(vaultItems, key = { it.id }) { item ->

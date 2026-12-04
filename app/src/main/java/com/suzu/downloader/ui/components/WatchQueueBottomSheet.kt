@@ -553,7 +553,9 @@ fun WatchQueueBottomSheet(
                 LazyColumn(
                     state = listState,
                     userScrollEnabled = draggedItemKey == null,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .preventSheetBounceOnScroll { listState.canScrollBackward },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     itemsIndexed(

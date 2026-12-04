@@ -132,6 +132,7 @@ import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
+import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import kotlinx.coroutines.launch
 
@@ -911,7 +912,8 @@ fun SnifferBottomSheet(
                         userScrollEnabled = draggedItemKey == null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false),
+                            .weight(1f, fill = false)
+                            .preventSheetBounceOnScroll { listState.canScrollBackward },
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (showCurrentSection) {

@@ -127,6 +127,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.browser.BrowserActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1825,6 +1826,7 @@ fun VideoPlayerSlide(
         // Audio & Subtitle Track Selection Sheet (untuk stream HLS/DASH, MKV/MP4, & subtitle manual)
         if (showTracksSheet) {
             val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val tracksScrollState = rememberScrollState()
             ModalBottomSheet(
                 onDismissRequest = { showTracksSheet = false },
                 sheetState = tracksSheetState,
@@ -1833,7 +1835,8 @@ fun VideoPlayerSlide(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .preventSheetBounceOnScroll { tracksScrollState.canScrollBackward }
+                        .verticalScroll(tracksScrollState)
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 28.dp),
                 ) {
@@ -2063,7 +2066,8 @@ fun VideoPlayerSlide(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 420.dp),
+                            .heightIn(max = 420.dp)
+                            .preventSheetBounceOnScroll { listState.canScrollBackward },
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
                     ) {
@@ -2518,7 +2522,13 @@ fun AudioPlayerSlide(
             activeUri == slide.mediaUri &&
             player.playbackState != Player.STATE_IDLE
         if (!isSameActiveTrack) {
-            PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
+            PlaybackService.startAudioPlayback(
+                context = context,
+                uri = Uri.parse(slide.mediaUri),
+                title = slide.fileName,
+                headersJson = headersJson,
+                thumbnailUri = slide.thumbnailUri,
+            )
         }
         onDispose {
             // Biarkan service tetap memutar di latar belakang jika sedang berjalan
@@ -2753,7 +2763,13 @@ fun AudioPlayerSlide(
                             isPlaying = true
                         }
                     } else {
-                        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
+                        PlaybackService.startAudioPlayback(
+                            context = context,
+                            uri = Uri.parse(slide.mediaUri),
+                            title = slide.fileName,
+                            headersJson = headersJson,
+                            thumbnailUri = slide.thumbnailUri,
+                        )
                     }
                 },
                 modifier = Modifier

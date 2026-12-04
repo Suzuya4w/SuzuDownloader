@@ -22,12 +22,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -59,6 +61,7 @@ data class AudioPlaybackState(
     val title: String = "",
     val artist: String = "",
     val mediaUri: String = "",
+    val thumbnailUrl: String? = null,
     val isQueueMode: Boolean = false,
     val currentIndex: Int = -1,
     val queueSize: Int = 0,
@@ -89,6 +92,7 @@ class PlaybackService : MediaSessionService() {
         private const val ACTION_PLAY_QUEUE_INDEX = "ACTION_PLAY_QUEUE_INDEX"
         private const val ACTION_STOP_AUDIO = "ACTION_STOP_AUDIO"
         private const val EXTRA_TITLE = "EXTRA_TITLE"
+        private const val EXTRA_THUMBNAIL_URI = "EXTRA_THUMBNAIL_URI"
         private const val EXTRA_QUEUE_INDEX = "EXTRA_QUEUE_INDEX"
         const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
 
@@ -112,6 +116,7 @@ class PlaybackService : MediaSessionService() {
             uri: Uri,
             title: String,
             headersJson: String? = null,
+            thumbnailUri: String? = null,
         ) {
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
@@ -121,6 +126,9 @@ class PlaybackService : MediaSessionService() {
                 putExtra(EXTRA_TITLE, title)
                 if (!headersJson.isNullOrBlank()) {
                     putExtra(EXTRA_HEADERS_JSON, headersJson)
+                }
+                if (!thumbnailUri.isNullOrBlank()) {
+                    putExtra(EXTRA_THUMBNAIL_URI, thumbnailUri)
                 }
             }
             startForegroundCompat(context, intent)
@@ -191,9 +199,36 @@ class PlaybackService : MediaSessionService() {
             refreshQueueStateMetadata()
         }
 
-        fun jumpToIndex(context: Context, index: Int) {
+        fun jumpToIndex(
+            context: Context,
+            index: Int,
+            toggleIfCurrent: Boolean = false,
+        ) {
             val queue = _audioQueue.value
             if (index !in queue.indices) return
+            if (index == _currentQueueIndex.value && _playbackState.value.isActive) {
+                if (_playbackState.value.isResolvingTrack) return
+                val player = activePlayer
+                if (player != null && player.mediaItemCount > 0) {
+                    when {
+                        player.playbackState == Player.STATE_ENDED -> {
+                            player.seekTo(0L)
+                            player.play()
+                        }
+                        player.playbackState == Player.STATE_IDLE -> {
+                            player.prepare()
+                            player.play()
+                        }
+                        player.isPlaying -> {
+                            if (toggleIfCurrent) player.pause()
+                        }
+                        else -> {
+                            player.play()
+                        }
+                    }
+                    return
+                }
+            }
             _currentQueueIndex.value = index
             dispatchPlayQueueIndex(context, index)
         }
@@ -446,9 +481,21 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val artworkDataSourceFactory = DefaultDataSource.Factory(
+            this,
+            DynamicOkHttpDataSourceFactory(emptyMap()),
+        )
+        val bitmapLoader = CacheBitmapLoader(
+            DataSourceBitmapLoader(
+                DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(),
+                artworkDataSourceFactory,
+            )
+        )
+
         val sessionPlayer = QueueForwardingPlayer(player)
         val session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
+            .setBitmapLoader(bitmapLoader)
             .build()
         mediaSession = session
         addSession(session)
@@ -494,6 +541,8 @@ class PlaybackService : MediaSessionService() {
         val mediaUri = queueItem?.localUri
             ?: queueItem?.sourceUrl
             ?: item?.localConfiguration?.uri?.toString().orEmpty()
+        val thumbnailUrl = queueItem?.thumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: item?.mediaMetadata?.artworkUri?.toString()?.takeIf { it.isNotBlank() }
 
         _playbackState.value = AudioPlaybackState(
             isActive = true,
@@ -501,6 +550,7 @@ class PlaybackService : MediaSessionService() {
             title = title,
             artist = artist,
             mediaUri = mediaUri,
+            thumbnailUrl = thumbnailUrl,
             isQueueMode = inQueue,
             currentIndex = if (inQueue) idx else -1,
             queueSize = if (inQueue) queue.size else 0,
@@ -592,12 +642,19 @@ class PlaybackService : MediaSessionService() {
                     return START_NOT_STICKY
                 }
 
+                val artworkUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
                 val mediaItem = MediaItem.Builder()
                     .setUri(uri)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(title)
                             .setDisplayTitle(title)
+                            .apply {
+                                if (artworkUri != null) setArtworkUri(artworkUri)
+                            }
                             .build()
                     )
                     .build()
@@ -607,6 +664,7 @@ class PlaybackService : MediaSessionService() {
                     isPlaying = true,
                     title = title,
                     mediaUri = uri.toString(),
+                    thumbnailUrl = artworkUri?.toString(),
                     infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 )
 
@@ -702,6 +760,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun playResolvedUri(player: ExoPlayer, uri: Uri, item: AudioQueueItem) {
+        val artworkUri = item.thumbnailUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val mediaItem = MediaItem.Builder()
             .setUri(uri)
             .setMediaMetadata(
@@ -709,6 +770,9 @@ class PlaybackService : MediaSessionService() {
                     .setTitle(item.title)
                     .setDisplayTitle(item.displayTitle)
                     .setArtist(item.artist)
+                    .apply {
+                        if (artworkUri != null) setArtworkUri(artworkUri)
+                    }
                     .build()
             )
             .build()

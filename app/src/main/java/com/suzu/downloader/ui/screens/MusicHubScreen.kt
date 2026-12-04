@@ -1,4 +1,4 @@
-package com.suzu.downloader.ui.components
+package com.suzu.downloader.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
@@ -6,29 +6,37 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -37,38 +45,44 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,13 +90,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
@@ -93,22 +113,25 @@ import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.music.MusicSearchClient
 import com.suzu.downloader.music.SmartRadioEngine
+import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SmartMusicHubSheet(
+fun MusicHubScreen(
     localHistory: List<DownloadHistoryItem>,
     initialTab: Int = 0,
     initialRadioSeed: String? = null,
+    onConsumeInitialSeed: () -> Unit = {},
     onDownloadSingleAudio: (url: String, customTitle: String?) -> Unit,
     onDownloadBatchAudio: (urls: List<String>) -> Unit,
-    onDismissRequest: () -> Unit,
+    onNavigateBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
 
     val audioQueue by PlaybackService.audioQueue.collectAsState()
     val currentQueueIndex by PlaybackService.currentQueueIndex.collectAsState()
@@ -147,6 +170,10 @@ fun SmartMusicHubSheet(
     var hasSearchedOnce by remember { mutableStateOf(false) }
     var showSavePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+
+    val searchListState = rememberLazyListState()
+    val upNextListState = rememberLazyListState()
+    val savedListState = rememberLazyListState()
 
     fun toQueueItem(result: MusicSearchResult): AudioQueueItem {
         val localHit = radioEngine.findLocalHistoryMatch(result.artist, result.title, localEntities)
@@ -202,6 +229,7 @@ fun SmartMusicHubSheet(
     LaunchedEffect(initialRadioSeed) {
         val seed = initialRadioSeed?.trim()
         if (!seed.isNullOrBlank()) {
+            onConsumeInitialSeed()
             launchRadioFromSeeds(listOf(seed))
         }
     }
@@ -224,37 +252,45 @@ fun SmartMusicHubSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.9f)
-                .padding(horizontal = 16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+                title = {
                     Text(
                         text = stringResource(R.string.music_hub_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-                IconButton(onClick = onDismissRequest) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
-                }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            if (playbackState.isActive) {
+                NowPlayingCard(
+                    state = playbackState,
+                    onTogglePlayPause = { PlaybackService.togglePlayPause() },
+                    onSkipPrevious = { PlaybackService.skipToPrevious(context) },
+                    onSkipNext = { PlaybackService.skipToNext(context) },
+                    onStop = { PlaybackService.stopPlayback(context) },
+                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
             if (busyMessage != null) {
@@ -263,7 +299,7 @@ fun SmartMusicHubSheet(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                        .padding(bottom = 8.dp),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -308,7 +344,6 @@ fun SmartMusicHubSheet(
 
             when (selectedTab) {
                 0 -> {
-                    // Tab 0: Search 1-baris + Bulk Paste
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -450,7 +485,7 @@ fun SmartMusicHubSheet(
                                                         .filter { it.startsWith("http", ignoreCase = true) }
                                                     if (urls.isNotEmpty()) {
                                                         onDownloadBatchAudio(urls)
-                                                        onDismissRequest()
+                                                        onNavigateBack()
                                                     } else {
                                                         Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
                                                     }
@@ -495,6 +530,7 @@ fun SmartMusicHubSheet(
                         }
                     } else {
                         LazyColumn(
+                            state = searchListState,
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 20.dp),
@@ -528,7 +564,6 @@ fun SmartMusicHubSheet(
                 }
 
                 1 -> {
-                    // Tab 1: Up Next Queue
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -584,7 +619,7 @@ fun SmartMusicHubSheet(
                                         .map { it.sourceUrl }
                                     if (urls.isNotEmpty()) {
                                         onDownloadBatchAudio(urls)
-                                        onDismissRequest()
+                                        onNavigateBack()
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -615,40 +650,152 @@ fun SmartMusicHubSheet(
                             )
                         }
                     } else {
+                        var draggedItemKey by remember { mutableStateOf<String?>(null) }
+                        var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+                        val canReorder = audioQueue.size > 1
+
                         LazyColumn(
+                            state = upNextListState,
+                            userScrollEnabled = draggedItemKey == null,
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             contentPadding = PaddingValues(bottom = 20.dp),
                         ) {
                             itemsIndexed(audioQueue, key = { _, item -> item.id }) { idx, item ->
                                 val isCurrent = idx == currentQueueIndex
-                                UpNextQueueRow(
-                                    index = idx,
-                                    item = item,
-                                    isCurrent = isCurrent,
-                                    canMoveUp = idx > 0,
-                                    canMoveDown = idx < audioQueue.lastIndex,
-                                    onPlay = { PlaybackService.jumpToIndex(context, idx) },
-                                    onMoveUp = { PlaybackService.moveQueueItem(idx, idx - 1) },
-                                    onMoveDown = { PlaybackService.moveQueueItem(idx, idx + 1) },
-                                    onBlockArtist = {
-                                        PlaybackService.blockArtistAndSkip(context, item.artist)
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.music_artist_blocked, item.artist),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    },
-                                    onRemove = { PlaybackService.removeQueueItem(context, idx) },
-                                )
+                                val isDragging = draggedItemKey == item.id
+
+                                fun handleVerticalDragStep(dragAmount: Float) {
+                                    draggingOffsetY += dragAmount
+                                    val visibleItems = upNextListState.layoutInfo.visibleItemsInfo
+                                    val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
+                                    val currentIdx = currentInfo.index
+                                    val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                                    val targetInfo = if (draggingOffsetY > 0f) {
+                                        visibleItems.firstOrNull { info ->
+                                            info.index == currentIdx + 1 &&
+                                                draggedCenterY > info.offset + info.size / 2f
+                                        }
+                                    } else if (draggingOffsetY < 0f) {
+                                        visibleItems.firstOrNull { info ->
+                                            info.index == currentIdx - 1 &&
+                                                draggedCenterY < info.offset + info.size / 2f
+                                        }
+                                    } else null
+
+                                    if (targetInfo != null) {
+                                        val targetIdx = targetInfo.index
+                                        val stepDelta = if (targetIdx > currentIdx) {
+                                            (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                        } else {
+                                            targetInfo.offset - currentInfo.offset
+                                        }
+                                        if (PlaybackService.moveQueueItem(currentIdx, targetIdx)) {
+                                            draggingOffsetY -= stepDelta
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+
+                                val dragHandleModifier = if (canReorder) {
+                                    Modifier.pointerInput(item.id) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            down.consume()
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggedItemKey = item.id
+                                            draggingOffsetY = 0f
+
+                                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                                                change.consume()
+                                                handleVerticalDragStep(overSlop)
+                                            }
+                                            if (drag != null) {
+                                                verticalDrag(drag.id) { change ->
+                                                    val dragAmount = change.positionChange().y
+                                                    change.consume()
+                                                    handleVerticalDragStep(dragAmount)
+                                                }
+                                            }
+                                            draggedItemKey = null
+                                            draggingOffsetY = 0f
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+
+                                val longPressDragModifier = if (canReorder) {
+                                    Modifier.pointerInput(item.id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggedItemKey = item.id
+                                                draggingOffsetY = 0f
+                                            },
+                                            onDragEnd = {
+                                                draggedItemKey = null
+                                                draggingOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedItemKey = null
+                                                draggingOffsetY = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                handleVerticalDragStep(dragAmount.y)
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                }
+
+                                val itemContainerModifier = if (isDragging) {
+                                    Modifier
+                                        .zIndex(1f)
+                                        .graphicsLayer {
+                                            translationY = draggingOffsetY
+                                            scaleX = 1.02f
+                                            scaleY = 1.02f
+                                        }
+                                } else {
+                                    Modifier.animateItem()
+                                }
+
+                                Box(
+                                    modifier = itemContainerModifier.then(longPressDragModifier),
+                                ) {
+                                    UpNextQueueRow(
+                                        index = idx,
+                                        item = item,
+                                        isCurrent = isCurrent,
+                                        isPlaying = isCurrent && playbackState.isPlaying,
+                                        showDragHandle = canReorder,
+                                        dragHandleModifier = dragHandleModifier,
+                                        onPlay = {
+                                            PlaybackService.jumpToIndex(context, idx, toggleIfCurrent = true)
+                                        },
+                                        onBlockArtist = {
+                                            PlaybackService.blockArtistAndSkip(context, item.artist)
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.music_artist_blocked, item.artist),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                        onRemove = { PlaybackService.removeQueueItem(context, idx) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 2 -> {
-                    // Tab 2: Saved Playlists & Blocked Artists
                     LazyColumn(
+                        state = savedListState,
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
@@ -785,6 +932,211 @@ fun SmartMusicHubSheet(
 }
 
 @Composable
+private fun NowPlayingCard(
+    state: AudioPlaybackState,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onStop: () -> Unit,
+) {
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekPreviewMs by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(state.isActive, state.isPlaying, state.currentIndex, state.mediaUri) {
+        while (state.isActive) {
+            val player = PlaybackService.activePlayer
+            if (player != null) {
+                val dur = player.duration.takeIf { it > 0L } ?: 0L
+                durationMs = dur
+                if (!isSeeking) {
+                    positionMs = player.currentPosition.coerceAtLeast(0L)
+                }
+            }
+            delay(400L)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!state.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = state.thumbnailUrl,
+                            contentDescription = state.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Audiotrack,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                    if (state.isResolvingTrack) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.title.ifBlank { "Audio" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = buildList {
+                        if (state.artist.isNotBlank()) add(state.artist)
+                        if (state.isQueueMode && state.queueSize > 0) {
+                            add("${state.currentIndex + 1}/${state.queueSize}")
+                        }
+                    }.joinToString(" • ").ifBlank {
+                        stringResource(
+                            if (state.isResolvingTrack) R.string.mini_player_resolving
+                            else if (state.isPlaying) R.string.mini_player_playing
+                            else R.string.mini_player_paused
+                        )
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.isResolvingTrack || state.isPlaying) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                IconButton(onClick = onStop) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.mini_player_stop),
+                    )
+                }
+            }
+
+            if (durationMs > 0L) {
+                val displayPos = if (isSeeking) seekPreviewMs.toLong() else positionMs.coerceIn(0L, durationMs)
+                Spacer(modifier = Modifier.height(6.dp))
+                Slider(
+                    value = if (isSeeking) seekPreviewMs else positionMs.coerceIn(0L, durationMs).toFloat(),
+                    onValueChange = {
+                        isSeeking = true
+                        seekPreviewMs = it
+                    },
+                    onValueChangeFinished = {
+                        PlaybackService.activePlayer?.seekTo(seekPreviewMs.toLong())
+                        positionMs = seekPreviewMs.toLong()
+                        isSeeking = false
+                    },
+                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = DownloadFormatUtils.formatDuration(displayPos),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = DownloadFormatUtils.formatDuration(durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.isQueueMode) {
+                    IconButton(
+                        onClick = onSkipPrevious,
+                        enabled = state.hasPrevious,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = stringResource(R.string.mini_player_prev),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+
+                FilledIconButton(
+                    onClick = onTogglePlayPause,
+                    enabled = !state.isResolvingTrack,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = stringResource(
+                            if (state.isPlaying) R.string.action_pause else R.string.watch_queue_play
+                        ),
+                    )
+                }
+
+                if (state.isQueueMode) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    IconButton(
+                        onClick = onSkipNext,
+                        enabled = state.hasNext,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = stringResource(R.string.mini_player_next),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchResultRow(
     result: MusicSearchResult,
     onPlayNow: () -> Unit,
@@ -811,6 +1163,7 @@ private fun SearchResultRow(
             Box(
                 modifier = Modifier
                     .size(46.dp)
+                    .aspectRatio(1f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -905,11 +1258,10 @@ private fun UpNextQueueRow(
     index: Int,
     item: AudioQueueItem,
     isCurrent: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    isPlaying: Boolean,
+    showDragHandle: Boolean,
+    dragHandleModifier: Modifier,
     onPlay: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
     onBlockArtist: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -933,24 +1285,47 @@ private fun UpNextQueueRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(44.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(
                         if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isCurrent) {
+                if (!item.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    if (isCurrent) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                } else if (isCurrent) {
                     Icon(
-                        Icons.Default.Audiotrack,
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.Audiotrack,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 } else {
                     Text(
                         text = "${index + 1}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -979,16 +1354,6 @@ private fun UpNextQueueRow(
                     )
                 }
             }
-            if (canMoveUp) {
-                IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-            }
-            if (canMoveDown) {
-                IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-            }
             if (item.artist.isNotBlank()) {
                 IconButton(onClick = onBlockArtist, modifier = Modifier.size(30.dp)) {
                     Icon(
@@ -1001,6 +1366,20 @@ private fun UpNextQueueRow(
             }
             IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(R.string.delete_history_item), modifier = Modifier.size(17.dp))
+            }
+            if (showDragHandle) {
+                Box(
+                    modifier = dragHandleModifier
+                        .size(30.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = stringResource(R.string.sniffer_drag_reorder),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
