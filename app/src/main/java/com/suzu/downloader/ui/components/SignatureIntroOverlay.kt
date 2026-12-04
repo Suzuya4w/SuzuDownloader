@@ -3,6 +3,7 @@ package com.suzu.downloader.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -22,39 +23,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
-// Viewport desain: 360 x 120
-// Kontur: "suzuya" (sambung), "4" (sudut & tiang), "w", dan garis bawah tanda tangan
-private val SUZUYA4W_SIGNATURE_CONTOURS = listOf(
-    // Kontur 1: "suzuya" (sambung)
-    "M 20,72 C 28,60 36,46 40,44 C 44,44 47,56 44,66 C 41,74 31,76 28,72 C 27,69 36,68 48,66 " +
-        "C 52,58 55,48 56,47 C 55,58 56,74 63,74 C 69,74 74,56 76,47 C 75,58 76,74 83,74 " +
-        "C 88,64 92,48 96,47 C 102,46 108,46 111,47 C 105,56 96,67 91,74 C 98,73 106,75 116,68 " +
-        "C 120,60 123,49 124,47 C 123,58 124,74 131,74 C 137,74 142,56 144,47 C 143,58 144,74 151,74 " +
-        "C 155,64 158,49 159,47 C 158,58 160,73 166,73 C 172,73 176,56 178,47 " +
-        "C 177,64 176,94 170,104 C 166,110 160,107 162,99 C 164,90 176,78 190,68 " +
-        "C 198,60 207,47 214,47 C 218,47 220,50 218,53 C 212,46 198,48 195,62 " +
-        "C 193,72 200,76 207,74 C 213,72 217,60 219,49 C 218,60 219,74 227,74 C 231,74 235,70 238,66",
-    // Kontur 2: "4" (sudut)
-    "M 266,34 C 260,45 252,56 247,63 C 256,63 268,63 277,63",
-    // Kontur 3: "4" (tiang vertikal)
-    "M 268,45 C 267,56 266,68 266,76",
-    // Kontur 4: "w"
-    "M 285,52 C 288,48 291,47 291,51 C 290,60 291,74 297,74 C 303,74 307,60 309,50 " +
-        "C 308,60 309,74 316,74 C 322,74 327,60 329,49 C 331,45 334,47 332,52 C 330,57 334,59 340,56",
-    // Kontur 5: garis bawah tanda tangan
-    "M 42,96 C 115,112 225,110 328,92",
+// Viewport desain: 400 x 155
+// Gaya Hybrid (Opsi C): kaligrafi French Signature miring (~17°) "suzuya4w" dengan underline flourish halus
+private val SUZUYA4W_FRENCH_CONTOURS = listOf(
+    // Kontur 1: "suzuya" (tulisan sambung kaligrafi miring dengan loop pembuka 's' & ekor bawah 'y')
+    "M 18,86 C 30,72 44,50 53,37 C 58,31 49,31 48,39 C 46,49 61,61 57,75 C 54,85 38,86 36,78 C 35,72 48,73 66,68 " +
+        "C 72,62 75,54 77,52 C 74,64 69,82 77,83 C 83,84 89,64 92,52 C 89,64 85,82 93,83 C 99,83 104,75 109,67 " +
+        "C 112,60 115,53 118,52 C 123,51 129,51 134,52 C 126,62 117,73 110,83 C 118,82 127,82 138,70 " +
+        "C 142,62 145,54 147,52 C 144,64 140,82 148,83 C 154,84 159,64 163,52 C 160,64 156,82 164,83 C 169,83 173,75 177,68 " +
+        "C 180,61 183,54 185,52 C 182,64 179,82 187,83 C 193,83 198,64 202,52 C 197,78 188,108 176,121 C 169,129 160,124 163,113 C 166,102 184,88 207,70 " +
+        "C 214,61 221,52 228,52 C 232,52 233,55 231,57 C 225,50 210,55 207,70 C 205,81 213,85 221,82 C 227,79 231,64 234,53 C 231,66 229,82 238,83 C 243,83 248,76 254,68",
+    // Kontur 2: "4" (puncak bersudut & palang miring)
+    "M 285,30 C 275,45 264,58 256,69 C 268,68 282,67 295,66",
+    // Kontur 3: "4" (tiang miring)
+    "M 287,42 C 284,58 281,74 278,90",
+    // Kontur 4: "w" (ekor kaligrafi melayang ke kanan)
+    "M 303,54 C 306,52 308,52 307,58 C 305,69 304,82 312,83 C 319,83 324,66 328,54 " +
+        "C 326,66 324,82 332,83 C 339,83 345,66 349,53 C 351,49 354,50 353,55 C 352,61 362,62 378,52",
+    // Kontur 5: garis bawah signature melengkung bersih di bawah loop 'y'
+    "M 48,130 C 145,140 262,118 372,88",
 )
 
 private class ContourSegment(
@@ -63,9 +66,21 @@ private class ContourSegment(
     val length: Float,
 )
 
+private data class StarGlintSpec(
+    val center: Offset,
+    val phaseOffset: Float,
+    val maxRadius: Float,
+)
+
+private val SIGNATURE_SPARKLES = listOf(
+    StarGlintSpec(Offset(53f, 34f), phaseOffset = 0.05f, maxRadius = 11f),
+    StarGlintSpec(Offset(286f, 28f), phaseOffset = 0.36f, maxRadius = 12.5f),
+    StarGlintSpec(Offset(374f, 86f), phaseOffset = 0.62f, maxRadius = 10f),
+)
+
 /**
  * Overlay animasi tanda tangan pena sekali tampil saat aplikasi pertama kali dijalankan.
- * Menggunakan list kontur terpisah karena Compose `PathMeasure` memproses satu kontur per Path.
+ * Menggabungkan goresan kaligrafi French Signature dengan sapuan cahaya shimmer dan kilau bintang.
  */
 @Composable
 fun SignatureIntroOverlay(
@@ -73,7 +88,7 @@ fun SignatureIntroOverlay(
     strokeDurationMs: Int = 2300,
 ) {
     val contours = remember {
-        SUZUYA4W_SIGNATURE_CONTOURS.map { d ->
+        SUZUYA4W_FRENCH_CONTOURS.map { d ->
             val path = PathParser().parsePathString(d).toPath()
             val measure = PathMeasure().apply { setPath(path, forceClosed = false) }
             ContourSegment(path = path, measure = measure, length = measure.length)
@@ -82,9 +97,12 @@ fun SignatureIntroOverlay(
     val totalLength = remember(contours) {
         contours.sumOf { it.length.toDouble() }.toFloat().coerceAtLeast(1f)
     }
-    val partialPath = remember { Path() }
+    val mainInkPath = remember { Path() }
+    val flourishPath = remember { Path() }
+    val combinedDrawnPath = remember { Path() }
 
     val strokeProgress = remember { Animatable(0f) }
+    val shimmerProgress = remember { Animatable(0f) }
     val overlayAlpha = remember { Animatable(1f) }
     var skipRequested by remember { mutableStateOf(false) }
 
@@ -97,10 +115,14 @@ fun SignatureIntroOverlay(
             targetValue = 1f,
             animationSpec = tween(durationMillis = strokeDurationMs, easing = FastOutSlowInEasing),
         )
-        delay(500L)
+        shimmerProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 820, easing = LinearEasing),
+        )
+        delay(260L)
         overlayAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 400),
+            animationSpec = tween(durationMillis = 420),
         )
         onFinished()
     }
@@ -119,7 +141,15 @@ fun SignatureIntroOverlay(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = overlayAlpha.value }
-            .background(Color(0xFF0A0A0D))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF1A152C),
+                        Color(0xFF0E0C18),
+                        Color(0xFF08080D),
+                    )
+                )
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -129,25 +159,33 @@ fun SignatureIntroOverlay(
     ) {
         Canvas(
             modifier = Modifier
-                .fillMaxWidth(0.82f)
-                .aspectRatio(3f)
-                .padding(horizontal = 8.dp),
+                .fillMaxWidth(0.86f)
+                .aspectRatio(400f / 155f)
+                .padding(horizontal = 6.dp),
         ) {
-            val scale = size.width / 360f
+            val scale = size.width / 400f
             var remaining = totalLength * strokeProgress.value
             var penTip: Offset? = null
 
-            partialPath.reset()
+            mainInkPath.reset()
+            flourishPath.reset()
+            combinedDrawnPath.reset()
 
-            for (contour in contours) {
+            contours.forEachIndexed { idx, contour ->
                 val segLen = contour.length
-                if (segLen <= 0f) continue
-                if (remaining <= 0f) break
+                if (segLen <= 0f || remaining <= 0f) return@forEachIndexed
                 val drawLen = remaining.coerceAtMost(segLen)
+                val targetPath = if (idx == contours.lastIndex) flourishPath else mainInkPath
                 contour.measure.getSegment(
                     startDistance = 0f,
                     stopDistance = drawLen,
-                    destination = partialPath,
+                    destination = targetPath,
+                    startWithMoveTo = true,
+                )
+                contour.measure.getSegment(
+                    startDistance = 0f,
+                    stopDistance = drawLen,
+                    destination = combinedDrawnPath,
                     startWithMoveTo = true,
                 )
                 if (remaining <= segLen) {
@@ -159,31 +197,147 @@ fun SignatureIntroOverlay(
             withTransform({
                 scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
             }) {
+                val baseInkBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFFF8EE),
+                        Color(0xFFFFFFFF),
+                        Color(0xFFEBD9FF),
+                    ),
+                    start = Offset(0f, 30f),
+                    end = Offset(400f, 125f),
+                )
+
+                // 1. Soft bloom aura di balik tinta
                 drawPath(
-                    path = partialPath,
-                    color = Color.White,
+                    path = combinedDrawnPath,
+                    color = Color(0xFFD2B2FF).copy(alpha = 0.22f),
                     style = Stroke(
-                        width = 3.2.dp.toPx() / scale,
+                        width = 5.4.dp.toPx() / scale,
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                     ),
                 )
 
+                // 2. Goresan tinta huruf utama "suzuya4w"
+                drawPath(
+                    path = mainInkPath,
+                    brush = baseInkBrush,
+                    style = Stroke(
+                        width = 2.65.dp.toPx() / scale,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+
+                // 3. Garis bawah flourish yang sedikit lebih ramping
+                if (!flourishPath.isEmpty) {
+                    drawPath(
+                        path = flourishPath,
+                        brush = baseInkBrush,
+                        style = Stroke(
+                            width = 1.85.dp.toPx() / scale,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+
+                // 4. Sapuan cahaya shimmer diagonal & kilau bintang 4-arah setelah goresan selesai
+                val shimmer = shimmerProgress.value
+                if (shimmer > 0.005f && shimmer < 0.995f) {
+                    val beamCenter = -80f + shimmer * 560f
+                    val shimmerBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFD9B8FF).copy(alpha = 0.55f),
+                            Color.White,
+                            Color(0xFFFFF0D4).copy(alpha = 0.85f),
+                            Color.Transparent,
+                        ),
+                        start = Offset(beamCenter - 65f, 0f),
+                        end = Offset(beamCenter + 65f, 155f),
+                    )
+                    drawPath(
+                        path = mainInkPath,
+                        brush = shimmerBrush,
+                        style = Stroke(
+                            width = 3.2.dp.toPx() / scale,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                    drawPath(
+                        path = flourishPath,
+                        brush = shimmerBrush,
+                        style = Stroke(
+                            width = 2.2.dp.toPx() / scale,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+
+                if (shimmer > 0.01f) {
+                    SIGNATURE_SPARKLES.forEach { glint ->
+                        val localT = ((shimmer - glint.phaseOffset) / 0.36f).coerceIn(0f, 1f)
+                        if (localT > 0f && localT < 1f) {
+                            val pulse = sin(localT * PI).toFloat()
+                            drawFourPointStar(
+                                center = glint.center,
+                                radius = glint.maxRadius * pulse,
+                                alpha = pulse * 0.92f,
+                                scaleFactor = scale,
+                            )
+                        }
+                    }
+                }
+
+                // 5. Ujung pena menyala lembut saat sedang menulis
                 if (strokeProgress.value in 0.01f..0.99f) {
                     penTip?.let { tip ->
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.25f),
-                            radius = 5.dp.toPx() / scale,
+                            color = Color(0xFFDABFFF).copy(alpha = 0.34f),
+                            radius = 5.5.dp.toPx() / scale,
                             center = tip,
                         )
-                        drawCircle(
-                            color = Color.White,
-                            radius = 2.3.dp.toPx() / scale,
+                        drawFourPointStar(
                             center = tip,
+                            radius = 7.5f,
+                            alpha = 0.88f,
+                            scaleFactor = scale,
                         )
                     }
                 }
             }
         }
     }
+}
+
+private fun DrawScope.drawFourPointStar(
+    center: Offset,
+    radius: Float,
+    alpha: Float,
+    scaleFactor: Float,
+) {
+    if (radius <= 0.5f || alpha <= 0.01f) return
+    val core = Color.White.copy(alpha = alpha)
+    val glow = Color(0xFFDABFFF).copy(alpha = alpha * 0.45f)
+    val rayStroke = (1.1.dp.toPx() / scaleFactor).coerceAtLeast(0.8f)
+
+    drawCircle(color = glow, radius = radius * 0.42f, center = center)
+    drawLine(
+        color = core,
+        start = Offset(center.x - radius, center.y),
+        end = Offset(center.x + radius, center.y),
+        strokeWidth = rayStroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = core,
+        start = Offset(center.x, center.y - radius * 1.15f),
+        end = Offset(center.x, center.y + radius * 1.15f),
+        strokeWidth = rayStroke,
+        cap = StrokeCap.Round,
+    )
+    drawCircle(color = core, radius = radius * 0.18f, center = center)
 }
