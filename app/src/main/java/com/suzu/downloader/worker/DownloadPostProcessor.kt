@@ -1,6 +1,7 @@
 package com.suzu.downloader.worker
 
 import android.content.Context
+import android.os.Build
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
@@ -263,6 +264,31 @@ object DownloadPostProcessor {
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun replaceFileExtension(fileName: String, newExt: String): String {
+        val cleanExt = newExt.trimStart('.')
+        return if (fileName.contains('.')) {
+            "${fileName.substringBeforeLast('.')}.$cleanExt"
+        } else {
+            "$fileName.$cleanExt"
+        }
+    }
+
+    /**
+     * Mengembalikan ekstensi target Ogg-Opus ("opus" atau "ogg") jika pengguna secara eksplisit
+     * memilih format Opus/Ogg dan perangkat mendukung MUXER_OUTPUT_OGG (Android 10+).
+     */
+    fun resolveRequestedOggOpusExtension(
+        displayName: String,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): String? {
+        if (sdkInt < Build.VERSION_CODES.Q) return null
+        return when (displayName.substringAfterLast('.', "").lowercase()) {
+            "opus" -> "opus"
+            "ogg" -> "ogg"
+            else -> null
         }
     }
 }

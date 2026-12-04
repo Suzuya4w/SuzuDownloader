@@ -18,6 +18,37 @@ import java.nio.ByteBuffer
 object AudioExtractor {
 
     /**
+     * Memeriksa apakah MIME audio merupakan stream Opus.
+     */
+    fun isOpusMime(mime: String?): Boolean {
+        if (mime.isNullOrBlank()) return false
+        val lower = mime.lowercase()
+        return lower == "audio/opus" || lower == "audio/x-opus"
+    }
+
+    /**
+     * Memeriksa apakah nama file target merupakan kontainer Ogg/Opus (.ogg / .opus).
+     */
+    fun isOggOpusTarget(fileName: String?): Boolean {
+        if (fileName.isNullOrBlank()) return false
+        val lower = fileName.lowercase()
+        return lower.endsWith(".ogg") || lower.endsWith(".opus")
+    }
+
+    /**
+     * Memeriksa apakah remux langsung lossless Opus -> Ogg (tanpa transkode AAC) didukung.
+     */
+    fun canRemuxOpusToOgg(
+        audioMime: String?,
+        targetFileName: String?,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Boolean {
+        return sdkInt >= Build.VERSION_CODES.Q &&
+            isOpusMime(audioMime) &&
+            isOggOpusTarget(targetFileName)
+    }
+
+    /**
      * Memeriksa apakah MIME audio didukung secara langsung oleh MediaMuxer container MPEG-4 native Android.
      */
     fun isSupportedMp4AudioMime(mime: String?): Boolean {
@@ -326,13 +357,12 @@ object AudioExtractor {
                 return Result.failure(IOException("Tidak ditemukan track audio dalam file video."))
             }
 
+            val canRemuxOgg = canRemuxOpusToOgg(audioMime, outputAudio.name)
+
             // Jika codec audio bukan format yang didukung container MP4/M4A native
             if (!isSupportedMp4AudioMime(audioMime)) {
-                if (audioMime.equals("audio/opus", ignoreCase = true) &&
-                    outputAudio.name.endsWith(".ogg", ignoreCase = true) &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                ) {
-                    // Gunakan container OGG langsung di Android 10+
+                if (canRemuxOgg) {
+                    // Gunakan container OGG lossless langsung di Android 10+ (.opus / .ogg)
                 } else {
                     // Transkode ke AAC (.m4a) native secara otomatis
                     extractor.release()
@@ -344,12 +374,8 @@ object AudioExtractor {
 
             // Pilih container muxer yang tepat sesuai codec audio
             val muxerFormat = when {
-                audioMime.equals("audio/opus", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                    MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
-                }
-                else -> {
-                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
-                }
+                canRemuxOgg -> MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
+                else -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             }
 
             muxer = MediaMuxer(outputAudio.absolutePath, muxerFormat)
@@ -368,6 +394,7 @@ object AudioExtractor {
 
             val buffer = ByteBuffer.allocate(maxBufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
+            var lastPtsUs = -1L
 
             while (true) {
                 bufferInfo.offset = 0
@@ -375,7 +402,14 @@ object AudioExtractor {
                 if (bufferInfo.size < 0) {
                     break
                 }
-                bufferInfo.presentationTimeUs = extractor.sampleTime
+                val rawPtsUs = extractor.sampleTime
+                val safePtsUs = when {
+                    rawPtsUs < 0L -> if (lastPtsUs >= 0L) lastPtsUs + 1L else 0L
+                    lastPtsUs >= 0L && rawPtsUs < lastPtsUs -> lastPtsUs + 1L
+                    else -> rawPtsUs
+                }
+                lastPtsUs = safePtsUs
+                bufferInfo.presentationTimeUs = safePtsUs
                 bufferInfo.flags = extractor.sampleFlags
                 muxer.writeSampleData(muxerTrackIndex, buffer, bufferInfo)
                 extractor.advance()

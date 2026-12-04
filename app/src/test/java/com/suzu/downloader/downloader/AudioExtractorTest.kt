@@ -35,4 +35,14 @@ class AudioExtractorTest {
         assertFalse(AudioExtractor.isSupportedMp4AudioMime(""))
         assertFalse(AudioExtractor.isSupportedMp4AudioMime("   "))
     }
+
+    @Test
+    fun canRemuxOpusToOgg_acceptsOpusAndOggOnApi29Plus_rejectsM4aOrOlderSdk() {
+        assertTrue(AudioExtractor.canRemuxOpusToOgg("audio/opus", "track.opus", sdkInt = 29))
+        assertTrue(AudioExtractor.canRemuxOpusToOgg("audio/x-opus", "track.ogg", sdkInt = 34))
+        assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/opus", "track.m4a", sdkInt = 34))
+        assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/opus", "track.opus", sdkInt = 28))
+        assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/vorbis", "track.ogg", sdkInt = 34))
+        assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/mp4a-latm", "track.opus", sdkInt = 34))
+    }
 }

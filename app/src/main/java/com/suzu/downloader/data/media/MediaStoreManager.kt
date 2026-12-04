@@ -675,6 +675,15 @@ class MediaStoreManager(private val context: Context) {
                 if (values.containsKey(COLUMN_DESCRIPTION)) {
                     values.remove(COLUMN_DESCRIPTION)
                     resolver.insert(collection, values)
+                } else if (mimeType == "audio/opus") {
+                    val fallbackName = if (displayName.contains('.')) {
+                        "${displayName.substringBeforeLast('.')}.ogg"
+                    } else {
+                        "$displayName.ogg"
+                    }
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, fallbackName)
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "audio/ogg")
+                    resolver.insert(collection, values)
                 } else {
                     throw e
                 }

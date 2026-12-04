@@ -739,30 +739,46 @@ class DownloadWorker(
                 // dengan ekstensi salah (mis. M4A/Opus berlabel .mp3).
                 val detectedAudioExt = DownloadPostProcessor.detectAudioMagicExtension(fileToSave)
                 if (detectedAudioExt == "webm") {
-                    val m4aName = if (finalDisplayName.contains('.')) {
-                        finalDisplayName.substringBeforeLast('.') + ".m4a"
-                    } else {
-                        "$finalDisplayName.m4a"
+                    var convertedSuccess = false
+                    val requestedOggExt = DownloadPostProcessor.resolveRequestedOggOpusExtension(finalDisplayName)
+                    if (requestedOggExt != null) {
+                        val oggName = DownloadPostProcessor.replaceFileExtension(finalDisplayName, requestedOggExt)
+                        val tempOggFile = mediaStoreManager.createStagingTempFile(oggName, taskId)
+                        val remuxRes = com.suzu.downloader.downloader.AudioExtractor.extractAudio(fileToSave, tempOggFile)
+                        if (remuxRes.isSuccess &&
+                            tempOggFile.exists() &&
+                            tempOggFile.length() > 0L &&
+                            DownloadPostProcessor.detectAudioMagicExtension(tempOggFile) == "ogg"
+                        ) {
+                            fileToSave.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                            fileToSave = tempOggFile
+                            finalDisplayName = oggName
+                            convertedSuccess = true
+                        } else {
+                            tempOggFile.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(tempOggFile)
+                        }
                     }
-                    val tempM4aFile = mediaStoreManager.createStagingTempFile(m4aName, taskId)
-                    val extractRes = com.suzu.downloader.downloader.AudioExtractor.extractAudio(fileToSave, tempM4aFile)
-                    if (extractRes.isSuccess && tempM4aFile.exists() && tempM4aFile.length() > 0) {
-                        fileToSave.delete()
-                        MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
-                        fileToSave = tempM4aFile
-                        finalDisplayName = m4aName
-                    } else {
-                        tempM4aFile.delete()
+
+                    if (!convertedSuccess) {
+                        val m4aName = DownloadPostProcessor.replaceFileExtension(finalDisplayName, "m4a")
+                        val tempM4aFile = mediaStoreManager.createStagingTempFile(m4aName, taskId)
+                        val extractRes = com.suzu.downloader.downloader.AudioExtractor.extractAudio(fileToSave, tempM4aFile)
+                        if (extractRes.isSuccess && tempM4aFile.exists() && tempM4aFile.length() > 0L) {
+                            fileToSave.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
+                            fileToSave = tempM4aFile
+                            finalDisplayName = m4aName
+                        } else {
+                            tempM4aFile.delete()
+                            MultiThreadDownloadEngine.cleanupResumeMeta(tempM4aFile)
+                        }
                     }
                 } else if (detectedAudioExt != null) {
                     val currentExt = finalDisplayName.substringAfterLast('.', "").lowercase()
                     if (currentExt != detectedAudioExt) {
-                        val stem = if (finalDisplayName.contains('.')) {
-                            finalDisplayName.substringBeforeLast('.')
-                        } else {
-                            finalDisplayName
-                        }
-                        finalDisplayName = "$stem.$detectedAudioExt"
+                        finalDisplayName = DownloadPostProcessor.replaceFileExtension(finalDisplayName, detectedAudioExt)
                     }
                 }
             }

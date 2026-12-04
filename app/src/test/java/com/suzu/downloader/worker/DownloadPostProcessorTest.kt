@@ -208,4 +208,15 @@ class DownloadPostProcessorTest {
         val emptyHtml = tempFolder.newFile("empty.html")
         assertNotNull(DownloadPostProcessor.validateDownloadedFile(emptyHtml, allowHtml = true))
     }
+
+    @Test
+    fun resolveRequestedOggOpusExtension_and_replaceFileExtension_workCorrectly() {
+        assertEquals("opus", DownloadPostProcessor.resolveRequestedOggOpusExtension("Suzu_YT_Song.opus", sdkInt = 29))
+        assertEquals("ogg", DownloadPostProcessor.resolveRequestedOggOpusExtension("Suzu_YT_Song.OGG", sdkInt = 34))
+        assertNull(DownloadPostProcessor.resolveRequestedOggOpusExtension("Suzu_YT_Song.m4a", sdkInt = 34))
+        assertNull(DownloadPostProcessor.resolveRequestedOggOpusExtension("Suzu_YT_Song.opus", sdkInt = 28))
+
+        assertEquals("Suzu_YT_Song.m4a", DownloadPostProcessor.replaceFileExtension("Suzu_YT_Song.opus", "m4a"))
+        assertEquals("Suzu_YT_Song.opus", DownloadPostProcessor.replaceFileExtension("Suzu_YT_Song", ".opus"))
+    }
 }
