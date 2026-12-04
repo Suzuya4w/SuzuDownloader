@@ -72,6 +72,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.ui.components.SignatureIntroOverlay
 import com.suzu.downloader.ui.screens.HomeScreen
 import com.suzu.downloader.ui.screens.HomeUiEvent
 import com.suzu.downloader.ui.screens.HomeUiState
@@ -690,6 +691,15 @@ fun MainApp(
             val viewerSession = activity?.activeViewerSession
             val isInPiPMode = activity?.isInPiPMode == true
             val isViewerVideoSlide = activity?.isViewerVideoSlide == true
+            val launchAction = activity?.intent?.action
+            val isNormalMainLaunch = launchAction == null || launchAction == Intent.ACTION_MAIN
+            var showSignatureIntro by rememberSaveable {
+                mutableStateOf(
+                    isNormalMainLaunch &&
+                        viewerSession == null &&
+                        !UserPreferencesRepository.hasSeenSignatureIntroSync(context)
+                )
+            }
 
             val backgroundColor = MaterialTheme.colorScheme.background
             val view = LocalView.current
@@ -697,13 +707,17 @@ fun MainApp(
                 SideEffect {
                     val window = (view.context as? Activity)?.window
                     window?.decorView?.setBackgroundColor(
-                        if (viewerSession != null) android.graphics.Color.BLACK else backgroundColor.toArgb()
+                        if (viewerSession != null || showSignatureIntro) {
+                            android.graphics.Color.BLACK
+                        } else {
+                            backgroundColor.toArgb()
+                        }
                     )
                 }
-                LaunchedEffect(viewerSession, isViewerVideoSlide, isInPiPMode, isDark) {
+                LaunchedEffect(viewerSession, isViewerVideoSlide, isInPiPMode, isDark, showSignatureIntro) {
                     if (activity != null) {
                         val immersive = viewerSession != null && isViewerVideoSlide && !isInPiPMode
-                        val lightSystemIcons = viewerSession == null && !isDark
+                        val lightSystemIcons = viewerSession == null && !isDark && !showSignatureIntro
                         MediaViewerHelper.applyImmersiveSystemBars(
                             activity = activity,
                             immersive = immersive,
@@ -1030,7 +1044,7 @@ fun MainApp(
                 // Smart Clipboard Prompt (Section 5.3)
                 val detectedClipboardUrl by activity?.clipboardDetectedUrl?.collectAsState() ?: remember { mutableStateOf(null) }
 
-                if (!detectedClipboardUrl.isNullOrBlank() && viewerSession == null) {
+                if (!detectedClipboardUrl.isNullOrBlank() && viewerSession == null && !showSignatureIntro) {
                     val detectedUrl = detectedClipboardUrl!!
                     val platformName = remember(detectedUrl) {
                         com.suzu.downloader.scraper.PlatformDetector.detectPlatform(detectedUrl).displayName
@@ -1056,6 +1070,15 @@ fun MainApp(
                                 androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_ignore))
                             }
                         }
+                    )
+                }
+
+                if (showSignatureIntro && viewerSession == null) {
+                    SignatureIntroOverlay(
+                        onFinished = {
+                            UserPreferencesRepository.markSignatureIntroSeenSync(context)
+                            showSignatureIntro = false
+                        },
                     )
                 }
             }

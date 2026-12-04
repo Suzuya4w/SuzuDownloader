@@ -79,6 +79,23 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_PLAYER_STYLE = "music_player_style"
         private const val KEY_MUSIC_ANIMATED_BORDER = "music_animated_border"
         private const val KEY_MUSIC_SPECTRUM_ENABLED = "music_spectrum_enabled"
+        private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
+
+        fun hasSeenSignatureIntroSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_HAS_SEEN_SIGNATURE_INTRO, false)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun markSignatureIntroSeenSync(context: Context) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_HAS_SEEN_SIGNATURE_INTRO, true).apply()
+            } catch (_: Exception) {}
+        }
 
         fun isMusicSpectrumEnabledSync(context: Context): Boolean {
             return try {
