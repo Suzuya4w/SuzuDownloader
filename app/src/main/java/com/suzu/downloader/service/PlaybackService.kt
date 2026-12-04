@@ -69,6 +69,7 @@ data class AudioPlaybackState(
     val hasPrevious: Boolean = false,
     val isResolvingTrack: Boolean = false,
     val infiniteRadioEnabled: Boolean = false,
+    val isRefillingRadio: Boolean = false,
 )
 
 /**
@@ -98,6 +99,9 @@ class PlaybackService : MediaSessionService() {
 
         var activePlayer: ExoPlayer? = null
             private set
+
+        @Volatile
+        private var activeInstance: PlaybackService? = null
 
         private val _playbackState = MutableStateFlow(AudioPlaybackState())
         val playbackState: StateFlow<AudioPlaybackState> = _playbackState.asStateFlow()
@@ -303,7 +307,16 @@ class PlaybackService : MediaSessionService() {
 
         fun setInfiniteRadioEnabled(enabled: Boolean) {
             _infiniteRadioEnabled.value = enabled
-            _playbackState.value = _playbackState.value.copy(infiniteRadioEnabled = enabled)
+            if (!enabled) {
+                activeInstance?.refillJob?.cancel()
+            }
+            _playbackState.value = _playbackState.value.copy(
+                infiniteRadioEnabled = enabled,
+                isRefillingRadio = if (enabled) _playbackState.value.isRefillingRadio else false,
+            )
+            if (enabled) {
+                activeInstance?.triggerInfiniteRadioRefillIfNeeded()
+            }
         }
 
         fun blockArtistAndSkip(context: Context, artist: String) {
@@ -398,6 +411,7 @@ class PlaybackService : MediaSessionService() {
                 hasNext = idx < queue.lastIndex,
                 hasPrevious = idx > 0,
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                isRefillingRadio = activeInstance?.refillJob?.isActive == true,
             )
         }
     }
@@ -470,6 +484,7 @@ class PlaybackService : MediaSessionService() {
 
         exoPlayer = player
         activePlayer = player
+        activeInstance = this
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -558,6 +573,7 @@ class PlaybackService : MediaSessionService() {
             hasPrevious = inQueue && idx > 0,
             isResolvingTrack = resolving,
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
+            isRefillingRadio = refillJob?.isActive == true,
         )
     }
 
@@ -783,43 +799,55 @@ class PlaybackService : MediaSessionService() {
         syncPlaybackState(player, resolving = false)
     }
 
+    private fun triggerInfiniteRadioRefillIfNeeded() {
+        val idx = _currentQueueIndex.value
+        if (idx in _audioQueue.value.indices) {
+            maybeRefillInfiniteRadio(idx)
+        }
+    }
+
     private fun maybeRefillInfiniteRadio(currentIndex: Int) {
         if (!_infiniteRadioEnabled.value) return
         val queue = _audioQueue.value
         val remaining = queue.lastIndex - currentIndex
         if (remaining > 2 || refillJob?.isActive == true || queue.isEmpty()) return
 
+        _playbackState.value = _playbackState.value.copy(isRefillingRadio = true)
         refillJob = serviceScope.launch {
-            val seedPool = queue.takeLast(minOf(3, queue.size))
-                .map { it.displayTitle }
-                .filter { it.isNotBlank() }
-            if (seedPool.isEmpty()) return@launch
+            try {
+                val seedPool = queue.takeLast(minOf(3, queue.size))
+                    .map { it.displayTitle }
+                    .filter { it.isNotBlank() }
+                if (seedPool.isEmpty()) return@launch
 
-            val newTracks = withContext(Dispatchers.IO) {
-                try {
-                    val excludeKeys = _audioQueue.value.map {
-                        SmartRadioEngine.normalizeForDedupe(it.artist, it.title)
-                    }.toSet()
-                    val repo = (applicationContext as? SuzuApplication)?.downloadRepository
-                        ?: com.suzu.downloader.data.repository.DownloadRepository(
-                            AppDatabase.getInstance(applicationContext).downloadHistoryDao()
+                val newTracks = withContext(Dispatchers.IO) {
+                    try {
+                        val excludeKeys = _audioQueue.value.map {
+                            SmartRadioEngine.normalizeForDedupe(it.artist, it.title)
+                        }.toSet()
+                        val repo = (applicationContext as? SuzuApplication)?.downloadRepository
+                            ?: com.suzu.downloader.data.repository.DownloadRepository(
+                                AppDatabase.getInstance(applicationContext).downloadHistoryDao()
+                            )
+                        val history = repo.getAllHistoryList()
+                        val disliked = MusicRadioRepository.dislikedArtists.value
+                        SmartRadioEngine().generateRadio(
+                            rawSeeds = seedPool,
+                            localHistory = history,
+                            excludeTrackKeys = excludeKeys,
+                            dislikedArtists = disliked,
+                            limit = 8,
+                            resolveYouTubeLinks = true,
                         )
-                    val history = repo.getAllHistoryList()
-                    val disliked = MusicRadioRepository.dislikedArtists.value
-                    SmartRadioEngine().generateRadio(
-                        rawSeeds = seedPool,
-                        localHistory = history,
-                        excludeTrackKeys = excludeKeys,
-                        dislikedArtists = disliked,
-                        limit = 8,
-                        resolveYouTubeLinks = true,
-                    )
-                } catch (_: Exception) {
-                    emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                 }
-            }
-            if (newTracks.isNotEmpty() && isInQueueMode()) {
-                enqueueAll(this@PlaybackService, newTracks)
+                if (_infiniteRadioEnabled.value && newTracks.isNotEmpty() && isInQueueMode()) {
+                    enqueueAll(this@PlaybackService, newTracks)
+                }
+            } finally {
+                _playbackState.value = _playbackState.value.copy(isRefillingRadio = false)
             }
         }
     }
@@ -879,6 +907,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.cancel()
         _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
         stopForegroundCompat(removeNotification = true)
+        activeInstance = null
         activePlayer = null
         mediaSession?.run {
             player.release()

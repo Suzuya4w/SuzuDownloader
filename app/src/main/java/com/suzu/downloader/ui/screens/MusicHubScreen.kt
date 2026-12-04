@@ -3,6 +3,11 @@ package com.suzu.downloader.ui.screens
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,8 +106,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
@@ -115,6 +122,7 @@ import com.suzu.downloader.music.MusicSearchClient
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -588,10 +596,19 @@ fun MusicHubScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Switch(
-                                checked = playbackState.infiniteRadioEnabled,
-                                onCheckedChange = { PlaybackService.setInfiniteRadioEnabled(it) },
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (playbackState.isRefillingRadio) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
+                                Switch(
+                                    checked = playbackState.infiniteRadioEnabled,
+                                    onCheckedChange = { PlaybackService.setInfiniteRadioEnabled(it) },
+                                )
+                            }
                         }
                     }
 
@@ -652,7 +669,32 @@ fun MusicHubScreen(
                     } else {
                         var draggedItemKey by remember { mutableStateOf<String?>(null) }
                         var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+                        var settlingItemKey by remember { mutableStateOf<String?>(null) }
+                        val settlingOffsetY = remember { Animatable(0f) }
                         val canReorder = audioQueue.size > 1
+
+                        fun finishDrag(key: String) {
+                            if (draggedItemKey != key) return
+                            val releaseOffset = draggingOffsetY
+                            draggedItemKey = null
+                            draggingOffsetY = 0f
+                            if (abs(releaseOffset) > 0.5f) {
+                                settlingItemKey = key
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    settlingOffsetY.snapTo(releaseOffset)
+                                    settlingOffsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMedium,
+                                        ),
+                                    )
+                                    if (settlingItemKey == key) {
+                                        settlingItemKey = null
+                                    }
+                                }
+                            }
+                        }
 
                         LazyColumn(
                             state = upNextListState,
@@ -664,6 +706,20 @@ fun MusicHubScreen(
                             itemsIndexed(audioQueue, key = { _, item -> item.id }) { idx, item ->
                                 val isCurrent = idx == currentQueueIndex
                                 val isDragging = draggedItemKey == item.id
+                                val isSettling = settlingItemKey == item.id
+                                val dragScale by animateFloatAsState(
+                                    targetValue = if (isDragging) 1.025f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                    label = "up_next_drag_scale",
+                                )
+                                val dragElevation by animateDpAsState(
+                                    targetValue = if (isDragging) 8.dp else 0.dp,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "up_next_drag_elevation",
+                                )
 
                                 fun handleVerticalDragStep(dragAmount: Float) {
                                     draggingOffsetY += dragAmount
@@ -691,7 +747,12 @@ fun MusicHubScreen(
                                         } else {
                                             targetInfo.offset - currentInfo.offset
                                         }
+                                        val anchorIdx = upNextListState.firstVisibleItemIndex
+                                        val anchorOffset = upNextListState.firstVisibleItemScrollOffset
                                         if (PlaybackService.moveQueueItem(currentIdx, targetIdx)) {
+                                            if (currentIdx == anchorIdx || targetIdx == anchorIdx) {
+                                                upNextListState.requestScrollToItem(anchorIdx, anchorOffset)
+                                            }
                                             draggingOffsetY -= stepDelta
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
@@ -704,22 +765,26 @@ fun MusicHubScreen(
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             down.consume()
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (settlingItemKey == item.id) {
+                                                settlingItemKey = null
+                                            }
                                             draggedItemKey = item.id
                                             draggingOffsetY = 0f
-
-                                            val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                                                change.consume()
-                                                handleVerticalDragStep(overSlop)
-                                            }
-                                            if (drag != null) {
-                                                verticalDrag(drag.id) { change ->
-                                                    val dragAmount = change.positionChange().y
+                                            try {
+                                                val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
                                                     change.consume()
-                                                    handleVerticalDragStep(dragAmount)
+                                                    handleVerticalDragStep(overSlop)
                                                 }
+                                                if (drag != null) {
+                                                    verticalDrag(drag.id) { change ->
+                                                        val dragAmount = change.positionChange().y
+                                                        change.consume()
+                                                        handleVerticalDragStep(dragAmount)
+                                                    }
+                                                }
+                                            } finally {
+                                                finishDrag(item.id)
                                             }
-                                            draggedItemKey = null
-                                            draggingOffsetY = 0f
                                         }
                                     }
                                 } else {
@@ -731,17 +796,14 @@ fun MusicHubScreen(
                                         detectDragGesturesAfterLongPress(
                                             onDragStart = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (settlingItemKey == item.id) {
+                                                    settlingItemKey = null
+                                                }
                                                 draggedItemKey = item.id
                                                 draggingOffsetY = 0f
                                             },
-                                            onDragEnd = {
-                                                draggedItemKey = null
-                                                draggingOffsetY = 0f
-                                            },
-                                            onDragCancel = {
-                                                draggedItemKey = null
-                                                draggingOffsetY = 0f
-                                            },
+                                            onDragEnd = { finishDrag(item.id) },
+                                            onDragCancel = { finishDrag(item.id) },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
                                                 handleVerticalDragStep(dragAmount.y)
@@ -752,16 +814,27 @@ fun MusicHubScreen(
                                     Modifier
                                 }
 
-                                val itemContainerModifier = if (isDragging) {
+                                val activeTranslationY = when {
+                                    isDragging -> draggingOffsetY
+                                    isSettling -> settlingOffsetY.value
+                                    else -> 0f
+                                }
+
+                                val itemContainerModifier = if (isDragging || isSettling) {
                                     Modifier
                                         .zIndex(1f)
                                         .graphicsLayer {
-                                            translationY = draggingOffsetY
-                                            scaleX = 1.02f
-                                            scaleY = 1.02f
+                                            translationY = activeTranslationY
+                                            scaleX = dragScale
+                                            scaleY = dragScale
                                         }
                                 } else {
-                                    Modifier.animateItem()
+                                    Modifier.animateItem(
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )
                                 }
 
                                 Box(
@@ -772,6 +845,7 @@ fun MusicHubScreen(
                                         item = item,
                                         isCurrent = isCurrent,
                                         isPlaying = isCurrent && playbackState.isPlaying,
+                                        shadowElevation = dragElevation,
                                         showDragHandle = canReorder,
                                         dragHandleModifier = dragHandleModifier,
                                         onPlay = {
@@ -1259,6 +1333,7 @@ private fun UpNextQueueRow(
     item: AudioQueueItem,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    shadowElevation: Dp,
     showDragHandle: Boolean,
     dragHandleModifier: Modifier,
     onPlay: () -> Unit,
@@ -1267,6 +1342,7 @@ private fun UpNextQueueRow(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
+        shadowElevation = shadowElevation,
         color = if (isCurrent) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         } else {
