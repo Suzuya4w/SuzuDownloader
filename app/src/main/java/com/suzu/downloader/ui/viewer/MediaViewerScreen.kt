@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -166,6 +168,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -178,7 +181,9 @@ import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -2463,6 +2468,17 @@ fun ZoomableImage(
     }
 }
 
+private val AUDIO_YT_ID_REGEX = Regex(
+    "(?:youtube\\.com/(?:watch\\?v=|shorts/|live/|embed/)|youtu\\.be/)([A-Za-z0-9_-]{11})"
+)
+
+private fun extractAudioYouTubeThumbUrl(sourceUrl: String?): String? {
+    val raw = sourceUrl?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val videoId = AUDIO_YT_ID_REGEX.find(raw)?.groupValues?.getOrNull(1) ?: return null
+    return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+}
+
 @Composable
 fun AudioPlayerSlide(
     slide: MediaSlide,
@@ -2504,6 +2520,41 @@ fun AudioPlayerSlide(
     }
     var showSpeedDialog by remember { mutableStateOf(false) }
 
+    val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
+        val candidate = slide.thumbnailUri?.takeIf { uri ->
+            uri.isNotBlank() &&
+                !uri.startsWith("content://media/external/audio") &&
+                !uri.endsWith(".mp3", ignoreCase = true) &&
+                !uri.endsWith(".m4a", ignoreCase = true) &&
+                !uri.endsWith(".opus", ignoreCase = true) &&
+                !uri.endsWith(".ogg", ignoreCase = true) &&
+                !uri.endsWith(".wav", ignoreCase = true) &&
+                !uri.endsWith(".flac", ignoreCase = true)
+        }
+        candidate ?: extractAudioYouTubeThumbUrl(slide.sourceUrl)
+    }
+    var embeddedArtworkBytes by remember(slide.mediaUri) { mutableStateOf<ByteArray?>(null) }
+    var artworkLoadFailed by remember(slide.mediaUri, initialArtworkUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(slide.mediaUri, initialArtworkUrl, artworkLoadFailed) {
+        if (initialArtworkUrl == null || artworkLoadFailed) {
+            embeddedArtworkBytes = withContext(Dispatchers.IO) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, Uri.parse(slide.mediaUri))
+                    retriever.embeddedPicture
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    try {
+                        retriever.release()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "disc_rotation")
     val rotationAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -2527,7 +2578,7 @@ fun AudioPlayerSlide(
                 uri = Uri.parse(slide.mediaUri),
                 title = slide.fileName,
                 headersJson = headersJson,
-                thumbnailUri = slide.thumbnailUri,
+                thumbnailUri = slide.thumbnailUri ?: initialArtworkUrl,
             )
         }
         onDispose {
@@ -2627,28 +2678,73 @@ fun AudioPlayerSlide(
         Spacer(modifier = Modifier.weight(1f))
 
         // Center Rotating Vinyl / Music Disc
+        val artworkData: Any? = when {
+            !artworkLoadFailed && initialArtworkUrl != null -> initialArtworkUrl
+            embeddedArtworkBytes != null -> embeddedArtworkBytes
+            else -> null
+        }
         Box(
             modifier = Modifier
                 .size(220.dp)
                 .align(Alignment.CenterHorizontally)
                 .rotate(if (isPlaying) rotationAngle else 0f)
+                .clip(CircleShape)
                 .background(Color(0xFF262638), CircleShape)
-                .padding(12.dp),
+                .padding(8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF151520), CircleShape)
-                    .padding(24.dp),
+                    .clip(CircleShape)
+                    .background(Color(0xFF151520), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Audiotrack,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(64.dp),
-                )
+                if (artworkData != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artworkData)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = slide.fileName,
+                        contentScale = ContentScale.Crop,
+                        onError = {
+                            if (artworkData === initialArtworkUrl) {
+                                artworkLoadFailed = true
+                            } else {
+                                embeddedArtworkBytes = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.cd_disc_sheen),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC0F0F17)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0A0A10)),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(64.dp),
+                    )
+                }
             }
         }
 

@@ -628,14 +628,7 @@ class PlaybackService : MediaSessionService() {
 
         when (intent.action) {
             ACTION_STOP_AUDIO -> {
-                resolveJob?.cancel()
-                refillJob?.cancel()
-                _audioQueue.value = emptyList()
-                _currentQueueIndex.value = -1
-                _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
-                exoPlayer?.stop()
-                stopForegroundCompat(removeNotification = true)
-                stopSelf()
+                stopAndClearPlayback()
                 return START_NOT_STICKY
             }
 
@@ -934,6 +927,23 @@ class PlaybackService : MediaSessionService() {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(channel)
         }
+    }
+
+    private fun stopAndClearPlayback() {
+        resolveJob?.cancel()
+        refillJob?.cancel()
+        _audioQueue.value = emptyList()
+        _currentQueueIndex.value = -1
+        _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+        _spectrumBands.value = List(16) { 0f }
+        exoPlayer?.stop()
+        stopForegroundCompat(removeNotification = true)
+        stopSelf()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopAndClearPlayback()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

@@ -1767,9 +1767,10 @@ private fun DiscCaseNowPlayingCard(
     }
 
     val shape = RoundedCornerShape(22.dp)
-    val caseSize = if (isModalFocus) 142.dp else 90.dp
-    val discSize = caseSize * 0.81f
-    val discOffsetX = caseSize * 0.043f
+    val caseSize = if (isModalFocus) 148.dp else 94.dp
+    val caseWidth = caseSize * 1.145f
+    val discSize = caseSize * 0.875f
+    val discOffsetX = caseWidth * 0.043f
 
     Surface(
         shape = shape,
@@ -1900,8 +1901,11 @@ private fun JewelCaseDiscGraphic(
     discOffsetX: Dp,
     discAngle: Float,
 ) {
+    val caseWidth = caseSize * 1.145f
     Box(
-        modifier = Modifier.size(caseSize),
+        modifier = Modifier
+            .width(caseWidth)
+            .height(caseSize),
         contentAlignment = Alignment.Center,
     ) {
         // Spinning disc aligned inside the jewel case circular tray

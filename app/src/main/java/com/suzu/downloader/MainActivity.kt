@@ -386,6 +386,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         if (!isChangingConfigurations) {
+            if (isFinishing) {
+                com.suzu.downloader.service.PlaybackService.stopPlayback(this)
+            }
             if (activeViewerSession != null && wasInPiP) {
                 PiPResumeStore.pendingRestoreSession = buildPiPSnapshotSession()
             } else {
@@ -409,6 +412,18 @@ fun MainApp(
 
     val homeUiState by homeViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
+
+    val activity = context.findMainActivity()
+    val viewerSession = activity?.activeViewerSession
+    val launchAction = activity?.intent?.action
+    val isNormalMainLaunch = launchAction == null || launchAction == Intent.ACTION_MAIN
+    var showSignatureIntro by rememberSaveable {
+        mutableStateOf(
+            isNormalMainLaunch &&
+                viewerSession == null &&
+                !UserPreferencesRepository.hasSeenSignatureIntroSync(context)
+        )
+    }
 
     // 1. Permintaan Izin Runtime Storage & Notifikasi agar file unduhan lama
     //    dari instalasi sebelumnya (sebelum uninstall) terbaca kembali secara otomatis.
@@ -532,7 +547,8 @@ fun MainApp(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showSignatureIntro) {
+        if (showSignatureIntro) return@LaunchedEffect
         val hasMissingPermission = permissionsToRequest.any { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }
@@ -687,19 +703,8 @@ fun MainApp(
 
     CompositionLocalProvider(*localProviders) {
         SuzuDownloaderTheme(darkTheme = isDark) {
-            val activity = context.findMainActivity()
-            val viewerSession = activity?.activeViewerSession
             val isInPiPMode = activity?.isInPiPMode == true
             val isViewerVideoSlide = activity?.isViewerVideoSlide == true
-            val launchAction = activity?.intent?.action
-            val isNormalMainLaunch = launchAction == null || launchAction == Intent.ACTION_MAIN
-            var showSignatureIntro by rememberSaveable {
-                mutableStateOf(
-                    isNormalMainLaunch &&
-                        viewerSession == null &&
-                        !UserPreferencesRepository.hasSeenSignatureIntroSync(context)
-                )
-            }
 
             val backgroundColor = MaterialTheme.colorScheme.background
             val view = LocalView.current

@@ -116,6 +116,7 @@ fun DownloadHistoryCard(
                     ),
             ) {
                 val thumbnailSource = item.thumbnailUri?.takeIf { it.isNotBlank() } ?: item.mediaUri?.takeIf { it.isNotBlank() }
+                var imageLoadFailed by remember(thumbnailSource, thumbnailReloadKey) { mutableStateOf(false) }
                 if (isFailed) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -128,7 +129,7 @@ fun DownloadHistoryCard(
                             modifier = Modifier.size(48.dp),
                         )
                     }
-                } else if (thumbnailSource != null) {
+                } else if (thumbnailSource != null && !imageLoadFailed) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(thumbnailSource)
@@ -142,6 +143,8 @@ fun DownloadHistoryCard(
                             .build(),
                         contentDescription = item.fileName,
                         contentScale = ContentScale.Crop,
+                        onError = { imageLoadFailed = true },
+                        onSuccess = { imageLoadFailed = false },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {

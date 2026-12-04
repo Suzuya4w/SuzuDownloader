@@ -31,6 +31,7 @@ object PersistentHistoryIndex {
     private const val RELATIVE_SUBDIR = "Download/SuzuDownloader"
 
     private val memoryCache = ConcurrentHashMap<String, String>()
+    private val thumbnailCache = ConcurrentHashMap<String, String>()
     private var isCacheLoaded = false
 
     @Volatile
@@ -65,8 +66,13 @@ object PersistentHistoryIndex {
                 val key = keys.next()
                 val obj = json.optJSONObject(key)
                 val url = obj?.optString("sourceUrl") ?: json.optString(key)
+                val normKey = key.lowercase().trim()
                 if (!url.isNullOrBlank()) {
-                    memoryCache[key.lowercase().trim()] = url
+                    memoryCache[normKey] = url
+                }
+                val thumb = obj?.optString("thumbnailUrl")
+                if (!thumb.isNullOrBlank()) {
+                    thumbnailCache[normKey] = thumb
                 }
             }
         } catch (_: Exception) {
@@ -226,6 +232,7 @@ object PersistentHistoryIndex {
         sourceUrl: String?,
         platform: String = "Direct",
         context: Context? = null,
+        thumbnailUrl: String? = null,
     ) {
         if (context != null && appContext == null) {
             appContext = context.applicationContext
@@ -233,10 +240,16 @@ object PersistentHistoryIndex {
         if (fileName.isBlank() || sourceUrl.isNullOrBlank()) return
         val normKey = fileName.lowercase().trim()
         memoryCache[normKey] = sourceUrl
+        if (!thumbnailUrl.isNullOrBlank()) {
+            thumbnailCache[normKey] = thumbnailUrl
+        }
 
         val entry = JSONObject().apply {
             put("sourceUrl", sourceUrl)
             put("platform", platform)
+            if (!thumbnailUrl.isNullOrBlank()) {
+                put("thumbnailUrl", thumbnailUrl)
+            }
             put("timestamp", System.currentTimeMillis())
         }
 
@@ -305,5 +318,18 @@ object PersistentHistoryIndex {
         if (fileName.isBlank()) return null
         loadCacheIfNeeded()
         return memoryCache[fileName.lowercase().trim()]
+    }
+
+    /**
+     * Mencari URL thumbnail tersimpan dari nama berkas pasca pemulihan riwayat.
+     */
+    @Synchronized
+    fun lookupThumbnailUrl(fileName: String, context: Context? = null): String? {
+        if (context != null && appContext == null) {
+            appContext = context.applicationContext
+        }
+        if (fileName.isBlank()) return null
+        loadCacheIfNeeded()
+        return thumbnailCache[fileName.lowercase().trim()]
     }
 }

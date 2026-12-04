@@ -70,7 +70,7 @@ private class ContourSegment(
 @Composable
 fun SignatureIntroOverlay(
     onFinished: () -> Unit,
-    strokeDurationMs: Int = 1350,
+    strokeDurationMs: Int = 2300,
 ) {
     val contours = remember {
         SUZUYA4W_SIGNATURE_CONTOURS.map { d ->
@@ -97,10 +97,10 @@ fun SignatureIntroOverlay(
             targetValue = 1f,
             animationSpec = tween(durationMillis = strokeDurationMs, easing = FastOutSlowInEasing),
         )
-        delay(220L)
+        delay(500L)
         overlayAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 280),
+            animationSpec = tween(durationMillis = 400),
         )
         onFinished()
     }

@@ -165,11 +165,24 @@ object MediaRecoveryScanner {
                         ?: DownloadFormatUtils.resolveUrlFromFileName(displayName)
                         ?: PersistentHistoryIndex.lookupSourceUrl(displayName, context)
 
+                    val resolvedThumbnail = resolveRestoredThumbnailUri(
+                        fileName = displayName,
+                        sourceUrl = sourceUrl,
+                        mediaUri = itemUri.toString(),
+                        isVideo = isVideo,
+                        isAudioOnly = contentUri == MediaStore.Audio.Media.EXTERNAL_CONTENT_URI ||
+                            displayName.lowercase().let {
+                                it.endsWith(".opus") || it.endsWith(".ogg") || it.endsWith(".m4a") ||
+                                    it.endsWith(".mp3") || it.endsWith(".aac") || it.endsWith(".flac")
+                            },
+                        context = context,
+                    )
+
                     into.add(
                         DownloadHistoryEntity(
                             fileName = displayName,
                             platform = platform,
-                            thumbnailUri = itemUri.toString(),
+                            thumbnailUri = resolvedThumbnail,
                             mediaUri = itemUri.toString(),
                             isVideo = isVideo,
                             timestamp = dateAdded,
@@ -243,12 +256,20 @@ object MediaRecoveryScanner {
                 val sourceUrl = safHistoryMap[normalizedKey]
                     ?: DownloadFormatUtils.resolveUrlFromFileName(name)
                     ?: PersistentHistoryIndex.lookupSourceUrl(name, context)
+                val resolvedThumbnail = resolveRestoredThumbnailUri(
+                    fileName = name,
+                    sourceUrl = sourceUrl,
+                    mediaUri = finalUri.toString(),
+                    isVideo = isVideo,
+                    isAudioOnly = isAudio,
+                    context = context,
+                )
 
                 into.add(
                     DownloadHistoryEntity(
                         fileName = name,
                         platform = platform,
-                        thumbnailUri = finalUri.toString(),
+                        thumbnailUri = resolvedThumbnail,
                         mediaUri = finalUri.toString(),
                         isVideo = isVideo,
                         timestamp = file.lastModified(),
@@ -311,12 +332,24 @@ object MediaRecoveryScanner {
                         val sourceUrl = safHistoryMap[normalizedKey]
                             ?: DownloadFormatUtils.resolveUrlFromFileName(displayName)
                             ?: PersistentHistoryIndex.lookupSourceUrl(displayName, context)
+                        val isAudio = mimeType.startsWith("audio/") || displayName.lowercase().let {
+                            it.endsWith(".opus") || it.endsWith(".ogg") || it.endsWith(".m4a") ||
+                                it.endsWith(".mp3") || it.endsWith(".aac") || it.endsWith(".flac")
+                        }
+                        val resolvedThumbnail = resolveRestoredThumbnailUri(
+                            fileName = displayName,
+                            sourceUrl = sourceUrl,
+                            mediaUri = itemUri.toString(),
+                            isVideo = isVideo,
+                            isAudioOnly = isAudio,
+                            context = context,
+                        )
 
                         into.add(
                             DownloadHistoryEntity(
                                 fileName = displayName,
                                 platform = resolvePlatformFromFileName(displayName),
-                                thumbnailUri = itemUri.toString(),
+                                thumbnailUri = resolvedThumbnail,
                                 mediaUri = itemUri.toString(),
                                 isVideo = isVideo,
                                 timestamp = lastModified,
@@ -331,6 +364,38 @@ object MediaRecoveryScanner {
         } catch (e: Exception) {
             Log.w(TAG, "Gagal memindai folder kustom SAF: ${e.message}")
         }
+    }
+
+    private fun resolveRestoredThumbnailUri(
+        fileName: String,
+        sourceUrl: String?,
+        mediaUri: String,
+        isVideo: Boolean,
+        isAudioOnly: Boolean,
+        context: Context,
+    ): String? {
+        val indexedThumb = PersistentHistoryIndex.lookupThumbnailUrl(fileName, context)
+            ?.takeIf { it.isNotBlank() }
+        if (indexedThumb != null) return indexedThumb
+
+        val ytId = extractYouTubeVideoId(sourceUrl)
+        if (ytId != null) {
+            return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
+        }
+
+        return if (isAudioOnly && !isVideo) null else mediaUri
+    }
+
+    private fun extractYouTubeVideoId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val patterns = listOf(
+            Regex("""(?:v=|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})"""),
+        )
+        for (regex in patterns) {
+            val match = regex.find(url)
+            if (match != null) return match.groupValues[1]
+        }
+        return null
     }
 
     fun resolvePlatformFromFileName(fileName: String): String {

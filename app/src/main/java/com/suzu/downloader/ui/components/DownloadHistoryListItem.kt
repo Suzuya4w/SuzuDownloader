@@ -126,6 +126,7 @@ fun DownloadHistoryListItem(
                     ),
             ) {
                 val thumbnailSource = item.thumbnailUri?.takeIf { it.isNotBlank() } ?: item.mediaUri?.takeIf { it.isNotBlank() }
+                var imageLoadFailed by remember(thumbnailSource, thumbnailReloadKey) { mutableStateOf(false) }
                 if (isFailed) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -138,7 +139,7 @@ fun DownloadHistoryListItem(
                             modifier = Modifier.size(32.dp),
                         )
                     }
-                } else if (thumbnailSource != null) {
+                } else if (thumbnailSource != null && !imageLoadFailed) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(thumbnailSource)
@@ -152,6 +153,8 @@ fun DownloadHistoryListItem(
                             .build(),
                         contentDescription = item.fileName,
                         contentScale = ContentScale.Crop,
+                        onError = { imageLoadFailed = true },
+                        onSuccess = { imageLoadFailed = false },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {

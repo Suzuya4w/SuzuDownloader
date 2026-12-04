@@ -223,6 +223,7 @@ object DownloadFinalizer {
                 sourceUrl = validSourceUrl,
                 platform = mediaItem.sourcePlatform,
                 context = context,
+                thumbnailUrl = resolvedThumbnailUri,
             )
             val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
             if (!customFolderUri.isNullOrBlank()) {
