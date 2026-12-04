@@ -80,6 +80,8 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Replay5
@@ -128,6 +130,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.browser.BrowserActivity
@@ -2519,6 +2522,7 @@ fun AudioPlayerSlide(
         mutableFloatStateOf(existingSameTrackPlayer?.playbackParameters?.speed ?: 1.0f)
     }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    val repeatMode by PlaybackService.repeatMode.collectAsState()
 
     val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
         val candidate = slide.thumbnailUri?.takeIf { uri ->
@@ -2823,6 +2827,10 @@ fun AudioPlayerSlide(
         ) {
             val audioSkipMs = remember { UserPreferencesRepository.getPlayerSkipDurationMsSync(context) }
             val audioSkipSec = (audioSkipMs / 1000).toInt().coerceAtLeast(1)
+            val isRepeatOne = repeatMode == AudioRepeatMode.ONE
+
+            Spacer(modifier = Modifier.size(40.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             IconButton(
                 onClick = {
@@ -2845,7 +2853,7 @@ fun AudioPlayerSlide(
                 )
             }
 
-            Spacer(modifier = Modifier.width(28.dp))
+            Spacer(modifier = Modifier.width(24.dp))
 
             IconButton(
                 onClick = {
@@ -2855,6 +2863,9 @@ fun AudioPlayerSlide(
                             player.pause()
                             isPlaying = false
                         } else {
+                            if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                                player.seekTo(0L)
+                            }
                             player.play()
                             isPlaying = true
                         }
@@ -2864,7 +2875,7 @@ fun AudioPlayerSlide(
                             uri = Uri.parse(slide.mediaUri),
                             title = slide.fileName,
                             headersJson = headersJson,
-                            thumbnailUri = slide.thumbnailUri,
+                            thumbnailUri = slide.thumbnailUri ?: initialArtworkUrl,
                         )
                     }
                 },
@@ -2882,7 +2893,7 @@ fun AudioPlayerSlide(
                 )
             }
 
-            Spacer(modifier = Modifier.width(28.dp))
+            Spacer(modifier = Modifier.width(24.dp))
 
             IconButton(
                 onClick = {
@@ -2904,6 +2915,39 @@ fun AudioPlayerSlide(
                     contentDescription = stringResource(R.string.player_forward_seconds, audioSkipSec),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            IconButton(
+                onClick = {
+                    val nextMode = PlaybackService.cycleRepeatMode(singleTrackOnly = true)
+                    val msgRes = if (nextMode == AudioRepeatMode.ONE) {
+                        R.string.music_repeat_one
+                    } else {
+                        R.string.music_repeat_off
+                    }
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(msgRes),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        if (isRepeatOne) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                        CircleShape,
+                    ),
+            ) {
+                Icon(
+                    imageVector = if (isRepeatOne) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                    contentDescription = stringResource(
+                        if (isRepeatOne) R.string.music_repeat_one else R.string.music_repeat_off
+                    ),
+                    tint = if (isRepeatOne) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

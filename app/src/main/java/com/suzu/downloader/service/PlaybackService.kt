@@ -65,6 +65,12 @@ import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.sqrt
 
+enum class AudioRepeatMode {
+    OFF,
+    ALL,
+    ONE,
+}
+
 data class AudioPlaybackState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
@@ -80,6 +86,7 @@ data class AudioPlaybackState(
     val isResolvingTrack: Boolean = false,
     val infiniteRadioEnabled: Boolean = false,
     val isRefillingRadio: Boolean = false,
+    val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
 )
 
 /**
@@ -124,6 +131,9 @@ class PlaybackService : MediaSessionService() {
 
         private val _infiniteRadioEnabled = MutableStateFlow(false)
         val infiniteRadioEnabled: StateFlow<Boolean> = _infiniteRadioEnabled.asStateFlow()
+
+        private val _repeatMode = MutableStateFlow(AudioRepeatMode.OFF)
+        val repeatMode: StateFlow<AudioRepeatMode> = _repeatMode.asStateFlow()
 
         const val SPECTRUM_BAND_COUNT = 24
 
@@ -253,10 +263,16 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun skipToNext(context: Context): Boolean {
+            val queue = _audioQueue.value
+            if (queue.isEmpty()) return false
             val nextIdx = _currentQueueIndex.value + 1
-            if (nextIdx !in _audioQueue.value.indices) return false
-            _currentQueueIndex.value = nextIdx
-            dispatchPlayQueueIndex(context, nextIdx)
+            val targetIdx = when {
+                nextIdx in queue.indices -> nextIdx
+                _repeatMode.value == AudioRepeatMode.ALL -> 0
+                else -> return false
+            }
+            _currentQueueIndex.value = targetIdx
+            dispatchPlayQueueIndex(context, targetIdx)
             return true
         }
 
@@ -266,10 +282,16 @@ class PlaybackService : MediaSessionService() {
                 player.seekTo(0L)
                 return true
             }
+            val queue = _audioQueue.value
+            if (queue.isEmpty()) return false
             val prevIdx = _currentQueueIndex.value - 1
-            if (prevIdx !in _audioQueue.value.indices) return false
-            _currentQueueIndex.value = prevIdx
-            dispatchPlayQueueIndex(context, prevIdx)
+            val targetIdx = when {
+                prevIdx in queue.indices -> prevIdx
+                _repeatMode.value == AudioRepeatMode.ALL -> queue.lastIndex
+                else -> return false
+            }
+            _currentQueueIndex.value = targetIdx
+            dispatchPlayQueueIndex(context, targetIdx)
             return true
         }
 
@@ -334,6 +356,55 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        fun setRepeatMode(mode: AudioRepeatMode) {
+            _repeatMode.value = mode
+            activePlayer?.repeatMode = if (mode == AudioRepeatMode.ONE) {
+                Player.REPEAT_MODE_ONE
+            } else {
+                Player.REPEAT_MODE_OFF
+            }
+            if (mode == AudioRepeatMode.ONE) {
+                activeInstance?.refillJob?.cancel()
+            } else {
+                activeInstance?.triggerInfiniteRadioRefillIfNeeded()
+            }
+            _playbackState.value = _playbackState.value.copy(
+                repeatMode = mode,
+                isRefillingRadio = if (mode == AudioRepeatMode.ONE) false else _playbackState.value.isRefillingRadio,
+            )
+            refreshQueueStateMetadata()
+        }
+
+        fun cycleRepeatMode(singleTrackOnly: Boolean = false): AudioRepeatMode {
+            val next = if (singleTrackOnly) {
+                if (_repeatMode.value == AudioRepeatMode.ONE) AudioRepeatMode.OFF else AudioRepeatMode.ONE
+            } else {
+                when (_repeatMode.value) {
+                    AudioRepeatMode.OFF -> AudioRepeatMode.ALL
+                    AudioRepeatMode.ALL -> AudioRepeatMode.ONE
+                    AudioRepeatMode.ONE -> AudioRepeatMode.OFF
+                }
+            }
+            setRepeatMode(next)
+            return next
+        }
+
+        fun shuffleQueue(): Boolean {
+            val queue = _audioQueue.value
+            val currentIdx = _currentQueueIndex.value
+            if (queue.size <= 1 || currentIdx !in queue.indices) return false
+            val current = queue[currentIdx]
+            val others = queue.toMutableList().apply { removeAt(currentIdx) }.shuffled()
+            val reordered = buildList(queue.size) {
+                add(current)
+                addAll(others)
+            }
+            _audioQueue.value = reordered
+            _currentQueueIndex.value = 0
+            refreshQueueStateMetadata()
+            return true
+        }
+
         fun blockArtistAndSkip(context: Context, artist: String) {
             if (artist.isNotBlank()) {
                 MusicRadioRepository.blockArtist(artist)
@@ -386,7 +457,10 @@ class PlaybackService : MediaSessionService() {
         fun stopPlayback(context: Context) {
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
-            _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+            _playbackState.value = AudioPlaybackState(
+                infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                repeatMode = _repeatMode.value,
+            )
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_STOP_AUDIO
             }
@@ -419,14 +493,17 @@ class PlaybackService : MediaSessionService() {
             val inQueue = queue.isNotEmpty() && idx in queue.indices
             val cur = _playbackState.value
             if (!inQueue) return
+            val repeatMode = _repeatMode.value
+            val repeatAll = repeatMode == AudioRepeatMode.ALL
             _playbackState.value = cur.copy(
                 isQueueMode = true,
                 currentIndex = idx,
                 queueSize = queue.size,
-                hasNext = idx < queue.lastIndex,
-                hasPrevious = idx > 0,
+                hasNext = idx < queue.lastIndex || repeatAll,
+                hasPrevious = idx > 0 || repeatAll,
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 isRefillingRadio = activeInstance?.refillJob?.isActive == true,
+                repeatMode = repeatMode,
             )
         }
     }
@@ -478,6 +555,13 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .apply {
+                repeatMode = if (_repeatMode.value == AudioRepeatMode.ONE) {
+                    Player.REPEAT_MODE_ONE
+                } else {
+                    Player.REPEAT_MODE_OFF
+                }
+            }
 
         player.addListener(
             object : Player.Listener {
@@ -490,10 +574,17 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     syncPlaybackState(player)
-                    if (playbackState == Player.STATE_ENDED && isInQueueMode()) {
-                        if (!advanceQueueOnEnded()) {
-                            // Antrean habis
-                            stopForegroundCompat(removeNotification = false)
+                    if (playbackState == Player.STATE_ENDED) {
+                        if (_repeatMode.value == AudioRepeatMode.ONE) {
+                            player.seekTo(0L)
+                            player.play()
+                            return
+                        }
+                        if (isInQueueMode()) {
+                            if (!advanceQueueOnEnded(wrapAround = _repeatMode.value == AudioRepeatMode.ALL)) {
+                                // Antrean habis
+                                stopForegroundCompat(removeNotification = false)
+                            }
                         }
                     }
                 }
@@ -507,12 +598,15 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (isInQueueMode() && advanceQueueOnEnded()) {
+                    val canSkipOnError = isInQueueMode() &&
+                        advanceQueueOnEnded(wrapAround = _repeatMode.value == AudioRepeatMode.ALL && _audioQueue.value.size > 1)
+                    if (canSkipOnError) {
                         return
                     }
                     stopForegroundCompat(removeNotification = true)
                     _playbackState.value = AudioPlaybackState(
                         infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                        repeatMode = _repeatMode.value,
                     )
                 }
             }
@@ -558,15 +652,18 @@ class PlaybackService : MediaSessionService() {
         return queue.isNotEmpty() && idx in queue.indices
     }
 
-    private fun advanceQueueOnEnded(): Boolean {
+    private fun advanceQueueOnEnded(wrapAround: Boolean = _repeatMode.value == AudioRepeatMode.ALL): Boolean {
         val queue = _audioQueue.value
+        if (queue.isEmpty()) return false
         val nextIdx = _currentQueueIndex.value + 1
-        if (nextIdx in queue.indices) {
-            _currentQueueIndex.value = nextIdx
-            playQueueIndexInternal(nextIdx)
-            return true
+        val targetIdx = when {
+            nextIdx in queue.indices -> nextIdx
+            wrapAround -> 0
+            else -> return false
         }
-        return false
+        _currentQueueIndex.value = targetIdx
+        playQueueIndexInternal(targetIdx)
+        return true
     }
 
     private fun syncPlaybackState(player: ExoPlayer, resolving: Boolean = false) {
@@ -577,9 +674,11 @@ class PlaybackService : MediaSessionService() {
 
         val state = player.playbackState
         val item = player.currentMediaItem
+        val repeatMode = _repeatMode.value
         if (!resolving && (state == Player.STATE_IDLE || item == null) && !inQueue) {
             _playbackState.value = AudioPlaybackState(
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                repeatMode = repeatMode,
             )
             return
         }
@@ -594,6 +693,7 @@ class PlaybackService : MediaSessionService() {
             ?: item?.localConfiguration?.uri?.toString().orEmpty()
         val thumbnailUrl = queueItem?.thumbnailUrl?.takeIf { it.isNotBlank() }
             ?: item?.mediaMetadata?.artworkUri?.toString()?.takeIf { it.isNotBlank() }
+        val repeatAll = repeatMode == AudioRepeatMode.ALL
 
         _playbackState.value = AudioPlaybackState(
             isActive = true,
@@ -605,11 +705,12 @@ class PlaybackService : MediaSessionService() {
             isQueueMode = inQueue,
             currentIndex = if (inQueue) idx else -1,
             queueSize = if (inQueue) queue.size else 0,
-            hasNext = inQueue && idx < queue.lastIndex,
-            hasPrevious = inQueue && idx > 0,
+            hasNext = inQueue && (idx < queue.lastIndex || repeatAll),
+            hasPrevious = inQueue && (idx > 0 || repeatAll),
             isResolvingTrack = resolving,
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
             isRefillingRadio = refillJob?.isActive == true,
+            repeatMode = repeatMode,
         )
     }
 
@@ -621,7 +722,10 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             if (!isPlaybackOngoing) {
-                _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+                _playbackState.value = AudioPlaybackState(
+                    infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                    repeatMode = _repeatMode.value,
+                )
                 stopSelf()
             }
             return START_NOT_STICKY
@@ -711,6 +815,7 @@ class PlaybackService : MediaSessionService() {
                     mediaUri = uri.toString(),
                     thumbnailUrl = artworkUri?.toString(),
                     infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                    repeatMode = _repeatMode.value,
                 )
 
                 player?.apply {
@@ -836,7 +941,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun maybeRefillInfiniteRadio(currentIndex: Int) {
-        if (!_infiniteRadioEnabled.value) return
+        if (!_infiniteRadioEnabled.value || _repeatMode.value == AudioRepeatMode.ONE) return
         val queue = _audioQueue.value
         val remaining = queue.lastIndex - currentIndex
         if (remaining > 2 || refillJob?.isActive == true || queue.isEmpty()) return
@@ -935,7 +1040,10 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         _audioQueue.value = emptyList()
         _currentQueueIndex.value = -1
-        _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+        _playbackState.value = AudioPlaybackState(
+            infiniteRadioEnabled = _infiniteRadioEnabled.value,
+            repeatMode = _repeatMode.value,
+        )
         _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         exoPlayer?.stop()
         stopForegroundCompat(removeNotification = true)
@@ -951,7 +1059,10 @@ class PlaybackService : MediaSessionService() {
         resolveJob?.cancel()
         refillJob?.cancel()
         serviceScope.cancel()
-        _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+        _playbackState.value = AudioPlaybackState(
+            infiniteRadioEnabled = _infiniteRadioEnabled.value,
+            repeatMode = _repeatMode.value,
+        )
         _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         stopForegroundCompat(removeNotification = true)
         activeInstance = null
@@ -997,7 +1108,8 @@ class PlaybackService : MediaSessionService() {
 
         override fun hasNextMediaItem(): Boolean {
             return if (isInQueueMode()) {
-                _currentQueueIndex.value < _audioQueue.value.lastIndex
+                _currentQueueIndex.value < _audioQueue.value.lastIndex ||
+                    (_repeatMode.value == AudioRepeatMode.ALL && _audioQueue.value.isNotEmpty())
             } else {
                 super.hasNextMediaItem()
             }
@@ -1005,7 +1117,9 @@ class PlaybackService : MediaSessionService() {
 
         override fun hasPreviousMediaItem(): Boolean {
             return if (isInQueueMode()) {
-                _currentQueueIndex.value > 0 || currentPosition > 3000L
+                _currentQueueIndex.value > 0 ||
+                    (_repeatMode.value == AudioRepeatMode.ALL && _audioQueue.value.isNotEmpty()) ||
+                    currentPosition > 3000L
             } else {
                 super.hasPreviousMediaItem()
             }

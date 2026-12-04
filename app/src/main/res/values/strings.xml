@@ -794,4 +794,9 @@
     <string name="music_bulk_replace_confirm_msg">You currently have %1$d track(s) in Up Next. Replace with %2$d resolved track(s)?</string>
     <string name="music_bulk_replace_confirm_btn">Replace &amp; Play</string>
     <string name="music_no_downloadable_tracks">No online songs available to download</string>
+    <string name="music_repeat_off">Repeat: Off</string>
+    <string name="music_repeat_all">Repeat: All</string>
+    <string name="music_repeat_one">Repeat: One</string>
+    <string name="music_shuffle_queue">Shuffle queue</string>
+    <string name="music_queue_shuffled">Queue shuffled</string>
 </resources>

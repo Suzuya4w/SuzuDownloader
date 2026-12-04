@@ -792,4 +792,9 @@
     <string name="music_bulk_replace_confirm_msg">Saat ini ada %1$d lagu di Up Next. Ganti dengan %2$d lagu hasil pencocokan?</string>
     <string name="music_bulk_replace_confirm_btn">Ganti &amp; Putar</string>
     <string name="music_no_downloadable_tracks">Tidak ada lagu online untuk diunduh</string>
+    <string name="music_repeat_off">Ulangi: Mati</string>
+    <string name="music_repeat_all">Ulangi: Semua</string>
+    <string name="music_repeat_one">Ulangi: Satu Lagu</string>
+    <string name="music_shuffle_queue">Acak antrean</string>
+    <string name="music_queue_shuffled">Urutan antrean diacak</string>
 </resources>

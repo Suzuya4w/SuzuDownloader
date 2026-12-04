@@ -78,7 +78,10 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -157,6 +160,7 @@ import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.music.MusicSearchClient
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.service.AudioPlaybackState
+import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -432,6 +436,20 @@ fun MusicHubScreen(
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
+                    onCycleRepeat = {
+                        val nextMode = PlaybackService.cycleRepeatMode(singleTrackOnly = !playbackState.isQueueMode)
+                        val msgRes = when (nextMode) {
+                            AudioRepeatMode.OFF -> R.string.music_repeat_off
+                            AudioRepeatMode.ALL -> R.string.music_repeat_all
+                            AudioRepeatMode.ONE -> R.string.music_repeat_one
+                        }
+                        Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                    },
+                    onShuffleQueue = {
+                        if (PlaybackService.shuffleQueue()) {
+                            Toast.makeText(context, context.getString(R.string.music_queue_shuffled), Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onOpenSpotlightFocus = { showSpotlightFocus = true },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1151,6 +1169,20 @@ fun MusicHubScreen(
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
+            onCycleRepeat = {
+                val nextMode = PlaybackService.cycleRepeatMode(singleTrackOnly = !playbackState.isQueueMode)
+                val msgRes = when (nextMode) {
+                    AudioRepeatMode.OFF -> R.string.music_repeat_off
+                    AudioRepeatMode.ALL -> R.string.music_repeat_all
+                    AudioRepeatMode.ONE -> R.string.music_repeat_one
+                }
+                Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+            },
+            onShuffleQueue = {
+                if (PlaybackService.shuffleQueue()) {
+                    Toast.makeText(context, context.getString(R.string.music_queue_shuffled), Toast.LENGTH_SHORT).show()
+                }
+            },
             onDismiss = { showSpotlightFocus = false },
         )
     }
@@ -1356,6 +1388,8 @@ private fun NowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
 ) {
     val progress = rememberPlaybackProgressState(state)
@@ -1370,6 +1404,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
+            onCycleRepeat = onCycleRepeat,
+            onShuffleQueue = onShuffleQueue,
             onCardClick = onOpenSpotlightFocus,
         )
 
@@ -1382,6 +1418,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
+            onCycleRepeat = onCycleRepeat,
+            onShuffleQueue = onShuffleQueue,
             onCardClick = onOpenSpotlightFocus,
         )
 
@@ -1394,6 +1432,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
+            onCycleRepeat = onCycleRepeat,
+            onShuffleQueue = onShuffleQueue,
         )
     }
 }
@@ -1598,9 +1638,19 @@ private fun NowPlayingTransportRow(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
 ) {
     val iconTint = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val disabledTint = iconTint.copy(alpha = 0.35f)
+    val mutedTint = iconTint.copy(alpha = 0.55f)
+    val disabledTint = iconTint.copy(alpha = 0.28f)
+    val activeAccent = MaterialTheme.colorScheme.primary
+
+    val repeatDesc = when (state.repeatMode) {
+        AudioRepeatMode.OFF -> stringResource(R.string.music_repeat_off)
+        AudioRepeatMode.ALL -> stringResource(R.string.music_repeat_all)
+        AudioRepeatMode.ONE -> stringResource(R.string.music_repeat_one)
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1608,6 +1658,19 @@ private fun NowPlayingTransportRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (state.isQueueMode) {
+            IconButton(
+                onClick = onShuffleQueue,
+                enabled = state.queueSize > 1,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Shuffle,
+                    contentDescription = stringResource(R.string.music_shuffle_queue),
+                    tint = if (state.queueSize > 1) mutedTint else disabledTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
             IconButton(
                 onClick = onSkipPrevious,
                 enabled = state.hasPrevious,
@@ -1618,6 +1681,9 @@ private fun NowPlayingTransportRow(
                     tint = if (state.hasPrevious) iconTint else disabledTint,
                 )
             }
+            Spacer(modifier = Modifier.width(10.dp))
+        } else {
+            Spacer(modifier = Modifier.size(40.dp))
             Spacer(modifier = Modifier.width(12.dp))
         }
 
@@ -1635,7 +1701,7 @@ private fun NowPlayingTransportRow(
         }
 
         if (state.isQueueMode) {
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             IconButton(
                 onClick = onSkipNext,
                 enabled = state.hasNext,
@@ -1644,6 +1710,28 @@ private fun NowPlayingTransportRow(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = stringResource(R.string.mini_player_next),
                     tint = if (state.hasNext) iconTint else disabledTint,
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+        } else {
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+
+        IconButton(
+            onClick = onCycleRepeat,
+            modifier = Modifier.size(40.dp),
+        ) {
+            val isRepeatActive = state.repeatMode != AudioRepeatMode.OFF
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (state.repeatMode == AudioRepeatMode.ONE) {
+                        Icons.Default.RepeatOne
+                    } else {
+                        Icons.Default.Repeat
+                    },
+                    contentDescription = repeatDesc,
+                    tint = if (isRepeatActive) activeAccent else mutedTint,
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }
@@ -1660,6 +1748,8 @@ private fun SpotlightNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -1802,6 +1892,8 @@ private fun SpotlightNowPlayingCard(
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
+                    onCycleRepeat = onCycleRepeat,
+                    onShuffleQueue = onShuffleQueue,
                 )
             }
         }
@@ -1818,6 +1910,8 @@ private fun DiscCaseNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
 ) {
     var discAngle by remember { mutableFloatStateOf(0f) }
@@ -1974,6 +2068,8 @@ private fun DiscCaseNowPlayingCard(
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
+                    onCycleRepeat = onCycleRepeat,
+                    onShuffleQueue = onShuffleQueue,
                 )
             }
         }
@@ -2071,6 +2167,8 @@ private fun CompactNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -2181,6 +2279,8 @@ private fun CompactNowPlayingCard(
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
+                onCycleRepeat = onCycleRepeat,
+                onShuffleQueue = onShuffleQueue,
             )
         }
     }
@@ -2195,6 +2295,8 @@ private fun SpotlightFocusOverlay(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onShuffleQueue: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val progress = rememberPlaybackProgressState(state)
@@ -2237,6 +2339,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
+                        onCycleRepeat = onCycleRepeat,
+                        onShuffleQueue = onShuffleQueue,
                         onCardClick = {},
                     )
 
@@ -2249,6 +2353,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
+                        onCycleRepeat = onCycleRepeat,
+                        onShuffleQueue = onShuffleQueue,
                         onCardClick = {},
                     )
 
@@ -2261,6 +2367,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
+                        onCycleRepeat = onCycleRepeat,
+                        onShuffleQueue = onShuffleQueue,
                     )
                 }
             }
