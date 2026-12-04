@@ -37,6 +37,12 @@ enum class HistorySortMode {
     STATUS_COMPLETED_FIRST,
 }
 
+enum class MusicPlayerStyle {
+    SPOTLIGHT,
+    DISC_CASE,
+    COMPACT,
+}
+
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val context: Context? = null,
@@ -70,6 +76,41 @@ class UserPreferencesRepository(
         private const val KEY_LAST_ADBLOCK_UPDATE = "last_adblock_update_timestamp"
         private const val KEY_PLAYER_SKIP_DURATION_MS = "player_skip_duration_ms"
         const val DEFAULT_PLAYER_SKIP_DURATION_MS = 10000L
+        private const val KEY_MUSIC_PLAYER_STYLE = "music_player_style"
+        private const val KEY_MUSIC_ANIMATED_BORDER = "music_animated_border"
+
+        fun getMusicPlayerStyleSync(context: Context): MusicPlayerStyle {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_MUSIC_PLAYER_STYLE, MusicPlayerStyle.SPOTLIGHT.name)
+                MusicPlayerStyle.entries.firstOrNull { it.name == raw } ?: MusicPlayerStyle.SPOTLIGHT
+            } catch (_: Exception) {
+                MusicPlayerStyle.SPOTLIGHT
+            }
+        }
+
+        fun saveMusicPlayerStyleSync(context: Context, style: MusicPlayerStyle) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_MUSIC_PLAYER_STYLE, style.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isMusicAnimatedBorderSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_ANIMATED_BORDER, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveMusicAnimatedBorderSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_ANIMATED_BORDER, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getPlayerSkipDurationMsSync(context: Context): Long {
             return try {

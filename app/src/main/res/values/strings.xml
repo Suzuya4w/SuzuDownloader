@@ -775,4 +775,10 @@
     <string name="music_resolving_bulk">Matching songs…</string>
     <string name="music_no_results">No matching songs found</string>
     <string name="music_spotlight_start_radio">Start Smart Radio</string>
+    <string name="music_player_style">Player Style</string>
+    <string name="music_style_spotlight">Spotlight (Blurred Cover)</string>
+    <string name="music_style_disc">CD Jewel Case (Spinning)</string>
+    <string name="music_style_compact">Compact</string>
+    <string name="music_animated_border">Animated Active Border</string>
+    <string name="music_spotlight_focus">Spotlight Focus</string>
 </resources>

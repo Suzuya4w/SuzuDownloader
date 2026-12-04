@@ -775,4 +775,10 @@
     <string name="music_resolving_bulk">Mencocokkan lagu…</string>
     <string name="music_no_results">Tidak ada lagu yang cocok</string>
     <string name="music_spotlight_start_radio">Buat Smart Radio</string>
+    <string name="music_player_style">Gaya Pemutar</string>
+    <string name="music_style_spotlight">Spotlight (Cover Blur)</string>
+    <string name="music_style_disc">CD Jewel Case (Berputar)</string>
+    <string name="music_style_compact">Ringkas</string>
+    <string name="music_animated_border">Animasi Border Lagu Aktif</string>
+    <string name="music_spotlight_focus">Fokus Spotlight</string>
 </resources>
