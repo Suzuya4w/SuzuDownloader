@@ -259,6 +259,20 @@ class PlaybackService : MediaSessionService() {
                     perUrlHeaders.remove(uri.toString())
                 }
 
+                val player = exoPlayer
+                val existingUri = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+                if (player != null && existingUri == uri.toString() && player.playbackState != Player.STATE_IDLE) {
+                    if (player.playbackState == Player.STATE_ENDED) {
+                        player.seekTo(0L)
+                        player.playWhenReady = true
+                    } else if (!player.playWhenReady && !isPlaybackOngoing) {
+                        // Jika memang sengaja dijeda, jangan biarkan service terkunci di foreground placeholder
+                        stopForegroundCompat(removeNotification = false)
+                    }
+                    syncPlaybackState(player)
+                    return START_NOT_STICKY
+                }
+
                 val mediaItem = MediaItem.Builder()
                     .setUri(uri)
                     .setMediaMetadata(
@@ -276,7 +290,7 @@ class PlaybackService : MediaSessionService() {
                     mediaUri = uri.toString(),
                 )
 
-                exoPlayer?.apply {
+                player?.apply {
                     setMediaItem(mediaItem)
                     prepare()
                     playWhenReady = true

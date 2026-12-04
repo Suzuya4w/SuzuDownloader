@@ -2475,12 +2475,29 @@ fun AudioPlayerSlide(
             org.json.JSONObject(headers).toString()
         } else null
     }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    val existingSameTrackPlayer = remember(slide.mediaUri) {
+        val player = PlaybackService.activePlayer
+        val activeUri = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (player != null && activeUri == slide.mediaUri && player.playbackState != Player.STATE_IDLE) {
+            player
+        } else {
+            null
+        }
+    }
+    var isPlaying by remember(slide.mediaUri) {
+        mutableStateOf(existingSameTrackPlayer?.isPlaying == true)
+    }
+    var currentPositionMs by remember(slide.mediaUri) {
+        mutableLongStateOf(existingSameTrackPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+    }
+    var durationMs by remember(slide.mediaUri) {
+        mutableLongStateOf(existingSameTrackPlayer?.duration?.takeIf { it > 0L } ?: 0L)
+    }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var playbackSpeed by remember(slide.mediaUri) {
+        mutableFloatStateOf(existingSameTrackPlayer?.playbackParameters?.speed ?: 1.0f)
+    }
     var showSpeedDialog by remember { mutableStateOf(false) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "disc_rotation")
@@ -2495,7 +2512,14 @@ fun AudioPlayerSlide(
     )
 
     DisposableEffect(slide.mediaUri, headersJson) {
-        PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
+        val player = PlaybackService.activePlayer
+        val activeUri = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+        val isSameActiveTrack = player != null &&
+            activeUri == slide.mediaUri &&
+            player.playbackState != Player.STATE_IDLE
+        if (!isSameActiveTrack) {
+            PlaybackService.startAudioPlayback(context, Uri.parse(slide.mediaUri), slide.fileName, headersJson)
+        }
         onDispose {
             // Biarkan service tetap memutar di latar belakang jika sedang berjalan
         }
