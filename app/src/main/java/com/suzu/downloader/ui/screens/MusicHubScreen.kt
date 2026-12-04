@@ -1403,45 +1403,96 @@ private fun AudioSpectrumStrip(
     bands: List<Float>,
     isPlaying: Boolean,
     lightOnDark: Boolean,
+    barHeight: Dp = 32.dp,
+    topSpacing: Dp = 6.dp,
+    modifier: Modifier = Modifier,
 ) {
-    val barCount = 16
-    val barColor = if (lightOnDark) Color.White else MaterialTheme.colorScheme.primary
-    val secondaryColor = if (lightOnDark) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-    } else {
-        MaterialTheme.colorScheme.tertiary
+    val barCount = PlaybackService.SPECTRUM_BAND_COUNT
+    val baseColor = if (lightOnDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
+    val midColor = if (lightOnDark) Color(0xFFFFE0B5) else MaterialTheme.colorScheme.tertiary
+    val peakAccent = if (lightOnDark) Color.White else MaterialTheme.colorScheme.tertiary
+    val peakLevels = remember(barCount) { FloatArray(barCount) }
+
+    LaunchedEffect(bands, isPlaying) {
+        if (!isPlaying) {
+            peakLevels.fill(0f)
+        } else {
+            for (i in 0 until barCount) {
+                val raw = bands.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+                peakLevels[i] = maxOf(raw, (peakLevels[i] - 0.026f).coerceAtLeast(0f))
+            }
+        }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    if (topSpacing > 0.dp) {
+        Spacer(modifier = Modifier.height(topSpacing))
+    }
     Canvas(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(20.dp),
+            .height(barHeight),
     ) {
-        val gap = 4.dp.toPx()
+        val gap = 2.dp.toPx()
         val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
-        val minBarHeight = 2.5.dp.toPx()
-        val corner = barWidth / 2f
+        val minBarHeight = 2.dp.toPx()
+        val capHeight = 2.dp.toPx()
+        val corner = (barWidth / 2f).coerceAtMost(2.5.dp.toPx())
+        val usableHeight = (size.height - capHeight - 1.5.dp.toPx()).coerceAtLeast(minBarHeight)
 
         for (i in 0 until barCount) {
-            val raw = if (isPlaying) bands.getOrElse(i) { 0f } else 0f
-            val h = minBarHeight + (size.height - minBarHeight) * raw.coerceIn(0f, 1f)
+            val raw = if (isPlaying) bands.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
+            val h = minBarHeight + (usableHeight - minBarHeight) * raw
             val x = i * (barWidth + gap)
             val y = size.height - h
             val t = i.toFloat() / (barCount - 1).coerceAtLeast(1)
-            val alpha = if (isPlaying) (0.38f + 0.58f * raw) else 0.22f
-            val color = Color(
-                red = barColor.red * (1f - t) + secondaryColor.red * t,
-                green = barColor.green * (1f - t) + secondaryColor.green * t,
-                blue = barColor.blue * (1f - t) + secondaryColor.blue * t,
-                alpha = alpha,
+
+            val lowTint = Color(
+                red = baseColor.red * (1f - t * 0.45f) + midColor.red * (t * 0.45f),
+                green = baseColor.green * (1f - t * 0.45f) + midColor.green * (t * 0.45f),
+                blue = baseColor.blue * (1f - t * 0.45f) + midColor.blue * (t * 0.45f),
+                alpha = if (isPlaying) (0.48f + 0.42f * raw) else 0.18f,
             )
+            val topTint = Color(
+                red = peakAccent.red * 0.65f + baseColor.red * 0.35f,
+                green = peakAccent.green * 0.65f + baseColor.green * 0.35f,
+                blue = peakAccent.blue * 0.65f + baseColor.blue * 0.35f,
+                alpha = if (isPlaying) (0.65f + 0.35f * raw) else 0.22f,
+            )
+
+            // Soft glow di belakang bar aktif yang tinggi
+            if (isPlaying && raw > 0.22f) {
+                val glowAlpha = ((raw - 0.22f) * 0.28f).coerceAtMost(0.24f)
+                drawRoundRect(
+                    color = baseColor.copy(alpha = glowAlpha),
+                    topLeft = Offset(x - 0.8.dp.toPx(), (y - 1.dp.toPx()).coerceAtLeast(0f)),
+                    size = Size(barWidth + 1.6.dp.toPx(), h + 1.dp.toPx()),
+                    cornerRadius = CornerRadius(corner + 1f, corner + 1f),
+                )
+            }
+
             drawRoundRect(
-                color = color,
+                brush = Brush.verticalGradient(
+                    colors = listOf(topTint, lowTint),
+                    startY = y,
+                    endY = size.height,
+                ),
                 topLeft = Offset(x, y),
                 size = Size(barWidth, h),
                 cornerRadius = CornerRadius(corner, corner),
             )
+
+            // Peak-hold cap di atas puncak bar
+            val peak = if (isPlaying) peakLevels[i] else 0f
+            if (peak > 0.06f) {
+                val peakBarTop = size.height - (minBarHeight + (usableHeight - minBarHeight) * peak)
+                val capY = (peakBarTop - capHeight - 1.dp.toPx()).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = peakAccent.copy(alpha = (0.45f + 0.55f * peak).coerceIn(0f, 1f)),
+                    topLeft = Offset(x, capY),
+                    size = Size(barWidth, capHeight),
+                    cornerRadius = CornerRadius(corner, corner),
+                )
+            }
         }
     }
 }
@@ -1613,7 +1664,7 @@ private fun SpotlightNowPlayingCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(26.dp) else Modifier
-    val thumbSize = if (isModalFocus) 78.dp else 62.dp
+    val thumbSize = if (isModalFocus) 78.dp else 76.dp
 
     Surface(
         shape = shape,
@@ -1699,31 +1750,49 @@ private fun SpotlightNowPlayingCard(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = state.title.ifBlank { "Audio" },
-                            style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = formatPlaybackSubtitle(state),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (!isModalFocus && showSpectrum) Modifier.heightIn(min = thumbSize) else Modifier),
+                        verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
+                    ) {
+                        Column {
+                            Text(
+                                text = state.title.ifBlank { "Audio" },
+                                style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = formatPlaybackSubtitle(state),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!isModalFocus && showSpectrum) {
+                            AudioSpectrumStrip(
+                                bands = spectrumBands,
+                                isPlaying = state.isPlaying,
+                                lightOnDark = true,
+                                barHeight = 30.dp,
+                                topSpacing = 6.dp,
+                            )
+                        }
                     }
                 }
 
-                if (showSpectrum) {
+                if (isModalFocus && showSpectrum) {
                     AudioSpectrumStrip(
                         bands = spectrumBands,
                         isPlaying = state.isPlaying,
                         lightOnDark = true,
+                        barHeight = 38.dp,
+                        topSpacing = 10.dp,
                     )
                 }
                 NowPlayingSeekSection(progress = progress, lightOnDark = true)
@@ -1767,7 +1836,7 @@ private fun DiscCaseNowPlayingCard(
     }
 
     val shape = RoundedCornerShape(22.dp)
-    val caseSize = if (isModalFocus) 148.dp else 94.dp
+    val caseSize = if (isModalFocus) 148.dp else 96.dp
     val caseWidth = caseSize * 1.145f
     val discSize = caseSize * 0.875f
     val discOffsetX = caseWidth * 0.043f
@@ -1850,34 +1919,52 @@ private fun DiscCaseNowPlayingCard(
                             discAngle = discAngle,
                         )
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.title.ifBlank { "Audio" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = formatPlaybackSubtitle(state),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(if (showSpectrum) Modifier.heightIn(min = caseSize) else Modifier),
+                            verticalArrangement = if (showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
+                        ) {
+                            Column {
+                                Text(
+                                    text = state.title.ifBlank { "Audio" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = formatPlaybackSubtitle(state),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (showSpectrum) {
+                                AudioSpectrumStrip(
+                                    bands = spectrumBands,
+                                    isPlaying = state.isPlaying,
+                                    lightOnDark = true,
+                                    barHeight = 34.dp,
+                                    topSpacing = 6.dp,
+                                )
+                            }
                         }
                     }
                 }
 
-                if (showSpectrum) {
+                if (isModalFocus && showSpectrum) {
                     AudioSpectrumStrip(
                         bands = spectrumBands,
                         isPlaying = state.isPlaying,
                         lightOnDark = true,
+                        barHeight = 38.dp,
+                        topSpacing = 10.dp,
                     )
                 }
                 NowPlayingSeekSection(progress = progress, lightOnDark = true)
@@ -2002,9 +2089,10 @@ private fun CompactNowPlayingCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val thumbSize = if (isModalFocus) 78.dp else 74.dp
                 Box(
                     modifier = Modifier
-                        .size(if (isModalFocus) 76.dp else 64.dp)
+                        .size(thumbSize)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
@@ -2039,33 +2127,51 @@ private fun CompactNowPlayingCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.title.ifBlank { "Audio" },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = formatPlaybackSubtitle(state),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.isResolvingTrack || state.isPlaying) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (!isModalFocus && showSpectrum) Modifier.heightIn(min = thumbSize) else Modifier),
+                    verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
+                ) {
+                    Column {
+                        Text(
+                            text = state.title.ifBlank { "Audio" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formatPlaybackSubtitle(state),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.isResolvingTrack || state.isPlaying) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!isModalFocus && showSpectrum) {
+                        AudioSpectrumStrip(
+                            bands = spectrumBands,
+                            isPlaying = state.isPlaying,
+                            lightOnDark = false,
+                            barHeight = 28.dp,
+                            topSpacing = 6.dp,
+                        )
+                    }
                 }
             }
 
-            if (showSpectrum) {
+            if (isModalFocus && showSpectrum) {
                 AudioSpectrumStrip(
                     bands = spectrumBands,
                     isPlaying = state.isPlaying,
                     lightOnDark = false,
+                    barHeight = 36.dp,
+                    topSpacing = 10.dp,
                 )
             }
             NowPlayingSeekSection(progress = progress, lightOnDark = false)

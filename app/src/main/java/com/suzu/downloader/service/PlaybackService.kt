@@ -62,9 +62,8 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.ln
-import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class AudioPlaybackState(
     val isActive: Boolean = false,
@@ -126,7 +125,9 @@ class PlaybackService : MediaSessionService() {
         private val _infiniteRadioEnabled = MutableStateFlow(false)
         val infiniteRadioEnabled: StateFlow<Boolean> = _infiniteRadioEnabled.asStateFlow()
 
-        private val _spectrumBands = MutableStateFlow(List(16) { 0f })
+        const val SPECTRUM_BAND_COUNT = 24
+
+        private val _spectrumBands = MutableStateFlow(List(SPECTRUM_BAND_COUNT) { 0f })
         val spectrumBands: StateFlow<List<Float>> = _spectrumBands.asStateFlow()
 
         fun startAudioPlayback(
@@ -482,7 +483,7 @@ class PlaybackService : MediaSessionService() {
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (!isPlaying) {
-                        _spectrumBands.value = List(16) { 0f }
+                        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
                     }
                     syncPlaybackState(player)
                 }
@@ -935,7 +936,7 @@ class PlaybackService : MediaSessionService() {
         _audioQueue.value = emptyList()
         _currentQueueIndex.value = -1
         _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
-        _spectrumBands.value = List(16) { 0f }
+        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         exoPlayer?.stop()
         stopForegroundCompat(removeNotification = true)
         stopSelf()
@@ -951,7 +952,7 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         serviceScope.cancel()
         _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
-        _spectrumBands.value = List(16) { 0f }
+        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         stopForegroundCompat(removeNotification = true)
         activeInstance = null
         activePlayer = null
@@ -1109,8 +1110,9 @@ private class DynamicHeaderOkHttpDataSource(
 }
 
 /**
- * Menganalisis sampel PCM dari Media3 ExoPlayer secara real-time menjadi 16 pita spektrum
- * tanpa memerlukan izin mikrofon (RECORD_AUDIO). Hanya aktif saat UI sedang mendengarkan.
+ * Menganalisis sampel PCM dari Media3 ExoPlayer secara real-time menjadi 24 pita spektrum
+ * menggunakan Goertzel FFT ber-window tanpa subsampling/aliasing dan kompensasi treble-tilt
+ * agar gerakan spektrum terasa responsif dari bass hingga frekuensi tinggi.
  */
 @OptIn(UnstableApi::class)
 private class SpectrumAudioBufferSink(
@@ -1123,20 +1125,47 @@ private class SpectrumAudioBufferSink(
     private var encoding: Int = C.ENCODING_PCM_16BIT
     private var lastEmitMs: Long = 0L
     private val smoothed = FloatArray(BAND_COUNT)
-    private val monoSamples = FloatArray(FFT_WINDOW)
+    private val monoRing = FloatArray(FFT_WINDOW)
+    private val windowed = FloatArray(FFT_WINDOW)
+    private var ringPos: Int = 0
+    private var ringFilled: Int = 0
+    private var adaptivePeak: Float = 0.30f
+
+    private var coeffSampleRate: Int = -1
+    private val goertzelCoeffs = FloatArray(BAND_COUNT)
+    private val hannWindow = FloatArray(FFT_WINDOW) { i ->
+        0.5f * (1f - cos(2.0 * PI * i / (FFT_WINDOW - 1)).toFloat())
+    }
+
+    init {
+        recomputeCoeffs(sampleRateHz)
+    }
+
+    private fun recomputeCoeffs(rate: Int) {
+        coeffSampleRate = rate
+        for (b in 0 until BAND_COUNT) {
+            val targetFreq = BAND_FREQS[b].coerceAtMost(rate * 0.46f)
+            val omega = 2.0 * PI * targetFreq / rate
+            goertzelCoeffs[b] = (2.0 * cos(omega)).toFloat()
+        }
+    }
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         this.sampleRateHz = sampleRateHz.coerceAtLeast(8000)
         this.channelCount = channelCount.coerceAtLeast(1)
         this.encoding = encoding
+        if (coeffSampleRate != this.sampleRateHz) {
+            recomputeCoeffs(this.sampleRateHz)
+        }
+        ringPos = 0
+        ringFilled = 0
+        adaptivePeak = 0.30f
+        monoRing.fill(0f)
         smoothed.fill(0f)
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!shouldAnalyze()) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastEmitMs < EMIT_INTERVAL_MS) return
-
         val bytesPerSample = when (encoding) {
             C.ENCODING_PCM_16BIT -> 2
             C.ENCODING_PCM_FLOAT -> 4
@@ -1144,15 +1173,15 @@ private class SpectrumAudioBufferSink(
         }
         val frameBytes = bytesPerSample * channelCount
         val availableFrames = buffer.remaining() / frameBytes
-        if (availableFrames < FFT_WINDOW) return
+        if (availableFrames <= 0) return
 
-        lastEmitMs = now
         val view = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val basePos = view.position()
-        val step = (availableFrames / FFT_WINDOW).coerceAtLeast(1)
+        val framesToCopy = minOf(availableFrames, FFT_WINDOW)
+        val startFrame = availableFrames - framesToCopy
 
-        for (i in 0 until FFT_WINDOW) {
-            val frameOffset = basePos + (i * step * frameBytes)
+        for (i in 0 until framesToCopy) {
+            val frameOffset = basePos + (startFrame + i) * frameBytes
             var sum = 0f
             for (ch in 0 until channelCount) {
                 val sampleOffset = frameOffset + ch * bytesPerSample
@@ -1163,42 +1192,79 @@ private class SpectrumAudioBufferSink(
                 }
                 sum += sample
             }
-            // Hann window untuk mengurangi spectral leakage
-            val window = 0.5f * (1f - cos(2.0 * PI * i / (FFT_WINDOW - 1)).toFloat())
-            monoSamples[i] = (sum / channelCount) * window
+            monoRing[ringPos] = sum / channelCount
+            ringPos = (ringPos + 1) % FFT_WINDOW
+        }
+        ringFilled = (ringFilled + framesToCopy).coerceAtMost(FFT_WINDOW)
+        if (ringFilled < FFT_WINDOW) return
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastEmitMs < EMIT_INTERVAL_MS) return
+        lastEmitMs = now
+
+        for (i in 0 until FFT_WINDOW) {
+            val idx = (ringPos + i) % FFT_WINDOW
+            windowed[i] = monoRing[idx] * hannWindow[i]
         }
 
-        val effectiveRate = sampleRateHz.toFloat() / step
+        val normFactor = FFT_WINDOW * 0.25f
+        val weighted = FloatArray(BAND_COUNT)
+        var frameMax = 0f
+        for (b in 0 until BAND_COUNT) {
+            val coeff = goertzelCoeffs[b]
+            var s1 = 0f
+            var s2 = 0f
+            for (i in 0 until FFT_WINDOW) {
+                val s0 = windowed[i] + coeff * s1 - s2
+                s2 = s1
+                s1 = s0
+            }
+            val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0f)
+            val mag = (sqrt(power) / normFactor) * BAND_GAINS[b]
+            weighted[b] = mag
+            if (mag > frameMax) frameMax = mag
+        }
+
+        // Pelacakan puncak adaptif supaya lagu pelan maupun keras tetap berayun penuh
+        adaptivePeak = maxOf(
+            0.22f,
+            frameMax * 0.22f + adaptivePeak * 0.78f,
+        )
+        val logDenom = ln(1.0 + 1.45 * 4.2).toFloat()
+
         val out = ArrayList<Float>(BAND_COUNT)
         for (b in 0 until BAND_COUNT) {
-            val targetFreq = BAND_FREQS[b].coerceAtMost(effectiveRate * 0.45f)
-            val omega = (2.0 * PI * targetFreq / effectiveRate)
-            var real = 0.0
-            var imag = 0.0
-            for (i in 0 until FFT_WINDOW) {
-                val angle = omega * i
-                val s = monoSamples[i].toDouble()
-                real += s * cos(angle)
-                imag -= s * sin(angle)
-            }
-            val mag = hypot(real, imag).toFloat() / (FFT_WINDOW * 0.25f)
-            val normalized = (ln(1.0 + mag * 5.2).toFloat() / 2.2f).coerceIn(0f, 1f)
-            val alpha = if (normalized > smoothed[b]) 0.62f else 0.35f
-            smoothed[b] = (smoothed[b] * (1f - alpha) + normalized * alpha).coerceIn(0f, 1f)
+            val rel = (weighted[b] / adaptivePeak).coerceIn(0f, 1.45f)
+            val shaped = (ln(1.0 + rel * 4.2).toFloat() / logDenom)
+                .let { if (it < 0.04f) 0f else it }
+                .coerceIn(0f, 1f)
+            val alpha = if (shaped > smoothed[b]) 0.74f else 0.28f
+            smoothed[b] = (smoothed[b] * (1f - alpha) + shaped * alpha).coerceIn(0f, 1f)
             out.add(smoothed[b])
         }
         onBandsComputed(out)
     }
 
     private companion object {
-        const val BAND_COUNT = 16
-        const val FFT_WINDOW = 64
+        const val BAND_COUNT = PlaybackService.SPECTRUM_BAND_COUNT
+        const val FFT_WINDOW = 512
         const val EMIT_INTERVAL_MS = 33L
         val BAND_FREQS = floatArrayOf(
-            65f, 100f, 150f, 220f,
-            320f, 460f, 650f, 920f,
-            1300f, 1800f, 2500f, 3500f,
-            4800f, 6500f, 8800f, 11500f,
+            55f, 75f, 100f, 130f,
+            170f, 220f, 290f, 380f,
+            490f, 630f, 810f, 1050f,
+            1350f, 1750f, 2250f, 2900f,
+            3700f, 4700f, 5900f, 7300f,
+            8800f, 10400f, 12000f, 14000f,
+        )
+        // Kompensasi peluruhan spektral musik alami (~3-5 dB/oktaf) agar mid-treble ikut aktif
+        val BAND_GAINS = floatArrayOf(
+            0.90f, 0.95f, 1.00f, 1.08f,
+            1.18f, 1.30f, 1.45f, 1.62f,
+            1.80f, 2.00f, 2.22f, 2.45f,
+            2.70f, 2.95f, 3.20f, 3.45f,
+            3.70f, 3.95f, 4.15f, 4.35f,
+            4.55f, 4.75f, 4.95f, 5.15f,
         )
     }
 }
