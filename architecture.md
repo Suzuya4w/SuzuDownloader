@@ -7,7 +7,7 @@
 Aplikasi memadukan:
 * **Jalur Tanpa Friksi (Background-first):** OS Share Intent (`ShareHandlerActivity`), Notifikasi Pintas (`DirectReplyReceiver` + `StandbyService`), dan Quick Settings Tile (`QuickDownloadTileService` / `QuickTileHandlerActivity`).
 * **Mesin Pengunduh Multi-Protokol:** Scraper 14+ platform sosial, `MultiThreadDownloadEngine` (HTTP Byte-Range + persistent `.suzu_meta` resume), `HlsDownloadEngine` (`.m3u8` + `AES-128` + fMP4), dan `DashDownloadEngine` (`.mpd`).
-* **In-App Browser, Media Sniffer & Player:** WebView multi-tab dengan adblock engine Rust (`suzu-adblock-jni`), pemutar video/audio Media3 + NextLib FFmpeg (`MediaViewerScreen` + `PlaybackService`), serta streaming arsip ZIP/RAR jarak jauh (`RemoteZipReader`, `RemoteRarReader`, `LocalZipStreamServer`, `suzu-rar-jni`).
+* **In-App Browser, Media Sniffer & Player:** WebView multi-tab dengan adblock engine Rust (`suzu-adblock-jni`), pemutar video/audio Media3 + NextLib FFmpeg (`MediaViewerScreen` + `PlaybackService` dengan Mini-Player & antrean audio multi-track), Smart Music & Radio (`SmartRadioEngine` + `MusicSearchClient`), serta streaming arsip ZIP/RAR jarak jauh (`RemoteZipReader`, `RemoteRarReader`, `LocalZipStreamServer`, `suzu-rar-jni`).
 * **Privasi & Keamanan:** Private Vault (terproteksi biometrik), isolasi proses login (`LoginActivity` di `:auth`), DNS-over-HTTPS (DoH), Proxy HTTP/SOCKS5, serta enkripsi AES-GCM berbasis Android Keystore (`SecureCryptoHelper`).
 * **Multi-bahasa:** `values` (English) serta `values-in` dan `values-id` (Indonesian) dengan verifikasi paritas key otomatis di unit test.
 
@@ -21,7 +21,7 @@ Aplikasi memadukan:
 * **Dependency Injection:** Manual DI melalui [`AppContainer`](app/src/main/java/com/suzu/downloader/di/AppContainer.kt) di [`SuzuApplication`](app/src/main/java/com/suzu/downloader/SuzuApplication.kt).
 * **Orkestrasi & Background:** `WorkManager` (`QueueOrchestrator`, `DownloadWorker`, `ScheduleTriggerWorker`, `AdblockUpdateWorker`) & `AlarmManager` (`ScheduleAlarmReceiver`).
 * **Persistensi Data:** Room Database v6 (`AppDatabase` dengan migrasi `1->6`), `PersistentHistoryIndex`, dan Jetpack `DataStore Preferences` (`UserPreferencesRepository`).
-* **Media & Storage:** Scoped Storage (`MediaStoreManager`), SAF custom folder, `AudioExtractor` (native `MediaExtractor`/`MediaMuxer` + AAC transcoding), Jetpack `Media3`, dan `NextLib Media3Ext`.
+* **Media & Storage:** Scoped Storage (`MediaStoreManager`), SAF custom folder, `AudioExtractor` (native `MediaExtractor`/`MediaMuxer`, remux *lossless* Ogg-Opus di Android 10+ & fallback AAC), Jetpack `Media3`, dan `NextLib Media3Ext`.
 * **Networking & Parsing:** `OkHttp 4` (DoH, Proxy, Speed Limiter via `BandwidthLimiter`, `UserAgentInterceptor`, `RetryInterceptor`, `InMemoryCookieJar`), `Jsoup`, `NewPipeExtractor`, serta fallback Cobalt/Invidious yang dapat dikustomisasi.
 * **Modul Native JNI:**
   * `suzu-adblock-jni` (Rust + `adblock` crate) ➔ `libsuzu_adblock_jni.so`
@@ -35,6 +35,7 @@ Aplikasi memadukan:
 2. **Android Share Intent:** `ShareHandlerActivity` (transparan) menangkap `ACTION_SEND`, menjadwalkan tugas ke `QueueOrchestrator`, menampilkan Toast singkat, lalu langsung `finish()`.
 3. **Dashboard (`HomeScreen`), Preview & Batch Queue:** Pengguna menempel satu atau banyak URL sekaligus, memilih format/kualitas di Unified Preview (atau langsung mengunduh/menjadwalkan), memantau progres aktif, memutar media, atau memindahkan item ke Private Vault.
 4. **In-App Browser & Sniffer (`BrowserActivity`):** Pengguna menjelajahi situs dengan proteksi Brave Adblock Rust; stream media yang terdeteksi oleh `WebMediaSniffer` / `StreamUrlResolver` dapat langsung diputar di `MediaViewerScreen`, masuk *Watch Queue*, atau diunduh.
+5. **Smart Music & Radio (`SmartMusicHubSheet`):** Pengguna mencari lagu studio YouTube Music (tahan typo, tanpa login), menempel daftar banyak lagu (*Bulk Paste*), atau memulai Smart Radio dari riwayat audio; `PlaybackService` memutar file lokal offline jika sudah ada atau melakukan *lazy resolve* URL YouTube saat lagu akan diputar.
 
 ---
 
@@ -52,6 +53,11 @@ Aplikasi memadukan:
 ### 4.3. Streaming Arsip ZIP/RAR (`RemoteZipReader`, `RemoteRarReader`, `LocalZipStreamServer`)
 * `RemoteZipReader` dan `RemoteRarReader` membaca direktori pusat / header arsip jarak jauh menggunakan HTTP `Range` request.
 * `LocalZipStreamServer` menyajikan stream video ke Media3 secara lokal. Arsip RAR mode *Store* (`-m0`) di-stream pure Kotlin tanpa cache disk, sedangkan RAR terkompresi (`-m1`–`-m5`/solid) menggunakan `RarRollingStreamSession` dan `RarArchiveBridge` (`libsuzu_rar_jni.so`).
+
+### 4.4. Smart Music, Audio Queue & Ogg-Opus Pipeline (`music/` & `service/PlaybackService.kt`)
+* **`MusicSearchClient` & `SmartRadioEngine`:** Menggabungkan pencarian *Songs* YouTube Music (`WEB_REMIX`, fallback `NewPipeExtractor SearchInfo`), **Deezer** (pencocokan ISRC + Artist Radio + Related Artists), dan **MusicBrainz ISRC ➔ ListenBrainz Labs** (`similar-recordings`). Kurasi menyaring versi *live/karaoke/vocals removed/slowed/nightcore/cover*, menerapkan *artist cooldown*, boost multi-seed, dan mengecualikan artis yang diblokir di [`MusicRadioRepository`](app/src/main/java/com/suzu/downloader/data/repository/MusicRadioRepository.kt) (`filesDir/suzu_music_radio.json`).
+* **Multi-Track Audio Queue (`PlaybackService`):** Mengelola antrean `AudioQueueItem` (*Play Now*, *Play Next*, *Auto-Next*, *Infinite Radio*, `QueueForwardingPlayer` untuk kontrol Next/Previous notifikasi & Bluetooth), mencocokkan koleksi lokal offline terlebih dahulu, serta *lazy-resolve* URL stream YouTube sebelum playback untuk menghindari kedaluwarsa link `googlevideo.com`.
+* **Lossless Ogg-Opus Remux & YouTube Chunking:** Pada `DownloadWorker` + `AudioExtractor`, pilihan format Opus YouTube (WebM) di-remux *lossless* via `MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG` pada Android 10+ (dengan fallback transkode AAC `.m4a` + sinkronisasi MIME type & cleanup file sisa jika remux gagal). `MultiThreadDownloadEngine` memakai `YOUTUBE_MIN_CHUNK_SIZE = 256 KB` agar file audio YouTube kecil (`< 4 MB`) tetap diunduh paralel multi-thread.
 
 ---
 

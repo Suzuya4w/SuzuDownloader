@@ -18,8 +18,8 @@
   - **Quick Direct Reply Notification & Quick Settings Tile:** Tempel tautan dan mulai unduhan langsung dari bilah notifikasi atau Quick Settings tanpa membuka aplikasi.
   - **Android Share Sheet:** Bagikan URL dari aplikasi lain langsung ke **Suzu Downloader** untuk diproses di latar belakang.
 - ⚡ **Multi-Engine Downloader:**
-  - **Universal Multi-Threaded HTTP Range Engine:** Akselerasi segmen paralel dengan checkpoint resume persisten (`.suzu_meta`), pembatasan thread CDN sosial, serta **Speed Limiter**.
-  - **Native HLS (`.m3u8`) & DASH (`.mpd`) Engines:** Mendukung fMP4 (`init.mp4`), dekripsi segmen `AES-128`, dan muxing audio terpisah via native Android `MediaExtractor` & `MediaMuxer` (`AudioExtractor`, termasuk transcoding Opus/Vorbis ke AAC).
+  - **Universal Multi-Threaded HTTP Range Engine:** Akselerasi segmen paralel dengan checkpoint resume persisten (`.suzu_meta`), pembatasan thread CDN sosial, paralelisasi chunk kecil (`256 KB`) khusus YouTube (`googlevideo.com`) anti-throttling, serta **Speed Limiter**.
+  - **Native HLS (`.m3u8`) & DASH (`.mpd`) Engines:** Mendukung fMP4 (`init.mp4`), dekripsi segmen `AES-128`, dan muxing audio terpisah via native Android `MediaExtractor` & `MediaMuxer` (`AudioExtractor`, termasuk remux *lossless* WebM-Opus ➔ Ogg-Opus `.opus`/`.ogg` di Android 10+ dengan fallback AAC `.m4a`).
   - **Dual-Network Acceleration (Eksperimental):** Pengunduhan segmen paralel melalui Wi-Fi dan seluler.
 - 🎬 **Scraper Multi-Platform (14+ Platform):**
   - **YouTube:** Ekstraksi on-device via `NewPipeExtractor`, pemilihan kualitas progresif vs DASH, serta fallback instance **Cobalt** & **Invidious** (termasuk dukungan URL & API Key kustom di Pengaturan).
@@ -27,8 +27,9 @@
 - 🌐 **In-App Browser, Media Sniffer & Brave Adblock Engine:**
   - Peramban mini multi-tab dengan detektor stream media otomatis (*Sniffer*).
   - Pemblokiran iklan & skrip kosmetik berkinerja tinggi berbasis Rust (`adblock` crate via `suzu-adblock-jni`) dengan pembaruan filter berkala (EasyList, uBlock Filters, ABPindo).
-- ▶️ **In-App Media Player & Watch Queue:**
-  - Pemutar video/audio terintegrasi berbasis **Jetpack Media3 (ExoPlayer)** + **NextLib FFmpeg** dengan pemutaran latar belakang (`PlaybackService`), kontrol gesture, kecepatan putar, dan **Daftar Antrian Tonton** (*Watch Queue*).
+- ▶️ **In-App Media Player, Watch Queue & Smart Music Radio:**
+  - Pemutar video/audio terintegrasi berbasis **Jetpack Media3 (ExoPlayer)** + **NextLib FFmpeg** dengan pemutaran latar belakang (`PlaybackService`), **Audio Mini-Player** di layar utama, kontrol gesture, kecepatan putar, dan **Daftar Antrian Tonton** (*Watch Queue*).
+  - **Smart Music & Radio (`SmartMusicHubSheet`):** Pencarian lagu audio studio YouTube Music tahan typo tanpa login Google, **Bulk Paste** fleksibel (1 baris dipisah `;`/`|`/`koma` atau banyak baris), kurasi radio hybrid **Deezer (ISRC) + MusicBrainz + ListenBrainz Labs**, antrean **Up Next** (*Play Next*, *Auto-Next*, *Infinite Radio*, *lazy stream resolve*), pemutaran offline otomatis jika lagu sudah diunduh, serta daftar **Blokir Artis** & **Playlist Tersimpan** lokal.
   - **Remote & Local ZIP/RAR Streaming:** Putar video di dalam arsip `.zip` maupun `.rar` jarak jauh tanpa mengunduh seluruh arsip (mode Store `-m0` pure Kotlin + fallback kompresi `-m1`–`-m5`/solid via `suzu-rar-jni` berbasis `libarchive`).
 - 🔒 **Privasi & Keamanan:**
   - **Brankas Pribadi (Vault):** Penyimpanan file privat tersembunyi di luar galeri publik dengan proteksi biometrik (`androidx.biometric`).

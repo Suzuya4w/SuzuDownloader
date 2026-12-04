@@ -252,6 +252,24 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
+### 🟢 FASE 10: Audio Playback Hardening, Lossless Ogg-Opus & Smart Music Radio (SELESAI ✅)
+> **Tujuan:** Memperbaiki kontrak Foreground Service audio, memaksimalkan kualitas/kecepatan unduh audio YouTube, serta menghadirkan pencarian lagu, Bulk Import, dan Smart Radio tanpa login akun Google.
+
+- [x] **10.1. Hardening `PlaybackService`, Mini-Player & Remux Ogg-Opus Lossless**
+  - [x] Perbaiki `ForegroundServiceDidNotStartInTimeException` di `PlaybackService` (registrasi `DefaultMediaNotificationProvider`, `addSession`, `sessionActivity`, dan pemenuhan sinkron `startForeground()`).
+  - [x] Tambahkan `AudioMiniPlayerBar` di `HomeScreen` dengan penjagaan posisi lagu saat dibuka ulang.
+  - [x] Aktifkan remux *lossless* WebM-Opus ➔ Ogg-Opus (`.opus`/`.ogg`) pada Android 10+ di `AudioExtractor` & `DownloadWorker` dengan fallback aman ke `.m4a` + sinkronisasi `MediaStore`.
+  - [x] Tambahkan `YOUTUBE_MIN_CHUNK_SIZE = 256 KB` di `MultiThreadDownloadEngine` agar file audio YouTube kecil tetap paralel multi-thread.
+- [x] **10.2. Smart Radio Engine, YouTube Music Search & Taste Persistence**
+  - [x] `MusicSearchClient` (YouTube Music `Songs` tahan typo + fallback `NewPipeExtractor`) & `SmartRadioEngine` (Deezer ISRC + MusicBrainz + ListenBrainz Labs, Bulk Parser fleksibel, filter non-studio, multi-seed boost, artist cooldown).
+  - [x] `MusicRadioRepository` (`suzu_music_radio.json`) untuk artis diblokir, seed favorit, dan playlist tersimpan.
+  - [x] Unit test `SmartRadioEngineTest`, `AudioExtractorTest`, `DownloadPostProcessorTest`, `MultiThreadDownloadEngineTest`.
+- [x] **10.3. Multi-Track Audio Queue & Smart Music Hub UI**
+  - [x] Antrean audio multi-track di `PlaybackService` (`playQueue`, `playNext`, *Auto-Next*, *Infinite Radio*, *lazy stream resolve*, `QueueForwardingPlayer`).
+  - [x] `SmartMusicHubSheet` (Search + Bulk Paste, Up Next Queue, Blokir Artis, Playlist Tersimpan), integrasi tombol di `HomeScreen`, Mini-Player Next/Prev, dan aksi *Buat Smart Radio* di `SpotlightHistoryItemDialog`.
+
+---
+
 ## 📌 Aturan Pengerjaan Lanjutan
 1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
 2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.
