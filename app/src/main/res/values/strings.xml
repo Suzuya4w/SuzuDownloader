@@ -739,5 +739,8 @@
     <string name="sniffer_link_expired_toast">Link expired (HTTP %1$d). Open source page to refresh.</string>
     <string name="mini_player_playing">Playing in background</string>
     <string name="mini_player_paused">Audio paused</string>
+    <string name="mini_player_resolving">Loading audio stream…</string>
+    <string name="mini_player_prev">Previous track</string>
+    <string name="mini_player_next">Next track</string>
     <string name="mini_player_stop">Stop audio</string>
 </resources>

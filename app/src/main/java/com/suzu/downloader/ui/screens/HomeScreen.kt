@@ -59,6 +59,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -811,6 +813,8 @@ fun HomeScreen(
                 AudioMiniPlayerBar(
                     state = audioPlaybackState,
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
+                    onSkipPrevious = { PlaybackService.skipToPrevious(context) },
+                    onSkipNext = { PlaybackService.skipToNext(context) },
                     onStop = { PlaybackService.stopPlayback(context) },
                     onOpenPlayer = {
                         val matched = currentHistoryList.firstOrNull {
@@ -818,7 +822,7 @@ fun HomeScreen(
                         }
                         if (matched != null) {
                             onHistoryItemClick(matched)
-                        } else if (audioPlaybackState.mediaUri.isNotBlank()) {
+                        } else if (!audioPlaybackState.isQueueMode && audioPlaybackState.mediaUri.isNotBlank()) {
                             runCatching {
                                 MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
                             }
@@ -2249,6 +2253,8 @@ fun HomeScreen(
 private fun AudioMiniPlayerBar(
     state: AudioPlaybackState,
     onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
     onStop: () -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
@@ -2267,24 +2273,32 @@ private fun AudioMiniPlayerBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Audiotrack,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (state.isResolvingTrack) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -2297,12 +2311,19 @@ private fun AudioMiniPlayerBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitle = when {
+                    state.isResolvingTrack -> stringResource(R.string.mini_player_resolving)
+                    state.isQueueMode -> {
+                        val pos = "${state.currentIndex + 1}/${state.queueSize}"
+                        if (state.artist.isNotBlank()) "${state.artist} • $pos" else pos
+                    }
+                    state.isPlaying -> stringResource(R.string.mini_player_playing)
+                    else -> stringResource(R.string.mini_player_paused)
+                }
                 Text(
-                    text = stringResource(
-                        if (state.isPlaying) R.string.mini_player_playing else R.string.mini_player_paused
-                    ),
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (state.isPlaying) {
+                    color = if (state.isPlaying || state.isResolvingTrack) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -2312,9 +2333,24 @@ private fun AudioMiniPlayerBar(
                 )
             }
 
+            if (state.isQueueMode) {
+                IconButton(
+                    onClick = onSkipPrevious,
+                    enabled = state.hasPrevious,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipPrevious,
+                        contentDescription = stringResource(R.string.mini_player_prev),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onTogglePlayPause,
-                modifier = Modifier.size(40.dp),
+                enabled = !state.isResolvingTrack,
+                modifier = Modifier.size(36.dp),
             ) {
                 Icon(
                     imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -2325,14 +2361,29 @@ private fun AudioMiniPlayerBar(
                 )
             }
 
+            if (state.isQueueMode) {
+                IconButton(
+                    onClick = onSkipNext,
+                    enabled = state.hasNext,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = stringResource(R.string.mini_player_next),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onStop,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(34.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = stringResource(R.string.mini_player_stop),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

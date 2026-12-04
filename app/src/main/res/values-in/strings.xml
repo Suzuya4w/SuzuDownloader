@@ -739,5 +739,8 @@
     <string name="sniffer_link_expired_toast">Tautan kedaluwarsa (HTTP %1$d). Buka halaman asal untuk memperbarui.</string>
     <string name="mini_player_playing">Memutar di latar belakang</string>
     <string name="mini_player_paused">Audio dijeda</string>
+    <string name="mini_player_resolving">Memuat stream audio…</string>
+    <string name="mini_player_prev">Lagu sebelumnya</string>
+    <string name="mini_player_next">Lagu berikutnya</string>
     <string name="mini_player_stop">Hentikan audio</string>
 </resources>

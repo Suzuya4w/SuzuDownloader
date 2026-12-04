@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -32,43 +33,79 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.suzu.downloader.MainActivity
 import com.suzu.downloader.R
+import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.MusicRadioRepository
+import com.suzu.downloader.music.SmartRadioEngine
+import com.suzu.downloader.scraper.YouTubeScraper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 data class AudioPlaybackState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
     val title: String = "",
+    val artist: String = "",
     val mediaUri: String = "",
+    val isQueueMode: Boolean = false,
+    val currentIndex: Int = -1,
+    val queueSize: Int = 0,
+    val hasNext: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val isResolvingTrack: Boolean = false,
+    val infiniteRadioEnabled: Boolean = false,
 )
 
 /**
  * Jetpack Media3 MediaSessionService untuk Background Audio Playback.
- * Otomatis terintegrasi dengan Media Notification Android, lockscreen controls,
- * dan Bluetooth controls tanpa memerlukan izin usang MediaSessionCompat.
+ * Mendukung pemutaran file tunggal maupun antrean audio multi-track (Up Next, Play Next,
+ * Auto-Next, Infinite Radio, serta lazy-resolve stream YouTube agar tidak kedaluwarsa).
  */
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
     private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var resolveJob: Job? = null
+    private var refillJob: Job? = null
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
         private const val PLAYBACK_NOTIFICATION_ID = 1500
         private const val ACTION_PLAY_AUDIO = "ACTION_PLAY_AUDIO"
+        private const val ACTION_PLAY_QUEUE_INDEX = "ACTION_PLAY_QUEUE_INDEX"
         private const val ACTION_STOP_AUDIO = "ACTION_STOP_AUDIO"
         private const val EXTRA_TITLE = "EXTRA_TITLE"
+        private const val EXTRA_QUEUE_INDEX = "EXTRA_QUEUE_INDEX"
         const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
+
         var activePlayer: ExoPlayer? = null
             private set
 
         private val _playbackState = MutableStateFlow(AudioPlaybackState())
         val playbackState: StateFlow<AudioPlaybackState> = _playbackState.asStateFlow()
+
+        private val _audioQueue = MutableStateFlow<List<AudioQueueItem>>(emptyList())
+        val audioQueue: StateFlow<List<AudioQueueItem>> = _audioQueue.asStateFlow()
+
+        private val _currentQueueIndex = MutableStateFlow(-1)
+        val currentQueueIndex: StateFlow<Int> = _currentQueueIndex.asStateFlow()
+
+        private val _infiniteRadioEnabled = MutableStateFlow(false)
+        val infiniteRadioEnabled: StateFlow<Boolean> = _infiniteRadioEnabled.asStateFlow()
 
         fun startAudioPlayback(
             context: Context,
@@ -76,6 +113,8 @@ class PlaybackService : MediaSessionService() {
             title: String,
             headersJson: String? = null,
         ) {
+            _audioQueue.value = emptyList()
+            _currentQueueIndex.value = -1
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_PLAY_AUDIO
                 data = uri
@@ -84,10 +123,185 @@ class PlaybackService : MediaSessionService() {
                     putExtra(EXTRA_HEADERS_JSON, headersJson)
                 }
             }
-            try {
-                ContextCompat.startForegroundService(context, intent)
-            } catch (_: IllegalStateException) {
-                // ForegroundServiceStartNotAllowedException pada Android 12+ jika dipicu dari background
+            startForegroundCompat(context, intent)
+        }
+
+        fun playQueue(
+            context: Context,
+            items: List<AudioQueueItem>,
+            startIndex: Int = 0,
+        ) {
+            if (items.isEmpty()) return
+            val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+            _audioQueue.value = items
+            _currentQueueIndex.value = safeIdx
+            dispatchPlayQueueIndex(context, safeIdx)
+        }
+
+        fun playNow(context: Context, item: AudioQueueItem) {
+            val queue = _audioQueue.value
+            val currentIdx = _currentQueueIndex.value
+            if (queue.isEmpty() || currentIdx !in queue.indices) {
+                playQueue(context, listOf(item), 0)
+                return
+            }
+            val existingIdx = queue.indexOfFirst { it.id == item.id || it.sourceUrl == item.sourceUrl }
+            if (existingIdx >= 0) {
+                jumpToIndex(context, existingIdx)
+                return
+            }
+            val mutable = queue.toMutableList()
+            val insertIdx = (currentIdx + 1).coerceIn(0, mutable.size)
+            mutable.add(insertIdx, item)
+            _audioQueue.value = mutable
+            _currentQueueIndex.value = insertIdx
+            dispatchPlayQueueIndex(context, insertIdx)
+        }
+
+        fun playNext(context: Context, item: AudioQueueItem) {
+            val queue = _audioQueue.value
+            val currentIdx = _currentQueueIndex.value
+            if (queue.isEmpty() || currentIdx !in queue.indices) {
+                playQueue(context, listOf(item), 0)
+                return
+            }
+            val mutable = queue.toMutableList()
+            val insertIdx = (currentIdx + 1).coerceIn(0, mutable.size)
+            mutable.add(insertIdx, item)
+            _audioQueue.value = mutable
+            refreshQueueStateMetadata()
+        }
+
+        fun enqueue(context: Context, item: AudioQueueItem) {
+            enqueueAll(context, listOf(item))
+        }
+
+        fun enqueueAll(context: Context, items: List<AudioQueueItem>) {
+            if (items.isEmpty()) return
+            val queue = _audioQueue.value
+            val currentIdx = _currentQueueIndex.value
+            if (queue.isEmpty() || currentIdx !in queue.indices) {
+                playQueue(context, items, 0)
+                return
+            }
+            val existingUrls = queue.map { it.sourceUrl }.toSet()
+            val uniqueNew = items.filter { it.sourceUrl.isBlank() || it.sourceUrl !in existingUrls }
+            if (uniqueNew.isEmpty()) return
+            _audioQueue.value = queue + uniqueNew
+            refreshQueueStateMetadata()
+        }
+
+        fun jumpToIndex(context: Context, index: Int) {
+            val queue = _audioQueue.value
+            if (index !in queue.indices) return
+            _currentQueueIndex.value = index
+            dispatchPlayQueueIndex(context, index)
+        }
+
+        fun skipToNext(context: Context): Boolean {
+            val nextIdx = _currentQueueIndex.value + 1
+            if (nextIdx !in _audioQueue.value.indices) return false
+            _currentQueueIndex.value = nextIdx
+            dispatchPlayQueueIndex(context, nextIdx)
+            return true
+        }
+
+        fun skipToPrevious(context: Context): Boolean {
+            val player = activePlayer
+            if (player != null && player.currentPosition > 3000L) {
+                player.seekTo(0L)
+                return true
+            }
+            val prevIdx = _currentQueueIndex.value - 1
+            if (prevIdx !in _audioQueue.value.indices) return false
+            _currentQueueIndex.value = prevIdx
+            dispatchPlayQueueIndex(context, prevIdx)
+            return true
+        }
+
+        fun removeQueueItem(context: Context, index: Int) {
+            val queue = _audioQueue.value
+            if (index !in queue.indices) return
+            val currentIdx = _currentQueueIndex.value
+            val mutable = queue.toMutableList()
+            mutable.removeAt(index)
+            if (mutable.isEmpty()) {
+                _audioQueue.value = emptyList()
+                _currentQueueIndex.value = -1
+                stopPlayback(context)
+                return
+            }
+            _audioQueue.value = mutable
+            when {
+                index < currentIdx -> {
+                    _currentQueueIndex.value = currentIdx - 1
+                    refreshQueueStateMetadata()
+                }
+                index == currentIdx -> {
+                    val nextIdx = currentIdx.coerceIn(0, mutable.lastIndex)
+                    _currentQueueIndex.value = nextIdx
+                    dispatchPlayQueueIndex(context, nextIdx)
+                }
+                else -> refreshQueueStateMetadata()
+            }
+        }
+
+        fun moveQueueItem(fromIndex: Int, toIndex: Int): Boolean {
+            val queue = _audioQueue.value
+            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+                return false
+            }
+            val currentIdx = _currentQueueIndex.value
+            val mutable = queue.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            _audioQueue.value = mutable
+            _currentQueueIndex.value = when {
+                currentIdx == fromIndex -> toIndex
+                fromIndex < currentIdx && toIndex >= currentIdx -> currentIdx - 1
+                fromIndex > currentIdx && toIndex <= currentIdx -> currentIdx + 1
+                else -> currentIdx
+            }
+            refreshQueueStateMetadata()
+            return true
+        }
+
+        fun setInfiniteRadioEnabled(enabled: Boolean) {
+            _infiniteRadioEnabled.value = enabled
+            _playbackState.value = _playbackState.value.copy(infiniteRadioEnabled = enabled)
+        }
+
+        fun blockArtistAndSkip(context: Context, artist: String) {
+            if (artist.isNotBlank()) {
+                MusicRadioRepository.blockArtist(artist)
+            }
+            val queue = _audioQueue.value
+            val currentIdx = _currentQueueIndex.value
+            if (queue.isEmpty() || currentIdx !in queue.indices) return
+
+            val targetKey = SmartRadioEngine.primaryArtistKey(artist)
+            val currentItem = queue[currentIdx]
+            val currentMatches = targetKey.isNotBlank() &&
+                SmartRadioEngine.primaryArtistKey(currentItem.artist) == targetKey
+
+            val remaining = mutableListOf<AudioQueueItem>()
+            var adjustedCurrentIdx = currentIdx
+            for ((idx, item) in queue.withIndex()) {
+                val matchesBlocked = targetKey.isNotBlank() &&
+                    SmartRadioEngine.primaryArtistKey(item.artist) == targetKey
+                if (matchesBlocked && idx != currentIdx) {
+                    if (idx < currentIdx) adjustedCurrentIdx--
+                } else {
+                    remaining.add(item)
+                }
+            }
+            _audioQueue.value = remaining
+            _currentQueueIndex.value = adjustedCurrentIdx.coerceIn(-1, remaining.lastIndex)
+
+            if (currentMatches) {
+                removeQueueItem(context, _currentQueueIndex.value)
+            } else {
+                refreshQueueStateMetadata()
             }
         }
 
@@ -107,7 +321,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun stopPlayback(context: Context) {
-            _playbackState.value = AudioPlaybackState()
+            _audioQueue.value = emptyList()
+            _currentQueueIndex.value = -1
+            _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_STOP_AUDIO
             }
@@ -116,6 +332,38 @@ class PlaybackService : MediaSessionService() {
             } catch (_: Exception) {
                 activePlayer?.stop()
             }
+        }
+
+        private fun dispatchPlayQueueIndex(context: Context, index: Int) {
+            val intent = Intent(context, PlaybackService::class.java).apply {
+                action = ACTION_PLAY_QUEUE_INDEX
+                putExtra(EXTRA_QUEUE_INDEX, index)
+            }
+            startForegroundCompat(context, intent)
+        }
+
+        private fun startForegroundCompat(context: Context, intent: Intent) {
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: IllegalStateException) {
+                // ForegroundServiceStartNotAllowedException pada Android 12+ jika dipicu dari background
+            }
+        }
+
+        private fun refreshQueueStateMetadata() {
+            val queue = _audioQueue.value
+            val idx = _currentQueueIndex.value
+            val inQueue = queue.isNotEmpty() && idx in queue.indices
+            val cur = _playbackState.value
+            if (!inQueue) return
+            _playbackState.value = cur.copy(
+                isQueueMode = true,
+                currentIndex = idx,
+                queueSize = queue.size,
+                hasNext = idx < queue.lastIndex,
+                hasPrevious = idx > 0,
+                infiniteRadioEnabled = _infiniteRadioEnabled.value,
+            )
         }
     }
 
@@ -157,6 +405,12 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     syncPlaybackState(player)
+                    if (playbackState == Player.STATE_ENDED && isInQueueMode()) {
+                        if (!advanceQueueOnEnded()) {
+                            // Antrean habis
+                            stopForegroundCompat(removeNotification = false)
+                        }
+                    }
                 }
 
                 override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -168,8 +422,13 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (isInQueueMode() && advanceQueueOnEnded()) {
+                        return
+                    }
                     stopForegroundCompat(removeNotification = true)
-                    _playbackState.value = AudioPlaybackState()
+                    _playbackState.value = AudioPlaybackState(
+                        infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                    )
                 }
             }
         )
@@ -187,30 +446,68 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val session = MediaSession.Builder(this, player)
+        val sessionPlayer = QueueForwardingPlayer(player)
+        val session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
             .build()
         mediaSession = session
         addSession(session)
     }
 
-    private fun syncPlaybackState(player: ExoPlayer) {
+    private fun isInQueueMode(): Boolean {
+        val queue = _audioQueue.value
+        val idx = _currentQueueIndex.value
+        return queue.isNotEmpty() && idx in queue.indices
+    }
+
+    private fun advanceQueueOnEnded(): Boolean {
+        val queue = _audioQueue.value
+        val nextIdx = _currentQueueIndex.value + 1
+        if (nextIdx in queue.indices) {
+            _currentQueueIndex.value = nextIdx
+            playQueueIndexInternal(nextIdx)
+            return true
+        }
+        return false
+    }
+
+    private fun syncPlaybackState(player: ExoPlayer, resolving: Boolean = false) {
+        val queue = _audioQueue.value
+        val idx = _currentQueueIndex.value
+        val inQueue = queue.isNotEmpty() && idx in queue.indices
+        val queueItem = if (inQueue) queue[idx] else null
+
         val state = player.playbackState
         val item = player.currentMediaItem
-        if (state == Player.STATE_IDLE || item == null) {
-            _playbackState.value = AudioPlaybackState()
+        if (!resolving && (state == Player.STATE_IDLE || item == null) && !inQueue) {
+            _playbackState.value = AudioPlaybackState(
+                infiniteRadioEnabled = _infiniteRadioEnabled.value,
+            )
             return
         }
-        val title = player.mediaMetadata.title?.toString()
-            ?.takeIf { it.isNotBlank() }
-            ?: item.mediaMetadata.title?.toString()
+
+        val title = queueItem?.title?.takeIf { it.isNotBlank() }
+            ?: player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+            ?: item?.mediaMetadata?.title?.toString()
             ?: "Audio"
-        val mediaUri = item.localConfiguration?.uri?.toString().orEmpty()
+        val artist = queueItem?.artist.orEmpty()
+        val mediaUri = queueItem?.localUri
+            ?: queueItem?.sourceUrl
+            ?: item?.localConfiguration?.uri?.toString().orEmpty()
+
         _playbackState.value = AudioPlaybackState(
             isActive = true,
-            isPlaying = player.isPlaying || (player.playWhenReady && state == Player.STATE_BUFFERING),
+            isPlaying = !resolving && (player.isPlaying || (player.playWhenReady && state == Player.STATE_BUFFERING)),
             title = title,
+            artist = artist,
             mediaUri = mediaUri,
+            isQueueMode = inQueue,
+            currentIndex = if (inQueue) idx else -1,
+            queueSize = if (inQueue) queue.size else 0,
+            hasNext = inQueue && idx < queue.lastIndex,
+            hasPrevious = inQueue && idx > 0,
+            isResolvingTrack = resolving,
+            infiniteRadioEnabled = _infiniteRadioEnabled.value,
         )
     }
 
@@ -222,7 +519,7 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             if (!isPlaybackOngoing) {
-                _playbackState.value = AudioPlaybackState()
+                _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
                 stopSelf()
             }
             return START_NOT_STICKY
@@ -230,14 +527,36 @@ class PlaybackService : MediaSessionService() {
 
         when (intent.action) {
             ACTION_STOP_AUDIO -> {
-                _playbackState.value = AudioPlaybackState()
+                resolveJob?.cancel()
+                refillJob?.cancel()
+                _audioQueue.value = emptyList()
+                _currentQueueIndex.value = -1
+                _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
                 exoPlayer?.stop()
                 stopForegroundCompat(removeNotification = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
 
+            ACTION_PLAY_QUEUE_INDEX -> {
+                val requestedIdx = intent.getIntExtra(EXTRA_QUEUE_INDEX, _currentQueueIndex.value)
+                val queue = _audioQueue.value
+                val safeIdx = if (requestedIdx in queue.indices) requestedIdx else _currentQueueIndex.value
+                val item = queue.getOrNull(safeIdx)
+                ensureForegroundStarted(item?.displayTitle ?: "Audio")
+                if (item == null) {
+                    _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+                    stopForegroundCompat(removeNotification = true)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                _currentQueueIndex.value = safeIdx
+                playQueueIndexInternal(safeIdx)
+                return START_NOT_STICKY
+            }
+
             ACTION_PLAY_AUDIO -> {
+                resolveJob?.cancel()
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Audio"
                 // Penuhi kontrak startForegroundService() secara sinkron sebelum operasi playback
                 // yang bisa lambat/gagal sebelum MediaNotificationManager sempat mempromosikan service.
@@ -245,7 +564,7 @@ class PlaybackService : MediaSessionService() {
 
                 val uri = intent.data
                 if (uri == null) {
-                    _playbackState.value = AudioPlaybackState()
+                    _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
                     stopForegroundCompat(removeNotification = true)
                     stopSelf()
                     return START_NOT_STICKY
@@ -288,6 +607,7 @@ class PlaybackService : MediaSessionService() {
                     isPlaying = true,
                     title = title,
                     mediaUri = uri.toString(),
+                    infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 )
 
                 player?.apply {
@@ -299,7 +619,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             else -> {
-                val hasMedia = (exoPlayer?.mediaItemCount ?: 0) > 0
+                val hasMedia = (exoPlayer?.mediaItemCount ?: 0) > 0 || isInQueueMode()
                 if (!hasMedia && !isPlaybackOngoing) {
                     ensureForegroundStarted(getString(R.string.app_name))
                     stopForegroundCompat(removeNotification = true)
@@ -326,6 +646,116 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
                 return super.onStartCommand(intent, flags, startId)
+            }
+        }
+    }
+
+    private fun playQueueIndexInternal(index: Int) {
+        val queue = _audioQueue.value
+        val item = queue.getOrNull(index) ?: return
+        val player = exoPlayer ?: return
+
+        resolveJob?.cancel()
+        maybeRefillInfiniteRadio(index)
+
+        val localUri = item.localUri?.takeIf { it.isNotBlank() }
+        if (localUri != null) {
+            playResolvedUri(player, Uri.parse(localUri), item)
+            return
+        }
+
+        val sourceUrl = item.sourceUrl
+        val isYouTube = sourceUrl.contains("youtube.com", ignoreCase = true) ||
+            sourceUrl.contains("youtu.be", ignoreCase = true)
+
+        if (!isYouTube) {
+            playResolvedUri(player, Uri.parse(sourceUrl), item)
+            return
+        }
+
+        syncPlaybackState(player, resolving = true)
+        resolveJob = serviceScope.launch {
+            val resolvedStreamUrl = withContext(Dispatchers.IO) {
+                try {
+                    val extracted = YouTubeScraper().extract(sourceUrl).getOrNull()
+                    extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (_currentQueueIndex.value != index || _audioQueue.value.getOrNull(index)?.id != item.id) {
+                return@launch
+            }
+            if (!resolvedStreamUrl.isNullOrBlank()) {
+                playResolvedUri(player, Uri.parse(resolvedStreamUrl), item)
+            } else {
+                // Lagu gagal di-resolve -> otomatis lanjut ke lagu berikutnya jika tersedia
+                if (!advanceQueueOnEnded()) {
+                    syncPlaybackState(player, resolving = false)
+                    stopForegroundCompat(removeNotification = true)
+                    _playbackState.value = AudioPlaybackState(
+                        infiniteRadioEnabled = _infiniteRadioEnabled.value,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun playResolvedUri(player: ExoPlayer, uri: Uri, item: AudioQueueItem) {
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(item.title)
+                    .setDisplayTitle(item.displayTitle)
+                    .setArtist(item.artist)
+                    .build()
+            )
+            .build()
+
+        player.setMediaItem(mediaItem)
+        player.prepare()
+        player.playWhenReady = true
+        syncPlaybackState(player, resolving = false)
+    }
+
+    private fun maybeRefillInfiniteRadio(currentIndex: Int) {
+        if (!_infiniteRadioEnabled.value) return
+        val queue = _audioQueue.value
+        val remaining = queue.lastIndex - currentIndex
+        if (remaining > 2 || refillJob?.isActive == true || queue.isEmpty()) return
+
+        refillJob = serviceScope.launch {
+            val seedPool = queue.takeLast(minOf(3, queue.size))
+                .map { it.displayTitle }
+                .filter { it.isNotBlank() }
+            if (seedPool.isEmpty()) return@launch
+
+            val newTracks = withContext(Dispatchers.IO) {
+                try {
+                    val excludeKeys = _audioQueue.value.map {
+                        SmartRadioEngine.normalizeForDedupe(it.artist, it.title)
+                    }.toSet()
+                    val repo = (applicationContext as? SuzuApplication)?.downloadRepository
+                        ?: com.suzu.downloader.data.repository.DownloadRepository(
+                            AppDatabase.getInstance(applicationContext).downloadHistoryDao()
+                        )
+                    val history = repo.getAllHistoryList()
+                    val disliked = MusicRadioRepository.dislikedArtists.value
+                    SmartRadioEngine().generateRadio(
+                        rawSeeds = seedPool,
+                        localHistory = history,
+                        excludeTrackKeys = excludeKeys,
+                        dislikedArtists = disliked,
+                        limit = 8,
+                        resolveYouTubeLinks = true,
+                    )
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            if (newTracks.isNotEmpty() && isInQueueMode()) {
+                enqueueAll(this@PlaybackService, newTracks)
             }
         }
     }
@@ -380,7 +810,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        _playbackState.value = AudioPlaybackState()
+        resolveJob?.cancel()
+        refillJob?.cancel()
+        serviceScope.cancel()
+        _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
         stopForegroundCompat(removeNotification = true)
         activePlayer = null
         mediaSession?.run {
@@ -390,6 +823,85 @@ class PlaybackService : MediaSessionService() {
         }
         exoPlayer = null
         super.onDestroy()
+    }
+
+    @OptIn(UnstableApi::class)
+    private inner class QueueForwardingPlayer(delegate: ExoPlayer) : ForwardingPlayer(delegate) {
+        override fun getAvailableCommands(): Player.Commands {
+            val builder = super.getAvailableCommands().buildUpon()
+            if (isInQueueMode()) {
+                if (hasNextMediaItem()) {
+                    builder.add(COMMAND_SEEK_TO_NEXT)
+                    builder.add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                } else {
+                    builder.remove(COMMAND_SEEK_TO_NEXT)
+                    builder.remove(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                }
+                if (hasPreviousMediaItem()) {
+                    builder.add(COMMAND_SEEK_TO_PREVIOUS)
+                    builder.add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                }
+            }
+            return builder.build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            if (isInQueueMode()) {
+                when (command) {
+                    COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> return hasNextMediaItem()
+                    COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> return hasPreviousMediaItem()
+                }
+            }
+            return super.isCommandAvailable(command)
+        }
+
+        override fun hasNextMediaItem(): Boolean {
+            return if (isInQueueMode()) {
+                _currentQueueIndex.value < _audioQueue.value.lastIndex
+            } else {
+                super.hasNextMediaItem()
+            }
+        }
+
+        override fun hasPreviousMediaItem(): Boolean {
+            return if (isInQueueMode()) {
+                _currentQueueIndex.value > 0 || currentPosition > 3000L
+            } else {
+                super.hasPreviousMediaItem()
+            }
+        }
+
+        override fun seekToNext() {
+            if (isInQueueMode()) {
+                advanceQueueOnEnded()
+            } else {
+                super.seekToNext()
+            }
+        }
+
+        override fun seekToNextMediaItem() {
+            if (isInQueueMode()) {
+                advanceQueueOnEnded()
+            } else {
+                super.seekToNextMediaItem()
+            }
+        }
+
+        override fun seekToPrevious() {
+            if (isInQueueMode()) {
+                skipToPrevious(this@PlaybackService)
+            } else {
+                super.seekToPrevious()
+            }
+        }
+
+        override fun seekToPreviousMediaItem() {
+            if (isInQueueMode()) {
+                skipToPrevious(this@PlaybackService)
+            } else {
+                super.seekToPreviousMediaItem()
+            }
+        }
     }
 }
 
