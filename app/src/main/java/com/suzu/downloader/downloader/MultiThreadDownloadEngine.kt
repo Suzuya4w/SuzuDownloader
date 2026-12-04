@@ -38,6 +38,7 @@ class MultiThreadDownloadEngine(
 ) {
     companion object {
         const val MIN_CHUNK_SIZE = 1024 * 1024 * 2L // Ambang minimal 2 MB per chunk
+        const val YOUTUBE_MIN_CHUNK_SIZE = 1024 * 256L // 256 KB agar audio/video pendek YouTube tetap multi-thread anti-throttling
         const val MAX_DIRECT_THREADS = 4            // 4 paralel threads untuk direct link umum
         const val MAX_SOCIAL_THREADS = 1            // 1 thread (single stream) untuk CDN sosmed anti HTTP 429
         const val BUFFER_SIZE = 65536               // 64 KB buffer untuk throughput tinggi (50+ Mbps) dan overhead I/O rendah
@@ -215,6 +216,19 @@ class MultiThreadDownloadEngine(
     }
 
     /**
+     * Menentukan ambang minimal ukuran chunk per thread.
+     * CDN Google Video (googlevideo.com) men-throttle stream tunggal (~30-91 KB/s) bahkan pada audio/video < 4 MB,
+     * sehingga menggunakan ambang 256 KB agar tetap diunduh secara paralel multi-thread.
+     */
+    fun resolveMinChunkSize(url: String): Long {
+        return if (url.contains("googlevideo.com", ignoreCase = true)) {
+            YOUTUBE_MIN_CHUNK_SIZE
+        } else {
+            MIN_CHUNK_SIZE
+        }
+    }
+
+    /**
      * Menjalankan proses pengunduhan ke file tujuan di App Cache (Staging).
      * Mendukung pemulihan (Resume), auto-refresh token CDN kadaluwarsa (HTTP 403/410),
      * dan kalkulasi metrik kecepatan internet secara real-time.
@@ -330,8 +344,9 @@ class MultiThreadDownloadEngine(
 
         // 2. Evaluasi kebijakan batas thread (Thread Budget Policy)
         val threadBudget = resolveThreadBudget(url, maxDirectThreads)
+        val effectiveMinChunkSize = resolveMinChunkSize(url)
         val chunks = if (acceptRanges && contentLength > 0) {
-            calculateChunks(contentLength, threadBudget, MIN_CHUNK_SIZE)
+            calculateChunks(contentLength, threadBudget, effectiveMinChunkSize)
         } else {
             emptyList()
         }

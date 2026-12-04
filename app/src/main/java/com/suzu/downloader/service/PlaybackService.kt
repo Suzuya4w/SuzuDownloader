@@ -2,16 +2,24 @@ package com.suzu.downloader.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.view.KeyEvent
+import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -19,12 +27,24 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.suzu.downloader.MainActivity
 import com.suzu.downloader.R
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
+
+data class AudioPlaybackState(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val title: String = "",
+    val mediaUri: String = "",
+)
 
 /**
  * Jetpack Media3 MediaSessionService untuk Background Audio Playback.
@@ -39,10 +59,16 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
-        private const val FALLBACK_NOTIFICATION_ID = 3001
+        private const val PLAYBACK_NOTIFICATION_ID = 1500
+        private const val ACTION_PLAY_AUDIO = "ACTION_PLAY_AUDIO"
+        private const val ACTION_STOP_AUDIO = "ACTION_STOP_AUDIO"
+        private const val EXTRA_TITLE = "EXTRA_TITLE"
         const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
         var activePlayer: ExoPlayer? = null
             private set
+
+        private val _playbackState = MutableStateFlow(AudioPlaybackState())
+        val playbackState: StateFlow<AudioPlaybackState> = _playbackState.asStateFlow()
 
         fun startAudioPlayback(
             context: Context,
@@ -51,31 +77,59 @@ class PlaybackService : MediaSessionService() {
             headersJson: String? = null,
         ) {
             val intent = Intent(context, PlaybackService::class.java).apply {
-                action = "ACTION_PLAY_AUDIO"
+                action = ACTION_PLAY_AUDIO
                 data = uri
-                putExtra("EXTRA_TITLE", title)
+                putExtra(EXTRA_TITLE, title)
                 if (!headersJson.isNullOrBlank()) {
                     putExtra(EXTRA_HEADERS_JSON, headersJson)
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: IllegalStateException) {
+                // ForegroundServiceStartNotAllowedException pada Android 12+ jika dipicu dari background
+            }
+        }
+
+        fun togglePlayPause() {
+            val player = activePlayer ?: return
+            if (player.isPlaying) {
+                player.pause()
             } else {
-                context.startService(intent)
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
+                if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                    player.prepare()
+                }
+                player.play()
             }
         }
 
         fun stopPlayback(context: Context) {
+            _playbackState.value = AudioPlaybackState()
             val intent = Intent(context, PlaybackService::class.java).apply {
-                action = "ACTION_STOP_AUDIO"
+                action = ACTION_STOP_AUDIO
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                activePlayer?.stop()
+            }
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+                .setChannelId(CHANNEL_ID)
+                .setChannelName(R.string.player_channel_name)
+                .build()
+        )
 
         val audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -95,77 +149,205 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        player.addListener(
+            object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    syncPlaybackState(player)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    syncPlaybackState(player)
+                }
+
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    syncPlaybackState(player)
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    syncPlaybackState(player)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    stopForegroundCompat(removeNotification = true)
+                    _playbackState.value = AudioPlaybackState()
+                }
+            }
+        )
+
         exoPlayer = player
         activePlayer = player
 
-        mediaSession = MediaSession.Builder(this, player).build()
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val session = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivity)
+            .build()
+        mediaSession = session
+        addSession(session)
+    }
+
+    private fun syncPlaybackState(player: ExoPlayer) {
+        val state = player.playbackState
+        val item = player.currentMediaItem
+        if (state == Player.STATE_IDLE || item == null) {
+            _playbackState.value = AudioPlaybackState()
+            return
+        }
+        val title = player.mediaMetadata.title?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: item.mediaMetadata.title?.toString()
+            ?: "Audio"
+        val mediaUri = item.localConfiguration?.uri?.toString().orEmpty()
+        _playbackState.value = AudioPlaybackState(
+            isActive = true,
+            isPlaying = player.isPlaying || (player.playWhenReady && state == Player.STATE_BUFFERING),
+            title = title,
+            mediaUri = mediaUri,
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
 
+    @OptIn(UnstableApi::class)
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val uri = intent?.data
-        val title = intent?.getStringExtra("EXTRA_TITLE") ?: "Audio"
-
-        if (intent?.action == "ACTION_STOP_AUDIO") {
-            exoPlayer?.stop()
-            stopSelf()
+        if (intent == null) {
+            if (!isPlaybackOngoing) {
+                _playbackState.value = AudioPlaybackState()
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
-        if (uri == null) {
-            // Penuhi kontrak startForegroundService() Android 12+ sebelum menghentikan service
-            val fallbackNotification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(title)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    FALLBACK_NOTIFICATION_ID,
-                    fallbackNotification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-                )
-            } else {
-                startForeground(FALLBACK_NOTIFICATION_ID, fallbackNotification)
+        when (intent.action) {
+            ACTION_STOP_AUDIO -> {
+                _playbackState.value = AudioPlaybackState()
+                exoPlayer?.stop()
+                stopForegroundCompat(removeNotification = true)
+                stopSelf()
+                return START_NOT_STICKY
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-            stopSelf()
-            return START_NOT_STICKY
-        }
 
-        val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON)
-        val parsedHeaders = DualNetworkDataSourceFactory.parseHeadersJson(headersJson)
-        if (parsedHeaders.isNotEmpty()) {
-            perUrlHeaders[uri.toString()] = parsedHeaders
-        } else {
-            perUrlHeaders.remove(uri.toString())
-        }
+            ACTION_PLAY_AUDIO -> {
+                val title = intent.getStringExtra(EXTRA_TITLE) ?: "Audio"
+                // Penuhi kontrak startForegroundService() secara sinkron sebelum operasi playback
+                // yang bisa lambat/gagal sebelum MediaNotificationManager sempat mempromosikan service.
+                ensureForegroundStarted(title)
 
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setDisplayTitle(title)
+                val uri = intent.data
+                if (uri == null) {
+                    _playbackState.value = AudioPlaybackState()
+                    stopForegroundCompat(removeNotification = true)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON)
+                val parsedHeaders = DualNetworkDataSourceFactory.parseHeadersJson(headersJson)
+                if (parsedHeaders.isNotEmpty()) {
+                    perUrlHeaders[uri.toString()] = parsedHeaders
+                } else {
+                    perUrlHeaders.remove(uri.toString())
+                }
+
+                val mediaItem = MediaItem.Builder()
+                    .setUri(uri)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(title)
+                            .setDisplayTitle(title)
+                            .build()
+                    )
                     .build()
-            )
-            .build()
 
-        exoPlayer?.apply {
-            setMediaItem(mediaItem)
-            prepare()
-            playWhenReady = true
+                _playbackState.value = AudioPlaybackState(
+                    isActive = true,
+                    isPlaying = true,
+                    title = title,
+                    mediaUri = uri.toString(),
+                )
+
+                exoPlayer?.apply {
+                    setMediaItem(mediaItem)
+                    prepare()
+                    playWhenReady = true
+                }
+                return START_NOT_STICKY
+            }
+
+            else -> {
+                val hasMedia = (exoPlayer?.mediaItemCount ?: 0) > 0
+                if (!hasMedia && !isPlaybackOngoing) {
+                    ensureForegroundStarted(getString(R.string.app_name))
+                    stopForegroundCompat(removeNotification = true)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                if (intent.action == Intent.ACTION_MEDIA_BUTTON &&
+                    !isPlaybackOngoing &&
+                    exoPlayer?.playWhenReady == false
+                ) {
+                    val keyEvent = IntentCompat.getParcelableExtra(
+                        intent,
+                        Intent.EXTRA_KEY_EVENT,
+                        KeyEvent::class.java,
+                    )
+                    if (keyEvent?.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                        keyEvent?.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    ) {
+                        val currentTitle = exoPlayer?.mediaMetadata?.title?.toString()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.app_name)
+                        ensureForegroundStarted(currentTitle)
+                    }
+                }
+                return super.onStartCommand(intent, flags, startId)
+            }
         }
+    }
 
-        return super.onStartCommand(intent, flags, startId)
+    @OptIn(UnstableApi::class)
+    private fun ensureForegroundStarted(title: String) {
+        if (isPlaybackOngoing) return
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                }
+            }
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                PLAYBACK_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } else {
+            startForeground(PLAYBACK_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun stopForegroundCompat(removeNotification: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(if (removeNotification) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(removeNotification)
+        }
     }
 
     private fun createNotificationChannel() {
@@ -184,6 +366,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        _playbackState.value = AudioPlaybackState()
+        stopForegroundCompat(removeNotification = true)
         activePlayer = null
         mediaSession?.run {
             player.release()

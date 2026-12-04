@@ -128,6 +128,19 @@ class MultiThreadDownloadEngineTest {
     }
 
     @Test
+    fun resolveMinChunkSize_youtubeSmallAudio_splitsAcrossParallelChunks() {
+        val ytUrl = "https://rr3---sn-example.googlevideo.com/videoplayback?expire=1700000000"
+        val minChunk = engine.resolveMinChunkSize(ytUrl)
+        assertEquals(MultiThreadDownloadEngine.YOUTUBE_MIN_CHUNK_SIZE, minChunk)
+
+        // 3.2 MB YouTube audio harus tetap terpecah menjadi 4 chunk paralel
+        val chunks = engine.calculateChunks(3_200_000L, 4, minChunk)
+        assertEquals(4, chunks.size)
+        assertEquals(0L, chunks.first().first)
+        assertEquals(3_199_999L, chunks.last().second)
+    }
+
+    @Test
     fun resumeMetadata_saveAndLoad_roundtripsCorrectly() {
         val tempFolder = java.nio.file.Files.createTempDirectory("suzu_test").toFile()
         val dummyDest = java.io.File(tempFolder, "video.mp4")

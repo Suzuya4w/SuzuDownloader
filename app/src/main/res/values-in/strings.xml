@@ -737,4 +737,7 @@
     <string name="sniffer_link_expired_badge">Kedaluwarsa (HTTP %1$d)</string>
     <string name="sniffer_link_active_toast">Tautan aktif (%1$s)</string>
     <string name="sniffer_link_expired_toast">Tautan kedaluwarsa (HTTP %1$d). Buka halaman asal untuk memperbarui.</string>
+    <string name="mini_player_playing">Memutar di latar belakang</string>
+    <string name="mini_player_paused">Audio dijeda</string>
+    <string name="mini_player_stop">Hentikan audio</string>
 </resources>

@@ -23,8 +23,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Public
@@ -120,6 +124,8 @@ import com.suzu.downloader.data.preferences.HistoryViewMode
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.service.AudioPlaybackState
+import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.sniffer.StreamUrlResolver
 import com.suzu.downloader.sniffer.WebMediaSniffer
@@ -356,6 +362,7 @@ fun HomeScreen(
 
     // Helper untuk mengekstrak list riwayat dari uiState
     val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
+    val audioPlaybackState by PlaybackService.playbackState.collectAsState()
 
     val filteredHistory = remember(currentHistoryList, selectedFilterKey, searchQuery) {
         currentHistoryList.filter { item ->
@@ -793,6 +800,27 @@ fun HomeScreen(
                                     contentDescription = stringResource(R.string.settings),
                                     modifier = Modifier.size(22.dp),
                                 )
+                            }
+                        }
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (audioPlaybackState.isActive && !isSelectionMode) {
+                AudioMiniPlayerBar(
+                    state = audioPlaybackState,
+                    onTogglePlayPause = { PlaybackService.togglePlayPause() },
+                    onStop = { PlaybackService.stopPlayback(context) },
+                    onOpenPlayer = {
+                        val matched = currentHistoryList.firstOrNull {
+                            !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
+                        }
+                        if (matched != null) {
+                            onHistoryItemClick(matched)
+                        } else if (audioPlaybackState.mediaUri.isNotBlank()) {
+                            runCatching {
+                                MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
                             }
                         }
                     },
@@ -2214,6 +2242,100 @@ fun HomeScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun AudioMiniPlayerBar(
+    state: AudioPlaybackState,
+    onTogglePlayPause: () -> Unit,
+    onStop: () -> Unit,
+    onOpenPlayer: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clickable(onClick = onOpenPlayer),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Audiotrack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = state.title.ifBlank { "Audio" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(
+                        if (state.isPlaying) R.string.mini_player_playing else R.string.mini_player_paused
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.isPlaying) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = stringResource(
+                        if (state.isPlaying) R.string.action_pause else R.string.watch_queue_play
+                    ),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            IconButton(
+                onClick = onStop,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.mini_player_stop),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
