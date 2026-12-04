@@ -78,6 +78,23 @@ class UserPreferencesRepository(
         const val DEFAULT_PLAYER_SKIP_DURATION_MS = 10000L
         private const val KEY_MUSIC_PLAYER_STYLE = "music_player_style"
         private const val KEY_MUSIC_ANIMATED_BORDER = "music_animated_border"
+        private const val KEY_MUSIC_SPECTRUM_ENABLED = "music_spectrum_enabled"
+
+        fun isMusicSpectrumEnabledSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_SPECTRUM_ENABLED, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveMusicSpectrumEnabledSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_SPECTRUM_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun getMusicPlayerStyleSync(context: Context): MusicPlayerStyle {
             return try {

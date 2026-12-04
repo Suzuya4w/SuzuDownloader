@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -129,6 +131,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -215,8 +218,17 @@ fun MusicHubScreen(
     var animatedBorderEnabled by remember {
         mutableStateOf(UserPreferencesRepository.isMusicAnimatedBorderSync(context))
     }
+    var spectrumEnabled by remember {
+        mutableStateOf(UserPreferencesRepository.isMusicSpectrumEnabledSync(context))
+    }
     var showStyleMenu by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
+
+    val spectrumBands by if (spectrumEnabled && playbackState.isActive) {
+        PlaybackService.spectrumBands.collectAsState()
+    } else {
+        remember { mutableStateOf(emptyList()) }
+    }
 
     val searchListState = rememberLazyListState()
     val upNextListState = rememberLazyListState()
@@ -368,6 +380,16 @@ fun MusicHubScreen(
                                     UserPreferencesRepository.saveMusicAnimatedBorderSync(context, animatedBorderEnabled)
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.music_spectrum_bars)) },
+                                trailingIcon = if (spectrumEnabled) {
+                                    { Icon(Icons.Default.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    spectrumEnabled = !spectrumEnabled
+                                    UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, spectrumEnabled)
+                                },
+                            )
                         }
                     }
                 },
@@ -385,6 +407,8 @@ fun MusicHubScreen(
                 NowPlayingCard(
                     state = playbackState,
                     style = playerStyle,
+                    spectrumBands = spectrumBands,
+                    showSpectrum = spectrumEnabled,
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
@@ -1071,6 +1095,9 @@ fun MusicHubScreen(
         BackHandler { showSpotlightFocus = false }
         SpotlightFocusOverlay(
             state = playbackState,
+            style = playerStyle,
+            spectrumBands = spectrumBands,
+            showSpectrum = spectrumEnabled,
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
@@ -1124,6 +1151,8 @@ fun MusicHubScreen(
 private fun NowPlayingCard(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
+    spectrumBands: List<Float>,
+    showSpectrum: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1137,6 +1166,8 @@ private fun NowPlayingCard(
         MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
             state = state,
             progress = progress,
+            spectrumBands = spectrumBands,
+            showSpectrum = showSpectrum,
             isModalFocus = false,
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
@@ -1149,6 +1180,9 @@ private fun NowPlayingCard(
         MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
             state = state,
             progress = progress,
+            spectrumBands = spectrumBands,
+            showSpectrum = showSpectrum,
+            isModalFocus = false,
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
@@ -1160,11 +1194,62 @@ private fun NowPlayingCard(
         MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
             state = state,
             progress = progress,
+            spectrumBands = spectrumBands,
+            showSpectrum = showSpectrum,
+            isModalFocus = false,
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
             onStop = onStop,
         )
+    }
+}
+
+@Composable
+private fun AudioSpectrumStrip(
+    bands: List<Float>,
+    isPlaying: Boolean,
+    lightOnDark: Boolean,
+) {
+    val barCount = 16
+    val barColor = if (lightOnDark) Color.White else MaterialTheme.colorScheme.primary
+    val secondaryColor = if (lightOnDark) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    } else {
+        MaterialTheme.colorScheme.tertiary
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp),
+    ) {
+        val gap = 4.dp.toPx()
+        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
+        val minBarHeight = 2.5.dp.toPx()
+        val corner = barWidth / 2f
+
+        for (i in 0 until barCount) {
+            val raw = if (isPlaying) bands.getOrElse(i) { 0f } else 0f
+            val h = minBarHeight + (size.height - minBarHeight) * raw.coerceIn(0f, 1f)
+            val x = i * (barWidth + gap)
+            val y = size.height - h
+            val t = i.toFloat() / (barCount - 1).coerceAtLeast(1)
+            val alpha = if (isPlaying) (0.38f + 0.58f * raw) else 0.22f
+            val color = Color(
+                red = barColor.red * (1f - t) + secondaryColor.red * t,
+                green = barColor.green * (1f - t) + secondaryColor.green * t,
+                blue = barColor.blue * (1f - t) + secondaryColor.blue * t,
+                alpha = alpha,
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(corner, corner),
+            )
+        }
     }
 }
 
@@ -1342,6 +1427,8 @@ private fun NowPlayingTransportRow(
 private fun SpotlightNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
+    spectrumBands: List<Float>,
+    showSpectrum: Boolean,
     isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -1466,6 +1553,13 @@ private fun SpotlightNowPlayingCard(
                     }
                 }
 
+                if (showSpectrum) {
+                    AudioSpectrumStrip(
+                        bands = spectrumBands,
+                        isPlaying = state.isPlaying,
+                        lightOnDark = true,
+                    )
+                }
                 NowPlayingSeekSection(progress = progress, lightOnDark = true)
                 NowPlayingTransportRow(
                     state = state,
@@ -1485,6 +1579,9 @@ private fun SpotlightNowPlayingCard(
 private fun DiscCaseNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
+    spectrumBands: List<Float>,
+    showSpectrum: Boolean,
+    isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1507,136 +1604,75 @@ private fun DiscCaseNowPlayingCard(
         }
     }
 
+    val shape = RoundedCornerShape(22.dp)
+    val caseSize = if (isModalFocus) 142.dp else 90.dp
+    val discSize = caseSize * 0.81f
+    val discOffsetX = caseSize * 0.043f
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF171A23),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-        tonalElevation = 4.dp,
+        shape = shape,
+        shadowElevation = if (isModalFocus) 16.dp else 4.dp,
+        color = Color(0xFF14171F),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCardClick),
+            .clip(shape)
+            .then(if (!isModalFocus) Modifier.clickable(onClick = onCardClick) else Modifier),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Acrylic CD Jewel Case + Spinning Disc
-                Box(
-                    modifier = Modifier
-                        .size(86.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0x33FFFFFF),
-                                    Color(0x14FFFFFF),
-                                    Color(0x28FFFFFF),
-                                )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(id = R.drawable.cd_deck_bg),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0x550C0E14),
+                                Color(0xA60E1118),
                             )
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Spinning disc
+                        )
+                    ),
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(if (isModalFocus) 18.dp else 14.dp),
+            ) {
+                if (isModalFocus) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        IconButton(onClick = onStop) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.mini_player_stop),
+                                tint = Color.White.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
                     Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .graphicsLayer { rotationZ = discAngle }
-                            .clip(CircleShape)
-                            .background(Color(0xFF0D0F14)),
+                        modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!state.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = state.thumbnailUrl,
-                                contentDescription = state.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Audiotrack,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            val center = Offset(size.width / 2f, size.height / 2f)
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.22f),
-                                radius = size.minDimension * 0.48f,
-                                center = center,
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
-                            drawCircle(
-                                color = Color(0xCC171A23),
-                                radius = size.minDimension * 0.14f,
-                                center = center,
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.55f),
-                                radius = size.minDimension * 0.14f,
-                                center = center,
-                                style = Stroke(width = 1.5.dp.toPx()),
-                            )
-                            drawCircle(
-                                color = Color(0xFF0A0C10),
-                                radius = size.minDimension * 0.055f,
-                                center = center,
-                            )
-                        }
-                    }
-
-                    // Jewel case spine & diagonal sheen overlay
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        val spineX = size.width * 0.1f
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.25f),
-                            start = Offset(spineX, 0f),
-                            end = Offset(spineX, size.height),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.14f),
-                            start = Offset(size.width * 0.25f, 0f),
-                            end = Offset(size.width, size.height * 0.65f),
-                            strokeWidth = 10.dp.toPx(),
-                        )
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = 0.28f),
-                            cornerRadius = CornerRadius(10.dp.toPx()),
-                            size = Size(size.width, size.height),
-                            style = Stroke(width = 1.dp.toPx()),
+                        JewelCaseDiscGraphic(
+                            state = state,
+                            caseSize = caseSize,
+                            discSize = discSize,
+                            discOffsetX = discOffsetX,
+                            discAngle = discAngle,
                         )
                     }
-
-                    if (state.isResolvingTrack) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(Color.Black.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = state.title.ifBlank { "Audio" },
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -1646,31 +1682,150 @@ private fun DiscCaseNowPlayingCard(
                     Text(
                         text = formatPlaybackSubtitle(state),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = Color.White.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        JewelCaseDiscGraphic(
+                            state = state,
+                            caseSize = caseSize,
+                            discSize = discSize,
+                            discOffsetX = discOffsetX,
+                            discAngle = discAngle,
+                        )
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = state.title.ifBlank { "Audio" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = formatPlaybackSubtitle(state),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        IconButton(onClick = onStop) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.mini_player_stop),
+                                tint = Color.White.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
                 }
 
-                IconButton(onClick = onStop) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.mini_player_stop),
-                        tint = Color.White.copy(alpha = 0.85f),
+                if (showSpectrum) {
+                    AudioSpectrumStrip(
+                        bands = spectrumBands,
+                        isPlaying = state.isPlaying,
+                        lightOnDark = true,
                     )
                 }
+                NowPlayingSeekSection(progress = progress, lightOnDark = true)
+                NowPlayingTransportRow(
+                    state = state,
+                    lightOnDark = true,
+                    showRadioToggle = true,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onToggleInfiniteRadio = onToggleInfiniteRadio,
+                )
             }
+        }
+    }
+}
 
-            NowPlayingSeekSection(progress = progress, lightOnDark = true)
-            NowPlayingTransportRow(
-                state = state,
-                lightOnDark = true,
-                showRadioToggle = true,
-                onTogglePlayPause = onTogglePlayPause,
-                onSkipPrevious = onSkipPrevious,
-                onSkipNext = onSkipNext,
-                onToggleInfiniteRadio = onToggleInfiniteRadio,
+@Composable
+private fun JewelCaseDiscGraphic(
+    state: AudioPlaybackState,
+    caseSize: Dp,
+    discSize: Dp,
+    discOffsetX: Dp,
+    discAngle: Float,
+) {
+    Box(
+        modifier = Modifier.size(caseSize),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Spinning disc aligned inside the jewel case circular tray
+        Box(
+            modifier = Modifier
+                .offset(x = discOffsetX)
+                .size(discSize)
+                .graphicsLayer { rotationZ = discAngle }
+                .clip(CircleShape)
+                .background(Color(0xFF0D0F14)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!state.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = state.thumbnailUrl,
+                    contentDescription = state.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Audiotrack,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(discSize * 0.38f),
+                )
+            }
+            Image(
+                painter = painterResource(id = R.drawable.cd_disc_sheen),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
             )
+            // Center spindle cutout
+            Box(
+                modifier = Modifier
+                    .size(discSize * 0.14f)
+                    .clip(CircleShape)
+                    .background(Color(0xFF14171F)),
+            )
+        }
+
+        // Translucent acrylic CD Jewel Case overlay
+        Image(
+            painter = painterResource(id = R.drawable.cd_jewel_case_overlay),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.matchParentSize(),
+        )
+
+        if (state.isResolvingTrack) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White,
+                )
+            }
         }
     }
 }
@@ -1679,6 +1834,9 @@ private fun DiscCaseNowPlayingCard(
 private fun CompactNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
+    spectrumBands: List<Float>,
+    showSpectrum: Boolean,
+    isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1686,6 +1844,7 @@ private fun CompactNowPlayingCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
+        shadowElevation = if (isModalFocus) 14.dp else 0.dp,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
         tonalElevation = 2.dp,
@@ -1702,7 +1861,7 @@ private fun CompactNowPlayingCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(if (isModalFocus) 76.dp else 64.dp)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
@@ -1766,6 +1925,13 @@ private fun CompactNowPlayingCard(
                 }
             }
 
+            if (showSpectrum) {
+                AudioSpectrumStrip(
+                    bands = spectrumBands,
+                    isPlaying = state.isPlaying,
+                    lightOnDark = false,
+                )
+            }
             NowPlayingSeekSection(progress = progress, lightOnDark = false)
             NowPlayingTransportRow(
                 state = state,
@@ -1783,6 +1949,9 @@ private fun CompactNowPlayingCard(
 @Composable
 private fun SpotlightFocusOverlay(
     state: AudioPlaybackState,
+    style: MusicPlayerStyle,
+    spectrumBands: List<Float>,
+    showSpectrum: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1820,17 +1989,47 @@ private fun SpotlightFocusOverlay(
                         onClick = {},
                     ),
             ) {
-                SpotlightNowPlayingCard(
-                    state = state,
-                    progress = progress,
-                    isModalFocus = true,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onToggleInfiniteRadio = onToggleInfiniteRadio,
-                    onCardClick = {},
-                    onStop = onStop,
-                )
+                when (style) {
+                    MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
+                        state = state,
+                        progress = progress,
+                        spectrumBands = spectrumBands,
+                        showSpectrum = showSpectrum,
+                        isModalFocus = true,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleInfiniteRadio = onToggleInfiniteRadio,
+                        onCardClick = {},
+                        onStop = onStop,
+                    )
+
+                    MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
+                        state = state,
+                        progress = progress,
+                        spectrumBands = spectrumBands,
+                        showSpectrum = showSpectrum,
+                        isModalFocus = true,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleInfiniteRadio = onToggleInfiniteRadio,
+                        onCardClick = {},
+                        onStop = onStop,
+                    )
+
+                    MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
+                        state = state,
+                        progress = progress,
+                        spectrumBands = spectrumBands,
+                        showSpectrum = showSpectrum,
+                        isModalFocus = true,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onStop = onStop,
+                    )
+                }
             }
         }
     }
@@ -1975,7 +2174,7 @@ private fun UpNextQueueRow(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3200, easing = LinearEasing),
+                animation = tween(durationMillis = 8000, easing = LinearEasing),
             ),
             label = "active_track_border_angle",
         ).value
@@ -1992,10 +2191,10 @@ private fun UpNextQueueRow(
             val dy = (sin(rad) * size.height * 0.6f).toFloat()
             val brush = Brush.linearGradient(
                 colors = listOf(
-                    primaryColor.copy(alpha = 0.18f),
-                    primaryColor,
-                    tertiaryColor,
-                    primaryColor.copy(alpha = 0.18f),
+                    primaryColor.copy(alpha = 0.14f),
+                    primaryColor.copy(alpha = 0.85f),
+                    tertiaryColor.copy(alpha = 0.85f),
+                    primaryColor.copy(alpha = 0.14f),
                 ),
                 start = Offset(center.x - dx, center.y - dy),
                 end = Offset(center.x + dx, center.y + dy),

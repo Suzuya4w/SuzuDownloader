@@ -27,7 +27,11 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -53,7 +57,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.sin
 
 data class AudioPlaybackState(
     val isActive: Boolean = false,
@@ -114,6 +125,9 @@ class PlaybackService : MediaSessionService() {
 
         private val _infiniteRadioEnabled = MutableStateFlow(false)
         val infiniteRadioEnabled: StateFlow<Boolean> = _infiniteRadioEnabled.asStateFlow()
+
+        private val _spectrumBands = MutableStateFlow(List(16) { 0f })
+        val spectrumBands: StateFlow<List<Float>> = _spectrumBands.asStateFlow()
 
         fun startAudioPlayback(
             context: Context,
@@ -440,7 +454,25 @@ class PlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
 
-        val player = ExoPlayer.Builder(this)
+        val spectrumSink = SpectrumAudioBufferSink(
+            shouldAnalyze = { _spectrumBands.subscriptionCount.value > 0 },
+            onBandsComputed = { bands -> _spectrumBands.value = bands },
+        )
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(spectrumSink)))
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -449,6 +481,9 @@ class PlaybackService : MediaSessionService() {
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isPlaying) {
+                        _spectrumBands.value = List(16) { 0f }
+                    }
                     syncPlaybackState(player)
                 }
 
@@ -906,6 +941,7 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         serviceScope.cancel()
         _playbackState.value = AudioPlaybackState(infiniteRadioEnabled = _infiniteRadioEnabled.value)
+        _spectrumBands.value = List(16) { 0f }
         stopForegroundCompat(removeNotification = true)
         activeInstance = null
         activePlayer = null
@@ -1059,5 +1095,100 @@ private class DynamicHeaderOkHttpDataSource(
         } finally {
             delegate = null
         }
+    }
+}
+
+/**
+ * Menganalisis sampel PCM dari Media3 ExoPlayer secara real-time menjadi 16 pita spektrum
+ * tanpa memerlukan izin mikrofon (RECORD_AUDIO). Hanya aktif saat UI sedang mendengarkan.
+ */
+@OptIn(UnstableApi::class)
+private class SpectrumAudioBufferSink(
+    private val shouldAnalyze: () -> Boolean,
+    private val onBandsComputed: (List<Float>) -> Unit,
+) : TeeAudioProcessor.AudioBufferSink {
+
+    private var sampleRateHz: Int = 44100
+    private var channelCount: Int = 2
+    private var encoding: Int = C.ENCODING_PCM_16BIT
+    private var lastEmitMs: Long = 0L
+    private val smoothed = FloatArray(BAND_COUNT)
+    private val monoSamples = FloatArray(FFT_WINDOW)
+
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+        this.sampleRateHz = sampleRateHz.coerceAtLeast(8000)
+        this.channelCount = channelCount.coerceAtLeast(1)
+        this.encoding = encoding
+        smoothed.fill(0f)
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer) {
+        if (!shouldAnalyze()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastEmitMs < EMIT_INTERVAL_MS) return
+
+        val bytesPerSample = when (encoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_FLOAT -> 4
+            else -> return
+        }
+        val frameBytes = bytesPerSample * channelCount
+        val availableFrames = buffer.remaining() / frameBytes
+        if (availableFrames < FFT_WINDOW) return
+
+        lastEmitMs = now
+        val view = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val basePos = view.position()
+        val step = (availableFrames / FFT_WINDOW).coerceAtLeast(1)
+
+        for (i in 0 until FFT_WINDOW) {
+            val frameOffset = basePos + (i * step * frameBytes)
+            var sum = 0f
+            for (ch in 0 until channelCount) {
+                val sampleOffset = frameOffset + ch * bytesPerSample
+                val sample = if (encoding == C.ENCODING_PCM_16BIT) {
+                    view.getShort(sampleOffset) / 32768f
+                } else {
+                    view.getFloat(sampleOffset).coerceIn(-1f, 1f)
+                }
+                sum += sample
+            }
+            // Hann window untuk mengurangi spectral leakage
+            val window = 0.5f * (1f - cos(2.0 * PI * i / (FFT_WINDOW - 1)).toFloat())
+            monoSamples[i] = (sum / channelCount) * window
+        }
+
+        val effectiveRate = sampleRateHz.toFloat() / step
+        val out = ArrayList<Float>(BAND_COUNT)
+        for (b in 0 until BAND_COUNT) {
+            val targetFreq = BAND_FREQS[b].coerceAtMost(effectiveRate * 0.45f)
+            val omega = (2.0 * PI * targetFreq / effectiveRate)
+            var real = 0.0
+            var imag = 0.0
+            for (i in 0 until FFT_WINDOW) {
+                val angle = omega * i
+                val s = monoSamples[i].toDouble()
+                real += s * cos(angle)
+                imag -= s * sin(angle)
+            }
+            val mag = hypot(real, imag).toFloat() / (FFT_WINDOW * 0.25f)
+            val normalized = (ln(1.0 + mag * 5.2).toFloat() / 2.2f).coerceIn(0f, 1f)
+            val alpha = if (normalized > smoothed[b]) 0.62f else 0.35f
+            smoothed[b] = (smoothed[b] * (1f - alpha) + normalized * alpha).coerceIn(0f, 1f)
+            out.add(smoothed[b])
+        }
+        onBandsComputed(out)
+    }
+
+    private companion object {
+        const val BAND_COUNT = 16
+        const val FFT_WINDOW = 64
+        const val EMIT_INTERVAL_MS = 33L
+        val BAND_FREQS = floatArrayOf(
+            65f, 100f, 150f, 220f,
+            320f, 460f, 650f, 920f,
+            1300f, 1800f, 2500f, 3500f,
+            4800f, 6500f, 8800f, 11500f,
+        )
     }
 }
