@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -518,6 +519,7 @@ fun SpotlightHistoryItemDialog(
     onMultiSelect: () -> Unit,
     onDelete: () -> Unit,
     onOpenExternal: (() -> Unit)? = null,
+    onStartSmartRadio: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -734,6 +736,18 @@ fun SpotlightHistoryItemDialog(
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                        if (onStartSmartRadio != null) {
+                            SpotlightMenuItem(
+                                icon = Icons.Default.Radio,
+                                label = stringResource(R.string.music_spotlight_start_radio),
+                                tint = MaterialTheme.colorScheme.primary,
+                                onClick = {
+                                    dismissWithAnim { onStartSmartRadio() }
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
 
                         // 2. Buka di Aplikasi Lain (External App jika didukung)
                         if (onOpenExternal != null) {

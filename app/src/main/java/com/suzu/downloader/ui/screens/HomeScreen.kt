@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -142,6 +143,7 @@ import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
+import com.suzu.downloader.ui.components.SmartMusicHubSheet
 import com.suzu.downloader.ui.components.SpotlightHistoryItemDialog
 import com.suzu.downloader.ui.components.UnifiedPreviewBottomSheet
 import com.suzu.downloader.ui.components.UrlInputSection
@@ -339,6 +341,9 @@ fun HomeScreen(
     var spotlightHistoryItem by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var isShowingWatchQueueSheet by remember { mutableStateOf(false) }
     var showClearWatchQueueConfirmDialog by remember { mutableStateOf(false) }
+    var isShowingMusicHubSheet by remember { mutableStateOf(false) }
+    var musicHubInitialTab by remember { mutableStateOf(0) }
+    var musicHubInitialSeed by remember { mutableStateOf<String?>(null) }
 
     var isShowingScheduleDialog by remember { mutableStateOf(false) }
 
@@ -715,24 +720,38 @@ fun HomeScreen(
                                 onClick = {
                                     showLocalMediaOptionsDialog = true
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.VideoLibrary,
                                     contentDescription = stringResource(R.string.open_local_video),
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    musicHubInitialTab = if (audioPlaybackState.isQueueMode) 1 else 0
+                                    musicHubInitialSeed = null
+                                    isShowingMusicHubSheet = true
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = stringResource(R.string.music_hub_title),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                             IconButton(
                                 onClick = {
                                     context.startActivity(BrowserActivity.createIntent(context, initialUrl = urlText.ifBlank { null }))
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Public,
                                     contentDescription = stringResource(R.string.browser_title),
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                             IconButton(
@@ -817,14 +836,20 @@ fun HomeScreen(
                     onSkipNext = { PlaybackService.skipToNext(context) },
                     onStop = { PlaybackService.stopPlayback(context) },
                     onOpenPlayer = {
-                        val matched = currentHistoryList.firstOrNull {
-                            !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
-                        }
-                        if (matched != null) {
-                            onHistoryItemClick(matched)
-                        } else if (!audioPlaybackState.isQueueMode && audioPlaybackState.mediaUri.isNotBlank()) {
-                            runCatching {
-                                MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
+                        if (audioPlaybackState.isQueueMode) {
+                            musicHubInitialTab = 1
+                            musicHubInitialSeed = null
+                            isShowingMusicHubSheet = true
+                        } else {
+                            val matched = currentHistoryList.firstOrNull {
+                                !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
+                            }
+                            if (matched != null) {
+                                onHistoryItemClick(matched)
+                            } else if (audioPlaybackState.mediaUri.isNotBlank()) {
+                                runCatching {
+                                    MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
+                                }
                             }
                         }
                     },
@@ -2192,6 +2217,32 @@ fun HomeScreen(
             onOpenExternal = {
                 onOpenExternal(item)
                 spotlightHistoryItem = null
+            },
+            onStartSmartRadio = if (item.mediaTypeCategory == MediaTypeCategory.AUDIO) {
+                {
+                    musicHubInitialTab = 1
+                    musicHubInitialSeed = item.fileName
+                    isShowingMusicHubSheet = true
+                    spotlightHistoryItem = null
+                }
+            } else null,
+        )
+    }
+
+    if (isShowingMusicHubSheet) {
+        SmartMusicHubSheet(
+            localHistory = currentHistoryList,
+            initialTab = musicHubInitialTab,
+            initialRadioSeed = musicHubInitialSeed,
+            onDownloadSingleAudio = { audioUrl, _ ->
+                onDownloadUrl(audioUrl, true)
+            },
+            onDownloadBatchAudio = { urls ->
+                onDownloadBatch(urls, true)
+            },
+            onDismissRequest = {
+                isShowingMusicHubSheet = false
+                musicHubInitialSeed = null
             },
         )
     }
