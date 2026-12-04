@@ -747,9 +747,9 @@
     <string name="music_tab_search">Cari &amp; Bulk</string>
     <string name="music_tab_up_next">Up Next (%1$d)</string>
     <string name="music_tab_saved">Tersimpan &amp; Blokir</string>
-    <string name="music_search_hint">Cari lagu atau artis (typo aman)…</string>
+    <string name="music_search_hint">Cari lagu, artis, atau link/playlist YouTube…</string>
     <string name="music_bulk_toggle">Tempel Banyak</string>
-    <string name="music_bulk_hint">Tempel banyak lagu (1 baris dipisah ; / | / koma, atau banyak baris)…</string>
+    <string name="music_bulk_hint">Tempel banyak lagu atau link/playlist YouTube (pisah baris, ; atau |)…</string>
     <string name="music_bulk_play">Cari &amp; Putar</string>
     <string name="music_bulk_radio">Putar + Radio</string>
     <string name="music_bulk_download">Unduh Semua</string>
@@ -799,4 +799,9 @@
     <string name="music_repeat_one">Ulangi: Satu Lagu</string>
     <string name="music_shuffle_queue">Acak antrean</string>
     <string name="music_queue_shuffled">Urutan antrean diacak</string>
+    <string name="music_search_mode_ytm">YT Music (Studio)</string>
+    <string name="music_search_mode_yt_general">YouTube (Umum)</string>
+    <string name="music_playlist_play_all">Putar Semua</string>
+    <string name="music_playlist_add_all">Antrekan</string>
+    <string name="music_playlist_loaded_tracks">%1$d lagu dimuat</string>
 </resources>

@@ -747,9 +747,9 @@
     <string name="music_tab_search">Search &amp; Bulk</string>
     <string name="music_tab_up_next">Up Next (%1$d)</string>
     <string name="music_tab_saved">Saved &amp; Blocked</string>
-    <string name="music_search_hint">Search song or artist (typo OK)…</string>
+    <string name="music_search_hint">Search song, artist, or YouTube URL/playlist…</string>
     <string name="music_bulk_toggle">Bulk Paste</string>
-    <string name="music_bulk_hint">Paste multiple songs (1 line separated by ; / | / comma, or multiple lines)…</string>
+    <string name="music_bulk_hint">Paste multiple songs or YouTube links/playlists (separated by lines, ; or |)…</string>
     <string name="music_bulk_play">Resolve &amp; Play</string>
     <string name="music_bulk_radio">Play + Radio</string>
     <string name="music_bulk_download">Download All</string>
@@ -799,4 +799,9 @@
     <string name="music_repeat_one">Repeat: One</string>
     <string name="music_shuffle_queue">Shuffle queue</string>
     <string name="music_queue_shuffled">Queue shuffled</string>
+    <string name="music_search_mode_ytm">YT Music (Studio)</string>
+    <string name="music_search_mode_yt_general">YouTube (All)</string>
+    <string name="music_playlist_play_all">Play All</string>
+    <string name="music_playlist_add_all">Queue All</string>
+    <string name="music_playlist_loaded_tracks">%1$d track(s) loaded</string>
 </resources>

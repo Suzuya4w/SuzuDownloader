@@ -1,7 +1,10 @@
 package com.suzu.downloader.music
 
+import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.MusicSeed
 import com.suzu.downloader.data.model.RadioCandidateTrack
+import com.suzu.downloader.scraper.YouTubeScraper
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -132,5 +135,61 @@ class SmartRadioEngineTest {
         assertEquals("Dance, Dance", parsed[0].title)
         assertEquals("From Under The Cork Tree", parsed[0].album)
         assertEquals(181, parsed[0].durationSec)
+    }
+
+    @Test
+    fun resolveBulkQueries_expandsYouTubePlaylistUrlAndMatchesLocalTrack() = runBlocking {
+        val fakeScraper = YouTubeScraper(
+            nativeCollectionExtractor = { _, _ ->
+                YouTubeScraper.ExpandedCollectionResult(
+                    collectionTitle = "Night Mix",
+                    isChannel = false,
+                    entries = listOf(
+                        YouTubeScraper.ExpandedCollectionEntry(
+                            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                            title = "Never Gonna Give You Up",
+                            thumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                            durationSeconds = 213L,
+                            uploader = "Rick Astley - Topic",
+                        ),
+                        YouTubeScraper.ExpandedCollectionEntry(
+                            url = "https://www.youtube.com/watch?v=abcdefghijk",
+                            title = "Another Track",
+                            durationSeconds = 180L,
+                            uploader = "Some Artist",
+                        ),
+                    ),
+                )
+            }
+        )
+        val engine = SmartRadioEngine(youTubeScraper = fakeScraper)
+        val localHistory = listOf(
+            DownloadHistoryEntity(
+                id = 1L,
+                fileName = "Rick.opus",
+                platform = "YouTube",
+                thumbnailUri = null,
+                mediaUri = "content://media/external/audio/1",
+                isVideo = false,
+                timestamp = 1000L,
+                status = "COMPLETED",
+                sourceUrl = "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+                isAudioOnly = true,
+            )
+        )
+
+        val items = engine.resolveBulkQueries(
+            rawBulkInput = "https://www.youtube.com/playlist?list=PL1234567890",
+            localHistory = localHistory,
+        )
+
+        assertEquals(2, items.size)
+        assertEquals("Never Gonna Give You Up", items[0].title)
+        assertEquals("Rick Astley", items[0].artist)
+        assertEquals("content://media/external/audio/1", items[0].localUri)
+        assertEquals("Lokal", items[0].reasonLabel)
+        assertEquals("Another Track", items[1].title)
+        assertEquals("Some Artist", items[1].artist)
+        assertEquals("YouTube Playlist", items[1].reasonLabel)
     }
 }

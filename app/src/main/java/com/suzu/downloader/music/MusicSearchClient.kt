@@ -18,6 +18,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
 import kotlin.math.abs
 
+enum class MusicSearchMode {
+    YOUTUBE_MUSIC,
+    YOUTUBE_GENERAL,
+}
+
 /**
  * Pencari lagu audio studio tanpa login Google:
  * 1. Prioritas utama: YouTube Music `WEB_REMIX` filter `Songs` (mengutamakan track album/Topic resmi,
@@ -151,11 +156,23 @@ class MusicSearchClient(
     }
 
     /**
-     * Mencari lagu di YouTube Music (tahan typo, mengutamakan audio studio album).
+     * Mencari lagu/audio dari YouTube Music (studio album) atau YouTube Umum (remix, cover, live, dll).
      */
-    suspend fun searchSongs(query: String, limit: Int = 12): List<MusicSearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchSongs(
+        query: String,
+        limit: Int = 12,
+        mode: MusicSearchMode = MusicSearchMode.YOUTUBE_MUSIC,
+    ): List<MusicSearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = SmartRadioEngine.normalizeText(query)
         if (cleanQuery.isBlank()) return@withContext emptyList()
+
+        if (mode == MusicSearchMode.YOUTUBE_GENERAL) {
+            return@withContext try {
+                searchViaNewPipeFallback(cleanQuery, limit, songsOnly = false)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
 
         val ytmResults = try {
             searchViaYtMusic(cleanQuery, limit)
@@ -167,10 +184,51 @@ class MusicSearchClient(
         }
 
         try {
-            searchViaNewPipeFallback(cleanQuery, limit)
+            searchViaNewPipeFallback(cleanQuery, limit, songsOnly = true)
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Mengambil metadata ringkas satu tautan video YouTube via oEmbed agar cepat untuk pencarian/bulk URL.
+     */
+    suspend fun fetchYouTubeVideoMetadata(videoUrl: String): MusicSearchResult? = withContext(Dispatchers.IO) {
+        val videoId = extractVideoIdFromUrl(videoUrl) ?: return@withContext null
+        val canonicalUrl = "https://www.youtube.com/watch?v=$videoId"
+        val fallbackThumb = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        try {
+            val encoded = URLEncoder.encode(canonicalUrl, "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.youtube.com/oembed?url=$encoded&format=json")
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val title = obj.optString("title").trim()
+                    val author = obj.optString("author_name").trim().removeSuffix(" - Topic").trim()
+                    val thumb = obj.optString("thumbnail_url").takeIf { it.isNotBlank() } ?: fallbackThumb
+                    if (title.isNotBlank()) {
+                        return@withContext MusicSearchResult(
+                            videoId = videoId,
+                            title = title,
+                            artist = author,
+                            thumbnailUrl = thumb,
+                            watchUrl = canonicalUrl,
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        MusicSearchResult(
+            videoId = videoId,
+            title = canonicalUrl,
+            artist = "YouTube",
+            thumbnailUrl = fallbackThumb,
+            watchUrl = canonicalUrl,
+        )
     }
 
     /**
@@ -243,7 +301,11 @@ class MusicSearchClient(
         }
     }
 
-    private fun searchViaNewPipeFallback(query: String, limit: Int): List<MusicSearchResult> {
+    private fun searchViaNewPipeFallback(
+        query: String,
+        limit: Int,
+        songsOnly: Boolean = true,
+    ): List<MusicSearchResult> {
         try {
             if (NewPipe.getDownloader() == null) {
                 NewPipe.init(NewPipeDownloader(client))
@@ -252,7 +314,8 @@ class MusicSearchClient(
         }
 
         val queryHandler = try {
-            ServiceList.YouTube.searchQHFactory.fromQuery(query, listOf("music_songs"), null)
+            val contentFilter = if (songsOnly) listOf("music_songs") else listOf("videos")
+            ServiceList.YouTube.searchQHFactory.fromQuery(query, contentFilter, null)
         } catch (_: Exception) {
             ServiceList.YouTube.searchQHFactory.fromQuery(query)
         }
@@ -266,7 +329,7 @@ class MusicSearchClient(
             val itemTitle = item.name?.trim().orEmpty()
             if (itemTitle.isBlank()) continue
             val uploader = item.uploaderName?.trim().orEmpty()
-            if (SmartRadioEngine.isJunkVersion(itemTitle, query)) continue
+            if (songsOnly && SmartRadioEngine.isJunkVersion(itemTitle, query)) continue
 
             val cleanArtist = uploader.removeSuffix(" - Topic").trim()
             val dur = item.duration.takeIf { it > 0L }?.toInt()
@@ -276,7 +339,7 @@ class MusicSearchClient(
                     title = itemTitle,
                     artist = cleanArtist,
                     durationSec = dur,
-                    thumbnailUrl = item.thumbnails?.firstOrNull()?.url ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    thumbnailUrl = item.thumbnails?.lastOrNull()?.url ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
                     watchUrl = "https://www.youtube.com/watch?v=$videoId",
                 )
             )
@@ -286,7 +349,7 @@ class MusicSearchClient(
 
     private fun extractVideoIdFromUrl(url: String): String? {
         if (url.isBlank()) return null
-        val match = Regex("(?:v=|youtu\\.be/|shorts/)([a-zA-Z0-9_-]{11})").find(url)
+        val match = Regex("(?:v=|youtu\\.be/|shorts/|live/|embed/)([a-zA-Z0-9_-]{11})").find(url)
         return match?.groupValues?.getOrNull(1)
     }
 }

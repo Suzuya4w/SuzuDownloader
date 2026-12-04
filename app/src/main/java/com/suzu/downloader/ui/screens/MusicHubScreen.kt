@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -93,6 +94,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,7 +160,9 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.music.MusicSearchClient
+import com.suzu.downloader.music.MusicSearchMode
 import com.suzu.downloader.music.SmartRadioEngine
+import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
@@ -202,7 +206,8 @@ fun MusicHubScreen(
     val dislikedArtists by MusicRadioRepository.dislikedArtists.collectAsState()
 
     val searchClient = remember { MusicSearchClient() }
-    val radioEngine = remember { SmartRadioEngine(searchClient = searchClient) }
+    val youTubeScraper = remember { YouTubeScraper() }
+    val radioEngine = remember { SmartRadioEngine(searchClient = searchClient, youTubeScraper = youTubeScraper) }
     val localEntities = remember(localHistory) {
         localHistory.filter { it.status == "COMPLETED" && !it.isVideo && !it.mediaUri.isNullOrBlank() }
             .map {
@@ -229,6 +234,8 @@ fun MusicHubScreen(
     var isSearching by remember { mutableStateOf(false) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var searchResults by remember { mutableStateOf<List<MusicSearchResult>>(emptyList()) }
+    var searchMode by remember { mutableStateOf(MusicSearchMode.YOUTUBE_MUSIC) }
+    var loadedCollectionTitle by remember { mutableStateOf<String?>(null) }
     var hasSearchedOnce by remember { mutableStateOf(false) }
     var showSavePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -258,9 +265,14 @@ fun MusicHubScreen(
     val upNextListState = rememberLazyListState()
     val savedListState = rememberLazyListState()
 
-    fun toQueueItem(result: MusicSearchResult): AudioQueueItem {
-        val localHit = radioEngine.findLocalHistoryMatch(result.artist, result.title, localEntities)
+    fun toQueueItem(result: MusicSearchResult, sourceLabelOverride: String? = null): AudioQueueItem {
+        val localHit = radioEngine.findLocalHistoryMatchByUrl(result.watchUrl, localEntities)
+            ?: radioEngine.findLocalHistoryMatch(result.artist, result.title, localEntities)
         val effectiveLocal = result.localMediaUri ?: localHit?.mediaUri
+        val fallbackLabel = sourceLabelOverride ?: when (searchMode) {
+            MusicSearchMode.YOUTUBE_GENERAL -> "YouTube"
+            MusicSearchMode.YOUTUBE_MUSIC -> "YouTube Music"
+        }
         return AudioQueueItem(
             title = result.title,
             artist = result.artist,
@@ -271,7 +283,7 @@ fun MusicHubScreen(
             reasonLabel = if (!effectiveLocal.isNullOrBlank()) {
                 context.getString(R.string.music_local_badge)
             } else {
-                "YouTube Music"
+                fallbackLabel
             },
         )
     }
@@ -317,15 +329,59 @@ fun MusicHubScreen(
         }
     }
 
-    fun runSearch() {
+    fun runSearch(overrideMode: MusicSearchMode = searchMode) {
         val q = searchQuery.trim()
         if (q.isBlank()) return
         scope.launch {
             isSearching = true
             hasSearchedOnce = true
+            loadedCollectionTitle = null
             try {
-                val remote = searchClient.searchSongs(q, limit = 15).map { item ->
-                    val localHit = radioEngine.findLocalHistoryMatch(item.artist, item.title, localEntities)
+                if (YouTubeScraper.isCollectionUrl(q)) {
+                    val expanded = youTubeScraper.expandCollection(
+                        url = q,
+                        maxItems = YouTubeScraper.DEFAULT_COLLECTION_ITEM_LIMIT,
+                    ).getOrNull()
+                    if (expanded != null && expanded.entries.isNotEmpty()) {
+                        loadedCollectionTitle = expanded.collectionTitle.ifBlank { "YouTube Playlist" }
+                        searchResults = expanded.entries.mapIndexedNotNull { idx, entry ->
+                            val videoId = YouTubeScraper.extractVideoId(entry.url) ?: "pl_$idx"
+                            val artist = entry.uploader?.removeSuffix(" - Topic")?.trim().orEmpty()
+                            val localHit = radioEngine.findLocalHistoryMatchByUrl(entry.url, localEntities)
+                                ?: if (artist.isNotBlank()) {
+                                    radioEngine.findLocalHistoryMatch(artist, entry.title, localEntities)
+                                } else null
+                            MusicSearchResult(
+                                videoId = videoId,
+                                title = entry.title,
+                                artist = artist,
+                                durationSec = entry.durationSeconds.takeIf { it > 0L }?.toInt(),
+                                thumbnailUrl = entry.thumbnailUrl ?: localHit?.thumbnailUri,
+                                watchUrl = entry.url,
+                                localMediaUri = localHit?.mediaUri,
+                            )
+                        }.distinctBy { it.videoId }
+                        return@launch
+                    }
+                }
+
+                if ((q.startsWith("http://", ignoreCase = true) || q.startsWith("https://", ignoreCase = true)) &&
+                    YouTubeScraper.extractVideoId(q) != null
+                ) {
+                    val meta = searchClient.fetchYouTubeVideoMetadata(q)
+                    searchResults = if (meta != null) {
+                        val localHit = radioEngine.findLocalHistoryMatchByUrl(meta.watchUrl, localEntities)
+                            ?: if (meta.artist.isNotBlank()) {
+                                radioEngine.findLocalHistoryMatch(meta.artist, meta.title, localEntities)
+                            } else null
+                        listOf(if (localHit != null) meta.copy(localMediaUri = localHit.mediaUri) else meta)
+                    } else emptyList()
+                    return@launch
+                }
+
+                val remote = searchClient.searchSongs(q, limit = 15, mode = overrideMode).map { item ->
+                    val localHit = radioEngine.findLocalHistoryMatchByUrl(item.watchUrl, localEntities)
+                        ?: radioEngine.findLocalHistoryMatch(item.artist, item.title, localEntities)
                     if (localHit != null) item.copy(localMediaUri = localHit.mediaUri) else item
                 }
                 searchResults = remote
@@ -545,6 +601,51 @@ fun MusicHubScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = searchMode == MusicSearchMode.YOUTUBE_MUSIC,
+                            onClick = {
+                                if (searchMode != MusicSearchMode.YOUTUBE_MUSIC) {
+                                    searchMode = MusicSearchMode.YOUTUBE_MUSIC
+                                    if (searchQuery.isNotBlank() && hasSearchedOnce && loadedCollectionTitle == null) {
+                                        runSearch(MusicSearchMode.YOUTUBE_MUSIC)
+                                    }
+                                }
+                            },
+                            label = { Text(stringResource(R.string.music_search_mode_ytm), maxLines = 1) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Audiotrack,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = searchMode == MusicSearchMode.YOUTUBE_GENERAL,
+                            onClick = {
+                                if (searchMode != MusicSearchMode.YOUTUBE_GENERAL) {
+                                    searchMode = MusicSearchMode.YOUTUBE_GENERAL
+                                    if (searchQuery.isNotBlank() && hasSearchedOnce && loadedCollectionTitle == null) {
+                                        runSearch(MusicSearchMode.YOUTUBE_GENERAL)
+                                    }
+                                }
+                            },
+                            label = { Text(stringResource(R.string.music_search_mode_yt_general), maxLines = 1) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.OndemandVideo,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        )
+                    }
+
                     if (showBulkInput) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
@@ -596,7 +697,11 @@ fun MusicHubScreen(
                                             scope.launch {
                                                 busyMessage = context.getString(R.string.music_resolving_bulk)
                                                 try {
-                                                    val items = radioEngine.resolveBulkQueries(bulkText, localEntities)
+                                                    val items = radioEngine.resolveBulkQueries(
+                                                        rawBulkInput = bulkText,
+                                                        localHistory = localEntities,
+                                                        searchMode = searchMode,
+                                                    )
                                                     if (items.isEmpty()) {
                                                         Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
                                                     } else if (audioQueue.isNotEmpty()) {
@@ -625,7 +730,11 @@ fun MusicHubScreen(
                                             scope.launch {
                                                 busyMessage = context.getString(R.string.music_resolving_bulk)
                                                 try {
-                                                    val resolved = radioEngine.resolveBulkQueries(bulkText, localEntities)
+                                                    val resolved = radioEngine.resolveBulkQueries(
+                                                        rawBulkInput = bulkText,
+                                                        localHistory = localEntities,
+                                                        searchMode = searchMode,
+                                                    )
                                                     val seeds = resolved.take(5).map { it.displayTitle }.ifEmpty {
                                                         SmartRadioEngine.parseBulkInput(bulkText).take(5)
                                                     }
@@ -654,7 +763,11 @@ fun MusicHubScreen(
                                             scope.launch {
                                                 busyMessage = context.getString(R.string.music_resolving_bulk)
                                                 try {
-                                                    val items = radioEngine.resolveBulkQueries(bulkText, localEntities)
+                                                    val items = radioEngine.resolveBulkQueries(
+                                                        rawBulkInput = bulkText,
+                                                        localHistory = localEntities,
+                                                        searchMode = searchMode,
+                                                    )
                                                     if (items.isEmpty()) {
                                                         Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
                                                     } else {
@@ -715,29 +828,112 @@ fun MusicHubScreen(
                             )
                         }
                     } else {
+                        val collectionTitle = loadedCollectionTitle
+                        if (!collectionTitle.isNullOrBlank() && searchResults.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = collectionTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.music_playlist_loaded_tracks, searchResults.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val items = searchResults.map { toQueueItem(it, "YouTube Playlist") }
+                                                if (audioQueue.isNotEmpty()) {
+                                                    pendingBulkQueueReplace = PendingBulkQueueReplace(
+                                                        resolvedItems = items,
+                                                        radioSeeds = null,
+                                                    )
+                                                } else {
+                                                    PlaybackService.playQueue(context, items, 0)
+                                                    selectedTab = 1
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(stringResource(R.string.music_playlist_play_all), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val items = searchResults.map { toQueueItem(it, "YouTube Playlist") }
+                                                PlaybackService.enqueueAll(context, items)
+                                                Toast.makeText(context, context.getString(R.string.music_add_queue), Toast.LENGTH_SHORT).show()
+                                                selectedTab = 1
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(stringResource(R.string.music_playlist_add_all), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val items = searchResults.map { toQueueItem(it, "YouTube Playlist") }
+                                                val downloadable = items.filter {
+                                                    !it.isLocalAvailable && it.sourceUrl.startsWith("http", ignoreCase = true)
+                                                }
+                                                if (downloadable.isEmpty()) {
+                                                    Toast.makeText(context, context.getString(R.string.music_no_downloadable_tracks), Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    pendingBatchDownload = PendingBatchDownload(
+                                                        titles = downloadable.map { it.displayTitle },
+                                                        urls = downloadable.map { it.sourceUrl },
+                                                        skippedCount = items.size - downloadable.size,
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = stringResource(R.string.music_bulk_download), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         LazyColumn(
                             state = searchListState,
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 20.dp),
                         ) {
+                            val labelOverride = if (!collectionTitle.isNullOrBlank()) "YouTube Playlist" else null
                             items(searchResults, key = { it.videoId }) { result ->
                                 SearchResultRow(
                                     result = result,
                                     onPlayNow = {
-                                        PlaybackService.playNow(context, toQueueItem(result))
+                                        PlaybackService.playNow(context, toQueueItem(result, labelOverride))
                                         selectedTab = 1
                                     },
                                     onPlayNext = {
-                                        PlaybackService.playNext(context, toQueueItem(result))
+                                        PlaybackService.playNext(context, toQueueItem(result, labelOverride))
                                         Toast.makeText(context, context.getString(R.string.music_play_next), Toast.LENGTH_SHORT).show()
                                     },
                                     onAddQueue = {
-                                        PlaybackService.enqueue(context, toQueueItem(result))
+                                        PlaybackService.enqueue(context, toQueueItem(result, labelOverride))
                                         Toast.makeText(context, context.getString(R.string.music_add_queue), Toast.LENGTH_SHORT).show()
                                     },
                                     onStartRadio = {
-                                        val item = toQueueItem(result)
+                                        val item = toQueueItem(result, labelOverride)
                                         launchRadioFromSeeds(listOf(result.displayTitle), appendExistingItems = listOf(item))
                                     },
                                     onDownload = {

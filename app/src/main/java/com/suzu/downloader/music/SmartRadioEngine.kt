@@ -5,6 +5,7 @@ import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSeed
 import com.suzu.downloader.data.model.RadioCandidateTrack
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.scraper.YouTubeScraper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -27,6 +28,7 @@ import kotlin.math.max
 class SmartRadioEngine(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
     private val searchClient: MusicSearchClient = MusicSearchClient(client),
+    private val youTubeScraper: YouTubeScraper = YouTubeScraper(client),
 ) {
 
     data class DeezerSeedInfo(
@@ -384,23 +386,60 @@ class SmartRadioEngine(
     }
 
     /**
-     * Mengubah daftar input bulk (teks bebas) menjadi daftar [AudioQueueItem] terkurasi,
-     * mengecek koleksi lokal terlebih dahulu sebelum mencari di YouTube Music.
+     * Mengubah daftar input bulk (teks bebas maupun URL / Playlist YouTube) menjadi daftar [AudioQueueItem]
+     * terkurasi, mengecek koleksi lokal terlebih dahulu sebelum mencari di YouTube Music / YouTube Umum.
      */
     suspend fun resolveBulkQueries(
         rawBulkInput: String,
         localHistory: List<DownloadHistoryEntity> = emptyList(),
+        searchMode: MusicSearchMode = MusicSearchMode.YOUTUBE_MUSIC,
     ): List<AudioQueueItem> = withContext(Dispatchers.IO) {
         val queries = parseBulkInput(rawBulkInput)
         val out = mutableListOf<AudioQueueItem>()
         for (query in queries) {
             if (YT_URL_REGEX.matches(query)) {
+                if (YouTubeScraper.isCollectionUrl(query)) {
+                    val expanded = youTubeScraper.expandCollection(
+                        url = query,
+                        maxItems = YouTubeScraper.DEFAULT_COLLECTION_ITEM_LIMIT,
+                    ).getOrNull()
+                    if (expanded != null && expanded.entries.isNotEmpty()) {
+                        for (entry in expanded.entries) {
+                            val localByUrl = findLocalHistoryMatchByUrl(entry.url, localHistory)
+                            val uploader = entry.uploader?.removeSuffix(" - Topic")?.trim().orEmpty()
+                            val localHit = localByUrl ?: if (uploader.isNotBlank()) {
+                                findLocalHistoryMatch(uploader, entry.title, localHistory)
+                            } else null
+                            out.add(
+                                AudioQueueItem(
+                                    title = entry.title,
+                                    artist = uploader,
+                                    sourceUrl = entry.url,
+                                    localUri = localHit?.mediaUri,
+                                    durationSec = entry.durationSeconds.takeIf { it > 0L }?.toInt(),
+                                    thumbnailUrl = entry.thumbnailUrl ?: localHit?.thumbnailUri,
+                                    reasonLabel = if (localHit != null) "Lokal" else "YouTube Playlist",
+                                )
+                            )
+                        }
+                        continue
+                    }
+                }
+
+                val meta = searchClient.fetchYouTubeVideoMetadata(query)
+                val localByUrl = findLocalHistoryMatchByUrl(query, localHistory)
+                val localByTitle = if (localByUrl == null && meta != null && meta.artist.isNotBlank()) {
+                    findLocalHistoryMatch(meta.artist, meta.title, localHistory)
+                } else null
+                val localHit = localByUrl ?: localByTitle
                 out.add(
                     AudioQueueItem(
-                        title = query,
-                        artist = "",
-                        sourceUrl = query,
-                        reasonLabel = "YouTube URL",
+                        title = meta?.title ?: query,
+                        artist = meta?.artist.orEmpty(),
+                        sourceUrl = meta?.watchUrl ?: query,
+                        localUri = localHit?.mediaUri,
+                        thumbnailUrl = meta?.thumbnailUrl ?: localHit?.thumbnailUri,
+                        reasonLabel = if (localHit != null) "Lokal" else "YouTube URL",
                     )
                 )
                 continue
@@ -425,8 +464,9 @@ class SmartRadioEngine(
                 continue
             }
 
-            val ytHit = searchClient.searchSongs(query, limit = 1).firstOrNull() ?: continue
-            val localAfterYtm = findLocalHistoryMatch(ytHit.artist, ytHit.title, localHistory)
+            val ytHit = searchClient.searchSongs(query, limit = 1, mode = searchMode).firstOrNull() ?: continue
+            val localAfterYtm = findLocalHistoryMatchByUrl(ytHit.watchUrl, localHistory)
+                ?: findLocalHistoryMatch(ytHit.artist, ytHit.title, localHistory)
             out.add(
                 AudioQueueItem(
                     title = ytHit.title,
@@ -435,11 +475,35 @@ class SmartRadioEngine(
                     localUri = localAfterYtm?.mediaUri,
                     durationSec = ytHit.durationSec,
                     thumbnailUrl = ytHit.thumbnailUrl,
-                    reasonLabel = if (localAfterYtm != null) "Lokal" else "YouTube Music",
+                    reasonLabel = when {
+                        localAfterYtm != null -> "Lokal"
+                        searchMode == MusicSearchMode.YOUTUBE_GENERAL -> "YouTube"
+                        else -> "YouTube Music"
+                    },
                 )
             )
         }
         out
+    }
+
+    fun findLocalHistoryMatchByUrl(
+        sourceUrl: String,
+        localHistory: List<DownloadHistoryEntity>,
+    ): DownloadHistoryEntity? {
+        val targetId = YouTubeScraper.extractVideoId(sourceUrl)
+        val cleanUrl = sourceUrl.trim().lowercase()
+        if (targetId == null && cleanUrl.isBlank()) return null
+        return localHistory.firstOrNull { entity ->
+            if (entity.status != "COMPLETED" || entity.isVideo || entity.mediaUri.isNullOrBlank()) {
+                return@firstOrNull false
+            }
+            val histUrl = entity.sourceUrl?.trim().orEmpty()
+            if (targetId != null && YouTubeScraper.extractVideoId(histUrl) == targetId) {
+                true
+            } else {
+                histUrl.lowercase() == cleanUrl
+            }
+        }
     }
 
     fun findLocalHistoryMatch(
