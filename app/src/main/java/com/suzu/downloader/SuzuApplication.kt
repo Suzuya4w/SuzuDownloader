@@ -87,8 +87,9 @@ class SuzuApplication : Application(), ImageLoaderFactory {
             }
         }
 
-        // Inisialisasi StreamPlaylistRepository, SnifferCacheRepository & LocalZipStreamServer (rolling cache cleanup)
+        // Inisialisasi StreamPlaylistRepository, MusicRadioRepository, SnifferCacheRepository & LocalZipStreamServer
         com.suzu.downloader.data.repository.StreamPlaylistRepository.init(this)
+        com.suzu.downloader.data.repository.MusicRadioRepository.init(this)
         com.suzu.downloader.data.repository.SnifferCacheRepository.init(this)
         com.suzu.downloader.sniffer.LocalZipStreamServer.init(this)
 
