@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -51,10 +52,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -80,6 +83,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -145,6 +149,7 @@ import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.model.SavedMusicPlaylist
 import com.suzu.downloader.data.preferences.MusicPlayerStyle
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
@@ -159,6 +164,17 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+private data class PendingBatchDownload(
+    val titles: List<String>,
+    val urls: List<String>,
+    val skippedCount: Int,
+)
+
+private data class PendingBulkQueueReplace(
+    val resolvedItems: List<AudioQueueItem>,
+    val radioSeeds: List<String>?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -212,6 +228,10 @@ fun MusicHubScreen(
     var hasSearchedOnce by remember { mutableStateOf(false) }
     var showSavePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var showClearQueueConfirm by remember { mutableStateOf(false) }
+    var playlistPendingDelete by remember { mutableStateOf<SavedMusicPlaylist?>(null) }
+    var pendingBatchDownload by remember { mutableStateOf<PendingBatchDownload?>(null) }
+    var pendingBulkQueueReplace by remember { mutableStateOf<PendingBulkQueueReplace?>(null) }
     var playerStyle by remember {
         mutableStateOf(UserPreferencesRepository.getMusicPlayerStyleSync(context))
     }
@@ -412,11 +432,7 @@ fun MusicHubScreen(
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
-                    onToggleInfiniteRadio = {
-                        PlaybackService.setInfiniteRadioEnabled(!playbackState.infiniteRadioEnabled)
-                    },
                     onOpenSpotlightFocus = { showSpotlightFocus = true },
-                    onStop = { PlaybackService.stopPlayback(context) },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -563,11 +579,16 @@ fun MusicHubScreen(
                                                 busyMessage = context.getString(R.string.music_resolving_bulk)
                                                 try {
                                                     val items = radioEngine.resolveBulkQueries(bulkText, localEntities)
-                                                    if (items.isNotEmpty()) {
+                                                    if (items.isEmpty()) {
+                                                        Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
+                                                    } else if (audioQueue.isNotEmpty()) {
+                                                        pendingBulkQueueReplace = PendingBulkQueueReplace(
+                                                            resolvedItems = items,
+                                                            radioSeeds = null,
+                                                        )
+                                                    } else {
                                                         PlaybackService.playQueue(context, items, 0)
                                                         selectedTab = 1
-                                                    } else {
-                                                        Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
                                                     }
                                                 } finally {
                                                     busyMessage = null
@@ -590,7 +611,14 @@ fun MusicHubScreen(
                                                     val seeds = resolved.take(5).map { it.displayTitle }.ifEmpty {
                                                         SmartRadioEngine.parseBulkInput(bulkText).take(5)
                                                     }
-                                                    launchRadioFromSeeds(seeds, appendExistingItems = resolved)
+                                                    if (audioQueue.isNotEmpty()) {
+                                                        pendingBulkQueueReplace = PendingBulkQueueReplace(
+                                                            resolvedItems = resolved,
+                                                            radioSeeds = seeds,
+                                                        )
+                                                    } else {
+                                                        launchRadioFromSeeds(seeds, appendExistingItems = resolved)
+                                                    }
                                                 } finally {
                                                     busyMessage = null
                                                 }
@@ -609,13 +637,25 @@ fun MusicHubScreen(
                                                 busyMessage = context.getString(R.string.music_resolving_bulk)
                                                 try {
                                                     val items = radioEngine.resolveBulkQueries(bulkText, localEntities)
-                                                    val urls = items.map { it.sourceUrl }
-                                                        .filter { it.startsWith("http", ignoreCase = true) }
-                                                    if (urls.isNotEmpty()) {
-                                                        onDownloadBatchAudio(urls)
-                                                        onNavigateBack()
-                                                    } else {
+                                                    if (items.isEmpty()) {
                                                         Toast.makeText(context, context.getString(R.string.music_no_results), Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        val downloadable = items.filter {
+                                                            !it.isLocalAvailable && it.sourceUrl.startsWith("http", ignoreCase = true)
+                                                        }
+                                                        if (downloadable.isEmpty()) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.music_no_downloadable_tracks),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } else {
+                                                            pendingBatchDownload = PendingBatchDownload(
+                                                                titles = downloadable.map { it.displayTitle },
+                                                                urls = downloadable.map { it.sourceUrl },
+                                                                skippedCount = items.size - downloadable.size,
+                                                            )
+                                                        }
                                                     }
                                                 } finally {
                                                     busyMessage = null
@@ -752,11 +792,21 @@ fun MusicHubScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val urls = audioQueue.filter { !it.isLocalAvailable && it.sourceUrl.startsWith("http") }
-                                        .map { it.sourceUrl }
-                                    if (urls.isNotEmpty()) {
-                                        onDownloadBatchAudio(urls)
-                                        onNavigateBack()
+                                    val downloadable = audioQueue.filter {
+                                        !it.isLocalAvailable && it.sourceUrl.startsWith("http", ignoreCase = true)
+                                    }
+                                    if (downloadable.isEmpty()) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.music_no_downloadable_tracks),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        pendingBatchDownload = PendingBatchDownload(
+                                            titles = downloadable.map { it.displayTitle },
+                                            urls = downloadable.map { it.sourceUrl },
+                                            skippedCount = audioQueue.size - downloadable.size,
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -766,7 +816,7 @@ fun MusicHubScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(stringResource(R.string.music_bulk_download), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            IconButton(onClick = { PlaybackService.stopPlayback(context) }) {
+                            IconButton(onClick = { showClearQueueConfirm = true }) {
                                 Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.mini_player_stop))
                             }
                         }
@@ -1043,7 +1093,7 @@ fun MusicHubScreen(
                                         }) {
                                             Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.music_add_queue))
                                         }
-                                        IconButton(onClick = { MusicRadioRepository.deletePlaylist(pl.id) }) {
+                                        IconButton(onClick = { playlistPendingDelete = pl }) {
                                             Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete_history_item))
                                         }
                                     }
@@ -1101,14 +1151,164 @@ fun MusicHubScreen(
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
-            onToggleInfiniteRadio = {
-                PlaybackService.setInfiniteRadioEnabled(!playbackState.infiniteRadioEnabled)
-            },
-            onStop = {
-                PlaybackService.stopPlayback(context)
-                showSpotlightFocus = false
-            },
             onDismiss = { showSpotlightFocus = false },
+        )
+    }
+
+    if (showClearQueueConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearQueueConfirm = false },
+            title = { Text(stringResource(R.string.music_clear_queue_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.music_clear_queue_confirm_msg, audioQueue.size))
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        showClearQueueConfirm = false
+                        showSpotlightFocus = false
+                        PlaybackService.stopPlayback(context)
+                    },
+                ) {
+                    Text(stringResource(R.string.music_clear_queue_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearQueueConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    playlistPendingDelete?.let { pl ->
+        AlertDialog(
+            onDismissRequest = { playlistPendingDelete = null },
+            title = { Text(stringResource(R.string.music_delete_playlist_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.music_delete_playlist_confirm_msg, pl.name, pl.items.size))
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        MusicRadioRepository.deletePlaylist(pl.id)
+                        playlistPendingDelete = null
+                    },
+                ) {
+                    Text(stringResource(R.string.delete_history_item))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistPendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    pendingBatchDownload?.let { batch ->
+        AlertDialog(
+            onDismissRequest = { pendingBatchDownload = null },
+            title = { Text(stringResource(R.string.music_batch_download_confirm_title, batch.urls.size)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (batch.skippedCount > 0) {
+                        Text(
+                            text = stringResource(R.string.music_batch_download_skipped, batch.skippedCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            batch.titles.forEachIndexed { idx, trackTitle ->
+                                Text(
+                                    text = "${idx + 1}. $trackTitle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val urls = batch.urls
+                        pendingBatchDownload = null
+                        onDownloadBatchAudio(urls)
+                        onNavigateBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.music_batch_download_confirm_btn, batch.urls.size))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchDownload = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    pendingBulkQueueReplace?.let { pending ->
+        val incomingCount = pending.resolvedItems.size.coerceAtLeast(pending.radioSeeds?.size ?: 0)
+        AlertDialog(
+            onDismissRequest = { pendingBulkQueueReplace = null },
+            title = { Text(stringResource(R.string.music_bulk_replace_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.music_bulk_replace_confirm_msg,
+                        audioQueue.size,
+                        incomingCount,
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingBulkQueueReplace = null
+                        val seeds = pending.radioSeeds
+                        if (!seeds.isNullOrEmpty()) {
+                            launchRadioFromSeeds(seeds, appendExistingItems = pending.resolvedItems)
+                        } else if (pending.resolvedItems.isNotEmpty()) {
+                            PlaybackService.playQueue(context, pending.resolvedItems, 0)
+                            selectedTab = 1
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.music_bulk_replace_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBulkQueueReplace = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 
@@ -1156,9 +1356,7 @@ private fun NowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleInfiniteRadio: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
-    onStop: () -> Unit,
 ) {
     val progress = rememberPlaybackProgressState(state)
 
@@ -1172,9 +1370,7 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onToggleInfiniteRadio = onToggleInfiniteRadio,
             onCardClick = onOpenSpotlightFocus,
-            onStop = onStop,
         )
 
         MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
@@ -1186,9 +1382,7 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onToggleInfiniteRadio = onToggleInfiniteRadio,
             onCardClick = onOpenSpotlightFocus,
-            onStop = onStop,
         )
 
         MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
@@ -1200,7 +1394,6 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onStop = onStop,
         )
     }
 }
@@ -1351,11 +1544,9 @@ private fun NowPlayingSeekSection(
 private fun NowPlayingTransportRow(
     state: AudioPlaybackState,
     lightOnDark: Boolean,
-    showRadioToggle: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleInfiniteRadio: () -> Unit,
 ) {
     val iconTint = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurface
     val disabledTint = iconTint.copy(alpha = 0.35f)
@@ -1365,21 +1556,6 @@ private fun NowPlayingTransportRow(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showRadioToggle) {
-            IconButton(onClick = onToggleInfiniteRadio) {
-                Icon(
-                    imageVector = Icons.Default.Radio,
-                    contentDescription = stringResource(R.string.music_infinite_radio),
-                    tint = if (state.infiniteRadioEnabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        iconTint.copy(alpha = 0.65f)
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-        }
-
         if (state.isQueueMode) {
             IconButton(
                 onClick = onSkipPrevious,
@@ -1391,7 +1567,7 @@ private fun NowPlayingTransportRow(
                     tint = if (state.hasPrevious) iconTint else disabledTint,
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
         }
 
         FilledIconButton(
@@ -1408,7 +1584,7 @@ private fun NowPlayingTransportRow(
         }
 
         if (state.isQueueMode) {
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             IconButton(
                 onClick = onSkipNext,
                 enabled = state.hasNext,
@@ -1433,9 +1609,7 @@ private fun SpotlightNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleInfiniteRadio: () -> Unit,
     onCardClick: () -> Unit,
-    onStop: () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
     val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(26.dp) else Modifier
@@ -1543,14 +1717,6 @@ private fun SpotlightNowPlayingCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-
-                    IconButton(onClick = onStop) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.mini_player_stop),
-                            tint = Color.White.copy(alpha = 0.85f),
-                        )
-                    }
                 }
 
                 if (showSpectrum) {
@@ -1564,11 +1730,9 @@ private fun SpotlightNowPlayingCard(
                 NowPlayingTransportRow(
                     state = state,
                     lightOnDark = true,
-                    showRadioToggle = true,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
-                    onToggleInfiniteRadio = onToggleInfiniteRadio,
                 )
             }
         }
@@ -1585,9 +1749,7 @@ private fun DiscCaseNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleInfiniteRadio: () -> Unit,
     onCardClick: () -> Unit,
-    onStop: () -> Unit,
 ) {
     var discAngle by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(state.isPlaying) {
@@ -1645,18 +1807,6 @@ private fun DiscCaseNowPlayingCard(
                     .padding(if (isModalFocus) 18.dp else 14.dp),
             ) {
                 if (isModalFocus) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        IconButton(onClick = onStop) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.mini_player_stop),
-                                tint = Color.White.copy(alpha = 0.85f),
-                            )
-                        }
-                    }
                     Box(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center,
@@ -1719,14 +1869,6 @@ private fun DiscCaseNowPlayingCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-
-                        IconButton(onClick = onStop) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.mini_player_stop),
-                                tint = Color.White.copy(alpha = 0.85f),
-                            )
-                        }
                     }
                 }
 
@@ -1741,11 +1883,9 @@ private fun DiscCaseNowPlayingCard(
                 NowPlayingTransportRow(
                     state = state,
                     lightOnDark = true,
-                    showRadioToggle = true,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
-                    onToggleInfiniteRadio = onToggleInfiniteRadio,
                 )
             }
         }
@@ -1840,7 +1980,6 @@ private fun CompactNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onStop: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1916,13 +2055,6 @@ private fun CompactNowPlayingCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-
-                IconButton(onClick = onStop) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.mini_player_stop),
-                    )
-                }
             }
 
             if (showSpectrum) {
@@ -1936,11 +2068,9 @@ private fun CompactNowPlayingCard(
             NowPlayingTransportRow(
                 state = state,
                 lightOnDark = false,
-                showRadioToggle = false,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
-                onToggleInfiniteRadio = {},
             )
         }
     }
@@ -1955,8 +2085,6 @@ private fun SpotlightFocusOverlay(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleInfiniteRadio: () -> Unit,
-    onStop: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val progress = rememberPlaybackProgressState(state)
@@ -1999,9 +2127,7 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onToggleInfiniteRadio = onToggleInfiniteRadio,
                         onCardClick = {},
-                        onStop = onStop,
                     )
 
                     MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
@@ -2013,9 +2139,7 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onToggleInfiniteRadio = onToggleInfiniteRadio,
                         onCardClick = {},
-                        onStop = onStop,
                     )
 
                     MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
@@ -2027,7 +2151,6 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onStop = onStop,
                     )
                 }
             }

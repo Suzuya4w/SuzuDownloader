@@ -782,4 +782,16 @@
     <string name="music_animated_border">Animated Active Border</string>
     <string name="music_spotlight_focus">Spotlight Focus</string>
     <string name="music_spectrum_bars">Audio Spectrum</string>
+    <string name="music_clear_queue_confirm_title">Stop &amp; clear queue?</string>
+    <string name="music_clear_queue_confirm_msg">This will stop playback and remove all %1$d track(s) from Up Next.</string>
+    <string name="music_clear_queue_confirm_btn">Stop &amp; Clear</string>
+    <string name="music_delete_playlist_confirm_title">Delete saved playlist?</string>
+    <string name="music_delete_playlist_confirm_msg">Delete \"%1$s\" (%2$d track(s))?</string>
+    <string name="music_batch_download_confirm_title">Download %1$d songs?</string>
+    <string name="music_batch_download_skipped">%1$d track(s) skipped (already offline or unavailable).</string>
+    <string name="music_batch_download_confirm_btn">Download (%1$d)</string>
+    <string name="music_bulk_replace_confirm_title">Replace current queue?</string>
+    <string name="music_bulk_replace_confirm_msg">You currently have %1$d track(s) in Up Next. Replace with %2$d resolved track(s)?</string>
+    <string name="music_bulk_replace_confirm_btn">Replace &amp; Play</string>
+    <string name="music_no_downloadable_tracks">No online songs available to download</string>
 </resources>

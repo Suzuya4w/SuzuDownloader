@@ -782,4 +782,16 @@
     <string name="music_animated_border">Animasi Border Lagu Aktif</string>
     <string name="music_spotlight_focus">Fokus Spotlight</string>
     <string name="music_spectrum_bars">Spektrum Audio</string>
+    <string name="music_clear_queue_confirm_title">Hentikan &amp; bersihkan antrean?</string>
+    <string name="music_clear_queue_confirm_msg">Pemutaran akan dihentikan dan seluruh %1$d lagu di Up Next akan dihapus.</string>
+    <string name="music_clear_queue_confirm_btn">Hentikan &amp; Hapus</string>
+    <string name="music_delete_playlist_confirm_title">Hapus playlist tersimpan?</string>
+    <string name="music_delete_playlist_confirm_msg">Hapus \"%1$s\" (%2$d lagu)?</string>
+    <string name="music_batch_download_confirm_title">Unduh %1$d lagu?</string>
+    <string name="music_batch_download_skipped">%1$d lagu dilewati (sudah offline atau tautan tidak tersedia).</string>
+    <string name="music_batch_download_confirm_btn">Unduh (%1$d)</string>
+    <string name="music_bulk_replace_confirm_title">Ganti antrean saat ini?</string>
+    <string name="music_bulk_replace_confirm_msg">Saat ini ada %1$d lagu di Up Next. Ganti dengan %2$d lagu hasil pencocokan?</string>
+    <string name="music_bulk_replace_confirm_btn">Ganti &amp; Putar</string>
+    <string name="music_no_downloadable_tracks">Tidak ada lagu online untuk diunduh</string>
 </resources>
