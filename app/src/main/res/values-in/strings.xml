@@ -608,6 +608,7 @@
     <string name="error_download_prefix">Gagal mengunduh: %1$s</string>
     <string name="error_generic_prefix">Gagal: %1$s</string>
     <string name="error_save_storage_failed">Gagal menyimpan file ke penyimpanan perangkat</string>
+    <string name="error_unexpected_download_failure">Unduhan terhenti secara tidak terduga</string>
     <string name="error_downloaded_file_corrupt">File hasil unduhan tidak valid atau korup (%1$d B)</string>
     <string name="error_downloaded_html_page">Konten yang diunduh berupa halaman web HTML, bukan media.</string>
     <string name="watch_queue_item_exists">Item sudah ada di antrian</string>

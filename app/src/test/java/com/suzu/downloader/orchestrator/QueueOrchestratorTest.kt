@@ -5,6 +5,7 @@ import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -195,5 +196,44 @@ class QueueOrchestratorTest {
         assertEquals(2, nextSlots.size)
         assertEquals(30L, nextSlots[0].id)
         assertEquals(40L, nextSlots[1].id)
+    }
+
+    @Test
+    fun resolveInputCustomTitle_ignoresGeneratedBatchPlaceholders() {
+        val batchPlaceholder = DownloadHistoryEntity(
+            fileName = "Download_1796352595920_1",
+            platform = "Facebook",
+            thumbnailUri = null,
+            mediaUri = "",
+            isVideo = false,
+            timestamp = 1000L,
+            status = "QUEUED",
+            customTitle = null,
+        )
+        assertNull(QueueOrchestrator.resolveInputCustomTitle(batchPlaceholder))
+
+        val explicitTitle = batchPlaceholder.copy(customTitle = "Custom_Audio_Title.m4a")
+        assertEquals("Custom_Audio_Title.m4a", QueueOrchestrator.resolveInputCustomTitle(explicitTitle))
+    }
+
+    @Test
+    fun markFailed_persistsStatusAndErrorMessage() = runBlocking {
+        dao.insert(
+            DownloadHistoryEntity(
+                id = 77L,
+                fileName = "Suzu_FB_20K_views.m4a",
+                platform = "Facebook",
+                thumbnailUri = null,
+                mediaUri = "",
+                isVideo = false,
+                timestamp = 1000L,
+                status = "RUNNING",
+            )
+        )
+
+        dao.markFailed(77L, "Gagal menyimpan file ke penyimpanan perangkat")
+        val updated = dao.getById(77L)
+        assertEquals("FAILED", updated?.status)
+        assertEquals("Gagal menyimpan file ke penyimpanan perangkat", updated?.errorMessage)
     }
 }

@@ -51,6 +51,9 @@ interface DownloadHistoryDao {
     @Query("UPDATE download_history SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String): Int
 
+    @Query("UPDATE download_history SET status = 'FAILED', errorMessage = COALESCE(:errorMessage, errorMessage) WHERE id = :id")
+    suspend fun markFailed(id: Long, errorMessage: String?): Int
+
     @Query("UPDATE download_history SET status = 'RUNNING', workId = :workId WHERE id = :id")
     suspend fun updateRunning(id: Long, workId: String): Int
 

@@ -145,6 +145,19 @@ class FakeDownloadHistoryDao : DownloadHistoryDao {
         return 0
     }
 
+    override suspend fun markFailed(id: Long, errorMessage: String?): Int {
+        val index = items.indexOfFirst { it.id == id }
+        if (index != -1) {
+            items[index] = items[index].copy(
+                status = "FAILED",
+                errorMessage = errorMessage ?: items[index].errorMessage,
+            )
+            flow.value = items.sortedByDescending { it.timestamp }
+            return 1
+        }
+        return 0
+    }
+
     override suspend fun updateRunning(id: Long, workId: String): Int {
         val index = items.indexOfFirst { it.id == id }
         if (index != -1) {

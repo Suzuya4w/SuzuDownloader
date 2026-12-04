@@ -60,6 +60,7 @@ object MediaRecoveryScanner {
             into = restoredList,
             seenFileNames = seenFileNames,
             safHistoryMap = safHistoryMap,
+            includeDescription = false,
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -71,6 +72,7 @@ object MediaRecoveryScanner {
                 into = restoredList,
                 seenFileNames = seenFileNames,
                 safHistoryMap = safHistoryMap,
+                includeDescription = false,
             )
         }
 
@@ -96,25 +98,26 @@ object MediaRecoveryScanner {
         into: MutableList<DownloadHistoryEntity>,
         seenFileNames: MutableSet<String>,
         safHistoryMap: Map<String, String> = emptyMap(),
+        includeDescription: Boolean = true,
     ) {
         val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            arrayOf(
+            listOfNotNull(
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.RELATIVE_PATH,
                 MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.SIZE,
-                MediaStoreManager.COLUMN_DESCRIPTION,
-            )
+                if (includeDescription) MediaStoreManager.COLUMN_DESCRIPTION else null,
+            ).toTypedArray()
         } else {
-            arrayOf(
+            listOfNotNull(
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATA,
                 MediaStore.MediaColumns.DATE_ADDED,
                 MediaStore.MediaColumns.SIZE,
-                MediaStoreManager.COLUMN_DESCRIPTION,
-            )
+                if (includeDescription) MediaStoreManager.COLUMN_DESCRIPTION else null,
+            ).toTypedArray()
         }
 
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -136,7 +139,7 @@ object MediaRecoveryScanner {
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
-                val descCol = cursor.getColumnIndex(MediaStoreManager.COLUMN_DESCRIPTION)
+                val descCol = if (includeDescription) cursor.getColumnIndex(MediaStoreManager.COLUMN_DESCRIPTION) else -1
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)

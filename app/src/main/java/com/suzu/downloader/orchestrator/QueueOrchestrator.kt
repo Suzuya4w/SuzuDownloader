@@ -398,7 +398,16 @@ object QueueOrchestrator {
                 if (workInfo == null || workInfo.state.isFinished) {
                     when (workInfo?.state) {
                         WorkInfo.State.SUCCEEDED -> dao.updateStatus(entity.id, "COMPLETED")
-                        WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> dao.updateStatus(entity.id, "FAILED")
+                        WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> {
+                            val fallbackError = com.suzu.downloader.ui.util.LocaleHelper
+                                .getLocalizedContext(context)
+                                .getString(com.suzu.downloader.R.string.error_unexpected_download_failure)
+                            val errorMsg = workInfo.outputData.getString(DownloadWorker.KEY_ERROR)
+                                ?.takeIf { it.isNotBlank() }
+                                ?: entity.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: fallbackError
+                            dao.markFailed(entity.id, errorMsg)
+                        }
                         else -> dao.updateStatus(entity.id, "QUEUED")
                     }
                 }
@@ -438,11 +447,11 @@ object QueueOrchestrator {
                 .putBoolean(DownloadWorker.KEY_AUDIO_ONLY, task.isAudioOnly)
                 .putBoolean(DownloadWorker.KEY_IS_VAULT, task.isVault)
 
-            if (task.fileName.isNotBlank() && task.fileName != "Download") {
-                inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, task.fileName)
+            if (task.fileName.isNotBlank()) {
+                inputBuilder.putString(DownloadWorker.KEY_TITLE, task.fileName)
             }
-            if (!task.customTitle.isNullOrBlank()) {
-                inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, task.customTitle)
+            resolveInputCustomTitle(task)?.let { customTitle ->
+                inputBuilder.putString(DownloadWorker.KEY_CUSTOM_TITLE, customTitle)
             }
             if (!task.directMediaUrl.isNullOrBlank()) {
                 inputBuilder.putString(DownloadWorker.KEY_DIRECT_URL, task.directMediaUrl)
@@ -501,6 +510,10 @@ object QueueOrchestrator {
     suspend fun moveQueuedTaskDown(context: Context, taskId: Long) {
         val database = AppDatabase.getInstance(context)
         moveQueuedTaskDownInternal(database.downloadHistoryDao(), taskId)
+    }
+
+    internal fun resolveInputCustomTitle(task: DownloadHistoryEntity): String? {
+        return task.customTitle?.trim()?.takeIf { it.isNotBlank() }
     }
 
     internal suspend fun reorderQueuedTasks(dao: com.suzu.downloader.data.local.dao.DownloadHistoryDao, taskId: Long, targetIndex: Int) {

@@ -608,6 +608,7 @@
     <string name="error_download_prefix">Download failed: %1$s</string>
     <string name="error_generic_prefix">Failed: %1$s</string>
     <string name="error_save_storage_failed">Failed to save file to device storage</string>
+    <string name="error_unexpected_download_failure">Download stopped unexpectedly</string>
     <string name="error_downloaded_file_corrupt">Downloaded file is invalid or corrupt (%1$d B)</string>
     <string name="error_downloaded_html_page">Downloaded content is an HTML web page, not media.</string>
     <string name="watch_queue_item_exists">Item is already in the queue</string>

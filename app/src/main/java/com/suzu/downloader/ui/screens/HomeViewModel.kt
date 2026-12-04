@@ -224,11 +224,16 @@ class HomeViewModel(
 
             val queuedEntities = queueEntities.filter { it.status == "QUEUED" }
             val totalQueued = queuedEntities.size
+            var hasFinishedRunningWork = false
 
-            queueEntities.map { entity ->
+            val activeTasks = queueEntities.mapNotNull { entity ->
                 when (entity.status) {
                     "RUNNING" -> {
                         val matchingInfo = workInfos.firstOrNull { it.id.toString() == entity.workId }
+                        if (matchingInfo != null && matchingInfo.state.isFinished) {
+                            hasFinishedRunningWork = true
+                            return@mapNotNull null
+                        }
                         val title = matchingInfo?.progress?.getString(com.suzu.downloader.worker.DownloadWorker.KEY_TITLE)
                             ?: entity.customTitle
                             ?: entity.fileName
@@ -342,6 +347,10 @@ class HomeViewModel(
                     }
                 }
             }
+            if (hasFinishedRunningWork) {
+                QueueOrchestrator.dispatchNext(application)
+            }
+            activeTasks
         }
         .stateIn(
             scope = viewModelScope,

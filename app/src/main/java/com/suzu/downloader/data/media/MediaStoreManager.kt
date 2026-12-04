@@ -45,6 +45,17 @@ class MediaStoreManager(private val context: Context) {
     companion object {
         const val COLUMN_DESCRIPTION = "description"
 
+        fun supportsDescriptionColumn(
+            isAudio: Boolean,
+            isArchiveOrDoc: Boolean,
+            isVideo: Boolean,
+            isImage: Boolean,
+        ): Boolean {
+            // Hanya MediaStore.Video dan MediaStore.Images yang memiliki kolom "description";
+            // MediaStore.Audio dan MediaStore.Downloads akan melempar IllegalArgumentException jika diisi.
+            return !isAudio && !isArchiveOrDoc && (isVideo || isImage)
+        }
+
         fun resolveRelativeSubDir(
             displayName: String,
             isVideo: Boolean,
@@ -618,10 +629,17 @@ class MediaStoreManager(private val context: Context) {
         val isGroupByPlatform = UserPreferencesRepository.isGroupByPlatformSync(context)
         val relativeSubDir = resolveRelativeSubDir(displayName, isVideo, platform, isGroupByPlatform)
 
+        val supportsDescription = supportsDescriptionColumn(
+            isAudio = isAudio,
+            isArchiveOrDoc = isArchiveOrDoc,
+            isVideo = isVideo,
+            isImage = isImage,
+        )
+
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            if (!sourceUrl.isNullOrBlank()) {
+            if (supportsDescription && !sourceUrl.isNullOrBlank()) {
                 put(COLUMN_DESCRIPTION, "suzu_url:$sourceUrl")
             }
 
@@ -649,9 +667,19 @@ class MediaStoreManager(private val context: Context) {
             }
         }
 
-        val insertedUri = resolver.insert(collection, values) ?: return null
-
+        var insertedUri: Uri? = null
         try {
+            insertedUri = try {
+                resolver.insert(collection, values)
+            } catch (e: IllegalArgumentException) {
+                if (values.containsKey(COLUMN_DESCRIPTION)) {
+                    values.remove(COLUMN_DESCRIPTION)
+                    resolver.insert(collection, values)
+                } else {
+                    throw e
+                }
+            } ?: return null
+
             resolver.openOutputStream(insertedUri)?.use { outputStream ->
                 FileInputStream(tempFile).use { inputStream ->
                     inputStream.copyTo(outputStream)
@@ -672,8 +700,13 @@ class MediaStoreManager(private val context: Context) {
 
             return insertedUri
         } catch (_: Exception) {
-            // Bersihkan entri MediaStore jika terjadi kesalahan di tengah penulisan
-            resolver.delete(insertedUri, null, null)
+            // Bersihkan entri MediaStore jika terjadi kesalahan saat insert atau penulisan stream
+            if (insertedUri != null) {
+                try {
+                    resolver.delete(insertedUri, null, null)
+                } catch (_: Exception) {
+                }
+            }
             return null
         }
     }

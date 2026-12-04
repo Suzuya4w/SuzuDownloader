@@ -1,6 +1,7 @@
 package com.suzu.downloader.data.media
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,6 +62,15 @@ class MediaStoreManagerTest {
     @Test
     fun columnDescription_matchesExpectedMediaProviderColumn() {
         assertEquals("description", MediaStoreManager.COLUMN_DESCRIPTION)
+    }
+
+    @Test
+    fun supportsDescriptionColumn_onlyEnabledForVideoAndImage() {
+        assertTrue(MediaStoreManager.supportsDescriptionColumn(isAudio = false, isArchiveOrDoc = false, isVideo = true, isImage = false))
+        assertTrue(MediaStoreManager.supportsDescriptionColumn(isAudio = false, isArchiveOrDoc = false, isVideo = false, isImage = true))
+        assertFalse(MediaStoreManager.supportsDescriptionColumn(isAudio = true, isArchiveOrDoc = false, isVideo = false, isImage = false))
+        assertFalse(MediaStoreManager.supportsDescriptionColumn(isAudio = false, isArchiveOrDoc = true, isVideo = false, isImage = false))
+        assertFalse(MediaStoreManager.supportsDescriptionColumn(isAudio = false, isArchiveOrDoc = false, isVideo = false, isImage = false))
     }
 
     @Test

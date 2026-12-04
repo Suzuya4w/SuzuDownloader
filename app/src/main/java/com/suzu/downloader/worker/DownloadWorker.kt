@@ -951,55 +951,68 @@ class DownloadWorker(
                 candidateUrl
             } else null
 
-            // Auto-ekstrak arsip .zip jika di dalamnya terdapat video/audio
-            val zipResult = DownloadFinalizer.tryFinalizeExtractedZip(
-                context = applicationContext,
-                zipFile = fileToSave,
-                displayName = finalDisplayName,
-                targetUrl = targetUrl,
-                validSourceUrl = validSourceUrl,
-                isAudioOnly = isAudioOnly,
-                isVault = isVault,
-                preferredQuality = preferredQuality,
-                headersJson = headersJson,
-                taskId = taskId,
-                mediaItem = mediaItem,
-                repository = repository,
-                mediaStoreManager = mediaStoreManager,
-            )
-            if (zipResult != null) {
-                lastSavedUri = zipResult.savedUri
-                lastDisplayName = zipResult.actualDisplayName
-                lastIsVideo = zipResult.isVideo
-                continue
-            }
+            try {
+                // Auto-ekstrak arsip .zip jika di dalamnya terdapat video/audio
+                val zipResult = DownloadFinalizer.tryFinalizeExtractedZip(
+                    context = applicationContext,
+                    zipFile = fileToSave,
+                    displayName = finalDisplayName,
+                    targetUrl = targetUrl,
+                    validSourceUrl = validSourceUrl,
+                    isAudioOnly = isAudioOnly,
+                    isVault = isVault,
+                    preferredQuality = preferredQuality,
+                    headersJson = headersJson,
+                    taskId = taskId,
+                    mediaItem = mediaItem,
+                    repository = repository,
+                    mediaStoreManager = mediaStoreManager,
+                )
+                if (zipResult != null) {
+                    lastSavedUri = zipResult.savedUri
+                    lastDisplayName = zipResult.actualDisplayName
+                    lastIsVideo = zipResult.isVideo
+                    continue
+                }
 
-            val singleResult = DownloadFinalizer.finalizeSingleFile(
-                context = applicationContext,
-                fileToSave = fileToSave,
-                finalDisplayName = finalDisplayName,
-                finalIsVideo = finalIsVideo,
-                targetUrl = targetUrl,
-                validSourceUrl = validSourceUrl,
-                isAudioOnly = isAudioOnly,
-                isVault = isVault,
-                preferredQuality = preferredQuality,
-                headersJson = headersJson,
-                taskId = taskId,
-                mediaItem = mediaItem,
-                repository = repository,
-                mediaStoreManager = mediaStoreManager,
-            )
-            if (singleResult == null) {
+                val singleResult = DownloadFinalizer.finalizeSingleFile(
+                    context = applicationContext,
+                    fileToSave = fileToSave,
+                    finalDisplayName = finalDisplayName,
+                    finalIsVideo = finalIsVideo,
+                    targetUrl = targetUrl,
+                    validSourceUrl = validSourceUrl,
+                    isAudioOnly = isAudioOnly,
+                    isVault = isVault,
+                    preferredQuality = preferredQuality,
+                    headersJson = headersJson,
+                    taskId = taskId,
+                    mediaItem = mediaItem,
+                    repository = repository,
+                    mediaStoreManager = mediaStoreManager,
+                )
+                if (singleResult == null) {
+                    DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
+                    val msg = localizedContext.getString(R.string.error_save_storage_failed)
+                    recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId, isVault = isVault)
+                    showToast(msg)
+                    return Result.failure(workDataOf(KEY_ERROR to msg))
+                }
+
+                lastSavedUri = singleResult.savedUri
+                lastDisplayName = singleResult.actualDisplayName
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fileToSave.delete()
+                MultiThreadDownloadEngine.cleanupResumeMeta(fileToSave)
                 DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
-                val msg = localizedContext.getString(R.string.error_save_storage_failed)
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: localizedContext.getString(R.string.error_save_storage_failed)
                 recordFailure(repository, finalDisplayName, mediaItem.sourcePlatform, effectiveTargetUrl, msg, isAudioOnly, mediaItem.thumbnailUri, finalIsVideo, taskId = taskId, isVault = isVault)
                 showToast(msg)
                 return Result.failure(workDataOf(KEY_ERROR to msg))
             }
-
-            lastSavedUri = singleResult.savedUri
-            lastDisplayName = singleResult.actualDisplayName
         }
 
         // Hapus notifikasi proses aktif setelah selesai
