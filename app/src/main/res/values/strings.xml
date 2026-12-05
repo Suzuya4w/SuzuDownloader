@@ -813,4 +813,8 @@
     <string name="music_repeat_picker_title">Select Songs to Repeat</string>
     <string name="music_repeat_picker_hint">Select 1 or more tracks. Playback will loop only the chosen tracks.</string>
     <string name="music_repeat_picker_apply">Repeat (%1$d)</string>
+    <string name="music_repeat_count_label">Repeat count:</string>
+    <string name="music_repeat_count_infinite">∞ Loop</string>
+    <string name="music_repeat_times">%1$d×</string>
+    <string name="music_repeat_final_pass">Last</string>
 </resources>

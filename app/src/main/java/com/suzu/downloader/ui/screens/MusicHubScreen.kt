@@ -152,6 +152,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
@@ -502,15 +503,19 @@ fun MusicHubScreen(
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
-                    onSelectRepeatMode = { mode ->
-                        PlaybackService.setRepeatMode(mode)
+                    onSelectRepeatMode = { mode, limit ->
+                        PlaybackService.setRepeatMode(mode, limit)
                         val msgRes = when (mode) {
                             AudioRepeatMode.OFF -> R.string.music_repeat_off
                             AudioRepeatMode.ALL -> R.string.music_repeat_all
                             AudioRepeatMode.ONE -> R.string.music_repeat_one
                             AudioRepeatMode.SELECTED -> R.string.music_repeat_selected
                         }
-                        Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                        val baseText = context.getString(msgRes)
+                        val suffix = if (mode != AudioRepeatMode.OFF) {
+                            " (${limit?.let { context.getString(R.string.music_repeat_times, it) } ?: context.getString(R.string.music_repeat_count_infinite)})"
+                        } else ""
+                        Toast.makeText(context, baseText + suffix, Toast.LENGTH_SHORT).show()
                     },
                     onOpenRepeatPicker = { showRepeatPickerDialog = true },
                     onShuffleQueue = {
@@ -1450,15 +1455,19 @@ fun MusicHubScreen(
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
-            onSelectRepeatMode = { mode ->
-                PlaybackService.setRepeatMode(mode)
+            onSelectRepeatMode = { mode, limit ->
+                PlaybackService.setRepeatMode(mode, limit)
                 val msgRes = when (mode) {
                     AudioRepeatMode.OFF -> R.string.music_repeat_off
                     AudioRepeatMode.ALL -> R.string.music_repeat_all
                     AudioRepeatMode.ONE -> R.string.music_repeat_one
                     AudioRepeatMode.SELECTED -> R.string.music_repeat_selected
                 }
-                Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                val baseText = context.getString(msgRes)
+                val suffix = if (mode != AudioRepeatMode.OFF) {
+                    " (${limit?.let { context.getString(R.string.music_repeat_times, it) } ?: context.getString(R.string.music_repeat_count_infinite)})"
+                } else ""
+                Toast.makeText(context, baseText + suffix, Toast.LENGTH_SHORT).show()
             },
             onOpenRepeatPicker = { showRepeatPickerDialog = true },
             onShuffleQueue = {
@@ -1672,6 +1681,9 @@ fun MusicHubScreen(
             }
         }
         var selectedIds by remember(showRepeatPickerDialog) { mutableStateOf(initialSelection) }
+        var pickerRepeatLimit by remember(showRepeatPickerDialog) {
+            mutableStateOf(playbackState.remainingRepeats)
+        }
 
         AlertDialog(
             onDismissRequest = { showRepeatPickerDialog = false },
@@ -1682,8 +1694,19 @@ fun MusicHubScreen(
                         text = stringResource(R.string.music_repeat_picker_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 10.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
                     )
+                    Text(
+                        text = stringResource(R.string.music_repeat_count_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    RepeatCountChipRow(
+                        selectedLimit = pickerRepeatLimit,
+                        onSelectLimit = { pickerRepeatLimit = it },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1743,10 +1766,13 @@ fun MusicHubScreen(
                     enabled = selectedIds.isNotEmpty(),
                     onClick = {
                         showRepeatPickerDialog = false
-                        PlaybackService.setRepeatSelectedTracks(context, selectedIds)
+                        PlaybackService.setRepeatSelectedTracks(context, selectedIds, pickerRepeatLimit)
+                        val countLabel = context.getString(R.string.music_repeat_selected_count, selectedIds.size)
+                        val timesLabel = pickerRepeatLimit?.let { context.getString(R.string.music_repeat_times, it) }
+                            ?: context.getString(R.string.music_repeat_count_infinite)
                         Toast.makeText(
                             context,
-                            context.getString(R.string.music_repeat_selected_count, selectedIds.size),
+                            "$countLabel ($timesLabel)",
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -1772,7 +1798,7 @@ private fun NowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
@@ -2020,13 +2046,63 @@ private fun NowPlayingSeekSection(
 }
 
 @Composable
+private fun RepeatCountChipRow(
+    selectedLimit: Int?,
+    onSelectLimit: (Int?) -> Unit,
+) {
+    val options: List<Pair<Int?, String>> = listOf(
+        1 to stringResource(R.string.music_repeat_times, 1),
+        2 to stringResource(R.string.music_repeat_times, 2),
+        3 to stringResource(R.string.music_repeat_times, 3),
+        null to stringResource(R.string.music_repeat_count_infinite),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        options.forEach { (limitVal, label) ->
+            val selected = selectedLimit == limitVal
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                modifier = Modifier
+                    .weight(if (limitVal == null) 1.35f else 1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelectLimit(limitVal) },
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NowPlayingTransportRow(
     state: AudioPlaybackState,
     lightOnDark: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
 ) {
@@ -2035,6 +2111,11 @@ private fun NowPlayingTransportRow(
     val disabledTint = iconTint.copy(alpha = 0.28f)
     val activeAccent = MaterialTheme.colorScheme.primary
     var showRepeatMenu by remember { mutableStateOf(false) }
+    var repeatLimitDraft by remember(state.remainingRepeats, state.repeatMode) {
+        mutableStateOf(
+            if (state.repeatMode != AudioRepeatMode.OFF) state.remainingRepeats else null
+        )
+    }
 
     val repeatDesc = when (state.repeatMode) {
         AudioRepeatMode.OFF -> stringResource(R.string.music_repeat_off)
@@ -2111,10 +2192,13 @@ private fun NowPlayingTransportRow(
         Box {
             IconButton(
                 onClick = { showRepeatMenu = true },
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 val isRepeatActive = state.repeatMode != AudioRepeatMode.OFF
-                Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = if (state.repeatMode == AudioRepeatMode.ONE) {
                             Icons.Default.RepeatOne
@@ -2125,10 +2209,33 @@ private fun NowPlayingTransportRow(
                         tint = if (isRepeatActive) activeAccent else mutedTint,
                         modifier = Modifier.size(21.dp),
                     )
-                    if (state.repeatMode == AudioRepeatMode.SELECTED && state.repeatTargetIds.isNotEmpty()) {
+                    if (isRepeatActive && state.remainingRepeats != null) {
+                        val badgeText = if (state.remainingRepeats > 0) {
+                            "${state.remainingRepeats}×"
+                        } else {
+                            stringResource(R.string.music_repeat_final_pass)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = activeAccent,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 1.dp),
+                        ) {
+                            Text(
+                                text = badgeText,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 10.sp,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp),
+                            )
+                        }
+                    } else if (state.repeatMode == AudioRepeatMode.SELECTED && state.repeatTargetIds.isNotEmpty()) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
+                                .padding(bottom = 8.dp, end = 8.dp)
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(activeAccent),
@@ -2141,6 +2248,28 @@ private fun NowPlayingTransportRow(
                 expanded = showRepeatMenu,
                 onDismissRequest = { showRepeatMenu = false },
             ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 230.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.music_repeat_count_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    RepeatCountChipRow(
+                        selectedLimit = repeatLimitDraft,
+                        onSelectLimit = { limit ->
+                            repeatLimitDraft = limit
+                            if (state.repeatMode != AudioRepeatMode.OFF) {
+                                PlaybackService.setRepeatLimit(limit)
+                            }
+                        },
+                    )
+                }
+                HorizontalDivider()
                 DropdownMenuItem(
                     text = {
                         Column {
@@ -2157,7 +2286,7 @@ private fun NowPlayingTransportRow(
                     } else null,
                     onClick = {
                         showRepeatMenu = false
-                        onSelectRepeatMode(AudioRepeatMode.OFF)
+                        onSelectRepeatMode(AudioRepeatMode.OFF, null)
                     },
                 )
                 if (state.isQueueMode) {
@@ -2177,7 +2306,7 @@ private fun NowPlayingTransportRow(
                         } else null,
                         onClick = {
                             showRepeatMenu = false
-                            onSelectRepeatMode(AudioRepeatMode.ALL)
+                            onSelectRepeatMode(AudioRepeatMode.ALL, repeatLimitDraft)
                         },
                     )
                 }
@@ -2197,7 +2326,7 @@ private fun NowPlayingTransportRow(
                     } else null,
                     onClick = {
                         showRepeatMenu = false
-                        onSelectRepeatMode(AudioRepeatMode.ONE)
+                        onSelectRepeatMode(AudioRepeatMode.ONE, repeatLimitDraft)
                     },
                 )
                 if (state.isQueueMode && state.queueSize > 1) {
@@ -2245,7 +2374,7 @@ private fun SpotlightNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
@@ -2409,7 +2538,7 @@ private fun DiscCaseNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
@@ -2689,7 +2818,7 @@ private fun CompactNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
 ) {
@@ -2819,7 +2948,7 @@ private fun SpotlightFocusOverlay(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onDismiss: () -> Unit,

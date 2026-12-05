@@ -811,4 +811,8 @@
     <string name="music_repeat_picker_title">Pilih Lagu untuk Diulangi</string>
     <string name="music_repeat_picker_hint">Centang 1 atau beberapa lagu. Hanya lagu terpilih yang akan diputar berulang.</string>
     <string name="music_repeat_picker_apply">Ulangi (%1$d)</string>
+    <string name="music_repeat_count_label">Jumlah ulangi:</string>
+    <string name="music_repeat_count_infinite">∞ Terus</string>
+    <string name="music_repeat_times">%1$d×</string>
+    <string name="music_repeat_final_pass">Terakhir</string>
 </resources>

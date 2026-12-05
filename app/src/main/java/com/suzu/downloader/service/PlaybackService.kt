@@ -89,6 +89,7 @@ data class AudioPlaybackState(
     val isRefillingRadio: Boolean = false,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
     val repeatTargetIds: Set<String> = emptySet(),
+    val remainingRepeats: Int? = null,
 )
 
 /**
@@ -139,6 +140,9 @@ class PlaybackService : MediaSessionService() {
 
         private val _repeatTargetIds = MutableStateFlow<Set<String>>(emptySet())
         val repeatTargetIds: StateFlow<Set<String>> = _repeatTargetIds.asStateFlow()
+
+        private val _remainingRepeats = MutableStateFlow<Int?>(null)
+        val remainingRepeats: StateFlow<Int?> = _remainingRepeats.asStateFlow()
 
         const val SPECTRUM_BAND_COUNT = 24
 
@@ -435,6 +439,7 @@ class PlaybackService : MediaSessionService() {
 
         private fun syncExoRepeatMode(player: ExoPlayer?) {
             val mode = _repeatMode.value
+            val isFinite = _remainingRepeats.value != null
             val queue = _audioQueue.value
             val targetIds = _repeatTargetIds.value
             val currentId = queue.getOrNull(_currentQueueIndex.value)?.id
@@ -442,16 +447,22 @@ class PlaybackService : MediaSessionService() {
                 queue.count { it.id in targetIds } == 1 &&
                 currentId != null &&
                 currentId in targetIds
-            player?.repeatMode = if (mode == AudioRepeatMode.ONE || isSingleSelectedActive) {
+            player?.repeatMode = if (!isFinite && (mode == AudioRepeatMode.ONE || isSingleSelectedActive)) {
                 Player.REPEAT_MODE_ONE
             } else {
                 Player.REPEAT_MODE_OFF
             }
         }
 
-        fun setRepeatMode(mode: AudioRepeatMode) {
-            if (mode != AudioRepeatMode.SELECTED) {
+        fun setRepeatMode(mode: AudioRepeatMode, repeatLimit: Int? = _remainingRepeats.value) {
+            if (mode == AudioRepeatMode.OFF) {
                 _repeatTargetIds.value = emptySet()
+                _remainingRepeats.value = null
+            } else {
+                if (mode != AudioRepeatMode.SELECTED) {
+                    _repeatTargetIds.value = emptySet()
+                }
+                _remainingRepeats.value = repeatLimit?.takeIf { it > 0 }
             }
             _repeatMode.value = mode
             syncExoRepeatMode(activePlayer)
@@ -463,6 +474,7 @@ class PlaybackService : MediaSessionService() {
             _playbackState.value = _playbackState.value.copy(
                 repeatMode = mode,
                 repeatTargetIds = _repeatTargetIds.value,
+                remainingRepeats = _remainingRepeats.value,
                 isRefillingRadio = if (mode == AudioRepeatMode.ONE || mode == AudioRepeatMode.SELECTED) {
                     false
                 } else {
@@ -472,7 +484,19 @@ class PlaybackService : MediaSessionService() {
             refreshQueueStateMetadata()
         }
 
-        fun setRepeatSelectedTracks(context: Context, targetIds: Set<String>) {
+        fun setRepeatLimit(limit: Int?) {
+            if (_repeatMode.value == AudioRepeatMode.OFF) return
+            _remainingRepeats.value = limit?.takeIf { it > 0 }
+            syncExoRepeatMode(activePlayer)
+            _playbackState.value = _playbackState.value.copy(remainingRepeats = _remainingRepeats.value)
+            refreshQueueStateMetadata()
+        }
+
+        fun setRepeatSelectedTracks(
+            context: Context,
+            targetIds: Set<String>,
+            repeatLimit: Int? = _remainingRepeats.value,
+        ) {
             val queue = _audioQueue.value
             val validIds = queue.map { it.id }.filter { it in targetIds }.toSet()
             if (validIds.isEmpty()) {
@@ -481,6 +505,7 @@ class PlaybackService : MediaSessionService() {
             }
             _repeatTargetIds.value = validIds
             _repeatMode.value = AudioRepeatMode.SELECTED
+            _remainingRepeats.value = repeatLimit?.takeIf { it > 0 }
             activeInstance?.refillJob?.cancel()
 
             val currentIdx = _currentQueueIndex.value
@@ -498,6 +523,7 @@ class PlaybackService : MediaSessionService() {
             _playbackState.value = _playbackState.value.copy(
                 repeatMode = AudioRepeatMode.SELECTED,
                 repeatTargetIds = validIds,
+                remainingRepeats = _remainingRepeats.value,
                 isRefillingRadio = false,
             )
             refreshQueueStateMetadata()
@@ -586,6 +612,7 @@ class PlaybackService : MediaSessionService() {
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
             _repeatTargetIds.value = emptySet()
+            _remainingRepeats.value = null
             if (_repeatMode.value == AudioRepeatMode.SELECTED) {
                 _repeatMode.value = AudioRepeatMode.OFF
             }
@@ -593,6 +620,7 @@ class PlaybackService : MediaSessionService() {
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 repeatMode = _repeatMode.value,
                 repeatTargetIds = emptySet(),
+                remainingRepeats = null,
             )
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_STOP_AUDIO
@@ -640,6 +668,7 @@ class PlaybackService : MediaSessionService() {
                 isRefillingRadio = activeInstance?.refillJob?.isActive == true,
                 repeatMode = repeatMode,
                 repeatTargetIds = targetIds,
+                remainingRepeats = _remainingRepeats.value,
             )
         }
     }
@@ -708,9 +737,35 @@ class PlaybackService : MediaSessionService() {
                     syncPlaybackState(player)
                     if (playbackState == Player.STATE_ENDED) {
                         if (_repeatMode.value == AudioRepeatMode.ONE) {
-                            player.seekTo(0L)
-                            player.play()
-                            return
+                            val rem = _remainingRepeats.value
+                            when {
+                                rem == null -> {
+                                    player.seekTo(0L)
+                                    player.play()
+                                    return
+                                }
+                                rem > 1 -> {
+                                    _remainingRepeats.value = rem - 1
+                                    syncPlaybackState(player)
+                                    player.seekTo(0L)
+                                    player.play()
+                                    return
+                                }
+                                rem == 1 -> {
+                                    _remainingRepeats.value = null
+                                    _repeatMode.value = AudioRepeatMode.OFF
+                                    syncExoRepeatMode(player)
+                                    syncPlaybackState(player)
+                                    player.seekTo(0L)
+                                    player.play()
+                                    return
+                                }
+                                else -> {
+                                    _remainingRepeats.value = null
+                                    _repeatMode.value = AudioRepeatMode.OFF
+                                    syncExoRepeatMode(player)
+                                }
+                            }
                         }
                         if (isInQueueMode()) {
                             if (!advanceQueueOnEnded(wrapAround = _repeatMode.value == AudioRepeatMode.ALL)) {
@@ -788,22 +843,85 @@ class PlaybackService : MediaSessionService() {
         val queue = _audioQueue.value
         if (queue.isEmpty()) return false
         val currentIdx = _currentQueueIndex.value
+        val rem = _remainingRepeats.value
+
         val targetIdx = if (_repeatMode.value == AudioRepeatMode.SELECTED) {
-            val selectedNext = findNextSelectedQueueIndex(queue, currentIdx, _repeatTargetIds.value)
-            selectedNext ?: run {
+            val targetIds = _repeatTargetIds.value
+            val selectedIndices = queue.indices.filter { queue[it].id in targetIds }
+            if (selectedIndices.isEmpty()) {
+                _repeatMode.value = AudioRepeatMode.OFF
+                _remainingRepeats.value = null
                 val nextIdx = currentIdx + 1
                 if (nextIdx in queue.indices) nextIdx else return false
+            } else if (selectedIndices.size == 1 && selectedIndices[0] == currentIdx) {
+                when {
+                    rem == null -> currentIdx
+                    rem > 1 -> {
+                        _remainingRepeats.value = rem - 1
+                        currentIdx
+                    }
+                    rem == 1 -> {
+                        _remainingRepeats.value = null
+                        _repeatTargetIds.value = emptySet()
+                        _repeatMode.value = AudioRepeatMode.OFF
+                        currentIdx
+                    }
+                    else -> {
+                        _remainingRepeats.value = null
+                        _repeatTargetIds.value = emptySet()
+                        _repeatMode.value = AudioRepeatMode.OFF
+                        val nextIdx = currentIdx + 1
+                        if (nextIdx in queue.indices) nextIdx else return false
+                    }
+                }
+            } else {
+                val nextInPass = selectedIndices.firstOrNull { it > currentIdx }
+                if (nextInPass != null) {
+                    nextInPass
+                } else {
+                    // Wrap ke awal subset pilihan -> hitung 1 putaran selesai
+                    when {
+                        rem == null -> selectedIndices.first()
+                        rem >= 1 -> {
+                            _remainingRepeats.value = rem - 1
+                            selectedIndices.first()
+                        }
+                        else -> {
+                            _remainingRepeats.value = null
+                            _repeatTargetIds.value = emptySet()
+                            _repeatMode.value = AudioRepeatMode.OFF
+                            val nextAfterLast = currentIdx + 1
+                            if (nextAfterLast in queue.indices) nextAfterLast else return false
+                        }
+                    }
+                }
             }
         } else {
             val nextIdx = currentIdx + 1
-            when {
-                nextIdx in queue.indices -> nextIdx
-                wrapAround -> 0
-                else -> return false
+            if (nextIdx in queue.indices) {
+                nextIdx
+            } else if (wrapAround) {
+                when {
+                    rem == null -> 0
+                    rem >= 1 -> {
+                        _remainingRepeats.value = rem - 1
+                        0
+                    }
+                    else -> {
+                        _remainingRepeats.value = null
+                        _repeatMode.value = AudioRepeatMode.OFF
+                        return false
+                    }
+                }
+            } else {
+                return false
             }
         }
+
         if (targetIdx == currentIdx) {
             exoPlayer?.let {
+                syncExoRepeatMode(it)
+                syncPlaybackState(it)
                 it.seekTo(0L)
                 it.play()
                 return true
@@ -830,6 +948,7 @@ class PlaybackService : MediaSessionService() {
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 repeatMode = repeatMode,
                 repeatTargetIds = targetIds,
+                remainingRepeats = _remainingRepeats.value,
             )
             return
         }
@@ -864,6 +983,7 @@ class PlaybackService : MediaSessionService() {
             isRefillingRadio = refillJob?.isActive == true,
             repeatMode = repeatMode,
             repeatTargetIds = targetIds,
+            remainingRepeats = _remainingRepeats.value,
         )
     }
 
