@@ -90,6 +90,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -134,6 +135,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -173,6 +175,7 @@ import com.suzu.downloader.service.PlaybackService
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -245,6 +248,7 @@ fun MusicHubScreen(
     var showSavePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var showClearQueueConfirm by remember { mutableStateOf(false) }
+    var showRepeatPickerDialog by remember { mutableStateOf(false) }
     var playlistPendingDelete by remember { mutableStateOf<SavedMusicPlaylist?>(null) }
     var pendingBatchDownload by remember { mutableStateOf<PendingBatchDownload?>(null) }
     var pendingBulkQueueReplace by remember { mutableStateOf<PendingBulkQueueReplace?>(null) }
@@ -498,15 +502,17 @@ fun MusicHubScreen(
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
-                    onCycleRepeat = {
-                        val nextMode = PlaybackService.cycleRepeatMode(singleTrackOnly = !playbackState.isQueueMode)
-                        val msgRes = when (nextMode) {
+                    onSelectRepeatMode = { mode ->
+                        PlaybackService.setRepeatMode(mode)
+                        val msgRes = when (mode) {
                             AudioRepeatMode.OFF -> R.string.music_repeat_off
                             AudioRepeatMode.ALL -> R.string.music_repeat_all
                             AudioRepeatMode.ONE -> R.string.music_repeat_one
+                            AudioRepeatMode.SELECTED -> R.string.music_repeat_selected
                         }
                         Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
                     },
+                    onOpenRepeatPicker = { showRepeatPickerDialog = true },
                     onShuffleQueue = {
                         if (PlaybackService.shuffleQueue()) {
                             Toast.makeText(context, context.getString(R.string.music_queue_shuffled), Toast.LENGTH_SHORT).show()
@@ -1306,6 +1312,8 @@ fun MusicHubScreen(
                                         isCurrent = isCurrent,
                                         isPlaying = isCurrent && playbackState.isPlaying,
                                         isBeingDragged = isDragging,
+                                        isRepeatMarked = playbackState.repeatMode == AudioRepeatMode.SELECTED &&
+                                            item.id in playbackState.repeatTargetIds,
                                         animatedBorderEnabled = animatedBorderEnabled,
                                         shadowElevation = dragElevation,
                                         showDragHandle = canReorder,
@@ -1442,15 +1450,17 @@ fun MusicHubScreen(
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
-            onCycleRepeat = {
-                val nextMode = PlaybackService.cycleRepeatMode(singleTrackOnly = !playbackState.isQueueMode)
-                val msgRes = when (nextMode) {
+            onSelectRepeatMode = { mode ->
+                PlaybackService.setRepeatMode(mode)
+                val msgRes = when (mode) {
                     AudioRepeatMode.OFF -> R.string.music_repeat_off
                     AudioRepeatMode.ALL -> R.string.music_repeat_all
                     AudioRepeatMode.ONE -> R.string.music_repeat_one
+                    AudioRepeatMode.SELECTED -> R.string.music_repeat_selected
                 }
                 Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
             },
+            onOpenRepeatPicker = { showRepeatPickerDialog = true },
             onShuffleQueue = {
                 if (PlaybackService.shuffleQueue()) {
                     Toast.makeText(context, context.getString(R.string.music_queue_shuffled), Toast.LENGTH_SHORT).show()
@@ -1650,6 +1660,107 @@ fun MusicHubScreen(
             },
         )
     }
+
+    if (showRepeatPickerDialog && audioQueue.isNotEmpty()) {
+        val initialSelection = remember(showRepeatPickerDialog, playbackState.repeatMode, playbackState.repeatTargetIds, currentQueueIndex) {
+            when {
+                playbackState.repeatMode == AudioRepeatMode.SELECTED && playbackState.repeatTargetIds.isNotEmpty() -> {
+                    playbackState.repeatTargetIds
+                }
+                currentQueueIndex in audioQueue.indices -> setOf(audioQueue[currentQueueIndex].id)
+                else -> emptySet()
+            }
+        }
+        var selectedIds by remember(showRepeatPickerDialog) { mutableStateOf(initialSelection) }
+
+        AlertDialog(
+            onDismissRequest = { showRepeatPickerDialog = false },
+            title = { Text(stringResource(R.string.music_repeat_picker_title)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.music_repeat_picker_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 4.dp),
+                        ) {
+                            audioQueue.forEachIndexed { idx, track ->
+                                val isChecked = track.id in selectedIds
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedIds = if (isChecked) {
+                                                selectedIds - track.id
+                                            } else {
+                                                selectedIds + track.id
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            selectedIds = if (checked) {
+                                                selectedIds + track.id
+                                            } else {
+                                                selectedIds - track.id
+                                            }
+                                        },
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${track.displayTitle}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = {
+                        showRepeatPickerDialog = false
+                        PlaybackService.setRepeatSelectedTracks(context, selectedIds)
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.music_repeat_selected_count, selectedIds.size),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                ) {
+                    Text(stringResource(R.string.music_repeat_picker_apply, selectedIds.size))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRepeatPickerDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1661,7 +1772,8 @@ private fun NowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
 ) {
@@ -1677,7 +1789,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onCycleRepeat = onCycleRepeat,
+            onSelectRepeatMode = onSelectRepeatMode,
+            onOpenRepeatPicker = onOpenRepeatPicker,
             onShuffleQueue = onShuffleQueue,
             onCardClick = onOpenSpotlightFocus,
         )
@@ -1691,7 +1804,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onCycleRepeat = onCycleRepeat,
+            onSelectRepeatMode = onSelectRepeatMode,
+            onOpenRepeatPicker = onOpenRepeatPicker,
             onShuffleQueue = onShuffleQueue,
             onCardClick = onOpenSpotlightFocus,
         )
@@ -1705,7 +1819,8 @@ private fun NowPlayingCard(
             onTogglePlayPause = onTogglePlayPause,
             onSkipPrevious = onSkipPrevious,
             onSkipNext = onSkipNext,
-            onCycleRepeat = onCycleRepeat,
+            onSelectRepeatMode = onSelectRepeatMode,
+            onOpenRepeatPicker = onOpenRepeatPicker,
             onShuffleQueue = onShuffleQueue,
         )
     }
@@ -1911,18 +2026,21 @@ private fun NowPlayingTransportRow(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
 ) {
     val iconTint = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurface
     val mutedTint = iconTint.copy(alpha = 0.55f)
     val disabledTint = iconTint.copy(alpha = 0.28f)
     val activeAccent = MaterialTheme.colorScheme.primary
+    var showRepeatMenu by remember { mutableStateOf(false) }
 
     val repeatDesc = when (state.repeatMode) {
         AudioRepeatMode.OFF -> stringResource(R.string.music_repeat_off)
         AudioRepeatMode.ALL -> stringResource(R.string.music_repeat_all)
         AudioRepeatMode.ONE -> stringResource(R.string.music_repeat_one)
+        AudioRepeatMode.SELECTED -> stringResource(R.string.music_repeat_selected_count, state.repeatTargetIds.size)
     }
 
     Row(
@@ -1990,22 +2108,128 @@ private fun NowPlayingTransportRow(
             Spacer(modifier = Modifier.width(12.dp))
         }
 
-        IconButton(
-            onClick = onCycleRepeat,
-            modifier = Modifier.size(40.dp),
-        ) {
-            val isRepeatActive = state.repeatMode != AudioRepeatMode.OFF
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (state.repeatMode == AudioRepeatMode.ONE) {
-                        Icons.Default.RepeatOne
-                    } else {
-                        Icons.Default.Repeat
+        Box {
+            IconButton(
+                onClick = { showRepeatMenu = true },
+                modifier = Modifier.size(40.dp),
+            ) {
+                val isRepeatActive = state.repeatMode != AudioRepeatMode.OFF
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (state.repeatMode == AudioRepeatMode.ONE) {
+                            Icons.Default.RepeatOne
+                        } else {
+                            Icons.Default.Repeat
+                        },
+                        contentDescription = repeatDesc,
+                        tint = if (isRepeatActive) activeAccent else mutedTint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    if (state.repeatMode == AudioRepeatMode.SELECTED && state.repeatTargetIds.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(activeAccent),
+                        )
+                    }
+                }
+            }
+
+            DropdownMenu(
+                expanded = showRepeatMenu,
+                onDismissRequest = { showRepeatMenu = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(R.string.music_repeat_off), fontWeight = FontWeight.Medium)
+                            Text(
+                                text = stringResource(R.string.music_repeat_off_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     },
-                    contentDescription = repeatDesc,
-                    tint = if (isRepeatActive) activeAccent else mutedTint,
-                    modifier = Modifier.size(21.dp),
+                    trailingIcon = if (state.repeatMode == AudioRepeatMode.OFF) {
+                        { Icon(Icons.Default.Check, contentDescription = null, tint = activeAccent) }
+                    } else null,
+                    onClick = {
+                        showRepeatMenu = false
+                        onSelectRepeatMode(AudioRepeatMode.OFF)
+                    },
                 )
+                if (state.isQueueMode) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.music_repeat_all), fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = stringResource(R.string.music_repeat_all_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        trailingIcon = if (state.repeatMode == AudioRepeatMode.ALL) {
+                            { Icon(Icons.Default.Check, contentDescription = null, tint = activeAccent) }
+                        } else null,
+                        onClick = {
+                            showRepeatMenu = false
+                            onSelectRepeatMode(AudioRepeatMode.ALL)
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(R.string.music_repeat_one), fontWeight = FontWeight.Medium)
+                            Text(
+                                text = stringResource(R.string.music_repeat_one_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    trailingIcon = if (state.repeatMode == AudioRepeatMode.ONE) {
+                        { Icon(Icons.Default.Check, contentDescription = null, tint = activeAccent) }
+                    } else null,
+                    onClick = {
+                        showRepeatMenu = false
+                        onSelectRepeatMode(AudioRepeatMode.ONE)
+                    },
+                )
+                if (state.isQueueMode && state.queueSize > 1) {
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.music_repeat_selected), fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = if (state.repeatMode == AudioRepeatMode.SELECTED) {
+                                        stringResource(R.string.music_repeat_selected_count, state.repeatTargetIds.size)
+                                    } else {
+                                        stringResource(R.string.music_repeat_selected_desc)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (state.repeatMode == AudioRepeatMode.SELECTED) {
+                                        activeAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        },
+                        trailingIcon = if (state.repeatMode == AudioRepeatMode.SELECTED) {
+                            { Icon(Icons.Default.Check, contentDescription = null, tint = activeAccent) }
+                        } else null,
+                        onClick = {
+                            showRepeatMenu = false
+                            onOpenRepeatPicker()
+                        },
+                    )
+                }
             }
         }
     }
@@ -2021,7 +2245,8 @@ private fun SpotlightNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
 ) {
@@ -2165,7 +2390,8 @@ private fun SpotlightNowPlayingCard(
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
-                    onCycleRepeat = onCycleRepeat,
+                    onSelectRepeatMode = onSelectRepeatMode,
+                    onOpenRepeatPicker = onOpenRepeatPicker,
                     onShuffleQueue = onShuffleQueue,
                 )
             }
@@ -2183,7 +2409,8 @@ private fun DiscCaseNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
 ) {
@@ -2205,8 +2432,9 @@ private fun DiscCaseNowPlayingCard(
     val shape = RoundedCornerShape(22.dp)
     val caseSize = if (isModalFocus) 148.dp else 96.dp
     val caseWidth = caseSize * 1.145f
-    val discSize = caseSize * 0.860f
+    val discSize = caseSize * 0.878f
     val discOffsetX = caseWidth * 0.0339f
+    val discOffsetY = -caseSize * 0.0072f
 
     Surface(
         shape = shape,
@@ -2253,6 +2481,7 @@ private fun DiscCaseNowPlayingCard(
                             caseSize = caseSize,
                             discSize = discSize,
                             discOffsetX = discOffsetX,
+                            discOffsetY = discOffsetY,
                             discAngle = discAngle,
                         )
                     }
@@ -2283,6 +2512,7 @@ private fun DiscCaseNowPlayingCard(
                             caseSize = caseSize,
                             discSize = discSize,
                             discOffsetX = discOffsetX,
+                            discOffsetY = discOffsetY,
                             discAngle = discAngle,
                         )
 
@@ -2341,7 +2571,8 @@ private fun DiscCaseNowPlayingCard(
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
-                    onCycleRepeat = onCycleRepeat,
+                    onSelectRepeatMode = onSelectRepeatMode,
+                    onOpenRepeatPicker = onOpenRepeatPicker,
                     onShuffleQueue = onShuffleQueue,
                 )
             }
@@ -2355,6 +2586,7 @@ private fun JewelCaseDiscGraphic(
     caseSize: Dp,
     discSize: Dp,
     discOffsetX: Dp,
+    discOffsetY: Dp,
     discAngle: Float,
 ) {
     val caseWidth = caseSize * 1.145f
@@ -2367,7 +2599,7 @@ private fun JewelCaseDiscGraphic(
         // Spinning disc aligned inside the jewel case circular tray
         Box(
             modifier = Modifier
-                .offset(x = discOffsetX)
+                .offset(x = discOffsetX, y = discOffsetY)
                 .size(discSize)
                 .graphicsLayer { rotationZ = discAngle }
                 .clip(CircleShape)
@@ -2395,13 +2627,30 @@ private fun JewelCaseDiscGraphic(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
             )
-            // Center spindle cutout aligned inside rosette ring
-            Box(
-                modifier = Modifier
-                    .size(discSize * 0.132f)
-                    .clip(CircleShape)
-                    .background(Color(0xFF14171F)),
-            )
+            // Center star spindle hub (ala retro CD jewel deck)
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF10131C),
+                border = BorderStroke(1.2.dp, Color(0xFFEAF0FA).copy(alpha = 0.9f)),
+                modifier = Modifier.size(discSize * 0.165f),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val outerR = size.minDimension * 0.32f
+                    val innerR = outerR * 0.43f
+                    val starPath = Path()
+                    for (i in 0 until 10) {
+                        val angleRad = Math.toRadians((-90.0 + i * 36.0))
+                        val r = if (i % 2 == 0) outerR else innerR
+                        val px = cx + (r * cos(angleRad)).toFloat()
+                        val py = cy + (r * sin(angleRad)).toFloat()
+                        if (i == 0) starPath.moveTo(px, py) else starPath.lineTo(px, py)
+                    }
+                    starPath.close()
+                    drawPath(starPath, color = Color.White)
+                }
+            }
         }
 
         // Translucent acrylic CD Jewel Case overlay
@@ -2440,7 +2689,8 @@ private fun CompactNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
 ) {
     Surface(
@@ -2552,7 +2802,8 @@ private fun CompactNowPlayingCard(
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
-                onCycleRepeat = onCycleRepeat,
+                onSelectRepeatMode = onSelectRepeatMode,
+                onOpenRepeatPicker = onOpenRepeatPicker,
                 onShuffleQueue = onShuffleQueue,
             )
         }
@@ -2568,7 +2819,8 @@ private fun SpotlightFocusOverlay(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
+    onSelectRepeatMode: (AudioRepeatMode) -> Unit,
+    onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2612,7 +2864,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onCycleRepeat = onCycleRepeat,
+                        onSelectRepeatMode = onSelectRepeatMode,
+                        onOpenRepeatPicker = onOpenRepeatPicker,
                         onShuffleQueue = onShuffleQueue,
                         onCardClick = {},
                     )
@@ -2626,7 +2879,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onCycleRepeat = onCycleRepeat,
+                        onSelectRepeatMode = onSelectRepeatMode,
+                        onOpenRepeatPicker = onOpenRepeatPicker,
                         onShuffleQueue = onShuffleQueue,
                         onCardClick = {},
                     )
@@ -2640,7 +2894,8 @@ private fun SpotlightFocusOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipPrevious = onSkipPrevious,
                         onSkipNext = onSkipNext,
-                        onCycleRepeat = onCycleRepeat,
+                        onSelectRepeatMode = onSelectRepeatMode,
+                        onOpenRepeatPicker = onOpenRepeatPicker,
                         onShuffleQueue = onShuffleQueue,
                     )
                 }
@@ -2773,6 +3028,7 @@ private fun UpNextQueueRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isBeingDragged: Boolean,
+    isRepeatMarked: Boolean,
     animatedBorderEnabled: Boolean,
     shadowElevation: Dp,
     showDragHandle: Boolean,
@@ -2923,6 +3179,16 @@ private fun UpNextQueueRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (isRepeatMarked) {
+                Icon(
+                    imageVector = Icons.Default.Repeat,
+                    contentDescription = stringResource(R.string.music_repeat_selected),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .size(16.dp),
+                )
             }
             if (item.artist.isNotBlank()) {
                 IconButton(onClick = onBlockArtist, modifier = Modifier.size(30.dp)) {

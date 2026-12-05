@@ -804,4 +804,13 @@
     <string name="music_playlist_play_all">Play All</string>
     <string name="music_playlist_add_all">Queue All</string>
     <string name="music_playlist_loaded_tracks">%1$d track(s) loaded</string>
+    <string name="music_repeat_off_desc">Play queue once and stop</string>
+    <string name="music_repeat_all_desc">Loop entire queue</string>
+    <string name="music_repeat_one_desc">Loop current track</string>
+    <string name="music_repeat_selected">Specific Song(s)</string>
+    <string name="music_repeat_selected_desc">Pick 1 or more tracks to repeat</string>
+    <string name="music_repeat_selected_count">Repeating %1$d track(s)</string>
+    <string name="music_repeat_picker_title">Select Songs to Repeat</string>
+    <string name="music_repeat_picker_hint">Select 1 or more tracks. Playback will loop only the chosen tracks.</string>
+    <string name="music_repeat_picker_apply">Repeat (%1$d)</string>
 </resources>

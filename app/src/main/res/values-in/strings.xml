@@ -804,4 +804,13 @@
     <string name="music_playlist_play_all">Putar Semua</string>
     <string name="music_playlist_add_all">Antrekan</string>
     <string name="music_playlist_loaded_tracks">%1$d lagu dimuat</string>
+    <string name="music_repeat_off_desc">Putar sekali lalu berhenti</string>
+    <string name="music_repeat_all_desc">Ulangi seluruh antrean</string>
+    <string name="music_repeat_one_desc">Ulangi lagu yang sedang diputar</string>
+    <string name="music_repeat_selected">Pilih Lagu Tertentu…</string>
+    <string name="music_repeat_selected_desc">Tentukan 1 atau beberapa lagu untuk diulangi</string>
+    <string name="music_repeat_selected_count">Mengulangi %1$d lagu pilihan</string>
+    <string name="music_repeat_picker_title">Pilih Lagu untuk Diulangi</string>
+    <string name="music_repeat_picker_hint">Centang 1 atau beberapa lagu. Hanya lagu terpilih yang akan diputar berulang.</string>
+    <string name="music_repeat_picker_apply">Ulangi (%1$d)</string>
 </resources>

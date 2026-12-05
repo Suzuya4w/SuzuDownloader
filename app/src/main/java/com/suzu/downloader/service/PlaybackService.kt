@@ -62,13 +62,14 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 enum class AudioRepeatMode {
     OFF,
     ALL,
     ONE,
+    SELECTED,
 }
 
 data class AudioPlaybackState(
@@ -87,6 +88,7 @@ data class AudioPlaybackState(
     val infiniteRadioEnabled: Boolean = false,
     val isRefillingRadio: Boolean = false,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+    val repeatTargetIds: Set<String> = emptySet(),
 )
 
 /**
@@ -135,6 +137,9 @@ class PlaybackService : MediaSessionService() {
         private val _repeatMode = MutableStateFlow(AudioRepeatMode.OFF)
         val repeatMode: StateFlow<AudioRepeatMode> = _repeatMode.asStateFlow()
 
+        private val _repeatTargetIds = MutableStateFlow<Set<String>>(emptySet())
+        val repeatTargetIds: StateFlow<Set<String>> = _repeatTargetIds.asStateFlow()
+
         const val SPECTRUM_BAND_COUNT = 24
 
         private val _spectrumBands = MutableStateFlow(List(SPECTRUM_BAND_COUNT) { 0f })
@@ -170,8 +175,19 @@ class PlaybackService : MediaSessionService() {
         ) {
             if (items.isEmpty()) return
             val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+            if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+                val validIds = items.map { it.id }.toSet()
+                val kept = _repeatTargetIds.value.intersect(validIds)
+                if (kept.isEmpty()) {
+                    _repeatTargetIds.value = emptySet()
+                    _repeatMode.value = AudioRepeatMode.OFF
+                } else {
+                    _repeatTargetIds.value = kept
+                }
+            }
             _audioQueue.value = items
             _currentQueueIndex.value = safeIdx
+            syncExoRepeatMode(activePlayer)
             dispatchPlayQueueIndex(context, safeIdx)
         }
 
@@ -259,19 +275,56 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             _currentQueueIndex.value = index
+            syncExoRepeatMode(activePlayer)
             dispatchPlayQueueIndex(context, index)
+        }
+
+        private fun findNextSelectedQueueIndex(
+            queue: List<AudioQueueItem>,
+            currentIdx: Int,
+            targetIds: Set<String>,
+        ): Int? {
+            if (queue.isEmpty() || targetIds.isEmpty()) return null
+            for (offset in 1..queue.size) {
+                val cand = (currentIdx + offset) % queue.size
+                if (queue[cand].id in targetIds) return cand
+            }
+            return null
+        }
+
+        private fun findPrevSelectedQueueIndex(
+            queue: List<AudioQueueItem>,
+            currentIdx: Int,
+            targetIds: Set<String>,
+        ): Int? {
+            if (queue.isEmpty() || targetIds.isEmpty()) return null
+            for (offset in 1..queue.size) {
+                val cand = ((currentIdx - offset) % queue.size + queue.size) % queue.size
+                if (queue[cand].id in targetIds) return cand
+            }
+            return null
         }
 
         fun skipToNext(context: Context): Boolean {
             val queue = _audioQueue.value
             if (queue.isEmpty()) return false
-            val nextIdx = _currentQueueIndex.value + 1
-            val targetIdx = when {
-                nextIdx in queue.indices -> nextIdx
-                _repeatMode.value == AudioRepeatMode.ALL -> 0
-                else -> return false
+            val currentIdx = _currentQueueIndex.value
+            val targetIdx = if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+                val selectedNext = findNextSelectedQueueIndex(queue, currentIdx, _repeatTargetIds.value)
+                selectedNext ?: run {
+                    val nextIdx = currentIdx + 1
+                    if (nextIdx in queue.indices) nextIdx else return false
+                }
+            } else {
+                val nextIdx = currentIdx + 1
+                when {
+                    nextIdx in queue.indices -> nextIdx
+                    _repeatMode.value == AudioRepeatMode.ALL -> 0
+                    else -> return false
+                }
             }
             _currentQueueIndex.value = targetIdx
+            syncExoRepeatMode(activePlayer)
             dispatchPlayQueueIndex(context, targetIdx)
             return true
         }
@@ -284,13 +337,23 @@ class PlaybackService : MediaSessionService() {
             }
             val queue = _audioQueue.value
             if (queue.isEmpty()) return false
-            val prevIdx = _currentQueueIndex.value - 1
-            val targetIdx = when {
-                prevIdx in queue.indices -> prevIdx
-                _repeatMode.value == AudioRepeatMode.ALL -> queue.lastIndex
-                else -> return false
+            val currentIdx = _currentQueueIndex.value
+            val targetIdx = if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+                val selectedPrev = findPrevSelectedQueueIndex(queue, currentIdx, _repeatTargetIds.value)
+                selectedPrev ?: run {
+                    val prevIdx = currentIdx - 1
+                    if (prevIdx in queue.indices) prevIdx else return false
+                }
+            } else {
+                val prevIdx = currentIdx - 1
+                when {
+                    prevIdx in queue.indices -> prevIdx
+                    _repeatMode.value == AudioRepeatMode.ALL -> queue.lastIndex
+                    else -> return false
+                }
             }
             _currentQueueIndex.value = targetIdx
+            syncExoRepeatMode(activePlayer)
             dispatchPlayQueueIndex(context, targetIdx)
             return true
         }
@@ -298,6 +361,7 @@ class PlaybackService : MediaSessionService() {
         fun removeQueueItem(context: Context, index: Int) {
             val queue = _audioQueue.value
             if (index !in queue.indices) return
+            val removedId = queue[index].id
             val currentIdx = _currentQueueIndex.value
             val mutable = queue.toMutableList()
             mutable.removeAt(index)
@@ -307,18 +371,31 @@ class PlaybackService : MediaSessionService() {
                 stopPlayback(context)
                 return
             }
+            if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+                val updatedTargets = _repeatTargetIds.value - removedId
+                _repeatTargetIds.value = updatedTargets
+                if (updatedTargets.none { id -> mutable.any { it.id == id } }) {
+                    _repeatTargetIds.value = emptySet()
+                    _repeatMode.value = AudioRepeatMode.OFF
+                }
+            }
             _audioQueue.value = mutable
             when {
                 index < currentIdx -> {
                     _currentQueueIndex.value = currentIdx - 1
+                    syncExoRepeatMode(activePlayer)
                     refreshQueueStateMetadata()
                 }
                 index == currentIdx -> {
                     val nextIdx = currentIdx.coerceIn(0, mutable.lastIndex)
                     _currentQueueIndex.value = nextIdx
+                    syncExoRepeatMode(activePlayer)
                     dispatchPlayQueueIndex(context, nextIdx)
                 }
-                else -> refreshQueueStateMetadata()
+                else -> {
+                    syncExoRepeatMode(activePlayer)
+                    refreshQueueStateMetadata()
+                }
             }
         }
 
@@ -356,21 +433,72 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        fun setRepeatMode(mode: AudioRepeatMode) {
-            _repeatMode.value = mode
-            activePlayer?.repeatMode = if (mode == AudioRepeatMode.ONE) {
+        private fun syncExoRepeatMode(player: ExoPlayer?) {
+            val mode = _repeatMode.value
+            val queue = _audioQueue.value
+            val targetIds = _repeatTargetIds.value
+            val currentId = queue.getOrNull(_currentQueueIndex.value)?.id
+            val isSingleSelectedActive = mode == AudioRepeatMode.SELECTED &&
+                queue.count { it.id in targetIds } == 1 &&
+                currentId != null &&
+                currentId in targetIds
+            player?.repeatMode = if (mode == AudioRepeatMode.ONE || isSingleSelectedActive) {
                 Player.REPEAT_MODE_ONE
             } else {
                 Player.REPEAT_MODE_OFF
             }
-            if (mode == AudioRepeatMode.ONE) {
+        }
+
+        fun setRepeatMode(mode: AudioRepeatMode) {
+            if (mode != AudioRepeatMode.SELECTED) {
+                _repeatTargetIds.value = emptySet()
+            }
+            _repeatMode.value = mode
+            syncExoRepeatMode(activePlayer)
+            if (mode == AudioRepeatMode.ONE || mode == AudioRepeatMode.SELECTED) {
                 activeInstance?.refillJob?.cancel()
             } else {
                 activeInstance?.triggerInfiniteRadioRefillIfNeeded()
             }
             _playbackState.value = _playbackState.value.copy(
                 repeatMode = mode,
-                isRefillingRadio = if (mode == AudioRepeatMode.ONE) false else _playbackState.value.isRefillingRadio,
+                repeatTargetIds = _repeatTargetIds.value,
+                isRefillingRadio = if (mode == AudioRepeatMode.ONE || mode == AudioRepeatMode.SELECTED) {
+                    false
+                } else {
+                    _playbackState.value.isRefillingRadio
+                },
+            )
+            refreshQueueStateMetadata()
+        }
+
+        fun setRepeatSelectedTracks(context: Context, targetIds: Set<String>) {
+            val queue = _audioQueue.value
+            val validIds = queue.map { it.id }.filter { it in targetIds }.toSet()
+            if (validIds.isEmpty()) {
+                setRepeatMode(AudioRepeatMode.OFF)
+                return
+            }
+            _repeatTargetIds.value = validIds
+            _repeatMode.value = AudioRepeatMode.SELECTED
+            activeInstance?.refillJob?.cancel()
+
+            val currentIdx = _currentQueueIndex.value
+            val currentId = queue.getOrNull(currentIdx)?.id
+            if (currentId == null || currentId !in validIds) {
+                val firstTargetIdx = queue.indexOfFirst { it.id in validIds }
+                if (firstTargetIdx >= 0) {
+                    _currentQueueIndex.value = firstTargetIdx
+                    syncExoRepeatMode(activePlayer)
+                    dispatchPlayQueueIndex(context, firstTargetIdx)
+                    return
+                }
+            }
+            syncExoRepeatMode(activePlayer)
+            _playbackState.value = _playbackState.value.copy(
+                repeatMode = AudioRepeatMode.SELECTED,
+                repeatTargetIds = validIds,
+                isRefillingRadio = false,
             )
             refreshQueueStateMetadata()
         }
@@ -382,7 +510,7 @@ class PlaybackService : MediaSessionService() {
                 when (_repeatMode.value) {
                     AudioRepeatMode.OFF -> AudioRepeatMode.ALL
                     AudioRepeatMode.ALL -> AudioRepeatMode.ONE
-                    AudioRepeatMode.ONE -> AudioRepeatMode.OFF
+                    AudioRepeatMode.ONE, AudioRepeatMode.SELECTED -> AudioRepeatMode.OFF
                 }
             }
             setRepeatMode(next)
@@ -457,9 +585,14 @@ class PlaybackService : MediaSessionService() {
         fun stopPlayback(context: Context) {
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
+            _repeatTargetIds.value = emptySet()
+            if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+                _repeatMode.value = AudioRepeatMode.OFF
+            }
             _playbackState.value = AudioPlaybackState(
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 repeatMode = _repeatMode.value,
+                repeatTargetIds = emptySet(),
             )
             val intent = Intent(context, PlaybackService::class.java).apply {
                 action = ACTION_STOP_AUDIO
@@ -494,16 +627,19 @@ class PlaybackService : MediaSessionService() {
             val cur = _playbackState.value
             if (!inQueue) return
             val repeatMode = _repeatMode.value
+            val targetIds = _repeatTargetIds.value
             val repeatAll = repeatMode == AudioRepeatMode.ALL
+            val repeatSelected = repeatMode == AudioRepeatMode.SELECTED && queue.any { it.id in targetIds }
             _playbackState.value = cur.copy(
                 isQueueMode = true,
                 currentIndex = idx,
                 queueSize = queue.size,
-                hasNext = idx < queue.lastIndex || repeatAll,
-                hasPrevious = idx > 0 || repeatAll,
+                hasNext = idx < queue.lastIndex || repeatAll || repeatSelected,
+                hasPrevious = idx > 0 || repeatAll || repeatSelected,
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 isRefillingRadio = activeInstance?.refillJob?.isActive == true,
                 repeatMode = repeatMode,
+                repeatTargetIds = targetIds,
             )
         }
     }
@@ -556,11 +692,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
-                repeatMode = if (_repeatMode.value == AudioRepeatMode.ONE) {
-                    Player.REPEAT_MODE_ONE
-                } else {
-                    Player.REPEAT_MODE_OFF
-                }
+                syncExoRepeatMode(this)
             }
 
         player.addListener(
@@ -655,13 +787,30 @@ class PlaybackService : MediaSessionService() {
     private fun advanceQueueOnEnded(wrapAround: Boolean = _repeatMode.value == AudioRepeatMode.ALL): Boolean {
         val queue = _audioQueue.value
         if (queue.isEmpty()) return false
-        val nextIdx = _currentQueueIndex.value + 1
-        val targetIdx = when {
-            nextIdx in queue.indices -> nextIdx
-            wrapAround -> 0
-            else -> return false
+        val currentIdx = _currentQueueIndex.value
+        val targetIdx = if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+            val selectedNext = findNextSelectedQueueIndex(queue, currentIdx, _repeatTargetIds.value)
+            selectedNext ?: run {
+                val nextIdx = currentIdx + 1
+                if (nextIdx in queue.indices) nextIdx else return false
+            }
+        } else {
+            val nextIdx = currentIdx + 1
+            when {
+                nextIdx in queue.indices -> nextIdx
+                wrapAround -> 0
+                else -> return false
+            }
+        }
+        if (targetIdx == currentIdx) {
+            exoPlayer?.let {
+                it.seekTo(0L)
+                it.play()
+                return true
+            }
         }
         _currentQueueIndex.value = targetIdx
+        syncExoRepeatMode(exoPlayer)
         playQueueIndexInternal(targetIdx)
         return true
     }
@@ -675,10 +824,12 @@ class PlaybackService : MediaSessionService() {
         val state = player.playbackState
         val item = player.currentMediaItem
         val repeatMode = _repeatMode.value
+        val targetIds = _repeatTargetIds.value
         if (!resolving && (state == Player.STATE_IDLE || item == null) && !inQueue) {
             _playbackState.value = AudioPlaybackState(
                 infiniteRadioEnabled = _infiniteRadioEnabled.value,
                 repeatMode = repeatMode,
+                repeatTargetIds = targetIds,
             )
             return
         }
@@ -694,6 +845,7 @@ class PlaybackService : MediaSessionService() {
         val thumbnailUrl = queueItem?.thumbnailUrl?.takeIf { it.isNotBlank() }
             ?: item?.mediaMetadata?.artworkUri?.toString()?.takeIf { it.isNotBlank() }
         val repeatAll = repeatMode == AudioRepeatMode.ALL
+        val repeatSelected = repeatMode == AudioRepeatMode.SELECTED && queue.any { it.id in targetIds }
 
         _playbackState.value = AudioPlaybackState(
             isActive = true,
@@ -705,12 +857,13 @@ class PlaybackService : MediaSessionService() {
             isQueueMode = inQueue,
             currentIndex = if (inQueue) idx else -1,
             queueSize = if (inQueue) queue.size else 0,
-            hasNext = inQueue && (idx < queue.lastIndex || repeatAll),
-            hasPrevious = inQueue && (idx > 0 || repeatAll),
+            hasNext = inQueue && (idx < queue.lastIndex || repeatAll || repeatSelected),
+            hasPrevious = inQueue && (idx > 0 || repeatAll || repeatSelected),
             isResolvingTrack = resolving,
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
             isRefillingRadio = refillJob?.isActive == true,
             repeatMode = repeatMode,
+            repeatTargetIds = targetIds,
         )
     }
 
@@ -941,7 +1094,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun maybeRefillInfiniteRadio(currentIndex: Int) {
-        if (!_infiniteRadioEnabled.value || _repeatMode.value == AudioRepeatMode.ONE) return
+        if (!_infiniteRadioEnabled.value ||
+            _repeatMode.value == AudioRepeatMode.ONE ||
+            _repeatMode.value == AudioRepeatMode.SELECTED
+        ) return
         val queue = _audioQueue.value
         val remaining = queue.lastIndex - currentIndex
         if (remaining > 2 || refillJob?.isActive == true || queue.isEmpty()) return
@@ -1040,9 +1196,14 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         _audioQueue.value = emptyList()
         _currentQueueIndex.value = -1
+        _repeatTargetIds.value = emptySet()
+        if (_repeatMode.value == AudioRepeatMode.SELECTED) {
+            _repeatMode.value = AudioRepeatMode.OFF
+        }
         _playbackState.value = AudioPlaybackState(
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
             repeatMode = _repeatMode.value,
+            repeatTargetIds = emptySet(),
         )
         _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         exoPlayer?.stop()
@@ -1243,7 +1404,8 @@ private class SpectrumAudioBufferSink(
     private val windowed = FloatArray(FFT_WINDOW)
     private var ringPos: Int = 0
     private var ringFilled: Int = 0
-    private var adaptivePeak: Float = 0.30f
+    private var adaptivePeak: Float = 0.28f
+    private var bassBaseline: Float = 0.08f
 
     private var coeffSampleRate: Int = -1
     private val goertzelCoeffs = FloatArray(BAND_COUNT)
@@ -1273,7 +1435,8 @@ private class SpectrumAudioBufferSink(
         }
         ringPos = 0
         ringFilled = 0
-        adaptivePeak = 0.30f
+        adaptivePeak = 0.28f
+        bassBaseline = 0.08f
         monoRing.fill(0f)
         smoothed.fill(0f)
     }
@@ -1339,20 +1502,27 @@ private class SpectrumAudioBufferSink(
             if (mag > frameMax) frameMax = mag
         }
 
-        // Pelacakan puncak adaptif supaya lagu pelan maupun keras tetap berayun penuh
+        // Deteksi dentuman bass / kick drum instan agar spectrum melonjak kuat saat beat jatuh
+        val lowMean = (weighted[0] + weighted[1] + weighted[2] + weighted[3] + weighted[4]) / 5f
+        bassBaseline = maxOf(0.04f, bassBaseline * 0.91f + lowMean * 0.09f)
+        val kickRatio = (lowMean / bassBaseline) - 1.08f
+        val kickSurge = if (kickRatio > 0f) (kickRatio * 0.85f).coerceIn(0f, 0.44f) else 0f
+
+        // Peak tracking lebih lambat & kurva ekspansi power agar hentakan terlihat kontras (tidak rata datar)
         adaptivePeak = maxOf(
-            0.22f,
-            frameMax * 0.22f + adaptivePeak * 0.78f,
+            0.20f,
+            frameMax * 0.10f + adaptivePeak * 0.896f,
         )
-        val logDenom = ln(1.0 + 1.45 * 4.2).toFloat()
 
         val out = ArrayList<Float>(BAND_COUNT)
         for (b in 0 until BAND_COUNT) {
-            val rel = (weighted[b] / adaptivePeak).coerceIn(0f, 1.45f)
-            val shaped = (ln(1.0 + rel * 4.2).toFloat() / logDenom)
-                .let { if (it < 0.04f) 0f else it }
+            val rel = (weighted[b] / adaptivePeak).coerceIn(0f, 1.35f)
+            val expanded = (rel / 1.15f).coerceIn(0f, 1f).pow(1.26f)
+            val bassBoost = if (b <= 7) kickSurge * (1f - b / 8f) else 0f
+            val shaped = (expanded + bassBoost)
+                .let { if (it < 0.03f) 0f else it }
                 .coerceIn(0f, 1f)
-            val alpha = if (shaped > smoothed[b]) 0.74f else 0.28f
+            val alpha = if (shaped > smoothed[b]) 0.90f else 0.30f
             smoothed[b] = (smoothed[b] * (1f - alpha) + shaped * alpha).coerceIn(0f, 1f)
             out.add(smoothed[b])
         }
@@ -1363,22 +1533,23 @@ private class SpectrumAudioBufferSink(
         const val BAND_COUNT = PlaybackService.SPECTRUM_BAND_COUNT
         const val FFT_WINDOW = 512
         const val EMIT_INTERVAL_MS = 33L
+        // Fokus di 50 Hz - 9.8 kHz (area energi musik rock/pop/EDM paling padat) agar semua bar aktif
         val BAND_FREQS = floatArrayOf(
-            55f, 75f, 100f, 130f,
-            170f, 220f, 290f, 380f,
-            490f, 630f, 810f, 1050f,
-            1350f, 1750f, 2250f, 2900f,
-            3700f, 4700f, 5900f, 7300f,
-            8800f, 10400f, 12000f, 14000f,
+            50f, 68f, 90f, 118f,
+            152f, 195f, 248f, 315f,
+            400f, 510f, 650f, 830f,
+            1060f, 1360f, 1740f, 2220f,
+            2820f, 3550f, 4450f, 5500f,
+            6650f, 7800f, 8850f, 9800f,
         )
-        // Kompensasi peluruhan spektral musik alami (~3-5 dB/oktaf) agar mid-treble ikut aktif
+        // Kompensasi treble-tilt agar vokal, gitar, snare & cymbal di tengah-kanan ikut naik tajam
         val BAND_GAINS = floatArrayOf(
-            0.90f, 0.95f, 1.00f, 1.08f,
-            1.18f, 1.30f, 1.45f, 1.62f,
-            1.80f, 2.00f, 2.22f, 2.45f,
-            2.70f, 2.95f, 3.20f, 3.45f,
-            3.70f, 3.95f, 4.15f, 4.35f,
-            4.55f, 4.75f, 4.95f, 5.15f,
+            0.92f, 0.98f, 1.05f, 1.14f,
+            1.25f, 1.38f, 1.54f, 1.72f,
+            1.92f, 2.15f, 2.40f, 2.66f,
+            2.94f, 3.22f, 3.50f, 3.78f,
+            4.05f, 4.30f, 4.55f, 4.78f,
+            5.00f, 5.20f, 5.40f, 5.60f,
         )
     }
 }
