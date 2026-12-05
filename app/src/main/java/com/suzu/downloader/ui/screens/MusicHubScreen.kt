@@ -24,12 +24,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -139,6 +141,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -155,6 +158,7 @@ import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MusicSearchResult
 import com.suzu.downloader.data.model.SavedMusicPlaylist
+import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
 import com.suzu.downloader.data.preferences.MusicPlayerStyle
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
@@ -196,6 +200,7 @@ fun MusicHubScreen(
     onNavigateBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
@@ -347,13 +352,14 @@ fun MusicHubScreen(
                         searchResults = expanded.entries.mapIndexedNotNull { idx, entry ->
                             val videoId = YouTubeScraper.extractVideoId(entry.url) ?: "pl_$idx"
                             val artist = entry.uploader?.removeSuffix(" - Topic")?.trim().orEmpty()
+                            val cleanTitle = stripLeadingArtistFromTitle(artist, entry.title)
                             val localHit = radioEngine.findLocalHistoryMatchByUrl(entry.url, localEntities)
                                 ?: if (artist.isNotBlank()) {
-                                    radioEngine.findLocalHistoryMatch(artist, entry.title, localEntities)
+                                    radioEngine.findLocalHistoryMatch(artist, cleanTitle, localEntities)
                                 } else null
                             MusicSearchResult(
                                 videoId = videoId,
-                                title = entry.title,
+                                title = cleanTitle,
                                 artist = artist,
                                 durationSec = entry.durationSeconds.takeIf { it > 0L }?.toInt(),
                                 thumbnailUrl = entry.thumbnailUrl ?: localHit?.thumbnailUri,
@@ -1057,6 +1063,101 @@ fun MusicHubScreen(
                         val settlingOffsetY = remember { Animatable(0f) }
                         val canReorder = audioQueue.size > 1
 
+                        fun evaluateDragSwaps(key: String) {
+                            repeat(4) {
+                                val visibleItems = upNextListState.layoutInfo.visibleItemsInfo
+                                val currentInfo = visibleItems.firstOrNull { it.key == key } ?: return
+                                val currentIdx = currentInfo.index
+                                val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                                val targetInfo = if (draggingOffsetY > 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx + 1 &&
+                                            draggedCenterY > info.offset + info.size / 2f
+                                    }
+                                } else if (draggingOffsetY < 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx - 1 &&
+                                            draggedCenterY < info.offset + info.size / 2f
+                                    }
+                                } else null
+
+                                if (targetInfo == null) return
+                                val targetIdx = targetInfo.index
+                                val stepDelta = if (targetIdx > currentIdx) {
+                                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                } else {
+                                    targetInfo.offset - currentInfo.offset
+                                }
+                                val anchorIdx = upNextListState.firstVisibleItemIndex
+                                val anchorOffset = upNextListState.firstVisibleItemScrollOffset
+                                if (PlaybackService.moveQueueItem(currentIdx, targetIdx)) {
+                                    if (currentIdx == anchorIdx || targetIdx == anchorIdx) {
+                                        upNextListState.requestScrollToItem(anchorIdx, anchorOffset)
+                                    }
+                                    draggingOffsetY -= stepDelta
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else {
+                                    return
+                                }
+                            }
+                        }
+
+                        // Auto-focus: gulir otomatis mengikuti lagu yang sedang diputar saat berganti/masuk tab Up Next
+                        LaunchedEffect(currentQueueIndex, selectedTab) {
+                            if (selectedTab != 1 ||
+                                currentQueueIndex !in audioQueue.indices ||
+                                draggedItemKey != null ||
+                                settlingItemKey != null
+                            ) {
+                                return@LaunchedEffect
+                            }
+                            val layoutInfo = upNextListState.layoutInfo
+                            val activeItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentQueueIndex }
+                            val isComfortablyVisible = activeItem != null &&
+                                activeItem.offset >= layoutInfo.viewportStartOffset &&
+                                (activeItem.offset + activeItem.size) <= layoutInfo.viewportEndOffset - activeItem.size * 0.25f
+                            if (!isComfortablyVisible || layoutInfo.visibleItemsInfo.isEmpty()) {
+                                upNextListState.animateScrollToItem((currentQueueIndex - 1).coerceAtLeast(0))
+                            }
+                        }
+
+                        // Auto-scroll ke atas/bawah saat item sedang di-drag ke tepi viewport
+                        LaunchedEffect(draggedItemKey) {
+                            val key = draggedItemKey ?: return@LaunchedEffect
+                            val edgeZonePx = with(density) { 58.dp.toPx() }
+                            val maxStepPx = with(density) { 14.dp.toPx() }
+                            while (draggedItemKey == key) {
+                                val layoutInfo = upNextListState.layoutInfo
+                                val currentInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                                if (currentInfo != null) {
+                                    val dragTop = currentInfo.offset + draggingOffsetY
+                                    val dragBottom = dragTop + currentInfo.size
+                                    val topTrigger = layoutInfo.viewportStartOffset + edgeZonePx
+                                    val bottomTrigger = layoutInfo.viewportEndOffset - edgeZonePx
+                                    val desiredScroll = when {
+                                        dragBottom > bottomTrigger && upNextListState.canScrollForward -> {
+                                            val ratio = ((dragBottom - bottomTrigger) / edgeZonePx).coerceIn(0.18f, 1.5f)
+                                            maxStepPx * ratio
+                                        }
+                                        dragTop < topTrigger && upNextListState.canScrollBackward -> {
+                                            val ratio = ((topTrigger - dragTop) / edgeZonePx).coerceIn(0.18f, 1.5f)
+                                            -maxStepPx * ratio
+                                        }
+                                        else -> 0f
+                                    }
+                                    if (abs(desiredScroll) > 0.5f) {
+                                        val scrolled = upNextListState.scrollBy(desiredScroll)
+                                        if (abs(scrolled) > 0.1f) {
+                                            draggingOffsetY += scrolled
+                                            evaluateDragSwaps(key)
+                                        }
+                                    }
+                                }
+                                delay(16L)
+                            }
+                        }
+
                         fun finishDrag(key: String) {
                             if (draggedItemKey != key) return
                             val releaseOffset = draggingOffsetY
@@ -1091,8 +1192,9 @@ fun MusicHubScreen(
                                 val isCurrent = idx == currentQueueIndex
                                 val isDragging = draggedItemKey == item.id
                                 val isSettling = settlingItemKey == item.id
+                                val isDimmedByOtherDrag = draggedItemKey != null && !isDragging
                                 val dragScale by animateFloatAsState(
-                                    targetValue = if (isDragging) 1.025f else 1f,
+                                    targetValue = if (isDragging) 1.03f else 1f,
                                     animationSpec = spring(
                                         dampingRatio = Spring.DampingRatioLowBouncy,
                                         stiffness = Spring.StiffnessMedium,
@@ -1100,47 +1202,19 @@ fun MusicHubScreen(
                                     label = "up_next_drag_scale",
                                 )
                                 val dragElevation by animateDpAsState(
-                                    targetValue = if (isDragging) 8.dp else 0.dp,
+                                    targetValue = if (isDragging) 12.dp else 0.dp,
                                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                     label = "up_next_drag_elevation",
+                                )
+                                val rowFocusAlpha by animateFloatAsState(
+                                    targetValue = if (isDimmedByOtherDrag) 0.56f else 1f,
+                                    animationSpec = tween(durationMillis = 160),
+                                    label = "up_next_drag_focus_alpha",
                                 )
 
                                 fun handleVerticalDragStep(dragAmount: Float) {
                                     draggingOffsetY += dragAmount
-                                    val visibleItems = upNextListState.layoutInfo.visibleItemsInfo
-                                    val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
-                                    val currentIdx = currentInfo.index
-                                    val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
-
-                                    val targetInfo = if (draggingOffsetY > 0f) {
-                                        visibleItems.firstOrNull { info ->
-                                            info.index == currentIdx + 1 &&
-                                                draggedCenterY > info.offset + info.size / 2f
-                                        }
-                                    } else if (draggingOffsetY < 0f) {
-                                        visibleItems.firstOrNull { info ->
-                                            info.index == currentIdx - 1 &&
-                                                draggedCenterY < info.offset + info.size / 2f
-                                        }
-                                    } else null
-
-                                    if (targetInfo != null) {
-                                        val targetIdx = targetInfo.index
-                                        val stepDelta = if (targetIdx > currentIdx) {
-                                            (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
-                                        } else {
-                                            targetInfo.offset - currentInfo.offset
-                                        }
-                                        val anchorIdx = upNextListState.firstVisibleItemIndex
-                                        val anchorOffset = upNextListState.firstVisibleItemScrollOffset
-                                        if (PlaybackService.moveQueueItem(currentIdx, targetIdx)) {
-                                            if (currentIdx == anchorIdx || targetIdx == anchorIdx) {
-                                                upNextListState.requestScrollToItem(anchorIdx, anchorOffset)
-                                            }
-                                            draggingOffsetY -= stepDelta
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
+                                    evaluateDragSwaps(item.id)
                                 }
 
                                 val dragHandleModifier = if (canReorder) {
@@ -1222,13 +1296,16 @@ fun MusicHubScreen(
                                 }
 
                                 Box(
-                                    modifier = itemContainerModifier.then(longPressDragModifier),
+                                    modifier = itemContainerModifier
+                                        .graphicsLayer { alpha = rowFocusAlpha }
+                                        .then(longPressDragModifier),
                                 ) {
                                     UpNextQueueRow(
                                         index = idx,
                                         item = item,
                                         isCurrent = isCurrent,
                                         isPlaying = isCurrent && playbackState.isPlaying,
+                                        isBeingDragged = isDragging,
                                         animatedBorderEnabled = animatedBorderEnabled,
                                         shadowElevation = dragElevation,
                                         showDragHandle = canReorder,
@@ -2049,7 +2126,7 @@ private fun SpotlightNowPlayingCard(
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -2128,8 +2205,8 @@ private fun DiscCaseNowPlayingCard(
     val shape = RoundedCornerShape(22.dp)
     val caseSize = if (isModalFocus) 148.dp else 96.dp
     val caseWidth = caseSize * 1.145f
-    val discSize = caseSize * 0.875f
-    val discOffsetX = caseWidth * 0.043f
+    val discSize = caseSize * 0.860f
+    val discOffsetX = caseWidth * 0.0339f
 
     Surface(
         shape = shape,
@@ -2186,7 +2263,7 @@ private fun DiscCaseNowPlayingCard(
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -2224,7 +2301,7 @@ private fun DiscCaseNowPlayingCard(
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -2318,10 +2395,10 @@ private fun JewelCaseDiscGraphic(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
             )
-            // Center spindle cutout
+            // Center spindle cutout aligned inside rosette ring
             Box(
                 modifier = Modifier
-                    .size(discSize * 0.14f)
+                    .size(discSize * 0.132f)
                     .clip(CircleShape)
                     .background(Color(0xFF14171F)),
             )
@@ -2433,7 +2510,7 @@ private fun CompactNowPlayingCard(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
                         )
                         Text(
                             text = formatPlaybackSubtitle(state),
@@ -2695,6 +2772,7 @@ private fun UpNextQueueRow(
     item: AudioQueueItem,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    isBeingDragged: Boolean,
     animatedBorderEnabled: Boolean,
     shadowElevation: Dp,
     showDragHandle: Boolean,
@@ -2749,14 +2827,16 @@ private fun UpNextQueueRow(
     Surface(
         shape = RoundedCornerShape(12.dp),
         shadowElevation = shadowElevation,
-        color = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+        color = when {
+            isBeingDragged -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = if (isCurrent && !animatedBorderEnabled) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-        } else null,
+        border = when {
+            isBeingDragged -> BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
+            isCurrent && !animatedBorderEnabled -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+            else -> null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .then(animatedBorderModifier)
@@ -2820,9 +2900,14 @@ private fun UpNextQueueRow(
                 Text(
                     text = item.displayTitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (isCurrent || isBeingDragged) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = if (isCurrent || isBeingDragged) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = if (isCurrent || isBeingDragged) {
+                        Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                    } else {
+                        Modifier
+                    },
                 )
                 val durStr = item.durationSec?.let { DownloadFormatUtils.formatDuration(it * 1000L) }.orEmpty()
                 val meta = listOfNotNull(

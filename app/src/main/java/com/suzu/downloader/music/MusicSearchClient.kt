@@ -1,6 +1,7 @@
 package com.suzu.downloader.music
 
 import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.network.NewPipeDownloader
 import kotlinx.coroutines.Dispatchers
@@ -212,7 +213,7 @@ class MusicSearchClient(
                     if (title.isNotBlank()) {
                         return@withContext MusicSearchResult(
                             videoId = videoId,
-                            title = title,
+                            title = stripLeadingArtistFromTitle(author, title),
                             artist = author,
                             thumbnailUrl = thumb,
                             watchUrl = canonicalUrl,
@@ -332,11 +333,12 @@ class MusicSearchClient(
             if (songsOnly && SmartRadioEngine.isJunkVersion(itemTitle, query)) continue
 
             val cleanArtist = uploader.removeSuffix(" - Topic").trim()
+            val cleanTitle = stripLeadingArtistFromTitle(cleanArtist, itemTitle)
             val dur = item.duration.takeIf { it > 0L }?.toInt()
             out.add(
                 MusicSearchResult(
                     videoId = videoId,
-                    title = itemTitle,
+                    title = cleanTitle,
                     artist = cleanArtist,
                     durationSec = dur,
                     thumbnailUrl = item.thumbnails?.lastOrNull()?.url ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",

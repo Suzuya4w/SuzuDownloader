@@ -1,8 +1,10 @@
 package com.suzu.downloader.music
 
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSeed
 import com.suzu.downloader.data.model.RadioCandidateTrack
+import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
 import com.suzu.downloader.scraper.YouTubeScraper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -191,5 +193,22 @@ class SmartRadioEngineTest {
         assertEquals("Another Track", items[1].title)
         assertEquals("Some Artist", items[1].artist)
         assertEquals("YouTube Playlist", items[1].reasonLabel)
+    }
+
+    @Test
+    fun displayTitle_avoidsDuplicatingArtistPrefix() {
+        assertEquals(
+            "DArkSide (Lyric Video)",
+            stripLeadingArtistFromTitle(
+                artist = "Bring Me The Horizon",
+                title = "Bring Me The Horizon - DArkSide (Lyric Video)",
+            ),
+        )
+        val item = AudioQueueItem(
+            title = "Bring Me The Horizon - DArkSide (Lyric Video)",
+            artist = "Bring Me The Horizon",
+            sourceUrl = "https://www.youtube.com/watch?v=123",
+        )
+        assertEquals("Bring Me The Horizon - DArkSide (Lyric Video)", item.displayTitle)
     }
 }

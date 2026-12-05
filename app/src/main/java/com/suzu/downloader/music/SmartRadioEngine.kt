@@ -4,6 +4,7 @@ import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSeed
 import com.suzu.downloader.data.model.RadioCandidateTrack
+import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.scraper.YouTubeScraper
 import kotlinx.coroutines.Dispatchers
@@ -407,12 +408,13 @@ class SmartRadioEngine(
                         for (entry in expanded.entries) {
                             val localByUrl = findLocalHistoryMatchByUrl(entry.url, localHistory)
                             val uploader = entry.uploader?.removeSuffix(" - Topic")?.trim().orEmpty()
+                            val cleanTitle = stripLeadingArtistFromTitle(uploader, entry.title)
                             val localHit = localByUrl ?: if (uploader.isNotBlank()) {
-                                findLocalHistoryMatch(uploader, entry.title, localHistory)
+                                findLocalHistoryMatch(uploader, cleanTitle, localHistory)
                             } else null
                             out.add(
                                 AudioQueueItem(
-                                    title = entry.title,
+                                    title = cleanTitle,
                                     artist = uploader,
                                     sourceUrl = entry.url,
                                     localUri = localHit?.mediaUri,
@@ -432,10 +434,12 @@ class SmartRadioEngine(
                     findLocalHistoryMatch(meta.artist, meta.title, localHistory)
                 } else null
                 val localHit = localByUrl ?: localByTitle
+                val metaArtist = meta?.artist.orEmpty()
+                val metaTitle = meta?.title?.let { stripLeadingArtistFromTitle(metaArtist, it) } ?: query
                 out.add(
                     AudioQueueItem(
-                        title = meta?.title ?: query,
-                        artist = meta?.artist.orEmpty(),
+                        title = metaTitle,
+                        artist = metaArtist,
                         sourceUrl = meta?.watchUrl ?: query,
                         localUri = localHit?.mediaUri,
                         thumbnailUrl = meta?.thumbnailUrl ?: localHit?.thumbnailUri,

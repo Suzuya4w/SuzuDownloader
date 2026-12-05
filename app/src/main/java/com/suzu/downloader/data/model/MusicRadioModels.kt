@@ -2,6 +2,30 @@ package com.suzu.downloader.data.model
 
 import java.util.UUID
 
+fun stripLeadingArtistFromTitle(artist: String, title: String): String {
+    val cleanTitle = title.trim()
+    val cleanArtist = artist.trim()
+    if (cleanArtist.isBlank() || cleanTitle.isBlank()) return cleanTitle
+    val prefixRegex = Regex(
+        "^${Regex.escape(cleanArtist)}\\s*[-–—:|/]\\s*(.+)$",
+        RegexOption.IGNORE_CASE,
+    )
+    return prefixRegex.find(cleanTitle)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        ?: cleanTitle
+}
+
+fun formatUniqueTrackDisplayTitle(artist: String, title: String): String {
+    val cleanTitle = title.trim()
+    val cleanArtist = artist.trim()
+    if (cleanArtist.isBlank()) return cleanTitle
+    if (cleanTitle.isBlank()) return cleanArtist
+    val alreadyHasArtist = Regex(
+        "^${Regex.escape(cleanArtist)}(?:\\s*[-–—:|/]|\\s*$)",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(cleanTitle)
+    return if (alreadyHasArtist) cleanTitle else "$cleanArtist - $cleanTitle"
+}
+
 /**
  * Hasil pencarian lagu dari YouTube Music / koleksi lokal.
  */
@@ -16,7 +40,7 @@ data class MusicSearchResult(
     val localMediaUri: String? = null,
 ) {
     val displayTitle: String
-        get() = if (artist.isNotBlank()) "$artist - $title" else title
+        get() = formatUniqueTrackDisplayTitle(artist, title)
 }
 
 /**
@@ -33,7 +57,7 @@ data class AudioQueueItem(
     val reasonLabel: String = "",
 ) {
     val displayTitle: String
-        get() = if (artist.isNotBlank()) "$artist - $title" else title
+        get() = formatUniqueTrackDisplayTitle(artist, title)
 
     val isLocalAvailable: Boolean
         get() = !localUri.isNullOrBlank()
