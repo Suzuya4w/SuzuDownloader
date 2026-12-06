@@ -27,12 +27,14 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -52,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -105,6 +108,9 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var resolveJob: Job? = null
     private var refillJob: Job? = null
+    private var retryJob: Job? = null
+    private var currentTrackRetryKey: String? = null
+    private var currentTrackRetryCount: Int = 0
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
@@ -696,6 +702,18 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+
+        // Buffer lebih lega untuk pemutaran audio mobile / Bluetooth saat jaringan berpindah sel atau Wi-Fi <-> 4G
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                20_000,
+                120_000,
+                2_000,
+                3_500,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
         val spectrumSink = SpectrumAudioBufferSink(
             shouldAnalyze = { _spectrumBands.subscriptionCount.value > 0 },
@@ -717,8 +735,10 @@ class PlaybackService : MediaSessionService() {
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 syncExoRepeatMode(this)
@@ -785,7 +805,54 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    val canSkipOnError = isInQueueMode() &&
+                    val inQueue = isInQueueMode()
+                    val queueIdx = _currentQueueIndex.value
+                    val queueItem = if (inQueue) _audioQueue.value.getOrNull(queueIdx) else null
+                    val singleUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
+                    val retryKey = queueItem?.id ?: singleUri
+
+                    if (retryKey != null && retryKey != currentTrackRetryKey) {
+                        currentTrackRetryKey = retryKey
+                        currentTrackRetryCount = 0
+                    }
+
+                    val isRemoteTrack = if (queueItem != null) {
+                        queueItem.localUri.isNullOrBlank() && queueItem.sourceUrl.startsWith("http", ignoreCase = true)
+                    } else {
+                        singleUri?.startsWith("http", ignoreCase = true) == true
+                    }
+
+                    if (isRemoteTrack && retryKey != null && currentTrackRetryCount < 2) {
+                        currentTrackRetryCount++
+                        val attempt = currentTrackRetryCount
+                        val resumePositionMs = player.currentPosition.coerceAtLeast(0L)
+                        retryJob?.cancel()
+                        retryJob = serviceScope.launch {
+                            syncPlaybackState(player, resolving = inQueue)
+                            delay(1000L * attempt)
+                            if (inQueue) {
+                                if (_currentQueueIndex.value == queueIdx &&
+                                    _audioQueue.value.getOrNull(queueIdx)?.id == queueItem?.id
+                                ) {
+                                    playQueueIndexInternal(
+                                        index = queueIdx,
+                                        startPositionMs = resumePositionMs,
+                                        resetRetryCounter = false,
+                                    )
+                                }
+                            } else if (player.currentMediaItem?.localConfiguration?.uri?.toString() == singleUri) {
+                                if (resumePositionMs > 0L) {
+                                    player.seekTo(resumePositionMs)
+                                }
+                                player.prepare()
+                                player.playWhenReady = true
+                                syncPlaybackState(player)
+                            }
+                        }
+                        return
+                    }
+
+                    val canSkipOnError = inQueue &&
                         advanceQueueOnEnded(wrapAround = _repeatMode.value == AudioRepeatMode.ALL && _audioQueue.value.size > 1)
                     if (canSkipOnError) {
                         return
@@ -1029,6 +1096,7 @@ class PlaybackService : MediaSessionService() {
 
             ACTION_PLAY_AUDIO -> {
                 resolveJob?.cancel()
+                retryJob?.cancel()
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Audio"
                 // Penuhi kontrak startForegroundService() secara sinkron sebelum operasi playback
                 // yang bisa lambat/gagal sebelum MediaNotificationManager sempat mempromosikan service.
@@ -1067,6 +1135,9 @@ class PlaybackService : MediaSessionService() {
                 val artworkUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
                     ?.takeIf { it.isNotBlank() }
                     ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+                currentTrackRetryKey = uri.toString()
+                currentTrackRetryCount = 0
 
                 val mediaItem = MediaItem.Builder()
                     .setUri(uri)
@@ -1131,17 +1202,26 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun playQueueIndexInternal(index: Int) {
+    private fun playQueueIndexInternal(
+        index: Int,
+        startPositionMs: Long = 0L,
+        resetRetryCounter: Boolean = true,
+    ) {
         val queue = _audioQueue.value
         val item = queue.getOrNull(index) ?: return
         val player = exoPlayer ?: return
 
         resolveJob?.cancel()
+        if (resetRetryCounter) {
+            retryJob?.cancel()
+            currentTrackRetryKey = item.id
+            currentTrackRetryCount = 0
+        }
         maybeRefillInfiniteRadio(index)
 
         val localUri = item.localUri?.takeIf { it.isNotBlank() }
         if (localUri != null) {
-            playResolvedUri(player, Uri.parse(localUri), item)
+            playResolvedUri(player, Uri.parse(localUri), item, startPositionMs)
             return
         }
 
@@ -1150,25 +1230,31 @@ class PlaybackService : MediaSessionService() {
             sourceUrl.contains("youtu.be", ignoreCase = true)
 
         if (!isYouTube) {
-            playResolvedUri(player, Uri.parse(sourceUrl), item)
+            playResolvedUri(player, Uri.parse(sourceUrl), item, startPositionMs)
             return
         }
 
         syncPlaybackState(player, resolving = true)
         resolveJob = serviceScope.launch {
             val resolvedStreamUrl = withContext(Dispatchers.IO) {
-                try {
-                    val extracted = YouTubeScraper().extract(sourceUrl).getOrNull()
-                    extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
-                } catch (_: Exception) {
-                    null
+                var urlResult: String? = null
+                for (attempt in 0..1) {
+                    urlResult = try {
+                        val extracted = YouTubeScraper().extract(sourceUrl).getOrNull()
+                        extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!urlResult.isNullOrBlank()) break
+                    if (attempt == 0) delay(1200L)
                 }
+                urlResult
             }
             if (_currentQueueIndex.value != index || _audioQueue.value.getOrNull(index)?.id != item.id) {
                 return@launch
             }
             if (!resolvedStreamUrl.isNullOrBlank()) {
-                playResolvedUri(player, Uri.parse(resolvedStreamUrl), item)
+                playResolvedUri(player, Uri.parse(resolvedStreamUrl), item, startPositionMs)
             } else {
                 // Lagu gagal di-resolve -> otomatis lanjut ke lagu berikutnya jika tersedia
                 if (!advanceQueueOnEnded()) {
@@ -1182,7 +1268,12 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun playResolvedUri(player: ExoPlayer, uri: Uri, item: AudioQueueItem) {
+    private fun playResolvedUri(
+        player: ExoPlayer,
+        uri: Uri,
+        item: AudioQueueItem,
+        startPositionMs: Long = 0L,
+    ) {
         val artworkUri = item.thumbnailUrl
             ?.takeIf { it.isNotBlank() }
             ?.let { runCatching { Uri.parse(it) }.getOrNull() }
@@ -1200,7 +1291,11 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
 
-        player.setMediaItem(mediaItem)
+        if (startPositionMs > 0L) {
+            player.setMediaItem(mediaItem, startPositionMs)
+        } else {
+            player.setMediaItem(mediaItem)
+        }
         player.prepare()
         player.playWhenReady = true
         syncPlaybackState(player, resolving = false)
@@ -1314,6 +1409,9 @@ class PlaybackService : MediaSessionService() {
     private fun stopAndClearPlayback() {
         resolveJob?.cancel()
         refillJob?.cancel()
+        retryJob?.cancel()
+        currentTrackRetryKey = null
+        currentTrackRetryCount = 0
         _audioQueue.value = emptyList()
         _currentQueueIndex.value = -1
         _repeatTargetIds.value = emptySet()
@@ -1339,6 +1437,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         resolveJob?.cancel()
         refillJob?.cancel()
+        retryJob?.cancel()
         serviceScope.cancel()
         _playbackState.value = AudioPlaybackState(
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
