@@ -11,7 +11,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 | **Sec 1 & 3: Invisible App** | Share Intent OS & Notifikasi Pintas (Direct Reply) | ✅ Selesai (100%) | `ShareHandlerActivity`, `DirectReplyReceiver`, dan `StandbyService` siap mewujudkan The Invisible App. |
 | **Sec 2: Tech Stack** | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore | ✅ Selesai (100%) | Kotlin, Compose, Room, WorkManager, OkHttp, Jsoup, MediaStore telah siap dan terintegrasi penuh. |
 | **Sec 4: Notification Architecture** | Grouping Notifikasi: Induk (IDLE), Anak (ACTIVE), Sukses (COMPLETED) | ✅ Selesai (100%) | Notification Grouping (`DownloadNotificationManager`) lengkap dengan Direct Reply & Action Buttons. |
-| **Sec 5: Permissions** | `INTERNET`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ✅ Selesai (100%) | `AndroidManifest.xml` telah mendeklarasikan semua izin yang disyaratkan. |
+| **Sec 5: Permissions** | `INTERNET`, `WAKE_LOCK`, `POST_NOTIFICATIONS`, `READ_MEDIA_*`, `WRITE_EXTERNAL_STORAGE` | ✅ Selesai (100%) | `AndroidManifest.xml` telah mendeklarasikan seluruh izin jaringan, storage, notifikasi, foreground service, dan `WAKE_LOCK` playback. |
 | **Sec 6: Edge Cases** | Handle akun private/invalid link, auto-resume saat offline | ✅ Selesai (100%) | Penanganan akun private/invalid link via Toast, auto-resume/retry saat offline via WorkManager constraints. |
 | **Sec 7: Compose UI** | `HomeScreen` (SearchBar, 2-kolom Grid, Card, Badge) & `SettingsScreen` | ✅ Selesai (100%) | Seluruh komponen UI terhubung penuh ke ViewModel & persistensi data nyata. |
 | **Sec 8: Scraper Engine** | Strategy Pattern (`InstagramScraper`, `TikTokScraper`, `XScraper`), `MediaItem` | ✅ Selesai (100%) | Strategy Pattern, `MediaItem`, `ScraperFactory`, dan `MultiThreadDownloadEngine` siap. |
@@ -43,6 +43,7 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [x] Tambahkan permission:
     - `android.permission.INTERNET`
     - `android.permission.ACCESS_NETWORK_STATE`
+    - `android.permission.WAKE_LOCK`
     - `android.permission.POST_NOTIFICATIONS` (Android 13+)
     - `android.permission.READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, & `READ_MEDIA_AUDIO` (Android 13+)
     - `android.permission.WRITE_EXTERNAL_STORAGE` (maxSdkVersion=28)
@@ -264,9 +265,27 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
   - [x] `MusicSearchClient` (YouTube Music `Songs` tahan typo + fallback `NewPipeExtractor`) & `SmartRadioEngine` (Deezer ISRC + MusicBrainz + ListenBrainz Labs, Bulk Parser fleksibel, filter non-studio, multi-seed boost, artist cooldown).
   - [x] `MusicRadioRepository` (`suzu_music_radio.json`) untuk artis diblokir, seed favorit, dan playlist tersimpan.
   - [x] Unit test `SmartRadioEngineTest`, `AudioExtractorTest`, `DownloadPostProcessorTest`, `MultiThreadDownloadEngineTest`.
-- [x] **10.3. Multi-Track Audio Queue & Smart Music Hub UI**
+- [x] **10.3. Multi-Track Audio Queue & Smart Music Hub UI (Awal)**
   - [x] Antrean audio multi-track di `PlaybackService` (`playQueue`, `playNext`, *Auto-Next*, *Infinite Radio*, *lazy stream resolve*, `QueueForwardingPlayer`).
-  - [x] `SmartMusicHubSheet` (Search + Bulk Paste, Up Next Queue, Blokir Artis, Playlist Tersimpan), integrasi tombol di `HomeScreen`, Mini-Player Next/Prev, dan aksi *Buat Smart Radio* di `SpotlightHistoryItemDialog`.
+  - [x] Integrasi awal Hub Musik (Search + Bulk Paste, Up Next Queue, Blokir Artis, Playlist Tersimpan), tombol di `HomeScreen`, Mini-Player Next/Prev, dan aksi *Buat Smart Radio* di `SpotlightHistoryItemDialog` (kemudian ditingkatkan menjadi halaman penuh `MusicHubScreen` di Fase 11).
+
+---
+
+### 🟢 FASE 11: Evolusi `MusicHubScreen`, Spektrum DSP, Mode Repeat Lanjutan, Intro & Playback Resilience (SELESAI ✅)
+> **Tujuan:** Mengubah Hub Musik menjadi pengalaman pemutar penuh (*Hybrid Page*) dengan tema visual, analisis spektrum audio real-time, pencarian YouTube Umum + impor playlist, kontrol repeat/antrean fleksibel, intro perdana, pemulihan cover art, dan ketahanan pemutaran seluler/Bluetooth.
+
+- [x] **11.1. Arsitektur Hybrid `MusicHubScreen`, Tema Pemutar & UX Antrean**
+  - [x] Migrasi dari bottom sheet ke halaman penuh `MusicHubScreen` dengan 3 tema `MusicPlayerStyle` (*Spotlight*, *CD Jewel Case* dengan `cd_jewel_case_overlay.png` + *star spindle hub*, dan *Compact*) serta modal `SpotlightFocusOverlay`.
+  - [x] Teks judul berjalan (*marquee*), deduplikasi prefiks nama artis (`stripLeadingArtistFromTitle`, `formatUniqueTrackDisplayTitle`), konfirmasi unduh batch / hapus antrean, *auto-focus* ke lagu yang sedang diputar, dan *drag-and-drop* dengan *edge auto-scroll*.
+- [x] **11.2. Spektrum Audio 24-Band Real-Time & Kontrol Queue/Repeat**
+  - [x] `SpectrumAudioBufferSink` via `TeeAudioProcessor` di `PlaybackService` untuk spektrum PCM **24-band Goertzel** real-time (dengan *bass-kick surge*) tanpa izin mikrofon.
+  - [x] Acak antrean (`shuffleQueue()`) dan **4 mode `AudioRepeatMode`** (`OFF`, `ALL`, `ONE`, `SELECTED` — pilih lagu tertentu) lengkap dengan pilihan jumlah pengulangan (`1×`, `2×`, `3×`, `∞`).
+- [x] **11.3. Pencarian YouTube Umum, Impor Playlist & Pemulihan Cover Art**
+  - [x] Toggle mode pencarian ganda (`MusicSearchMode.YOUTUBE_MUSIC` vs `MusicSearchMode.YOUTUBE_GENERAL`) serta impor langsung **URL Playlist/Channel YouTube** (`YouTubeScraper.isCollectionUrl`) + metadata oEmbed di Cari & Bulk.
+  - [x] Persistensi `thumbnailUrl` di `PersistentHistoryIndex`, pemulihan thumbnail YouTube di `MediaRecoveryScanner`, serta tampilan cover art (`MediaMetadataRetriever`) + kontrol Repeat di `AudioPlayerSlide` (`MediaViewerScreen`).
+- [x] **11.4. First-Launch Intro & Hardening Playback Jaringan/Bluetooth**
+  - [x] `SignatureIntroOverlay` (`suzuya4w` bergaya tanda tangan Prancis dengan efek *shimmer* & *starlight glint*) serta penundaan dialog izin runtime hingga intro selesai.
+  - [x] Deklarasi `WAKE_LOCK`, `C.WAKE_MODE_NETWORK`, `DefaultLoadControl` (`20s–120s`), `DefaultLoadErrorHandlingPolicy(6)`, auto-recovery di posisi detik terakhir saat `onPlayerError` (perpindahan jaringan), dan auto-stop audio saat aplikasi ditutup (`onTaskRemoved` / `MainActivity.onDestroy`).
 
 ---
 

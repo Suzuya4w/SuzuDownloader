@@ -14,9 +14,10 @@
 
 ## 🌟 Fitur Utama
 
-- 🚀 **The Invisible App UX:**
+- 🚀 **The Invisible App & First-Launch UX:**
   - **Quick Direct Reply Notification & Quick Settings Tile:** Tempel tautan dan mulai unduhan langsung dari bilah notifikasi atau Quick Settings tanpa membuka aplikasi.
   - **Android Share Sheet:** Bagikan URL dari aplikasi lain langsung ke **Suzu Downloader** untuk diproses di latar belakang.
+  - **Signature Intro Overlay (`SignatureIntroOverlay`):** Animasi tanda tangan sekali tampil (`suzuya4w`) dengan efek *shimmer* & penundaan dialog izin runtime sampai intro selesai.
 - ⚡ **Multi-Engine Downloader:**
   - **Universal Multi-Threaded HTTP Range Engine:** Akselerasi segmen paralel dengan checkpoint resume persisten (`.suzu_meta`), pembatasan thread CDN sosial, paralelisasi chunk kecil (`256 KB`) khusus YouTube (`googlevideo.com`) anti-throttling, serta **Speed Limiter**.
   - **Native HLS (`.m3u8`) & DASH (`.mpd`) Engines:** Mendukung fMP4 (`init.mp4`), dekripsi segmen `AES-128`, dan muxing audio terpisah via native Android `MediaExtractor` & `MediaMuxer` (`AudioExtractor`, termasuk remux *lossless* WebM-Opus ➔ Ogg-Opus `.opus`/`.ogg` di Android 10+ dengan fallback AAC `.m4a`).
@@ -28,8 +29,8 @@
   - Peramban mini multi-tab dengan detektor stream media otomatis (*Sniffer*).
   - Pemblokiran iklan & skrip kosmetik berkinerja tinggi berbasis Rust (`adblock` crate via `suzu-adblock-jni`) dengan pembaruan filter berkala (EasyList, uBlock Filters, ABPindo).
 - ▶️ **In-App Media Player, Watch Queue & Smart Music Radio:**
-  - Pemutar video/audio terintegrasi berbasis **Jetpack Media3 (ExoPlayer)** + **NextLib FFmpeg** dengan pemutaran latar belakang (`PlaybackService`), **Audio Mini-Player** di layar utama, kontrol gesture, kecepatan putar, dan **Daftar Antrian Tonton** (*Watch Queue*).
-  - **Smart Music & Radio (`SmartMusicHubSheet`):** Pencarian lagu audio studio YouTube Music tahan typo tanpa login Google, **Bulk Paste** fleksibel (1 baris dipisah `;`/`|`/`koma` atau banyak baris), kurasi radio hybrid **Deezer (ISRC) + MusicBrainz + ListenBrainz Labs**, antrean **Up Next** (*Play Next*, *Auto-Next*, *Infinite Radio*, *lazy stream resolve*), pemutaran offline otomatis jika lagu sudah diunduh, serta daftar **Blokir Artis** & **Playlist Tersimpan** lokal.
+  - Pemutar video/audio terintegrasi berbasis **Jetpack Media3 (ExoPlayer)** + **NextLib FFmpeg** dengan pemutaran latar belakang (`PlaybackService`), **Audio Mini-Player** di layar utama, dukungan cover art (`MediaMetadataRetriever`), kontrol gesture, kecepatan putar, **Daftar Antrian Tonton** (*Watch Queue*), serta pemulihan stream otomatis saat jaringan berpindah (`Wi-Fi ↔ Seluler`) + penghentian otomatis saat aplikasi ditutup.
+  - **Smart Music & Radio (`MusicHubScreen`):** Hub musik terpadu dengan **3 tema Now Playing** (*Spotlight*, *CD Jewel Case* berputar dengan *star spindle hub*, dan *Compact*), **Spotlight Focus modal**, judul berjalan (*marquee*), dan **Spektrum Audio Real-Time 24-Band (Goertzel DSP)** dengan efek *bass-kick surge* tanpa izin mikrofon. Mendukung mode pencarian ganda **YouTube Music (Studio)** vs **YouTube (Umum)** tanpa login, **Bulk Paste** fleksibel + impor langsung **URL Playlist/Channel YouTube**, kurasi radio hybrid **Deezer (ISRC) + MusicBrainz + ListenBrainz Labs**, kontrol antrean **Up Next** (*Play Next*, *Shuffle*, *Repeat Off/All/One/Selected Songs* dengan hitungan `1×`/`2×`/`3×`/`∞`, *drag-and-drop* dengan *edge auto-scroll*, *auto-focus* lagu aktif), pemutaran offline otomatis, serta daftar **Blokir Artis** & **Playlist Tersimpan** lokal.
   - **Remote & Local ZIP/RAR Streaming:** Putar video di dalam arsip `.zip` maupun `.rar` jarak jauh tanpa mengunduh seluruh arsip (mode Store `-m0` pure Kotlin + fallback kompresi `-m1`–`-m5`/solid via `suzu-rar-jni` berbasis `libarchive`).
 - 🔒 **Privasi & Keamanan:**
   - **Brankas Pribadi (Vault):** Penyimpanan file privat tersembunyi di luar galeri publik dengan proteksi biometrik (`androidx.biometric`).
