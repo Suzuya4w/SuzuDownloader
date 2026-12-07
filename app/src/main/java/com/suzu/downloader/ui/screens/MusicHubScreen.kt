@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
@@ -183,6 +184,7 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
+import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -280,6 +282,7 @@ fun MusicHubScreen(
     }.collectAsState()
     var showStyleMenu by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
+    var spotlightInitialLyrics by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
@@ -455,7 +458,23 @@ fun MusicHubScreen(
                 },
                 actions = {
                     if (playbackState.isActive) {
-                        IconButton(onClick = { showSpotlightFocus = true }) {
+                        IconButton(
+                            onClick = {
+                                spotlightInitialLyrics = true
+                                showSpotlightFocus = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lyrics,
+                                contentDescription = stringResource(R.string.lyrics_tab_lyrics),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                spotlightInitialLyrics = false
+                                showSpotlightFocus = true
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.CenterFocusStrong,
                                 contentDescription = stringResource(R.string.music_spotlight_focus),
@@ -602,7 +621,10 @@ fun MusicHubScreen(
                             Toast.makeText(context, context.getString(R.string.music_queue_shuffled), Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onOpenSpotlightFocus = { showSpotlightFocus = true },
+                    onOpenSpotlightFocus = {
+                        spotlightInitialLyrics = false
+                        showSpotlightFocus = true
+                    },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -1584,6 +1606,7 @@ fun MusicHubScreen(
             state = playbackState,
             style = playerStyle,
             showSpectrum = spectrumEnabled,
+            initialShowLyrics = spotlightInitialLyrics,
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
             onSkipNext = { PlaybackService.skipToNext(context) },
@@ -3270,6 +3293,7 @@ private fun SpotlightFocusOverlay(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
     showSpectrum: Boolean,
+    initialShowLyrics: Boolean = false,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -3280,6 +3304,7 @@ private fun SpotlightFocusOverlay(
 ) {
     val progress = rememberPlaybackProgressState(state)
     var visible by remember { mutableStateOf(false) }
+    var showLyricsTab by remember(initialShowLyrics) { mutableStateOf(initialShowLyrics) }
     LaunchedEffect(Unit) { visible = true }
 
     Box(
@@ -3299,7 +3324,8 @@ private fun SpotlightFocusOverlay(
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)),
             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f),
         ) {
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .widthIn(max = 380.dp)
                     .clickable(
@@ -3308,47 +3334,149 @@ private fun SpotlightFocusOverlay(
                         onClick = {},
                     ),
             ) {
-                when (style) {
-                    MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
-                        state = state,
-                        progress = progress,
-                        showSpectrum = showSpectrum,
-                        isModalFocus = true,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onSelectRepeatMode = onSelectRepeatMode,
-                        onOpenRepeatPicker = onOpenRepeatPicker,
-                        onShuffleQueue = onShuffleQueue,
-                        onCardClick = {},
-                    )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xCC161A26),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.padding(bottom = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val tabs = listOf(
+                            false to R.string.lyrics_tab_player,
+                            true to R.string.lyrics_tab_lyrics,
+                        )
+                        tabs.forEach { (isLyrics, labelRes) ->
+                            val selected = showLyricsTab == isLyrics
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { showLyricsTab = isLyrics },
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
 
-                    MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
-                        state = state,
-                        progress = progress,
-                        showSpectrum = showSpectrum,
-                        isModalFocus = true,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onSelectRepeatMode = onSelectRepeatMode,
-                        onOpenRepeatPicker = onOpenRepeatPicker,
-                        onShuffleQueue = onShuffleQueue,
-                        onCardClick = {},
-                    )
+                if (showLyricsTab) {
+                    val shape = RoundedCornerShape(22.dp)
+                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(18.dp) else Modifier
+                    Surface(
+                        shape = shape,
+                        shadowElevation = 16.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        color = Color(0xFF151821),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (!state.thumbnailUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = state.thumbnailUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .then(blurMod),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color(0xC810131C),
+                                                Color(0xEB131722),
+                                            )
+                                        )
+                                    ),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp),
+                            ) {
+                                val resolvedDurationSec = (progress.durationMs.takeIf { it > 0L } ?: state.durationHintMs)
+                                    .takeIf { it > 0L }
+                                    ?.let { (it / 1000L).toInt() }
+                                TrackLyricsPanel(
+                                    trackTitle = state.title,
+                                    trackArtist = state.artist,
+                                    durationSec = resolvedDurationSec,
+                                    isPlaying = state.isPlaying,
+                                    lightOnDark = true,
+                                )
+                                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
+                                NowPlayingTransportRow(
+                                    state = state,
+                                    lightOnDark = true,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onSkipPrevious = onSkipPrevious,
+                                    onSkipNext = onSkipNext,
+                                    onSelectRepeatMode = onSelectRepeatMode,
+                                    onOpenRepeatPicker = onOpenRepeatPicker,
+                                    onShuffleQueue = onShuffleQueue,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    when (style) {
+                        MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
+                            state = state,
+                            progress = progress,
+                            showSpectrum = showSpectrum,
+                            isModalFocus = true,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onSelectRepeatMode = onSelectRepeatMode,
+                            onOpenRepeatPicker = onOpenRepeatPicker,
+                            onShuffleQueue = onShuffleQueue,
+                            onCardClick = {},
+                        )
 
-                    MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
-                        state = state,
-                        progress = progress,
-                        showSpectrum = showSpectrum,
-                        isModalFocus = true,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onSelectRepeatMode = onSelectRepeatMode,
-                        onOpenRepeatPicker = onOpenRepeatPicker,
-                        onShuffleQueue = onShuffleQueue,
-                    )
+                        MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
+                            state = state,
+                            progress = progress,
+                            showSpectrum = showSpectrum,
+                            isModalFocus = true,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onSelectRepeatMode = onSelectRepeatMode,
+                            onOpenRepeatPicker = onOpenRepeatPicker,
+                            onShuffleQueue = onShuffleQueue,
+                            onCardClick = {},
+                        )
+
+                        MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
+                            state = state,
+                            progress = progress,
+                            showSpectrum = showSpectrum,
+                            isModalFocus = true,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onSelectRepeatMode = onSelectRepeatMode,
+                            onOpenRepeatPicker = onOpenRepeatPicker,
+                            onShuffleQueue = onShuffleQueue,
+                        )
+                    }
                 }
             }
         }

@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.MoreVert
@@ -145,6 +146,7 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.MiniIslandEqualizer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
+import com.suzu.downloader.ui.components.TrackLyricsBottomSheet
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.browser.BrowserActivity
 import androidx.lifecycle.Lifecycle
@@ -2776,6 +2778,7 @@ fun AudioPlayerSlide(
         mutableFloatStateOf(existingSameTrackPlayer?.playbackParameters?.speed ?: 1.0f)
     }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    var showLyricsSheet by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
 
     val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
@@ -2921,6 +2924,15 @@ fun AudioPlayerSlide(
                     .weight(1f)
                     .padding(horizontal = 8.dp),
             )
+
+            // Lyrics Sheet Toggle
+            IconButton(onClick = { showLyricsSheet = true }) {
+                Icon(
+                    imageVector = Icons.Default.Lyrics,
+                    contentDescription = stringResource(R.string.lyrics_tab_lyrics),
+                    tint = Color.White,
+                )
+            }
 
             // Playback Speed Toggle
             IconButton(onClick = { showSpeedDialog = true }) {
@@ -3317,6 +3329,16 @@ fun AudioPlayerSlide(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+
+        if (showLyricsSheet) {
+            TrackLyricsBottomSheet(
+                trackTitle = slide.fileName,
+                trackArtist = "",
+                durationSec = durationMs.takeIf { it > 0L }?.let { (it / 1000L).toInt() },
+                isPlaying = isPlaying,
+                onDismiss = { showLyricsSheet = false },
+            )
         }
 
         // Speed Selection Dialog

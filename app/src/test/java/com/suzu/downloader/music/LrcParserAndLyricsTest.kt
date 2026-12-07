@@ -1,0 +1,110 @@
+package com.suzu.downloader.music
+
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LrcParserAndLyricsTest {
+
+    @Test
+    fun `parse handles standard timestamps multi-timestamps and offset tag`() {
+        val raw = """
+            [ti:Sample Song]
+            [ar:Sample Artist]
+            [offset:500]
+            [00:02.50]First line
+            [00:10.00][00:45.125]Chorus line
+            [00:15.00]
+            [00:20:00]Colon millis line
+        """.trimIndent()
+
+        val lines = LrcParser.parse(raw)
+        assertEquals(4, lines.size)
+        // 2500 + 500 offset = 3000
+        assertEquals(3000L, lines[0].timeMs)
+        assertEquals("First line", lines[0].text)
+
+        assertEquals(10500L, lines[1].timeMs)
+        assertEquals("Chorus line", lines[1].text)
+
+        assertEquals(20500L, lines[2].timeMs)
+        assertEquals("Colon millis line", lines[2].text)
+
+        // 45125 + 500 offset = 45625
+        assertEquals(45625L, lines[3].timeMs)
+        assertEquals("Chorus line", lines[3].text)
+    }
+
+    @Test
+    fun `findActiveLineIndex resolves current lyric with offset`() {
+        val lines = listOf(
+            LyricLine(5_000L, "Line 1"),
+            LyricLine(12_000L, "Line 2"),
+            LyricLine(20_000L, "Line 3"),
+        )
+
+        assertEquals(-1, LrcParser.findActiveLineIndex(lines, 2_000L))
+        assertEquals(0, LrcParser.findActiveLineIndex(lines, 5_000L))
+        assertEquals(0, LrcParser.findActiveLineIndex(lines, 11_500L))
+        // Dengan offset +1000ms, posisi 11.5s sudah masuk ke Line 2 (12.0s)
+        assertEquals(1, LrcParser.findActiveLineIndex(lines, 11_500L, offsetMs = 1_000L))
+        assertEquals(2, LrcParser.findActiveLineIndex(lines, 30_000L))
+    }
+
+    @Test
+    fun `cleanTrackQuery strips YouTube Topic suffix and Official Audio noise`() {
+        val cleaned = LrcParser.cleanTrackQuery(
+            rawTitle = "YOASOBI - Idol (Official Music Video) [HD]",
+            rawArtist = "YOASOBI - Topic",
+        )
+        assertEquals("YOASOBI", cleaned.artist)
+        assertEquals("Idol", cleaned.title)
+
+        val noArtist = LrcParser.cleanTrackQuery(
+            rawTitle = "Tulus - Hati-Hati di Jalan (Official Audio) feat. Someone",
+            rawArtist = "",
+        )
+        assertEquals("Tulus", noArtist.artist)
+        assertEquals("Hati-Hati di Jalan", noArtist.title)
+    }
+
+    @Test
+    fun `selectBestLrclibSearchResult prefers synced lyrics matching title and duration`() {
+        val arr = JSONArray(
+            """
+            [
+              {
+                "trackName": "Idol (Cover)",
+                "artistName": "Random Cover",
+                "duration": 210,
+                "plainLyrics": "plain only"
+              },
+              {
+                "trackName": "Idol",
+                "artistName": "YOASOBI",
+                "duration": 213,
+                "syncedLyrics": "[00:01.00]Muteki no egao de\n[00:05.00]Arasu media",
+                "plainLyrics": "Muteki no egao de"
+              }
+            ]
+            """.trimIndent()
+        )
+
+        val picked = LrcParser.selectBestLrclibSearchResult(
+            jsonArray = arr,
+            queryTitle = "Idol",
+            queryArtist = "YOASOBI",
+            durationSec = 213,
+        )
+        assertNotNull(picked)
+        assertTrue(picked!!.isSynced)
+        assertEquals("YOASOBI", picked.matchedArtist)
+        assertEquals(2, picked.lines.size)
+
+        val empty = LrcParser.selectBestLrclibSearchResult(JSONArray("[]"), "Idol", "YOASOBI", 213)
+        assertNull(empty)
+    }
+}

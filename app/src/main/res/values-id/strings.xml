@@ -855,4 +855,18 @@
     <string name="audio_mixer_preset_balanced">Seimbang</string>
     <string name="audio_mixer_preset_mute_stream">Bisukan Stream</string>
     <string name="audio_mixer_preset_normal">Normal</string>
+    <string name="lyrics_tab_player">Pemutar</string>
+    <string name="lyrics_tab_lyrics">Lirik</string>
+    <string name="lyrics_loading">Mencari lirik sinkron...</string>
+    <string name="lyrics_not_found">Lirik tidak ditemukan untuk lagu ini</string>
+    <string name="lyrics_not_found_hint">Coba ubah judul lagu atau nama artis di bawah</string>
+    <string name="lyrics_edit_query">Ubah judul / artis</string>
+    <string name="lyrics_retry">Muat ulang lirik</string>
+    <string name="lyrics_query_title_hint">Judul lagu</string>
+    <string name="lyrics_query_artist_hint">Artis</string>
+    <string name="lyrics_search_action">Cari Lirik</string>
+    <string name="lyrics_badge_synced">Tersinkron</string>
+    <string name="lyrics_badge_plain">Teks Biasa</string>
+    <string name="lyrics_tap_line_hint">Ketuk baris lirik untuk melompat</string>
+    <string name="lyrics_sync_resume_scroll">Kembali ke baris aktif</string>
 </resources>

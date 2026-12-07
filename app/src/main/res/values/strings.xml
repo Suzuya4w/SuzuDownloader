@@ -857,4 +857,18 @@
     <string name="audio_mixer_preset_balanced">Balanced</string>
     <string name="audio_mixer_preset_mute_stream">Mute Stream</string>
     <string name="audio_mixer_preset_normal">Normal</string>
+    <string name="lyrics_tab_player">Player</string>
+    <string name="lyrics_tab_lyrics">Lyrics</string>
+    <string name="lyrics_loading">Searching synced lyrics...</string>
+    <string name="lyrics_not_found">No lyrics found for this track</string>
+    <string name="lyrics_not_found_hint">Try editing the song title or artist name below</string>
+    <string name="lyrics_edit_query">Edit title / artist</string>
+    <string name="lyrics_retry">Refresh lyrics</string>
+    <string name="lyrics_query_title_hint">Track title</string>
+    <string name="lyrics_query_artist_hint">Artist</string>
+    <string name="lyrics_search_action">Find Lyrics</string>
+    <string name="lyrics_badge_synced">Synced</string>
+    <string name="lyrics_badge_plain">Plain Text</string>
+    <string name="lyrics_tap_line_hint">Tap any line to jump</string>
+    <string name="lyrics_sync_resume_scroll">Resume sync scroll</string>
 </resources>
