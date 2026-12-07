@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -116,6 +117,7 @@ import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.repository.SnifferCacheRepository
 import com.suzu.downloader.orchestrator.QueueOrchestrator
+import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.sniffer.SniffedMediaItem
 import com.suzu.downloader.sniffer.SnifferMetadataResolver
 import com.suzu.downloader.sniffer.WebMediaSniffer
@@ -124,6 +126,7 @@ import com.suzu.downloader.ui.browser.BrowserMediaUtils.isWafChallengeUrl
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.openInCustomTabsOrExternal
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.resolveDownloadFileName
 import com.suzu.downloader.ui.browser.BrowserMediaUtils.selectBetterMediaTitle
+import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.theme.SuzuActivityTheme
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.launch
@@ -289,10 +292,18 @@ fun BrowserScreen(
     var showSnifferSheet by remember { mutableStateOf(false) }
     var showTabSwitcherSheet by remember { mutableStateOf(false) }
     var showShieldsDialog by remember { mutableStateOf(false) }
+    var showAudioMixerSheet by remember { mutableStateOf(false) }
+    val streamVolume by remember {
+        com.suzu.downloader.data.preferences.UserPreferencesRepository.observeStreamVolume(context)
+    }.collectAsState()
+    val musicVolume by remember {
+        com.suzu.downloader.data.preferences.UserPreferencesRepository.observeMusicVolume(context)
+    }.collectAsState()
+    val backgroundMusicState by PlaybackService.playbackState.collectAsState()
     var isUpdatingAdblock by remember { mutableStateOf(false) }
     var lastAdblockUpdateTs by remember {
-        mutableStateOf(com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context))
     }
+    }.collectAsState()
     var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
     var pendingLinkContext by remember { mutableStateOf<WebViewLinkContextTarget?>(null) }
     val trustedSslHosts = remember { mutableStateListOf<String>() }
@@ -1098,6 +1109,14 @@ fun BrowserScreen(
                         // Ekstrak poster video, OpenGraph image, tag <video>/<audio>, dan tautan media langsung dari DOM
                         if (view != null) {
                             scanDomForMedia(view, tab, tabSniffer, url)
+                            if (streamVolume < 0.999f) {
+                                val mutedJs = if (streamVolume <= 0.001f) "true" else "false"
+                                val volJs = String.format(java.util.Locale.US, "%.3f", streamVolume)
+                                view.evaluateJavascript(
+                                    "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.volume=$volJs;el.muted=$mutedJs;}catch(e){}});})();",
+                                    null,
+                                )
+                            }
                         }
 
                         if (!isWafChallengeUrl(url)) {
@@ -1290,7 +1309,9 @@ fun BrowserScreen(
     }
 
     BackHandler {
-        if (showTabSwitcherSheet) {
+        if (showAudioMixerSheet) {
+            showAudioMixerSheet = false
+        } else if (showTabSwitcherSheet) {
             showTabSwitcherSheet = false
         } else if (showSnifferSheet) {
             showSnifferSheet = false
@@ -1550,6 +1571,20 @@ fun BrowserScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    IconButton(onClick = { showAudioMixerSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = stringResource(R.string.audio_mixer_title),
+                            tint = if (backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+
                     Spacer(modifier = Modifier.weight(1f))
 
                     // Media Sniffer Pill / Trigger Button
@@ -1645,6 +1680,20 @@ fun BrowserScreen(
                 )
             }
         }
+    }
+
+    if (showAudioMixerSheet) {
+        AudioMixerBottomSheet(
+            onDismiss = { showAudioMixerSheet = false },
+            onStreamVolumeChanged = { vol ->
+                val mutedJs = if (vol <= 0.001f) "true" else "false"
+                val volJs = String.format(java.util.Locale.US, "%.3f", vol)
+                liveWebViews[activeTab.id]?.evaluateJavascript(
+                    "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.volume=$volJs;el.muted=$mutedJs;}catch(e){}});})();",
+                    null,
+                )
+            },
+        )
     }
 
     if (showTabSwitcherSheet) {

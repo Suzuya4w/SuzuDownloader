@@ -842,4 +842,19 @@
     <string name="player_resume_mode_off_desc">Selalu putar video dari awal</string>
     <string name="player_resume_pill_action">Lanjut dari %1$s</string>
     <string name="player_restart_pill_action">Mulai dari Awal</string>
+    <string name="audio_mixer_title">Split Pengaturan Suara</string>
+    <string name="audio_mixer_subtitle">Atur volume musik dan streaming secara terpisah</string>
+    <string name="audio_mixer_reset">Reset</string>
+    <string name="audio_mixer_music_channel">Musik Latar</string>
+    <string name="audio_mixer_music_idle">Tidak ada musik yang sedang diputar</string>
+    <string name="audio_mixer_stream_channel">Video / Streaming</string>
+    <string name="audio_mixer_stream_desc">Berlaku untuk pemutar video &amp; streaming di browser in-app</string>
+    <string name="audio_mixer_mute">Bisukan</string>
+    <string name="audio_mixer_unmute">Bunyikan</string>
+    <string name="audio_mixer_mix_mode_title">Izinkan Mix Audio (Musik Tetap Jalan)</string>
+    <string name="audio_mixer_mix_mode_desc">Mencegah musik latar otomatis terjeda saat WebView atau pemutar lain mulai</string>
+    <string name="audio_mixer_preset_music_focus">Fokus Musik</string>
+    <string name="audio_mixer_preset_balanced">Seimbang</string>
+    <string name="audio_mixer_preset_mute_stream">Bisukan Stream</string>
+    <string name="audio_mixer_preset_normal">Normal</string>
 </resources>

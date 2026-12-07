@@ -89,6 +89,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -179,6 +180,7 @@ import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
@@ -278,6 +280,9 @@ fun MusicHubScreen(
     }.collectAsState()
     var showStyleMenu by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
+    var showAudioMixerSheet by remember { mutableStateOf(false) }
+    val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
+    val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
     var isIslandCollapsed by remember { mutableStateOf(false) }
 
     LaunchedEffect(playbackState.isActive) {
@@ -457,6 +462,17 @@ fun MusicHubScreen(
                             )
                         }
                     }
+                    IconButton(onClick = { showAudioMixerSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = stringResource(R.string.audio_mixer_title),
+                            tint = if (musicVolume < 0.99f || streamVolume < 0.99f) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                androidx.compose.material3.LocalContentColor.current
+                            },
+                        )
+                    }
                     Box {
                         IconButton(onClick = { showStyleMenu = true }) {
                             Icon(
@@ -516,6 +532,17 @@ fun MusicHubScreen(
                                     val next = !dynamicIslandEnabled
                                     if (!next) isIslandCollapsed = false
                                     UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, next)
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.audio_mixer_title)) },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Default.Tune, contentDescription = null)
+                                },
+                                onClick = {
+                                    showStyleMenu = false
+                                    showAudioMixerSheet = true
                                 },
                             )
                         }
@@ -1545,6 +1572,10 @@ fun MusicHubScreen(
                 }
             }
         }
+    }
+
+    if (showAudioMixerSheet) {
+        AudioMixerBottomSheet(onDismiss = { showAudioMixerSheet = false })
     }
 
     if (showSpotlightFocus && playbackState.isActive) {

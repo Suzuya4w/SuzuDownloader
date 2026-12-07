@@ -98,6 +98,7 @@ import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AspectRatio
@@ -141,6 +142,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.MiniIslandEqualizer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
@@ -562,6 +564,10 @@ fun VideoPlayerSlide(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showSkipDurationDialog by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
+    var showAudioMixerSheet by remember { mutableStateOf(false) }
+    val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
+    val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
+    val backgroundMusicState by PlaybackService.playbackState.collectAsState()
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     val unknownTrackLabel = stringResource(R.string.player_track_unknown)
     val audioTracks = remember(currentTracks, unknownTrackLabel) {
@@ -696,6 +702,7 @@ fun VideoPlayerSlide(
             else -> 0L
         }
         builder.build().apply {
+            volume = streamVolume
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (slides.isNotEmpty()) {
                 val mediaItems = slides.map { s ->
@@ -948,8 +955,12 @@ fun VideoPlayerSlide(
         currentPositionMs = targetPos
     }
 
-    LaunchedEffect(isControlsVisible, isPlaying, isBuffering, isDraggingSlider) {
-        if (isControlsVisible && isPlaying && !isBuffering && !isDraggingSlider && !isInPiP) {
+    LaunchedEffect(exoPlayer, streamVolume) {
+        exoPlayer.volume = streamVolume
+    }
+
+    LaunchedEffect(isControlsVisible, isPlaying, isBuffering, isDraggingSlider, showAudioMixerSheet) {
+        if (isControlsVisible && isPlaying && !isBuffering && !isDraggingSlider && !isInPiP && !showAudioMixerSheet) {
             delay(3500)
             isControlsVisible = false
         }
@@ -1502,6 +1513,25 @@ fun VideoPlayerSlide(
                                 }
 
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.audio_mixer_title)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = null,
+                                            tint = if (backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showAudioMixerSheet = true
+                                    },
+                                )
+
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
                                     leadingIcon = {
                                         Icon(
@@ -1759,6 +1789,24 @@ fun VideoPlayerSlide(
                                 )
 
                                 Spacer(modifier = Modifier.width(8.dp))
+
+                                IconButton(
+                                    onClick = { showAudioMixerSheet = true },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = stringResource(R.string.audio_mixer_title),
+                                        tint = if (backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.White
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(6.dp))
 
                                 IconButton(
                                     onClick = { toggleFullscreenOrientation() },
@@ -2031,6 +2079,13 @@ fun VideoPlayerSlide(
         }
 
         // Audio & Subtitle Track Selection Sheet (untuk stream HLS/DASH, MKV/MP4, & subtitle manual)
+        if (showAudioMixerSheet) {
+            AudioMixerBottomSheet(
+                onDismiss = { showAudioMixerSheet = false },
+                onStreamVolumeChanged = { vol -> exoPlayer.volume = vol },
+            )
+        }
+
         if (showTracksSheet) {
             val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val tracksScrollState = rememberScrollState()

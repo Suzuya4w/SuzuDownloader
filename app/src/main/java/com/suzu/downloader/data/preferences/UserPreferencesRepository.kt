@@ -95,6 +95,10 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_DYNAMIC_ISLAND_ENABLED = "music_dynamic_island_enabled"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
+        private const val KEY_MUSIC_VOLUME = "music_player_volume"
+        private const val KEY_STREAM_VOLUME = "stream_player_volume"
+        private const val KEY_AUDIO_MIX_MODE_ENABLED = "audio_mix_mode_enabled"
+        const val DEFAULT_SPLIT_VOLUME = 1.0f
         private val _spectrumLatencyOffsetMsFlow = MutableStateFlow(DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
         @Volatile
         private var spectrumLatencyOffsetInitialized = false
@@ -104,6 +108,111 @@ class UserPreferencesRepository(
         private val _videoResumeModeFlow = MutableStateFlow(VideoResumeMode.ASK_PILL)
         @Volatile
         private var videoResumeModeInitialized = false
+        private val _musicVolumeFlow = MutableStateFlow(DEFAULT_SPLIT_VOLUME)
+        @Volatile
+        private var musicVolumeInitialized = false
+        private val _streamVolumeFlow = MutableStateFlow(DEFAULT_SPLIT_VOLUME)
+        @Volatile
+        private var streamVolumeInitialized = false
+        private val _audioMixModeFlow = MutableStateFlow(false)
+        @Volatile
+        private var audioMixModeInitialized = false
+
+        fun clampSplitAudioVolume(volume: Float): Float {
+            return if (volume.isNaN()) DEFAULT_SPLIT_VOLUME else volume.coerceIn(0f, 1f)
+        }
+
+        fun getMusicVolumeSync(context: Context): Float {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                clampSplitAudioVolume(prefs.getFloat(KEY_MUSIC_VOLUME, DEFAULT_SPLIT_VOLUME))
+            } catch (_: Exception) {
+                DEFAULT_SPLIT_VOLUME
+            }
+            if (!musicVolumeInitialized) {
+                musicVolumeInitialized = true
+                _musicVolumeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeMusicVolume(context: Context): StateFlow<Float> {
+            if (!musicVolumeInitialized) {
+                getMusicVolumeSync(context)
+            }
+            return _musicVolumeFlow.asStateFlow()
+        }
+
+        fun saveMusicVolumeSync(context: Context, volume: Float) {
+            val clamped = clampSplitAudioVolume(volume)
+            musicVolumeInitialized = true
+            _musicVolumeFlow.value = clamped
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putFloat(KEY_MUSIC_VOLUME, clamped).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getStreamVolumeSync(context: Context): Float {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                clampSplitAudioVolume(prefs.getFloat(KEY_STREAM_VOLUME, DEFAULT_SPLIT_VOLUME))
+            } catch (_: Exception) {
+                DEFAULT_SPLIT_VOLUME
+            }
+            if (!streamVolumeInitialized) {
+                streamVolumeInitialized = true
+                _streamVolumeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeStreamVolume(context: Context): StateFlow<Float> {
+            if (!streamVolumeInitialized) {
+                getStreamVolumeSync(context)
+            }
+            return _streamVolumeFlow.asStateFlow()
+        }
+
+        fun saveStreamVolumeSync(context: Context, volume: Float) {
+            val clamped = clampSplitAudioVolume(volume)
+            streamVolumeInitialized = true
+            _streamVolumeFlow.value = clamped
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putFloat(KEY_STREAM_VOLUME, clamped).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isAudioMixModeEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_AUDIO_MIX_MODE_ENABLED, false)
+            } catch (_: Exception) {
+                false
+            }
+            if (!audioMixModeInitialized) {
+                audioMixModeInitialized = true
+                _audioMixModeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeAudioMixModeEnabled(context: Context): StateFlow<Boolean> {
+            if (!audioMixModeInitialized) {
+                isAudioMixModeEnabledSync(context)
+            }
+            return _audioMixModeFlow.asStateFlow()
+        }
+
+        fun saveAudioMixModeEnabledSync(context: Context, enabled: Boolean) {
+            audioMixModeInitialized = true
+            _audioMixModeFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_AUDIO_MIX_MODE_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
 
         fun hasSeenSignatureIntroSync(context: Context): Boolean {
             return try {

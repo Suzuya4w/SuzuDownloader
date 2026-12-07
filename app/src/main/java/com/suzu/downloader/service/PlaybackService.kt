@@ -881,16 +881,31 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        val initialMusicVolume = UserPreferencesRepository.getMusicVolumeSync(this)
+        val initialMixMode = UserPreferencesRepository.isAudioMixModeEnabledSync(this)
+
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, true)
+            .setAudioAttributes(audioAttributes, !initialMixMode)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
+                volume = initialMusicVolume
                 syncExoRepeatMode(this)
             }
+
+        serviceScope.launch {
+            UserPreferencesRepository.observeMusicVolume(this@PlaybackService).collect { vol ->
+                exoPlayer?.volume = vol
+            }
+        }
+        serviceScope.launch {
+            UserPreferencesRepository.observeAudioMixModeEnabled(this@PlaybackService).collect { mixEnabled ->
+                exoPlayer?.setAudioAttributes(audioAttributes, !mixEnabled)
+            }
+        }
 
         player.addListener(
             object : Player.Listener {

@@ -842,4 +842,19 @@
     <string name="player_resume_mode_off_desc">Always start videos from the beginning</string>
     <string name="player_resume_pill_action">Resume from %1$s</string>
     <string name="player_restart_pill_action">Start Over (00:00)</string>
+    <string name="audio_mixer_title">Split Audio Mixer</string>
+    <string name="audio_mixer_subtitle">Adjust music and streaming volume independently</string>
+    <string name="audio_mixer_reset">Reset</string>
+    <string name="audio_mixer_music_channel">Background Music</string>
+    <string name="audio_mixer_music_idle">No music currently playing</string>
+    <string name="audio_mixer_stream_channel">Video / Stream</string>
+    <string name="audio_mixer_stream_desc">Applies to in-app video &amp; browser stream playback</string>
+    <string name="audio_mixer_mute">Mute</string>
+    <string name="audio_mixer_unmute">Unmute</string>
+    <string name="audio_mixer_mix_mode_title">Allow Audio Mixing (Keep Music Playing)</string>
+    <string name="audio_mixer_mix_mode_desc">Prevents background music from auto-pausing when WebView or another player starts</string>
+    <string name="audio_mixer_preset_music_focus">Music Focus</string>
+    <string name="audio_mixer_preset_balanced">Balanced</string>
+    <string name="audio_mixer_preset_mute_stream">Mute Stream</string>
+    <string name="audio_mixer_preset_normal">Normal</string>
 </resources>

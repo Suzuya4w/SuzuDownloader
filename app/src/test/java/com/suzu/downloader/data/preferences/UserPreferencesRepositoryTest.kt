@@ -36,4 +36,16 @@ class UserPreferencesRepositoryTest {
     fun defaultPlayerSkipDurationMs_is10Seconds() {
         assertEquals(10000L, UserPreferencesRepository.DEFAULT_PLAYER_SKIP_DURATION_MS)
     }
+
+    @Test
+    fun clampSplitAudioVolume_clampsOutOfRangeAndHandlesNaN() {
+        assertEquals(0f, UserPreferencesRepository.clampSplitAudioVolume(-0.5f), 0.0001f)
+        assertEquals(0.45f, UserPreferencesRepository.clampSplitAudioVolume(0.45f), 0.0001f)
+        assertEquals(1f, UserPreferencesRepository.clampSplitAudioVolume(1.8f), 0.0001f)
+        assertEquals(
+            UserPreferencesRepository.DEFAULT_SPLIT_VOLUME,
+            UserPreferencesRepository.clampSplitAudioVolume(Float.NaN),
+            0.0001f,
+        )
+    }
 }
