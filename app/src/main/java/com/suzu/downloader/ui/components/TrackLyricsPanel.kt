@@ -61,13 +61,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -470,6 +475,7 @@ fun TrackLyricsPanel(
                 }
 
                 val listState = rememberLazyListState()
+                val density = LocalDensity.current
                 val activeIndex = if (effectiveSynced) {
                     LrcParser.findActiveLineIndex(
                         lines = lyrics.lines,
@@ -481,18 +487,28 @@ fun TrackLyricsPanel(
                 }
 
                 var autoScrollPaused by remember(lyrics, effectiveSynced) { mutableStateOf(false) }
-                LaunchedEffect(listState.isScrollInProgress) {
-                    if (listState.isScrollInProgress) {
-                        autoScrollPaused = true
-                    } else if (autoScrollPaused) {
-                        delay(3200L)
-                        autoScrollPaused = false
+                var userScrollSeq by remember(lyrics, effectiveSynced) { mutableIntStateOf(0) }
+                // Deteksi HANYA gestur sentuhan pengguna agar animateScrollToItem() programatik
+                // tidak membatalkan dirinya sendiri lewat listState.isScrollInProgress.
+                val userScrollDetector = remember(lyrics, effectiveSynced) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
+                                autoScrollPaused = true
+                                userScrollSeq++
+                            }
+                            return Offset.Zero
+                        }
                     }
                 }
 
-                LaunchedEffect(activeIndex, effectiveSynced, autoScrollPaused) {
-                    if (effectiveSynced && !autoScrollPaused && activeIndex >= 0) {
-                        listState.animateScrollToItem(index = activeIndex, scrollOffset = 0)
+                LaunchedEffect(autoScrollPaused, userScrollSeq) {
+                    if (autoScrollPaused) {
+                        delay(3500L)
+                        while (listState.isScrollInProgress) {
+                            delay(250L)
+                        }
+                        autoScrollPaused = false
                     }
                 }
 
@@ -501,13 +517,29 @@ fun TrackLyricsPanel(
                         .fillMaxWidth()
                         .heightIn(min = viewportMinHeight, max = viewportMaxHeight),
                 ) {
-                    val centerPad = if (effectiveSynced) {
-                        ((maxHeight - 54.dp) / 2).coerceAtLeast(16.dp)
-                    } else {
-                        12.dp
+                    val halfViewport = (maxHeight / 2).coerceAtLeast(24.dp)
+                    val centerPad = if (effectiveSynced) halfViewport else 12.dp
+                    val defaultItemHalfPx = with(density) { 18.dp.roundToPx() }
+                    val edgeFadeTopStop = if (effectiveSynced) 0.24f else 0.08f
+                    val edgeFadeBottomStop = if (effectiveSynced) 0.76f else 0.92f
+
+                    LaunchedEffect(activeIndex, effectiveSynced, autoScrollPaused, maxHeight) {
+                        if (effectiveSynced && !autoScrollPaused) {
+                            val targetIdx = activeIndex.coerceAtLeast(0)
+                            val itemSizePx = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.index == targetIdx }
+                                ?.size
+                            val centerOffsetPx = if (itemSizePx != null && itemSizePx > 0) {
+                                itemSizePx / 2
+                            } else {
+                                defaultItemHalfPx
+                            }
+                            listState.animateScrollToItem(
+                                index = targetIdx,
+                                scrollOffset = centerOffsetPx,
+                            )
+                        }
                     }
-                    val edgeFadeTopStop = if (effectiveSynced) 0.22f else 0.08f
-                    val edgeFadeBottomStop = if (effectiveSynced) 0.78f else 0.92f
 
                     LazyColumn(
                         state = listState,
@@ -515,6 +547,7 @@ fun TrackLyricsPanel(
                         verticalArrangement = Arrangement.spacedBy(if (effectiveSynced) 14.dp else 10.dp),
                         modifier = Modifier
                             .fillMaxSize()
+                            .nestedScroll(userScrollDetector)
                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                             .drawWithContent {
                                 drawContent()
