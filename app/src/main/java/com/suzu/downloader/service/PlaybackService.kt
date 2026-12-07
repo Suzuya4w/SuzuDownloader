@@ -49,6 +49,7 @@ import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.scraper.YouTubeScraper
@@ -131,11 +132,14 @@ class PlaybackService : MediaSessionService() {
     private var currentTrackRetryCount: Int = 0
     private val spectrumDelayQueue = SpectrumDelayQueue()
     private val spectrumWakeSignal = Channel<Unit>(Channel.CONFLATED)
+    private val spectrumEmitLock = Any()
     private var spectrumEmitterJob: Job? = null
     private var audioDeviceManager: AudioManager? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
     @Volatile
     private var estimatedOutputLatencyMs: Long = SPEAKER_OUTPUT_LATENCY_MS
+    @Volatile
+    private var spectrumLatencyOffsetMs: Long = 0L
     @Volatile
     private var isAudioActivelyPlaying: Boolean = false
 
@@ -178,11 +182,14 @@ class PlaybackService : MediaSessionService() {
         val remainingRepeats: StateFlow<Int?> = _remainingRepeats.asStateFlow()
 
         const val SPECTRUM_BAND_COUNT = 24
-        private const val SPEAKER_OUTPUT_LATENCY_MS = 115L
-        private const val WIRED_OUTPUT_LATENCY_MS = 100L
-        private const val BLE_AUDIO_OUTPUT_LATENCY_MS = 210L
-        private const val HEARING_AID_OUTPUT_LATENCY_MS = 230L
-        private const val BLUETOOTH_A2DP_OUTPUT_LATENCY_MS = 270L
+        private const val SPEAKER_OUTPUT_LATENCY_MS = 35L
+        private const val WIRED_OUTPUT_LATENCY_MS = 25L
+        private const val BLE_AUDIO_OUTPUT_LATENCY_MS = 140L
+        private const val HEARING_AID_OUTPUT_LATENCY_MS = 160L
+        private const val BLUETOOTH_A2DP_OUTPUT_LATENCY_MS = 180L
+
+        internal fun resolveEffectiveLatencyMs(baseLatencyMs: Long, offsetMs: Long): Long =
+            maxOf(0L, baseLatencyMs + offsetMs)
 
         internal fun estimateOutputLatencyMs(devices: List<AudioDeviceInfo>): Long {
             var hasBleAudio = false
@@ -825,12 +832,29 @@ class PlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        spectrumLatencyOffsetMs = UserPreferencesRepository.getSpectrumLatencyOffsetMsSync(this)
+        serviceScope.launch {
+            UserPreferencesRepository.observeSpectrumLatencyOffsetMs(this@PlaybackService).collect { offset ->
+                spectrumLatencyOffsetMs = offset
+            }
+        }
+
         val spectrumSink = SpectrumAudioBufferSink(
             shouldAnalyze = { _spectrumBands.subscriptionCount.value > 0 },
             onBandsComputed = { bands ->
-                val now = android.os.SystemClock.elapsedRealtime()
-                spectrumDelayQueue.enqueue(bands, nowMs = now, delayMs = estimatedOutputLatencyMs)
-                spectrumWakeSignal.trySend(Unit)
+                val delayMs = resolveEffectiveLatencyMs(estimatedOutputLatencyMs, spectrumLatencyOffsetMs)
+                if (delayMs == 0L) {
+                    synchronized(spectrumEmitLock) {
+                        if (isAudioActivelyPlaying) {
+                            spectrumDelayQueue.clearAndBumpGeneration()
+                            _spectrumBands.value = bands
+                        }
+                    }
+                } else {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    spectrumDelayQueue.enqueue(bands, nowMs = now, delayMs = delayMs)
+                    spectrumWakeSignal.trySend(Unit)
+                }
             },
             onFlush = {
                 flushSpectrumPipeline()
@@ -1627,11 +1651,14 @@ class PlaybackService : MediaSessionService() {
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val polled = spectrumDelayQueue.pollDue(now)
-                if (polled.bands != null &&
-                    isAudioActivelyPlaying &&
-                    polled.generation == spectrumDelayQueue.currentGeneration()
-                ) {
-                    _spectrumBands.value = polled.bands
+                if (polled.bands != null) {
+                    synchronized(spectrumEmitLock) {
+                        if (isAudioActivelyPlaying &&
+                            polled.generation == spectrumDelayQueue.currentGeneration()
+                        ) {
+                            _spectrumBands.value = polled.bands
+                        }
+                    }
                 }
                 if (polled.nextWaitMs > 0L) {
                     withTimeoutOrNull(polled.nextWaitMs.coerceAtMost(40L)) {
@@ -1646,8 +1673,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun flushSpectrumPipeline() {
-        spectrumDelayQueue.clearAndBumpGeneration()
-        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
+        synchronized(spectrumEmitLock) {
+            spectrumDelayQueue.clearAndBumpGeneration()
+            _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
+        }
         spectrumWakeSignal.trySend(Unit)
     }
 

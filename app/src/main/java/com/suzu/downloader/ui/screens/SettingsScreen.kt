@@ -20,7 +20,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.ElectricBolt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
@@ -62,18 +65,21 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -89,10 +95,13 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.downloader.BandwidthLimiter
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun AppThemeMode.getLabel(): String = when (this) {
@@ -177,6 +186,7 @@ fun SettingsScreen(
     var showDownloadThreadsDialog by remember { mutableStateOf(false) }
     var showFileNamingDialog by remember { mutableStateOf(false) }
     var showSkipDurationDialog by remember { mutableStateOf(false) }
+    var showVideoResumeModeDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -777,6 +787,149 @@ fun SettingsScreen(
                     },
                 )
             }
+            item {
+                val context = LocalContext.current
+                val dynamicIslandEnabled by remember {
+                    UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
+                }.collectAsState()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.music_dynamic_island_toggle))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.music_dynamic_island_toggle_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = dynamicIslandEnabled,
+                            onCheckedChange = { checked ->
+                                UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, checked)
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(
+                            context,
+                            !dynamicIslandEnabled,
+                        )
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val offsetMs by remember {
+                    UserPreferencesRepository.observeSpectrumLatencyOffsetMs(context)
+                }.collectAsState()
+                val formattedValue = if (offsetMs == 0L) {
+                    stringResource(R.string.music_spectrum_sync_auto)
+                } else {
+                    val sign = if (offsetMs > 0L) "+" else ""
+                    stringResource(R.string.music_spectrum_sync_offset_fmt, "$sign$offsetMs")
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.music_spectrum_sync_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.music_spectrum_sync_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = formattedValue,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 40.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Slider(
+                            value = offsetMs.toFloat(),
+                            onValueChange = { raw ->
+                                val snapped = ((raw / 5f).roundToInt() * 5L).coerceIn(
+                                    UserPreferencesRepository.MIN_SPECTRUM_LATENCY_OFFSET_MS,
+                                    UserPreferencesRepository.MAX_SPECTRUM_LATENCY_OFFSET_MS,
+                                )
+                                UserPreferencesRepository.saveSpectrumLatencyOffsetMsSync(context, snapped)
+                            },
+                            valueRange = UserPreferencesRepository.MIN_SPECTRUM_LATENCY_OFFSET_MS.toFloat()..
+                                UserPreferencesRepository.MAX_SPECTRUM_LATENCY_OFFSET_MS.toFloat(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (offsetMs != UserPreferencesRepository.DEFAULT_SPECTRUM_LATENCY_OFFSET_MS) {
+                            TextButton(
+                                onClick = {
+                                    UserPreferencesRepository.saveSpectrumLatencyOffsetMsSync(
+                                        context,
+                                        UserPreferencesRepository.DEFAULT_SPECTRUM_LATENCY_OFFSET_MS,
+                                    )
+                                },
+                            ) {
+                                Text(stringResource(R.string.music_spectrum_sync_reset))
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                val context = LocalContext.current
+                val resumeMode by remember {
+                    UserPreferencesRepository.observeVideoResumeMode(context)
+                }.collectAsState()
+                val modeLabel = when (resumeMode) {
+                    VideoResumeMode.ASK_PILL -> stringResource(R.string.player_resume_mode_ask)
+                    VideoResumeMode.AUTO_RESUME -> stringResource(R.string.player_resume_mode_auto)
+                    VideoResumeMode.OFF -> stringResource(R.string.player_resume_mode_off)
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.player_resume_mode_title))
+                    },
+                    supportingContent = {
+                        Text(modeLabel)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showVideoResumeModeDialog = true
+                    },
+                )
+            }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
@@ -1294,6 +1447,64 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showSkipDurationDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showVideoResumeModeDialog) {
+        val context = LocalContext.current
+        val currentMode by remember {
+            UserPreferencesRepository.observeVideoResumeMode(context)
+        }.collectAsState()
+        val modeOptions = listOf(
+            Triple(VideoResumeMode.ASK_PILL, R.string.player_resume_mode_ask, R.string.player_resume_mode_ask_desc),
+            Triple(VideoResumeMode.AUTO_RESUME, R.string.player_resume_mode_auto, R.string.player_resume_mode_auto_desc),
+            Triple(VideoResumeMode.OFF, R.string.player_resume_mode_off, R.string.player_resume_mode_off_desc),
+        )
+        AlertDialog(
+            onDismissRequest = { showVideoResumeModeDialog = false },
+            title = { Text(stringResource(R.string.player_resume_mode_title)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    modeOptions.forEach { (mode, titleRes, descRes) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    UserPreferencesRepository.saveVideoResumeModeSync(context, mode)
+                                    showVideoResumeModeDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = currentMode == mode,
+                                onClick = {
+                                    UserPreferencesRepository.saveVideoResumeModeSync(context, mode)
+                                    showVideoResumeModeDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(titleRes),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = stringResource(descRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVideoResumeModeDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

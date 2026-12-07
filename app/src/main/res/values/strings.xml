@@ -667,15 +667,15 @@
     <string name="account_threads_connected">Connected (Session cookies active for restricted posts)</string>
     <string name="account_threads_not_connected">Not connected (Optional: login for restricted posts)</string>
     <string name="sniffer_filter_all">All (%1$d)</string>
-    <string name="sniffer_filter_current">This Session (%1$d)</string>
-    <string name="sniffer_filter_saved">Saved (%1$d)</string>
-    <string name="sniffer_section_current">This Session</string>
-    <string name="sniffer_section_saved">Previous Session (Saved)</string>
+    <string name="sniffer_filter_current">This Tab (%1$d)</string>
+    <string name="sniffer_filter_saved">Other Tabs &amp; Saved (%1$d)</string>
+    <string name="sniffer_section_current">This Tab</string>
+    <string name="sniffer_section_saved">Other Tabs &amp; Saved</string>
     <string name="sniffer_badge_new">New</string>
     <string name="sniffer_badge_saved_just_now">Saved · Just now</string>
     <string name="sniffer_badge_saved_minutes">Saved · %1$dm ago</string>
     <string name="sniffer_badge_saved_hours">Saved · %1$dh ago</string>
-    <string name="sniffer_clear_saved">Clear Old</string>
+    <string name="sniffer_clear_saved">Clear Others</string>
 
     <!-- WebView Long-Press Context Menu -->
     <string name="browser_context_link_title">Link Options</string>
@@ -688,9 +688,9 @@
     <string name="browser_download_link">Download Link / Media</string>
     <string name="browser_save_html_page">Save Page (HTML)</string>
     <string name="browser_ad_redirect_blocked">Ad redirect blocked</string>
-    <string name="sniffer_confirm_clear_saved_title">Clear Old Saved Media?</string>
-    <string name="sniffer_confirm_clear_saved_message">Remove %1$d media items from previous sessions?</string>
-    <string name="sniffer_saved_cleared">Old saved media cleared</string>
+    <string name="sniffer_confirm_clear_saved_title">Clear Other Tabs &amp; Saved?</string>
+    <string name="sniffer_confirm_clear_saved_message">Remove %1$d media items from other tabs and previous sessions?</string>
+    <string name="sniffer_saved_cleared">Other tabs &amp; saved media cleared</string>
     <string name="browser_open_image_new_tab">Open Image in New Tab</string>
     <string name="browser_download_image">Download Image</string>
 
@@ -817,4 +817,29 @@
     <string name="music_repeat_count_infinite">∞ Loop</string>
     <string name="music_repeat_times">%1$d×</string>
     <string name="music_repeat_final_pass">Last</string>
+    <string name="music_island_collapse">Minimize to Dynamic Pill</string>
+    <string name="music_island_expand">Expand Player Card</string>
+    <string name="music_island_idle">Ready to play</string>
+    <string name="music_island_queue_ready">Queue ready • %1$d track(s)</string>
+    <string name="music_island_open_player">Open full player</string>
+    <string name="music_island_more_controls">More playback controls</string>
+    <string name="music_island_less_controls">Collapse mini player</string>
+    <string name="music_dynamic_island_toggle">Dynamic Island Player</string>
+    <string name="music_dynamic_island_toggle_desc">Morphing pill animations and floating mini player. Turn off for lighter performance.</string>
+    <string name="music_spectrum_sync_title">Spectrum Sync Calibration</string>
+    <string name="music_spectrum_sync_desc">Fine-tune visual timing for your speaker or Bluetooth earphones (- earlier, + later)</string>
+    <string name="music_spectrum_sync_auto">0 ms (Auto)</string>
+    <string name="music_spectrum_sync_offset_fmt">%1$s ms</string>
+    <string name="music_spectrum_sync_reset">Reset</string>
+    <string name="music_search_refresh">Refresh studio results</string>
+    <string name="music_queue_item_removed">Removed \"%1$s\"</string>
+    <string name="player_resume_mode_title">Remember Playback Position</string>
+    <string name="player_resume_mode_ask">Ask via Pill (Start at 00:00)</string>
+    <string name="player_resume_mode_ask_desc">Starts at 00:00 and shows a quick Resume pill</string>
+    <string name="player_resume_mode_auto">Auto-Resume</string>
+    <string name="player_resume_mode_auto_desc">Continues directly from the last watched timestamp</string>
+    <string name="player_resume_mode_off">Off</string>
+    <string name="player_resume_mode_off_desc">Always start videos from the beginning</string>
+    <string name="player_resume_pill_action">Resume from %1$s</string>
+    <string name="player_restart_pill_action">Start Over (00:00)</string>
 </resources>

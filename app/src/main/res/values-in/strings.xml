@@ -667,15 +667,15 @@
     <string name="account_threads_connected">Terhubung (Session cookies aktif untuk konten terbatas)</string>
     <string name="account_threads_not_connected">Belum terhubung (Opsional: login untuk konten terbatas)</string>
     <string name="sniffer_filter_all">Semua (%1$d)</string>
-    <string name="sniffer_filter_current">Sesi Ini (%1$d)</string>
-    <string name="sniffer_filter_saved">Tersimpan (%1$d)</string>
-    <string name="sniffer_section_current">Sesi Ini</string>
-    <string name="sniffer_section_saved">Sesi Sebelumnya (Tersimpan)</string>
+    <string name="sniffer_filter_current">Tab Ini (%1$d)</string>
+    <string name="sniffer_filter_saved">Tab Lain &amp; Tersimpan (%1$d)</string>
+    <string name="sniffer_section_current">Tab Ini</string>
+    <string name="sniffer_section_saved">Tab Lain &amp; Tersimpan</string>
     <string name="sniffer_badge_new">Baru</string>
     <string name="sniffer_badge_saved_just_now">Tersimpan · Baru saja</string>
     <string name="sniffer_badge_saved_minutes">Tersimpan · %1$dm lalu</string>
     <string name="sniffer_badge_saved_hours">Tersimpan · %1$dj lalu</string>
-    <string name="sniffer_clear_saved">Hapus Lama</string>
+    <string name="sniffer_clear_saved">Bersihkan Lainnya</string>
 
     <!-- WebView Long-Press Context Menu -->
     <string name="browser_context_link_title">Opsi Tautan</string>
@@ -688,9 +688,9 @@
     <string name="browser_download_link">Unduh Tautan / Media</string>
     <string name="browser_save_html_page">Simpan Halaman (HTML)</string>
     <string name="browser_ad_redirect_blocked">Redirect iklan diblokir</string>
-    <string name="sniffer_confirm_clear_saved_title">Bersihkan Media Tersimpan Lama?</string>
-    <string name="sniffer_confirm_clear_saved_message">Hapus %1$d media dari sesi sebelumnya?</string>
-    <string name="sniffer_saved_cleared">Media tersimpan lama dibersihkan</string>
+    <string name="sniffer_confirm_clear_saved_title">Bersihkan Tab Lain &amp; Tersimpan?</string>
+    <string name="sniffer_confirm_clear_saved_message">Hapus %1$d media dari tab lain dan sesi sebelumnya?</string>
+    <string name="sniffer_saved_cleared">Media tab lain &amp; tersimpan dibersihkan</string>
     <string name="browser_open_image_new_tab">Buka Gambar di Tab Baru</string>
     <string name="browser_download_image">Unduh Gambar</string>
 
@@ -817,4 +817,29 @@
     <string name="music_repeat_count_infinite">∞ Terus</string>
     <string name="music_repeat_times">%1$d×</string>
     <string name="music_repeat_final_pass">Terakhir</string>
+    <string name="music_island_collapse">Ciutkan ke Dynamic Pill</string>
+    <string name="music_island_expand">Bentangkan Pemutar</string>
+    <string name="music_island_idle">Siap memutar musik</string>
+    <string name="music_island_queue_ready">Antrean siap • %1$d lagu</string>
+    <string name="music_island_open_player">Buka pemutar penuh</string>
+    <string name="music_island_more_controls">Kontrol pemutar lainnya</string>
+    <string name="music_island_less_controls">Ciutkan mini pemutar</string>
+    <string name="music_dynamic_island_toggle">Pemutar Dynamic Island</string>
+    <string name="music_dynamic_island_toggle_desc">Animasi kapsul morphing dan mini pemutar mengambang. Matikan agar lebih ringan.</string>
+    <string name="music_spectrum_sync_title">Kalibrasi Sinkronisasi Spektrum</string>
+    <string name="music_spectrum_sync_desc">Sesuaikan waktu visual dengan speaker atau TWS Anda (- lebih cepat, + lebih lambat)</string>
+    <string name="music_spectrum_sync_auto">0 ms (Otomatis)</string>
+    <string name="music_spectrum_sync_offset_fmt">%1$s ms</string>
+    <string name="music_spectrum_sync_reset">Reset</string>
+    <string name="music_search_refresh">Segarkan hasil studio</string>
+    <string name="music_queue_item_removed">\"%1$s\" dihapus dari antrean</string>
+    <string name="player_resume_mode_title">Ingat Posisi Video Terakhir</string>
+    <string name="player_resume_mode_ask">Tawarkan via Pill (Mulai 00:00)</string>
+    <string name="player_resume_mode_ask_desc">Mulai cepat dari 00:00 lalu tampilkan pill Lanjutkan</string>
+    <string name="player_resume_mode_auto">Otomatis Lanjut</string>
+    <string name="player_resume_mode_auto_desc">Langsung melanjutkan dari detik terakhir ditonton</string>
+    <string name="player_resume_mode_off">Mati</string>
+    <string name="player_resume_mode_off_desc">Selalu putar video dari awal</string>
+    <string name="player_resume_pill_action">Lanjut dari %1$s</string>
+    <string name="player_restart_pill_action">Mulai dari Awal</string>
 </resources>

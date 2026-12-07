@@ -2052,7 +2052,7 @@ private fun AudioSpectrumStrip(
                 withFrameNanos { frameNanos ->
                     val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = frameNanos
-                    val attackFactor = 1f - exp(-46f * dt)
+                    val attackFactor = 1f - exp(-110f * dt)
                     val decayFactor = 1f - exp(-16f * dt)
                     val peakDrop = 1.35f * dt
                     for (i in 0 until barCount) {

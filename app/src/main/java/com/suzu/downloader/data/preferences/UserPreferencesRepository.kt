@@ -17,6 +17,9 @@ import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.security.SecureCryptoHelper
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
@@ -41,6 +44,12 @@ enum class MusicPlayerStyle {
     SPOTLIGHT,
     DISC_CASE,
     COMPACT,
+}
+
+enum class VideoResumeMode {
+    ASK_PILL,
+    AUTO_RESUME,
+    OFF,
 }
 
 class UserPreferencesRepository(
@@ -79,7 +88,22 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_PLAYER_STYLE = "music_player_style"
         private const val KEY_MUSIC_ANIMATED_BORDER = "music_animated_border"
         private const val KEY_MUSIC_SPECTRUM_ENABLED = "music_spectrum_enabled"
+        private const val KEY_SPECTRUM_LATENCY_OFFSET_MS = "spectrum_latency_offset_ms"
+        const val MIN_SPECTRUM_LATENCY_OFFSET_MS = -100L
+        const val MAX_SPECTRUM_LATENCY_OFFSET_MS = 200L
+        const val DEFAULT_SPECTRUM_LATENCY_OFFSET_MS = 0L
+        private const val KEY_MUSIC_DYNAMIC_ISLAND_ENABLED = "music_dynamic_island_enabled"
+        private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
+        private val _spectrumLatencyOffsetMsFlow = MutableStateFlow(DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
+        @Volatile
+        private var spectrumLatencyOffsetInitialized = false
+        private val _dynamicIslandEnabledFlow = MutableStateFlow(true)
+        @Volatile
+        private var dynamicIslandFlowInitialized = false
+        private val _videoResumeModeFlow = MutableStateFlow(VideoResumeMode.ASK_PILL)
+        @Volatile
+        private var videoResumeModeInitialized = false
 
         fun hasSeenSignatureIntroSync(context: Context): Boolean {
             return try {
@@ -110,6 +134,99 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putBoolean(KEY_MUSIC_SPECTRUM_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSpectrumLatencyOffsetMsSync(context: Context): Long {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getLong(KEY_SPECTRUM_LATENCY_OFFSET_MS, DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
+                    .coerceIn(MIN_SPECTRUM_LATENCY_OFFSET_MS, MAX_SPECTRUM_LATENCY_OFFSET_MS)
+            } catch (_: Exception) {
+                DEFAULT_SPECTRUM_LATENCY_OFFSET_MS
+            }
+            if (!spectrumLatencyOffsetInitialized) {
+                spectrumLatencyOffsetInitialized = true
+                _spectrumLatencyOffsetMsFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeSpectrumLatencyOffsetMs(context: Context): StateFlow<Long> {
+            if (!spectrumLatencyOffsetInitialized) {
+                getSpectrumLatencyOffsetMsSync(context)
+            }
+            return _spectrumLatencyOffsetMsFlow.asStateFlow()
+        }
+
+        fun saveSpectrumLatencyOffsetMsSync(context: Context, offsetMs: Long) {
+            val clamped = offsetMs.coerceIn(MIN_SPECTRUM_LATENCY_OFFSET_MS, MAX_SPECTRUM_LATENCY_OFFSET_MS)
+            spectrumLatencyOffsetInitialized = true
+            _spectrumLatencyOffsetMsFlow.value = clamped
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_SPECTRUM_LATENCY_OFFSET_MS, clamped).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isMusicDynamicIslandEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_DYNAMIC_ISLAND_ENABLED, true)
+            } catch (_: Exception) {
+                true
+            }
+            if (!dynamicIslandFlowInitialized) {
+                dynamicIslandFlowInitialized = true
+                _dynamicIslandEnabledFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeMusicDynamicIslandEnabled(context: Context): StateFlow<Boolean> {
+            if (!dynamicIslandFlowInitialized) {
+                isMusicDynamicIslandEnabledSync(context)
+            }
+            return _dynamicIslandEnabledFlow.asStateFlow()
+        }
+
+        fun saveMusicDynamicIslandEnabledSync(context: Context, enabled: Boolean) {
+            dynamicIslandFlowInitialized = true
+            _dynamicIslandEnabledFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_DYNAMIC_ISLAND_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getVideoResumeModeSync(context: Context): VideoResumeMode {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_VIDEO_RESUME_MODE, VideoResumeMode.ASK_PILL.name)
+                VideoResumeMode.entries.firstOrNull { it.name == raw } ?: VideoResumeMode.ASK_PILL
+            } catch (_: Exception) {
+                VideoResumeMode.ASK_PILL
+            }
+            if (!videoResumeModeInitialized) {
+                videoResumeModeInitialized = true
+                _videoResumeModeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeVideoResumeMode(context: Context): StateFlow<VideoResumeMode> {
+            if (!videoResumeModeInitialized) {
+                getVideoResumeModeSync(context)
+            }
+            return _videoResumeModeFlow.asStateFlow()
+        }
+
+        fun saveVideoResumeModeSync(context: Context, mode: VideoResumeMode) {
+            videoResumeModeInitialized = true
+            _videoResumeModeFlow.value = mode
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_VIDEO_RESUME_MODE, mode.name).apply()
             } catch (_: Exception) {}
         }
 

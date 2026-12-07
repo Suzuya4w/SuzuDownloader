@@ -196,4 +196,12 @@ class SpectrumAnalyzerTest {
         assertNull(afterFlush.bands)
         assertEquals(-1L, afterFlush.nextWaitMs)
     }
+
+    @Test
+    fun resolveEffectiveLatencyMs_clampsNegativeOffsetToZero() {
+        assertEquals(0L, PlaybackService.resolveEffectiveLatencyMs(baseLatencyMs = 35L, offsetMs = -100L))
+        assertEquals(0L, PlaybackService.resolveEffectiveLatencyMs(baseLatencyMs = 25L, offsetMs = -25L))
+        assertEquals(80L, PlaybackService.resolveEffectiveLatencyMs(baseLatencyMs = 180L, offsetMs = -100L))
+        assertEquals(230L, PlaybackService.resolveEffectiveLatencyMs(baseLatencyMs = 180L, offsetMs = 50L))
+    }
 }
