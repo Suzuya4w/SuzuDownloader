@@ -1,6 +1,7 @@
 package com.suzu.downloader.service
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -145,5 +146,54 @@ class SpectrumAnalyzerTest {
         val bands = analyzer.computeBands()
         val kickBand = bands.subList(0, 4).max()
         assertTrue("Expected envelope to retain early transient kick ($kickBand) across burst chunk", kickBand > 0.65f)
+    }
+
+    @Test
+    fun computeBands_dualWindowSharpensSubBassSeparation() {
+        val sampleRate = 44100
+        val analyzer = SpectrumAnalyzer(sampleRateHz = sampleRate)
+
+        // Isi warm-up hingga bass window 2048 aktif penuh, lalu bersihkan envelope fase transisi 1024
+        for (i in 0 until SpectrumAnalyzer.BASS_FFT_WINDOW) {
+            val s = (0.7f * sin(2.0 * PI * 48.0 * i / sampleRate)).toFloat()
+            analyzer.pushMonoSample(s)
+        }
+        analyzer.computeBands()
+
+        // Dorong 1 hop penuh berikutnya dalam mode dual-window 2048-sampel
+        for (i in SpectrumAnalyzer.BASS_FFT_WINDOW until (SpectrumAnalyzer.BASS_FFT_WINDOW + SpectrumAnalyzer.HOP_SIZE)) {
+            val s = (0.7f * sin(2.0 * PI * 48.0 * i / sampleRate)).toFloat()
+            analyzer.pushMonoSample(s)
+        }
+        val bands = analyzer.computeBands()
+        assertTrue(
+            "Expected 48 Hz band (${bands[0]}) to separate sharply above 112 Hz band (${bands[3]})",
+            bands[0] > 0.85f && bands[0] > bands[3] + 0.55f,
+        )
+    }
+
+    @Test
+    fun spectrumDelayQueue_delaysReleaseAndFlushesInstantlyOnBump() {
+        val queue = SpectrumDelayQueue()
+        val frame1 = List(PlaybackService.SPECTRUM_BAND_COUNT) { 0.8f }
+        val gen1 = queue.enqueue(frame1, nowMs = 1000L, delayMs = 270L)
+
+        val tooEarly = queue.pollDue(nowMs = 1100L)
+        assertNull(tooEarly.bands)
+        assertEquals(170L, tooEarly.nextWaitMs)
+
+        val onTime = queue.pollDue(nowMs = 1270L)
+        assertEquals(frame1, onTime.bands)
+        assertEquals(gen1, onTime.generation)
+        assertEquals(-1L, onTime.nextWaitMs)
+
+        val frame2 = List(PlaybackService.SPECTRUM_BAND_COUNT) { 0.9f }
+        val gen2 = queue.enqueue(frame2, nowMs = 2000L, delayMs = 270L)
+        val genAfterFlush = queue.clearAndBumpGeneration()
+        assertTrue(genAfterFlush > gen2)
+
+        val afterFlush = queue.pollDue(nowMs = 2500L)
+        assertNull(afterFlush.bands)
+        assertEquals(-1L, afterFlush.nextWaitMs)
     }
 }

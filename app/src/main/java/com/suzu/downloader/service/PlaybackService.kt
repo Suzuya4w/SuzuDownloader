@@ -6,6 +6,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.view.KeyEvent
@@ -54,12 +57,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -123,6 +129,15 @@ class PlaybackService : MediaSessionService() {
     private var retryJob: Job? = null
     private var currentTrackRetryKey: String? = null
     private var currentTrackRetryCount: Int = 0
+    private val spectrumDelayQueue = SpectrumDelayQueue()
+    private val spectrumWakeSignal = Channel<Unit>(Channel.CONFLATED)
+    private var spectrumEmitterJob: Job? = null
+    private var audioDeviceManager: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    @Volatile
+    private var estimatedOutputLatencyMs: Long = SPEAKER_OUTPUT_LATENCY_MS
+    @Volatile
+    private var isAudioActivelyPlaying: Boolean = false
 
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
@@ -163,6 +178,44 @@ class PlaybackService : MediaSessionService() {
         val remainingRepeats: StateFlow<Int?> = _remainingRepeats.asStateFlow()
 
         const val SPECTRUM_BAND_COUNT = 24
+        private const val SPEAKER_OUTPUT_LATENCY_MS = 115L
+        private const val WIRED_OUTPUT_LATENCY_MS = 100L
+        private const val BLE_AUDIO_OUTPUT_LATENCY_MS = 210L
+        private const val HEARING_AID_OUTPUT_LATENCY_MS = 230L
+        private const val BLUETOOTH_A2DP_OUTPUT_LATENCY_MS = 270L
+
+        internal fun estimateOutputLatencyMs(devices: List<AudioDeviceInfo>): Long {
+            var hasBleAudio = false
+            var hasHearingAid = false
+            var hasWiredOrUsb = false
+            for (device in devices) {
+                if (!device.isSink) continue
+                when (device.type) {
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> return BLUETOOTH_A2DP_OUTPUT_LATENCY_MS
+                    AudioDeviceInfo.TYPE_HEARING_AID -> hasHearingAid = true
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_USB_DEVICE -> hasWiredOrUsb = true
+                    else -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+                        ) {
+                            hasBleAudio = true
+                        }
+                    }
+                }
+            }
+            return when {
+                hasBleAudio -> BLE_AUDIO_OUTPUT_LATENCY_MS
+                hasHearingAid -> HEARING_AID_OUTPUT_LATENCY_MS
+                hasWiredOrUsb -> WIRED_OUTPUT_LATENCY_MS
+                else -> SPEAKER_OUTPUT_LATENCY_MS
+            }
+        }
 
         private val _spectrumBands = MutableStateFlow(List(SPECTRUM_BAND_COUNT) { 0f })
         val spectrumBands: StateFlow<List<Float>> = _spectrumBands.asStateFlow()
@@ -774,8 +827,17 @@ class PlaybackService : MediaSessionService() {
 
         val spectrumSink = SpectrumAudioBufferSink(
             shouldAnalyze = { _spectrumBands.subscriptionCount.value > 0 },
-            onBandsComputed = { bands -> _spectrumBands.value = bands },
+            onBandsComputed = { bands ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                spectrumDelayQueue.enqueue(bands, nowMs = now, delayMs = estimatedOutputLatencyMs)
+                spectrumWakeSignal.trySend(Unit)
+            },
+            onFlush = {
+                flushSpectrumPipeline()
+            },
         )
+        setupAudioLatencyMonitoring()
+        startSpectrumEmitterLoop()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -804,8 +866,9 @@ class PlaybackService : MediaSessionService() {
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    isAudioActivelyPlaying = isPlaying
                     if (!isPlaying) {
-                        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
+                        flushSpectrumPipeline()
                     }
                     syncPlaybackState(player)
                 }
@@ -1481,7 +1544,8 @@ class PlaybackService : MediaSessionService() {
             repeatMode = _repeatMode.value,
             repeatTargetIds = emptySet(),
         )
-        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
+        isAudioActivelyPlaying = false
+        flushSpectrumPipeline()
         exoPlayer?.stop()
         stopForegroundCompat(removeNotification = true)
         stopSelf()
@@ -1496,6 +1560,16 @@ class PlaybackService : MediaSessionService() {
         resolveJob?.cancel()
         refillJob?.cancel()
         retryJob?.cancel()
+        spectrumEmitterJob?.cancel()
+        spectrumEmitterJob = null
+        audioDeviceCallback?.let { cb ->
+            audioDeviceManager?.unregisterAudioDeviceCallback(cb)
+        }
+        audioDeviceCallback = null
+        audioDeviceManager = null
+        isAudioActivelyPlaying = false
+        spectrumDelayQueue.clearAndBumpGeneration()
+        spectrumWakeSignal.close()
         serviceScope.cancel()
         _playbackState.value = AudioPlaybackState(
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
@@ -1512,6 +1586,69 @@ class PlaybackService : MediaSessionService() {
         }
         exoPlayer = null
         super.onDestroy()
+    }
+
+    private fun setupAudioLatencyMonitoring() {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        audioDeviceManager = manager
+        val platformAttributes = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+        fun refreshLatency() {
+            val activeDevices: List<AudioDeviceInfo>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { manager.getAudioDevicesForAttributes(platformAttributes) }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            val devices = activeDevices ?: manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+            estimatedOutputLatencyMs = estimateOutputLatencyMs(devices)
+        }
+
+        refreshLatency()
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                refreshLatency()
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                refreshLatency()
+            }
+        }
+        audioDeviceCallback = callback
+        manager.registerAudioDeviceCallback(callback, null)
+    }
+
+    private fun startSpectrumEmitterLoop() {
+        spectrumEmitterJob?.cancel()
+        spectrumEmitterJob = serviceScope.launch {
+            while (isActive) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val polled = spectrumDelayQueue.pollDue(now)
+                if (polled.bands != null &&
+                    isAudioActivelyPlaying &&
+                    polled.generation == spectrumDelayQueue.currentGeneration()
+                ) {
+                    _spectrumBands.value = polled.bands
+                }
+                if (polled.nextWaitMs > 0L) {
+                    withTimeoutOrNull(polled.nextWaitMs.coerceAtMost(40L)) {
+                        spectrumWakeSignal.receiveCatching()
+                    }
+                } else {
+                    val result = spectrumWakeSignal.receiveCatching()
+                    if (result.isClosed) break
+                }
+            }
+        }
+    }
+
+    private fun flushSpectrumPipeline() {
+        spectrumDelayQueue.clearAndBumpGeneration()
+        _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
+        spectrumWakeSignal.trySend(Unit)
     }
 
     @OptIn(UnstableApi::class)
@@ -1662,7 +1799,9 @@ private class DynamicHeaderOkHttpDataSource(
 }
 
 /**
- * Penganalisis spektrum audio real-time berbasis Goertzel dengan fixed-hop + skala dB:
+ * Penganalisis spektrum audio real-time berbasis Goertzel multi-resolusi (dual-window) + skala dB:
+ * - Dual-window Goertzel: window panjang 2048-sampel untuk band bass (< 200 Hz) agar sub-bass
+ *   dan bass gitar terpisah tajam, serta window 1024-sampel untuk mid/high agar transient tetap gesit.
  * - Fixed-hop 512-sampel dengan peak-hold envelope agar transient drum singkat tidak terlewat
  *   saat ExoPlayer mengirim buffer PCM secara burst.
  * - Skala logaritmik (dB) + referensi puncak global lambat (slow AGC) + noise floor absolut
@@ -1674,8 +1813,9 @@ internal class SpectrumAnalyzer(
     sampleRateHz: Int = 44100,
 ) {
     private var sampleRate: Int = sampleRateHz.coerceAtLeast(8000)
-    private val monoRing = FloatArray(FFT_WINDOW)
-    private val windowed = FloatArray(FFT_WINDOW)
+    private val monoRing = FloatArray(BASS_FFT_WINDOW)
+    private val windowedShort = FloatArray(FFT_WINDOW)
+    private val windowedBass = FloatArray(BASS_FFT_WINDOW)
     private var ringPos: Int = 0
     private var ringFilled: Int = 0
     private var samplesSinceLastHop: Int = 0
@@ -1691,8 +1831,11 @@ internal class SpectrumAnalyzer(
 
     private var coeffSampleRate: Int = -1
     private val goertzelCoeffs = FloatArray(BAND_COUNT)
-    private val hannWindow = FloatArray(FFT_WINDOW) { i ->
+    private val hannWindowShort = FloatArray(FFT_WINDOW) { i ->
         0.5f * (1f - cos(2.0 * PI * i / (FFT_WINDOW - 1)).toFloat())
+    }
+    private val hannWindowBass = FloatArray(BASS_FFT_WINDOW) { i ->
+        0.5f * (1f - cos(2.0 * PI * i / (BASS_FFT_WINDOW - 1)).toFloat())
     }
 
     init {
@@ -1719,8 +1862,8 @@ internal class SpectrumAnalyzer(
 
     fun pushMonoSample(sample: Float) {
         monoRing[ringPos] = sample
-        ringPos = (ringPos + 1) % FFT_WINDOW
-        if (ringFilled < FFT_WINDOW) ringFilled++
+        ringPos = (ringPos + 1) % BASS_FFT_WINDOW
+        if (ringFilled < BASS_FFT_WINDOW) ringFilled++
         samplesSinceLastHop++
         if (ringFilled >= FFT_WINDOW && samplesSinceLastHop >= HOP_SIZE) {
             samplesSinceLastHop = 0
@@ -1752,12 +1895,22 @@ internal class SpectrumAnalyzer(
     }
 
     private fun analyzeHopIntoEnvelope() {
+        val shortStart = (ringPos - FFT_WINDOW + BASS_FFT_WINDOW) % BASS_FFT_WINDOW
         for (i in 0 until FFT_WINDOW) {
-            val idx = (ringPos + i) % FFT_WINDOW
-            windowed[i] = monoRing[idx] * hannWindow[i]
+            val idx = (shortStart + i) % BASS_FFT_WINDOW
+            windowedShort[i] = monoRing[idx] * hannWindowShort[i]
         }
 
-        val normFactor = FFT_WINDOW * 0.25f
+        val useLongBass = ringFilled >= BASS_FFT_WINDOW
+        if (useLongBass) {
+            for (i in 0 until BASS_FFT_WINDOW) {
+                val idx = (ringPos + i) % BASS_FFT_WINDOW
+                windowedBass[i] = monoRing[idx] * hannWindowBass[i]
+            }
+        }
+
+        val normShort = FFT_WINDOW * 0.25f
+        val normBass = BASS_FFT_WINDOW * 0.25f
         val weighted = FloatArray(BAND_COUNT)
         var frameMaxDb = ABS_NOISE_FLOOR_DB
         var kickFluxSum = 0f
@@ -1765,10 +1918,15 @@ internal class SpectrumAnalyzer(
 
         for (b in 0 until BAND_COUNT) {
             val coeff = goertzelCoeffs[b]
+            val useBassWin = useLongBass && b < BASS_BAND_COUNT
+            val samples = if (useBassWin) windowedBass else windowedShort
+            val winLen = if (useBassWin) BASS_FFT_WINDOW else FFT_WINDOW
+            val normFactor = if (useBassWin) normBass else normShort
+
             var s1 = 0f
             var s2 = 0f
-            for (i in 0 until FFT_WINDOW) {
-                val s0 = windowed[i] + coeff * s1 - s2
+            for (i in 0 until winLen) {
+                val s0 = samples[i] + coeff * s1 - s2
                 s2 = s1
                 s1 = s0
             }
@@ -1844,6 +2002,8 @@ internal class SpectrumAnalyzer(
     companion object {
         const val BAND_COUNT = PlaybackService.SPECTRUM_BAND_COUNT
         const val FFT_WINDOW = 1024
+        const val BASS_FFT_WINDOW = 2048
+        const val BASS_BAND_COUNT = 6
         const val HOP_SIZE = 512
 
         private const val ABS_NOISE_FLOOR_DB = -50f
@@ -1877,10 +2037,88 @@ internal class SpectrumAnalyzer(
     }
 }
 
+/**
+ * Antrean delay berbasis timestamp untuk menyelaraskan spektrum pra-AudioTrack
+ * dengan estimasi latensi perangkat output aktif, disertai instant flush pada pause/seek.
+ */
+internal class SpectrumDelayQueue(
+    private val maxCapacity: Int = 64,
+) {
+    private data class Entry(
+        val releaseAtMs: Long,
+        val generation: Long,
+        val bands: List<Float>,
+    )
+
+    data class PollResult(
+        val bands: List<Float>?,
+        val generation: Long,
+        val nextWaitMs: Long,
+    )
+
+    private val lock = Any()
+    private val queue = ArrayDeque<Entry>(maxCapacity)
+
+    @Volatile
+    private var generation: Long = 0L
+
+    fun currentGeneration(): Long = generation
+
+    fun enqueue(bands: List<Float>, nowMs: Long, delayMs: Long): Long {
+        val releaseAt = nowMs + delayMs.coerceAtLeast(0L)
+        synchronized(lock) {
+            val gen = generation
+            while (queue.size >= maxCapacity) {
+                queue.removeFirst()
+            }
+            queue.addLast(Entry(releaseAtMs = releaseAt, generation = gen, bands = bands))
+            return gen
+        }
+    }
+
+    fun pollDue(nowMs: Long): PollResult {
+        synchronized(lock) {
+            val gen = generation
+            var latestBands: List<Float>? = null
+            while (queue.isNotEmpty()) {
+                val head = queue.first()
+                if (head.generation != gen) {
+                    queue.removeFirst()
+                    continue
+                }
+                if (head.releaseAtMs <= nowMs) {
+                    latestBands = queue.removeFirst().bands
+                } else {
+                    break
+                }
+            }
+            val nextWaitMs = if (queue.isNotEmpty()) {
+                (queue.first().releaseAtMs - nowMs).coerceAtLeast(1L)
+            } else {
+                -1L
+            }
+            return PollResult(
+                bands = latestBands,
+                generation = gen,
+                nextWaitMs = nextWaitMs,
+            )
+        }
+    }
+
+    fun clearAndBumpGeneration(): Long {
+        synchronized(lock) {
+            queue.clear()
+            generation++
+            return generation
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 private class SpectrumAudioBufferSink(
     private val shouldAnalyze: () -> Boolean,
     private val onBandsComputed: (List<Float>) -> Unit,
+    private val onFlush: () -> Unit,
 ) : TeeAudioProcessor.AudioBufferSink {
 
     private var channelCount: Int = 2
@@ -1893,6 +2131,7 @@ private class SpectrumAudioBufferSink(
         this.encoding = encoding
         lastEmitMs = 0L
         analyzer.reset(sampleRateHz)
+        onFlush()
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
