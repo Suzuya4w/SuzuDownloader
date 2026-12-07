@@ -65,6 +65,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -93,6 +94,17 @@ data class AudioPlaybackState(
     val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
     val repeatTargetIds: Set<String> = emptySet(),
     val remainingRepeats: Int? = null,
+    val durationHintMs: Long = 0L,
+)
+
+data class QueueUndoSnapshot(
+    val queue: List<AudioQueueItem>,
+    val currentIndex: Int,
+    val repeatMode: AudioRepeatMode,
+    val repeatTargetIds: Set<String>,
+    val remainingRepeats: Int?,
+    val wasCurrentTrackReplaced: Boolean,
+    val previousPositionMs: Long,
 )
 
 /**
@@ -599,6 +611,51 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        fun captureQueueSnapshot(wasCurrentTrackReplaced: Boolean): QueueUndoSnapshot {
+            return QueueUndoSnapshot(
+                queue = _audioQueue.value,
+                currentIndex = _currentQueueIndex.value,
+                repeatMode = _repeatMode.value,
+                repeatTargetIds = _repeatTargetIds.value,
+                remainingRepeats = _remainingRepeats.value,
+                wasCurrentTrackReplaced = wasCurrentTrackReplaced,
+                previousPositionMs = activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+            )
+        }
+
+        fun restoreQueueSnapshot(
+            context: Context,
+            snapshot: QueueUndoSnapshot,
+            unblockArtist: String? = null,
+        ) {
+            if (!unblockArtist.isNullOrBlank()) {
+                MusicRadioRepository.unblockArtist(unblockArtist)
+            }
+            if (snapshot.queue.isEmpty()) return
+
+            val safeIdx = snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
+            _audioQueue.value = snapshot.queue
+            _currentQueueIndex.value = safeIdx
+            _repeatMode.value = snapshot.repeatMode
+            _repeatTargetIds.value = snapshot.repeatTargetIds
+            _remainingRepeats.value = snapshot.remainingRepeats
+            syncExoRepeatMode(activePlayer)
+
+            if (snapshot.wasCurrentTrackReplaced) {
+                val instance = activeInstance
+                if (instance != null && activePlayer != null) {
+                    instance.playQueueIndexInternal(
+                        index = safeIdx,
+                        startPositionMs = snapshot.previousPositionMs,
+                    )
+                } else {
+                    dispatchPlayQueueIndex(context, safeIdx)
+                }
+            } else {
+                refreshQueueStateMetadata()
+            }
+        }
+
         fun togglePlayPause() {
             val player = activePlayer ?: return
             if (player.isPlaying) {
@@ -1051,6 +1108,7 @@ class PlaybackService : MediaSessionService() {
             repeatMode = repeatMode,
             repeatTargetIds = targetIds,
             remainingRepeats = _remainingRepeats.value,
+            durationHintMs = queueItem?.durationSec?.takeIf { it > 0 }?.toLong()?.times(1000L) ?: 0L,
         )
     }
 
@@ -1604,27 +1662,32 @@ private class DynamicHeaderOkHttpDataSource(
 }
 
 /**
- * Menganalisis sampel PCM dari Media3 ExoPlayer secara real-time menjadi 24 pita spektrum
- * menggunakan Goertzel FFT ber-window tanpa subsampling/aliasing dan kompensasi treble-tilt
- * agar gerakan spektrum terasa responsif dari bass hingga frekuensi tinggi.
+ * Penganalisis spektrum audio real-time berbasis Goertzel dengan fixed-hop + skala dB:
+ * - Fixed-hop 512-sampel dengan peak-hold envelope agar transient drum singkat tidak terlewat
+ *   saat ExoPlayer mengirim buffer PCM secara burst.
+ * - Skala logaritmik (dB) + referensi puncak global lambat (slow AGC) + noise floor absolut
+ *   supaya bagian pelan/build-up tetap tenang, grand pause langsung jatuh, dan beat drop meledak.
+ * - Kompensasi pink-noise tilt terkalibrasi dB agar mid/high seimbang dengan bass di bawah satu referensi global.
+ * - Deteksi transient spectral-flux (kick punch + snare snap) pada interval hop yang konsisten.
  */
-@OptIn(UnstableApi::class)
-private class SpectrumAudioBufferSink(
-    private val shouldAnalyze: () -> Boolean,
-    private val onBandsComputed: (List<Float>) -> Unit,
-) : TeeAudioProcessor.AudioBufferSink {
-
-    private var sampleRateHz: Int = 44100
-    private var channelCount: Int = 2
-    private var encoding: Int = C.ENCODING_PCM_16BIT
-    private var lastEmitMs: Long = 0L
-    private val smoothed = FloatArray(BAND_COUNT)
+internal class SpectrumAnalyzer(
+    sampleRateHz: Int = 44100,
+) {
+    private var sampleRate: Int = sampleRateHz.coerceAtLeast(8000)
     private val monoRing = FloatArray(FFT_WINDOW)
     private val windowed = FloatArray(FFT_WINDOW)
     private var ringPos: Int = 0
     private var ringFilled: Int = 0
-    private var adaptivePeak: Float = 0.28f
-    private var bassBaseline: Float = 0.08f
+    private var samplesSinceLastHop: Int = 0
+
+    private val prevWeighted = FloatArray(BAND_COUNT)
+    private val pendingEnvelope = FloatArray(BAND_COUNT)
+    private val smoothed = FloatArray(BAND_COUNT)
+    private var hasPendingEnvelope: Boolean = false
+
+    private var globalPeakDb: Float = INITIAL_GLOBAL_PEAK_DB
+    private var kickFluxBaseline: Float = 0.015f
+    private var snareFluxBaseline: Float = 0.015f
 
     private var coeffSampleRate: Int = -1
     private val goertzelCoeffs = FloatArray(BAND_COUNT)
@@ -1633,7 +1696,140 @@ private class SpectrumAudioBufferSink(
     }
 
     init {
-        recomputeCoeffs(sampleRateHz)
+        recomputeCoeffs(this.sampleRate)
+    }
+
+    fun reset(newSampleRateHz: Int = this.sampleRate) {
+        this.sampleRate = newSampleRateHz.coerceAtLeast(8000)
+        if (coeffSampleRate != this.sampleRate) {
+            recomputeCoeffs(this.sampleRate)
+        }
+        ringPos = 0
+        ringFilled = 0
+        samplesSinceLastHop = 0
+        hasPendingEnvelope = false
+        globalPeakDb = INITIAL_GLOBAL_PEAK_DB
+        kickFluxBaseline = 0.015f
+        snareFluxBaseline = 0.015f
+        monoRing.fill(0f)
+        prevWeighted.fill(0f)
+        pendingEnvelope.fill(0f)
+        smoothed.fill(0f)
+    }
+
+    fun pushMonoSample(sample: Float) {
+        monoRing[ringPos] = sample
+        ringPos = (ringPos + 1) % FFT_WINDOW
+        if (ringFilled < FFT_WINDOW) ringFilled++
+        samplesSinceLastHop++
+        if (ringFilled >= FFT_WINDOW && samplesSinceLastHop >= HOP_SIZE) {
+            samplesSinceLastHop = 0
+            analyzeHopIntoEnvelope()
+        }
+    }
+
+    fun isReady(): Boolean = ringFilled >= FFT_WINDOW
+
+    fun hasPendingEnvelope(): Boolean = hasPendingEnvelope
+
+    fun computeBands(): List<Float> {
+        if (!hasPendingEnvelope && ringFilled >= FFT_WINDOW) {
+            analyzeHopIntoEnvelope()
+        }
+
+        val out = ArrayList<Float>(BAND_COUNT)
+        for (b in 0 until BAND_COUNT) {
+            val target = pendingEnvelope[b].coerceIn(0f, 1f)
+            pendingEnvelope[b] = 0f
+            val alpha = if (target > smoothed[b]) 0.96f else 0.45f
+            smoothed[b] = (smoothed[b] * (1f - alpha) + target * alpha)
+                .let { if (it < 0.008f && target == 0f) 0f else it }
+                .coerceIn(0f, 1f)
+            out.add(smoothed[b])
+        }
+        hasPendingEnvelope = false
+        return out
+    }
+
+    private fun analyzeHopIntoEnvelope() {
+        for (i in 0 until FFT_WINDOW) {
+            val idx = (ringPos + i) % FFT_WINDOW
+            windowed[i] = monoRing[idx] * hannWindow[i]
+        }
+
+        val normFactor = FFT_WINDOW * 0.25f
+        val weighted = FloatArray(BAND_COUNT)
+        var frameMaxDb = ABS_NOISE_FLOOR_DB
+        var kickFluxSum = 0f
+        var snareFluxSum = 0f
+
+        for (b in 0 until BAND_COUNT) {
+            val coeff = goertzelCoeffs[b]
+            var s1 = 0f
+            var s2 = 0f
+            for (i in 0 until FFT_WINDOW) {
+                val s0 = windowed[i] + coeff * s1 - s2
+                s2 = s1
+                s1 = s0
+            }
+            val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0f)
+            val mag = (sqrt(power) / normFactor) * BAND_GAINS[b]
+            weighted[b] = mag
+
+            val db = 20f * log10(maxOf(mag, 1e-6f))
+            if (db > frameMaxDb) frameMaxDb = db
+
+            val positiveFlux = (mag - prevWeighted[b]).coerceAtLeast(0f)
+            if (b in 0..3) kickFluxSum += positiveFlux
+            if (b in 7..11 || b in 15..17) snareFluxSum += positiveFlux
+            prevWeighted[b] = mag
+        }
+
+        // Referensi puncak global dengan attack cepat dan decay lambat (~2.15 dB/detik)
+        // agar build-up pelan tetap rendah dan beat drop punya ruang lonjakan penuh.
+        val clampedFrameDb = frameMaxDb.coerceIn(ABS_NOISE_FLOOR_DB, MAX_GLOBAL_PEAK_DB)
+        globalPeakDb = if (clampedFrameDb > globalPeakDb) {
+            (globalPeakDb + (clampedFrameDb - globalPeakDb) * 0.45f).coerceIn(MIN_GLOBAL_PEAK_DB, MAX_GLOBAL_PEAK_DB)
+        } else {
+            maxOf(MIN_GLOBAL_PEAK_DB, globalPeakDb - GLOBAL_PEAK_DECAY_DB_PER_HOP)
+        }
+
+        // Deteksi transient pukulan drum (spectral flux) pada hop seragam 512 sampel
+        val kickFluxAvg = kickFluxSum / 4f
+        kickFluxBaseline = maxOf(0.012f, kickFluxBaseline * 0.88f + kickFluxAvg * 0.12f)
+        val kickPunch = ((kickFluxAvg / kickFluxBaseline) - 1.20f)
+            .takeIf { it > 0f }
+            ?.let { (it * 0.24f).coerceIn(0f, 0.36f) } ?: 0f
+
+        val snareFluxAvg = snareFluxSum / 8f
+        snareFluxBaseline = maxOf(0.012f, snareFluxBaseline * 0.88f + snareFluxAvg * 0.12f)
+        val snarePunch = ((snareFluxAvg / snareFluxBaseline) - 1.22f)
+            .takeIf { it > 0f }
+            ?.let { (it * 0.18f).coerceIn(0f, 0.26f) } ?: 0f
+
+        val floorDb = maxOf(ABS_NOISE_FLOOR_DB, globalPeakDb - DYNAMIC_RANGE_DB)
+        val spanDb = (globalPeakDb - floorDb).coerceAtLeast(12f)
+
+        for (b in 0 until BAND_COUNT) {
+            val db = 20f * log10(maxOf(weighted[b], 1e-6f))
+            val hopLevel = if (db <= ABS_NOISE_FLOOR_DB || db <= floorDb) {
+                0f
+            } else {
+                val rel = ((db - floorDb) / spanDb).coerceIn(0f, 1f)
+                val baseHeight = rel.pow(CONTRAST_GAMMA)
+                val punchBoost = when {
+                    b <= 4 -> kickPunch * (1f - b / 6f)
+                    b in 7..12 -> snarePunch * 0.75f
+                    b in 15..18 -> snarePunch * 0.55f
+                    else -> 0f
+                }
+                (baseHeight + punchBoost).coerceIn(0f, 1f)
+            }
+            if (hopLevel > pendingEnvelope[b]) {
+                pendingEnvelope[b] = hopLevel
+            }
+        }
+        hasPendingEnvelope = true
     }
 
     private fun recomputeCoeffs(rate: Int) {
@@ -1645,19 +1841,58 @@ private class SpectrumAudioBufferSink(
         }
     }
 
+    companion object {
+        const val BAND_COUNT = PlaybackService.SPECTRUM_BAND_COUNT
+        const val FFT_WINDOW = 1024
+        const val HOP_SIZE = 512
+
+        private const val ABS_NOISE_FLOOR_DB = -50f
+        private const val INITIAL_GLOBAL_PEAK_DB = -14f
+        private const val MIN_GLOBAL_PEAK_DB = -18f
+        private const val MAX_GLOBAL_PEAK_DB = 6f
+        private const val DYNAMIC_RANGE_DB = 26f
+        private const val CONTRAST_GAMMA = 1.70f
+        private const val GLOBAL_PEAK_DECAY_DB_PER_HOP = 0.025f
+
+        // 24 pita logaritmik 48 Hz - 11.2 kHz (pemisahan presisi untuk kick, bass, snare, gitar, vokal, cymbal)
+        val BAND_FREQS = floatArrayOf(
+            48f, 65f, 86f, 112f,
+            145f, 188f, 240f, 305f,
+            390f, 500f, 640f, 820f,
+            1050f, 1340f, 1720f, 2200f,
+            2800f, 3550f, 4450f, 5550f,
+            6750f, 8000f, 9400f, 11200f,
+        )
+
+        // Kalibrasi pink-noise tilt (~1.8 dB/oktaf) agar mid/high tetap proporsional
+        // terhadap bass di bawah satu referensi puncak global pada skala dB.
+        val BAND_GAINS = floatArrayOf(
+            1.00f, 1.04f, 1.08f, 1.12f,
+            1.18f, 1.26f, 1.36f, 1.48f,
+            1.62f, 1.78f, 1.95f, 2.14f,
+            2.35f, 2.58f, 2.84f, 3.12f,
+            3.42f, 3.74f, 4.06f, 4.36f,
+            4.62f, 4.85f, 5.04f, 5.20f,
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class SpectrumAudioBufferSink(
+    private val shouldAnalyze: () -> Boolean,
+    private val onBandsComputed: (List<Float>) -> Unit,
+) : TeeAudioProcessor.AudioBufferSink {
+
+    private var channelCount: Int = 2
+    private var encoding: Int = C.ENCODING_PCM_16BIT
+    private var lastEmitMs: Long = 0L
+    private val analyzer = SpectrumAnalyzer()
+
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-        this.sampleRateHz = sampleRateHz.coerceAtLeast(8000)
         this.channelCount = channelCount.coerceAtLeast(1)
         this.encoding = encoding
-        if (coeffSampleRate != this.sampleRateHz) {
-            recomputeCoeffs(this.sampleRateHz)
-        }
-        ringPos = 0
-        ringFilled = 0
-        adaptivePeak = 0.28f
-        bassBaseline = 0.08f
-        monoRing.fill(0f)
-        smoothed.fill(0f)
+        lastEmitMs = 0L
+        analyzer.reset(sampleRateHz)
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
@@ -1673,10 +1908,10 @@ private class SpectrumAudioBufferSink(
 
         val view = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val basePos = view.position()
-        val framesToCopy = minOf(availableFrames, FFT_WINDOW)
-        val startFrame = availableFrames - framesToCopy
+        val maxFrames = minOf(availableFrames, SpectrumAnalyzer.FFT_WINDOW * 8)
+        val startFrame = availableFrames - maxFrames
 
-        for (i in 0 until framesToCopy) {
+        for (i in 0 until maxFrames) {
             val frameOffset = basePos + (startFrame + i) * frameBytes
             var sum = 0f
             for (ch in 0 until channelCount) {
@@ -1688,87 +1923,18 @@ private class SpectrumAudioBufferSink(
                 }
                 sum += sample
             }
-            monoRing[ringPos] = sum / channelCount
-            ringPos = (ringPos + 1) % FFT_WINDOW
+            analyzer.pushMonoSample(sum / channelCount)
         }
-        ringFilled = (ringFilled + framesToCopy).coerceAtMost(FFT_WINDOW)
-        if (ringFilled < FFT_WINDOW) return
+        if (!analyzer.isReady() || !analyzer.hasPendingEnvelope()) return
 
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastEmitMs < EMIT_INTERVAL_MS) return
         lastEmitMs = now
 
-        for (i in 0 until FFT_WINDOW) {
-            val idx = (ringPos + i) % FFT_WINDOW
-            windowed[i] = monoRing[idx] * hannWindow[i]
-        }
-
-        val normFactor = FFT_WINDOW * 0.25f
-        val weighted = FloatArray(BAND_COUNT)
-        var frameMax = 0f
-        for (b in 0 until BAND_COUNT) {
-            val coeff = goertzelCoeffs[b]
-            var s1 = 0f
-            var s2 = 0f
-            for (i in 0 until FFT_WINDOW) {
-                val s0 = windowed[i] + coeff * s1 - s2
-                s2 = s1
-                s1 = s0
-            }
-            val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0f)
-            val mag = (sqrt(power) / normFactor) * BAND_GAINS[b]
-            weighted[b] = mag
-            if (mag > frameMax) frameMax = mag
-        }
-
-        // Deteksi dentuman bass / kick drum instan agar spectrum melonjak kuat saat beat jatuh
-        val lowMean = (weighted[0] + weighted[1] + weighted[2] + weighted[3] + weighted[4]) / 5f
-        bassBaseline = maxOf(0.04f, bassBaseline * 0.91f + lowMean * 0.09f)
-        val kickRatio = (lowMean / bassBaseline) - 1.08f
-        val kickSurge = if (kickRatio > 0f) (kickRatio * 0.85f).coerceIn(0f, 0.44f) else 0f
-
-        // Peak tracking lebih lambat & kurva ekspansi power agar hentakan terlihat kontras (tidak rata datar)
-        adaptivePeak = maxOf(
-            0.20f,
-            frameMax * 0.10f + adaptivePeak * 0.896f,
-        )
-
-        val out = ArrayList<Float>(BAND_COUNT)
-        for (b in 0 until BAND_COUNT) {
-            val rel = (weighted[b] / adaptivePeak).coerceIn(0f, 1.35f)
-            val expanded = (rel / 1.15f).coerceIn(0f, 1f).pow(1.26f)
-            val bassBoost = if (b <= 7) kickSurge * (1f - b / 8f) else 0f
-            val shaped = (expanded + bassBoost)
-                .let { if (it < 0.03f) 0f else it }
-                .coerceIn(0f, 1f)
-            val alpha = if (shaped > smoothed[b]) 0.90f else 0.30f
-            smoothed[b] = (smoothed[b] * (1f - alpha) + shaped * alpha).coerceIn(0f, 1f)
-            out.add(smoothed[b])
-        }
-        onBandsComputed(out)
+        onBandsComputed(analyzer.computeBands())
     }
 
     private companion object {
-        const val BAND_COUNT = PlaybackService.SPECTRUM_BAND_COUNT
-        const val FFT_WINDOW = 512
-        const val EMIT_INTERVAL_MS = 33L
-        // Fokus di 50 Hz - 9.8 kHz (area energi musik rock/pop/EDM paling padat) agar semua bar aktif
-        val BAND_FREQS = floatArrayOf(
-            50f, 68f, 90f, 118f,
-            152f, 195f, 248f, 315f,
-            400f, 510f, 650f, 830f,
-            1060f, 1360f, 1740f, 2220f,
-            2820f, 3550f, 4450f, 5500f,
-            6650f, 7800f, 8850f, 9800f,
-        )
-        // Kompensasi treble-tilt agar vokal, gitar, snare & cymbal di tengah-kanan ikut naik tajam
-        val BAND_GAINS = floatArrayOf(
-            0.92f, 0.98f, 1.05f, 1.14f,
-            1.25f, 1.38f, 1.54f, 1.72f,
-            1.92f, 2.15f, 2.40f, 2.66f,
-            2.94f, 3.22f, 3.50f, 3.78f,
-            4.05f, 4.30f, 4.55f, 4.78f,
-            5.00f, 5.20f, 5.40f, 5.60f,
-        )
+        const val EMIT_INTERVAL_MS = 24L
     }
 }

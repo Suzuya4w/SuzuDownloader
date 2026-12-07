@@ -75,12 +75,14 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
@@ -106,7 +108,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -155,6 +160,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.AudioQueueItem
@@ -173,12 +179,16 @@ import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
+import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 private data class PendingBatchDownload(
@@ -262,18 +272,23 @@ fun MusicHubScreen(
     var spectrumEnabled by remember {
         mutableStateOf(UserPreferencesRepository.isMusicSpectrumEnabledSync(context))
     }
+    val dynamicIslandEnabled by remember {
+        UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
+    }.collectAsState()
     var showStyleMenu by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
+    var isIslandCollapsed by remember { mutableStateOf(false) }
 
-    val spectrumBands by if (spectrumEnabled && playbackState.isActive) {
-        PlaybackService.spectrumBands.collectAsState()
-    } else {
-        remember { mutableStateOf(emptyList()) }
+    LaunchedEffect(playbackState.isActive) {
+        if (!playbackState.isActive) {
+            isIslandCollapsed = false
+        }
     }
 
     val searchListState = rememberLazyListState()
     val upNextListState = rememberLazyListState()
     val savedListState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     fun toQueueItem(result: MusicSearchResult, sourceLabelOverride: String? = null): AudioQueueItem {
         val localHit = radioEngine.findLocalHistoryMatchByUrl(result.watchUrl, localEntities)
@@ -339,7 +354,7 @@ fun MusicHubScreen(
         }
     }
 
-    fun runSearch(overrideMode: MusicSearchMode = searchMode) {
+    fun runSearch(overrideMode: MusicSearchMode = searchMode, forceStudioBias: Boolean = false) {
         val q = searchQuery.trim()
         if (q.isBlank()) return
         scope.launch {
@@ -390,7 +405,16 @@ fun MusicHubScreen(
                     return@launch
                 }
 
-                val remote = searchClient.searchSongs(q, limit = 15, mode = overrideMode).map { item ->
+                val effectiveQuery = if (forceStudioBias &&
+                    !q.contains("official", ignoreCase = true) &&
+                    !q.contains("audio", ignoreCase = true) &&
+                    !q.contains("live", ignoreCase = true)
+                ) {
+                    "$q official audio"
+                } else {
+                    q
+                }
+                val remote = searchClient.searchSongs(effectiveQuery, limit = 15, mode = overrideMode).map { item ->
                     val localHit = radioEngine.findLocalHistoryMatchByUrl(item.watchUrl, localEntities)
                         ?: radioEngine.findLocalHistoryMatch(item.artist, item.title, localEntities)
                     if (localHit != null) item.copy(localMediaUri = localHit.mediaUri) else item
@@ -403,6 +427,7 @@ fun MusicHubScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -481,6 +506,17 @@ fun MusicHubScreen(
                                     UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, spectrumEnabled)
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.music_dynamic_island_toggle)) },
+                                trailingIcon = if (dynamicIslandEnabled) {
+                                    { Icon(Icons.Default.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    val next = !dynamicIslandEnabled
+                                    if (!next) isIslandCollapsed = false
+                                    UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, next)
+                                },
+                            )
                         }
                     }
                 },
@@ -494,12 +530,27 @@ fun MusicHubScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
-            if (playbackState.isActive) {
+            if (dynamicIslandEnabled || playbackState.isActive) {
                 NowPlayingCard(
                     state = playbackState,
                     style = playerStyle,
-                    spectrumBands = spectrumBands,
                     showSpectrum = spectrumEnabled,
+                    dynamicIslandEnabled = dynamicIslandEnabled,
+                    idleQueueCount = audioQueue.size,
+                    isCollapsed = isIslandCollapsed,
+                    onCollapsedChange = { isIslandCollapsed = it },
+                    onIdleClick = {
+                        if (audioQueue.isNotEmpty()) {
+                            selectedTab = 1
+                            PlaybackService.playQueue(
+                                context,
+                                audioQueue,
+                                currentQueueIndex.coerceIn(0, audioQueue.lastIndex),
+                            )
+                        } else {
+                            selectedTab = 0
+                        }
+                    },
                     onTogglePlayPause = { PlaybackService.togglePlayPause() },
                     onSkipPrevious = { PlaybackService.skipToPrevious(context) },
                     onSkipNext = { PlaybackService.skipToNext(context) },
@@ -622,6 +673,7 @@ fun MusicHubScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
                             selected = searchMode == MusicSearchMode.YOUTUBE_MUSIC,
@@ -661,6 +713,20 @@ fun MusicHubScreen(
                                 )
                             },
                         )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (hasSearchedOnce && searchQuery.isNotBlank() && !isSearching) {
+                            IconButton(
+                                onClick = { runSearch(searchMode, forceStudioBias = true) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.music_search_refresh),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
 
                     if (showBulkInput) {
@@ -1327,14 +1393,49 @@ fun MusicHubScreen(
                                             PlaybackService.jumpToIndex(context, idx, toggleIfCurrent = true)
                                         },
                                         onBlockArtist = {
+                                            val currentTrackArtist = audioQueue.getOrNull(currentQueueIndex)?.artist.orEmpty()
+                                            val currentAffected = SmartRadioEngine.primaryArtistKey(currentTrackArtist) ==
+                                                SmartRadioEngine.primaryArtistKey(item.artist)
+                                            val snapshot = PlaybackService.captureQueueSnapshot(
+                                                wasCurrentTrackReplaced = currentAffected || audioQueue.size <= 1,
+                                            )
                                             PlaybackService.blockArtistAndSkip(context, item.artist)
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.music_artist_blocked, item.artist),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
+                                            scope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                val result = snackbarHostState.showSnackbar(
+                                                    message = context.getString(R.string.music_artist_blocked, item.artist),
+                                                    actionLabel = context.getString(R.string.undo),
+                                                    duration = SnackbarDuration.Long,
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    PlaybackService.restoreQueueSnapshot(
+                                                        context = context,
+                                                        snapshot = snapshot,
+                                                        unblockArtist = item.artist,
+                                                    )
+                                                }
+                                            }
                                         },
-                                        onRemove = { PlaybackService.removeQueueItem(context, idx) },
+                                        onRemove = {
+                                            val snapshot = PlaybackService.captureQueueSnapshot(
+                                                wasCurrentTrackReplaced = isCurrent || audioQueue.size <= 1,
+                                            )
+                                            PlaybackService.removeQueueItem(context, idx)
+                                            scope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                val result = snackbarHostState.showSnackbar(
+                                                    message = context.getString(R.string.music_queue_item_removed, item.displayTitle),
+                                                    actionLabel = context.getString(R.string.undo),
+                                                    duration = SnackbarDuration.Short,
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    PlaybackService.restoreQueueSnapshot(
+                                                        context = context,
+                                                        snapshot = snapshot,
+                                                    )
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -1450,7 +1551,6 @@ fun MusicHubScreen(
         SpotlightFocusOverlay(
             state = playbackState,
             style = playerStyle,
-            spectrumBands = spectrumBands,
             showSpectrum = spectrumEnabled,
             onTogglePlayPause = { PlaybackService.togglePlayPause() },
             onSkipPrevious = { PlaybackService.skipToPrevious(context) },
@@ -1793,8 +1893,12 @@ fun MusicHubScreen(
 private fun NowPlayingCard(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
-    spectrumBands: List<Float>,
     showSpectrum: Boolean,
+    dynamicIslandEnabled: Boolean,
+    idleQueueCount: Int,
+    isCollapsed: Boolean,
+    onCollapsedChange: (Boolean) -> Unit,
+    onIdleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1804,57 +1908,90 @@ private fun NowPlayingCard(
     onOpenSpotlightFocus: () -> Unit,
 ) {
     val progress = rememberPlaybackProgressState(state)
+    val progressFraction = if (progress.durationMs > 0L) {
+        (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
-    when (style) {
-        MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
-            state = state,
-            progress = progress,
-            spectrumBands = spectrumBands,
-            showSpectrum = showSpectrum,
-            isModalFocus = false,
-            onTogglePlayPause = onTogglePlayPause,
-            onSkipPrevious = onSkipPrevious,
-            onSkipNext = onSkipNext,
-            onSelectRepeatMode = onSelectRepeatMode,
-            onOpenRepeatPicker = onOpenRepeatPicker,
-            onShuffleQueue = onShuffleQueue,
-            onCardClick = onOpenSpotlightFocus,
-        )
+    val renderStyleCard: @Composable (Boolean) -> Unit = { allowCollapse ->
+        val collapseAction: (() -> Unit)? = if (allowCollapse) {
+            { onCollapsedChange(true) }
+        } else {
+            null
+        }
+        when (style) {
+            MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
+                state = state,
+                progress = progress,
+                showSpectrum = showSpectrum,
+                isModalFocus = false,
+                onTogglePlayPause = onTogglePlayPause,
+                onSkipPrevious = onSkipPrevious,
+                onSkipNext = onSkipNext,
+                onSelectRepeatMode = onSelectRepeatMode,
+                onOpenRepeatPicker = onOpenRepeatPicker,
+                onShuffleQueue = onShuffleQueue,
+                onCardClick = onOpenSpotlightFocus,
+                onCollapseToIsland = collapseAction,
+            )
 
-        MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
-            state = state,
-            progress = progress,
-            spectrumBands = spectrumBands,
-            showSpectrum = showSpectrum,
-            isModalFocus = false,
-            onTogglePlayPause = onTogglePlayPause,
-            onSkipPrevious = onSkipPrevious,
-            onSkipNext = onSkipNext,
-            onSelectRepeatMode = onSelectRepeatMode,
-            onOpenRepeatPicker = onOpenRepeatPicker,
-            onShuffleQueue = onShuffleQueue,
-            onCardClick = onOpenSpotlightFocus,
-        )
+            MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
+                state = state,
+                progress = progress,
+                showSpectrum = showSpectrum,
+                isModalFocus = false,
+                onTogglePlayPause = onTogglePlayPause,
+                onSkipPrevious = onSkipPrevious,
+                onSkipNext = onSkipNext,
+                onSelectRepeatMode = onSelectRepeatMode,
+                onOpenRepeatPicker = onOpenRepeatPicker,
+                onShuffleQueue = onShuffleQueue,
+                onCardClick = onOpenSpotlightFocus,
+                onCollapseToIsland = collapseAction,
+            )
 
-        MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
-            state = state,
-            progress = progress,
-            spectrumBands = spectrumBands,
-            showSpectrum = showSpectrum,
-            isModalFocus = false,
-            onTogglePlayPause = onTogglePlayPause,
-            onSkipPrevious = onSkipPrevious,
-            onSkipNext = onSkipNext,
-            onSelectRepeatMode = onSelectRepeatMode,
-            onOpenRepeatPicker = onOpenRepeatPicker,
-            onShuffleQueue = onShuffleQueue,
-        )
+            MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
+                state = state,
+                progress = progress,
+                showSpectrum = showSpectrum,
+                isModalFocus = false,
+                onTogglePlayPause = onTogglePlayPause,
+                onSkipPrevious = onSkipPrevious,
+                onSkipNext = onSkipNext,
+                onSelectRepeatMode = onSelectRepeatMode,
+                onOpenRepeatPicker = onOpenRepeatPicker,
+                onShuffleQueue = onShuffleQueue,
+                onCollapseToIsland = collapseAction,
+            )
+        }
+    }
+
+    if (!dynamicIslandEnabled) {
+        if (state.isActive) {
+            renderStyleCard(false)
+        }
+        return
+    }
+
+    DynamicIslandPlayerContainer(
+        state = state,
+        style = style,
+        showSpectrum = showSpectrum,
+        progressFraction = progressFraction,
+        idleQueueCount = idleQueueCount,
+        isCollapsedByUser = isCollapsed,
+        onCollapsedChange = onCollapsedChange,
+        onIdleClick = onIdleClick,
+        onTogglePlayPause = onTogglePlayPause,
+        onSkipNext = onSkipNext,
+    ) {
+        renderStyleCard(true)
     }
 }
 
 @Composable
 private fun AudioSpectrumStrip(
-    bands: List<Float>,
     isPlaying: Boolean,
     lightOnDark: Boolean,
     barHeight: Dp = 32.dp,
@@ -1862,19 +1999,86 @@ private fun AudioSpectrumStrip(
     modifier: Modifier = Modifier,
 ) {
     val barCount = PlaybackService.SPECTRUM_BAND_COUNT
-    val baseColor = if (lightOnDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
+    val baseColor = MaterialTheme.colorScheme.primary
     val midColor = if (lightOnDark) Color(0xFFFFE0B5) else MaterialTheme.colorScheme.tertiary
     val peakAccent = if (lightOnDark) Color.White else MaterialTheme.colorScheme.tertiary
+    val targetLevels = remember(barCount) { FloatArray(barCount) }
+    val displayLevels = remember(barCount) { FloatArray(barCount) }
     val peakLevels = remember(barCount) { FloatArray(barCount) }
+    val peakHoldTimers = remember(barCount) { FloatArray(barCount) }
+    var drawTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(bands, isPlaying) {
+    LaunchedEffect(isPlaying, barCount) {
         if (!isPlaying) {
-            peakLevels.fill(0f)
-        } else {
-            for (i in 0 until barCount) {
-                val raw = bands.getOrElse(i) { 0f }.coerceIn(0f, 1f)
-                peakLevels[i] = maxOf(raw, (peakLevels[i] - 0.026f).coerceAtLeast(0f))
+            targetLevels.fill(0f)
+            peakHoldTimers.fill(0f)
+            var lastNanos = 0L
+            while (isActive) {
+                var anyActive = false
+                withFrameNanos { frameNanos ->
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    lastNanos = frameNanos
+                    val decayFactor = 1f - exp(-22f * dt)
+                    val peakDrop = 1.6f * dt
+                    for (i in 0 until barCount) {
+                        val next = displayLevels[i] * (1f - decayFactor)
+                        displayLevels[i] = if (next < 0.004f) 0f else {
+                            anyActive = true
+                            next
+                        }
+                        val nextPeak = (peakLevels[i] - peakDrop).coerceAtLeast(displayLevels[i])
+                        peakLevels[i] = if (nextPeak < 0.004f) 0f else {
+                            anyActive = true
+                            nextPeak
+                        }
+                    }
+                    drawTick = frameNanos
+                }
+                if (!anyActive) break
             }
+            return@LaunchedEffect
+        }
+
+        val collectorJob = launch {
+            PlaybackService.spectrumBands.collect { latest ->
+                for (i in 0 until barCount) {
+                    targetLevels[i] = latest.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+                }
+            }
+        }
+        try {
+            var lastNanos = 0L
+            while (isActive) {
+                withFrameNanos { frameNanos ->
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    lastNanos = frameNanos
+                    val attackFactor = 1f - exp(-46f * dt)
+                    val decayFactor = 1f - exp(-16f * dt)
+                    val peakDrop = 1.35f * dt
+                    for (i in 0 until barCount) {
+                        val target = targetLevels[i]
+                        val cur = displayLevels[i]
+                        val factor = if (target > cur) attackFactor else decayFactor
+                        val next = cur + (target - cur) * factor
+                        displayLevels[i] = if (next < 0.004f && target == 0f) 0f else next
+                        if (displayLevels[i] >= peakLevels[i]) {
+                            peakLevels[i] = displayLevels[i]
+                            peakHoldTimers[i] = 0.09f
+                        } else {
+                            val hold = peakHoldTimers[i] - dt
+                            if (hold > 0f) {
+                                peakHoldTimers[i] = hold
+                            } else {
+                                peakHoldTimers[i] = 0f
+                                peakLevels[i] = (peakLevels[i] - peakDrop).coerceAtLeast(displayLevels[i])
+                            }
+                        }
+                    }
+                    drawTick = frameNanos
+                }
+            }
+        } finally {
+            collectorJob.cancel()
         }
     }
 
@@ -1886,6 +2090,9 @@ private fun AudioSpectrumStrip(
             .fillMaxWidth()
             .height(barHeight),
     ) {
+        // Baca drawTick hanya di dalam fase Draw agar animasi 60/120fps tidak memicu recomposition.
+        @Suppress("UNUSED_VARIABLE")
+        val tick = drawTick
         val gap = 2.dp.toPx()
         val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
         val minBarHeight = 2.dp.toPx()
@@ -1894,7 +2101,8 @@ private fun AudioSpectrumStrip(
         val usableHeight = (size.height - capHeight - 1.5.dp.toPx()).coerceAtLeast(minBarHeight)
 
         for (i in 0 until barCount) {
-            val raw = if (isPlaying) bands.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
+            val raw = displayLevels[i].coerceIn(0f, 1f)
+            val active = raw > 0.004f
             val h = minBarHeight + (usableHeight - minBarHeight) * raw
             val x = i * (barWidth + gap)
             val y = size.height - h
@@ -1904,18 +2112,18 @@ private fun AudioSpectrumStrip(
                 red = baseColor.red * (1f - t * 0.45f) + midColor.red * (t * 0.45f),
                 green = baseColor.green * (1f - t * 0.45f) + midColor.green * (t * 0.45f),
                 blue = baseColor.blue * (1f - t * 0.45f) + midColor.blue * (t * 0.45f),
-                alpha = if (isPlaying) (0.48f + 0.42f * raw) else 0.18f,
+                alpha = if (isPlaying || active) (0.48f + 0.42f * raw) else 0.18f,
             )
             val topTint = Color(
                 red = peakAccent.red * 0.65f + baseColor.red * 0.35f,
                 green = peakAccent.green * 0.65f + baseColor.green * 0.35f,
                 blue = peakAccent.blue * 0.65f + baseColor.blue * 0.35f,
-                alpha = if (isPlaying) (0.65f + 0.35f * raw) else 0.22f,
+                alpha = if (isPlaying || active) (0.65f + 0.35f * raw) else 0.22f,
             )
 
             // Soft glow di belakang bar aktif yang tinggi
-            if (isPlaying && raw > 0.22f) {
-                val glowAlpha = ((raw - 0.22f) * 0.28f).coerceAtMost(0.24f)
+            if (raw > 0.16f) {
+                val glowAlpha = ((raw - 0.16f) * 0.30f).coerceAtMost(0.26f)
                 drawRoundRect(
                     color = baseColor.copy(alpha = glowAlpha),
                     topLeft = Offset(x - 0.8.dp.toPx(), (y - 1.dp.toPx()).coerceAtLeast(0f)),
@@ -1936,8 +2144,8 @@ private fun AudioSpectrumStrip(
             )
 
             // Peak-hold cap di atas puncak bar
-            val peak = if (isPlaying) peakLevels[i] else 0f
-            if (peak > 0.06f) {
+            val peak = peakLevels[i].coerceIn(0f, 1f)
+            if (peak > 0.04f) {
                 val peakBarTop = size.height - (minBarHeight + (usableHeight - minBarHeight) * peak)
                 val capY = (peakBarTop - capHeight - 1.dp.toPx()).coerceAtLeast(0f)
                 drawRoundRect(
@@ -1955,23 +2163,27 @@ private class PlaybackProgressHolder {
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
     var isSeeking by mutableStateOf(false)
-    var seekPreviewMs by mutableFloatStateOf(0f)
+    var seekPreviewMs by mutableLongStateOf(0L)
 }
 
 @Composable
 private fun rememberPlaybackProgressState(state: AudioPlaybackState): PlaybackProgressHolder {
     val holder = remember { PlaybackProgressHolder() }
-    LaunchedEffect(state.isActive, state.isPlaying, state.currentIndex, state.mediaUri) {
+    LaunchedEffect(state.isActive, state.isPlaying, state.currentIndex, state.mediaUri, state.isResolvingTrack) {
+        holder.durationMs = state.durationHintMs
+        if (!holder.isSeeking && state.isResolvingTrack) {
+            holder.positionMs = 0L
+        }
         while (state.isActive) {
             val player = PlaybackService.activePlayer
             if (player != null) {
-                val dur = player.duration.takeIf { it > 0L } ?: 0L
+                val dur = player.duration.takeIf { it > 0L } ?: state.durationHintMs
                 holder.durationMs = dur
                 if (!holder.isSeeking) {
-                    holder.positionMs = player.currentPosition.coerceAtLeast(0L)
+                    holder.positionMs = if (state.isResolvingTrack) 0L else player.currentPosition.coerceAtLeast(0L)
                 }
             }
-            delay(350L)
+            delay(300L)
         }
     }
     return holder
@@ -1995,38 +2207,39 @@ private fun formatPlaybackSubtitle(state: AudioPlaybackState): String {
 
 @Composable
 private fun NowPlayingSeekSection(
+    state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
     lightOnDark: Boolean,
 ) {
-    if (progress.durationMs <= 0L) {
-        Spacer(modifier = Modifier.height(8.dp))
-        return
-    }
+    val safeDuration = progress.durationMs.coerceAtLeast(0L)
     val displayPos = if (progress.isSeeking) {
-        progress.seekPreviewMs.toLong()
+        progress.seekPreviewMs.coerceIn(0L, safeDuration.coerceAtLeast(0L))
+    } else if (safeDuration > 0L) {
+        progress.positionMs.coerceIn(0L, safeDuration)
     } else {
-        progress.positionMs.coerceIn(0L, progress.durationMs)
+        0L
     }
     val labelColor = if (lightOnDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
 
     Spacer(modifier = Modifier.height(6.dp))
-    Slider(
-        value = if (progress.isSeeking) {
-            progress.seekPreviewMs
-        } else {
-            progress.positionMs.coerceIn(0L, progress.durationMs).toFloat()
-        },
-        onValueChange = {
+    SleekMusicSeekBar(
+        positionMs = displayPos,
+        durationMs = safeDuration,
+        isPlaying = state.isPlaying,
+        isResolving = state.isResolvingTrack,
+        lightOnDark = lightOnDark,
+        onSeekPreview = { ms ->
             progress.isSeeking = true
-            progress.seekPreviewMs = it
+            progress.seekPreviewMs = ms
         },
-        onValueChangeFinished = {
-            PlaybackService.activePlayer?.seekTo(progress.seekPreviewMs.toLong())
-            progress.positionMs = progress.seekPreviewMs.toLong()
+        onSeekCommit = { ms ->
+            PlaybackService.activePlayer?.seekTo(ms)
+            progress.positionMs = ms
             progress.isSeeking = false
         },
-        valueRange = 0f..progress.durationMs.toFloat().coerceAtLeast(1f),
-        modifier = Modifier.fillMaxWidth(),
+        onSeekCancel = {
+            progress.isSeeking = false
+        },
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2034,12 +2247,12 @@ private fun NowPlayingSeekSection(
     ) {
         Text(
             text = DownloadFormatUtils.formatDuration(displayPos),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = labelColor,
         )
         Text(
-            text = DownloadFormatUtils.formatDuration(progress.durationMs),
-            style = MaterialTheme.typography.labelSmall,
+            text = if (safeDuration > 0L) DownloadFormatUtils.formatDuration(safeDuration) else "--:--",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = labelColor,
         )
     }
@@ -2368,7 +2581,6 @@ private fun NowPlayingTransportRow(
 private fun SpotlightNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
-    spectrumBands: List<Float>,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -2378,9 +2590,11 @@ private fun SpotlightNowPlayingCard(
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
+    onCollapseToIsland: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(22.dp)
-    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(26.dp) else Modifier
+    val context = LocalContext.current
+    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(16.dp) else Modifier
     val thumbSize = if (isModalFocus) 78.dp else 76.dp
 
     Surface(
@@ -2436,10 +2650,13 @@ private fun SpotlightNowPlayingCard(
                     ) {
                         if (!state.thumbnailUrl.isNullOrBlank()) {
                             AsyncImage(
-                                model = state.thumbnailUrl,
+                                model = ImageRequest.Builder(context)
+                                    .data(state.thumbnailUrl)
+                                    .crossfade(180)
+                                    .build(),
                                 contentDescription = state.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize(),
+                                modifier = Modifier.fillMaxSize(),
                             )
                         } else {
                             Icon(
@@ -2474,14 +2691,28 @@ private fun SpotlightNowPlayingCard(
                         verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
                     ) {
                         Column {
-                            Text(
-                                text = state.title.ifBlank { "Audio" },
-                                style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = state.title.ifBlank { "Audio" },
+                                    style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                                )
+                                if (!isModalFocus && onCollapseToIsland != null) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    IslandCollapseButton(
+                                        lightOnDark = true,
+                                        onClick = onCollapseToIsland,
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = formatPlaybackSubtitle(state),
@@ -2493,7 +2724,6 @@ private fun SpotlightNowPlayingCard(
                         }
                         if (!isModalFocus && showSpectrum) {
                             AudioSpectrumStrip(
-                                bands = spectrumBands,
                                 isPlaying = state.isPlaying,
                                 lightOnDark = true,
                                 barHeight = 30.dp,
@@ -2505,14 +2735,13 @@ private fun SpotlightNowPlayingCard(
 
                 if (isModalFocus && showSpectrum) {
                     AudioSpectrumStrip(
-                        bands = spectrumBands,
                         isPlaying = state.isPlaying,
                         lightOnDark = true,
                         barHeight = 38.dp,
                         topSpacing = 10.dp,
                     )
                 }
-                NowPlayingSeekSection(progress = progress, lightOnDark = true)
+                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
                 NowPlayingTransportRow(
                     state = state,
                     lightOnDark = true,
@@ -2532,7 +2761,6 @@ private fun SpotlightNowPlayingCard(
 private fun DiscCaseNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
-    spectrumBands: List<Float>,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -2542,6 +2770,7 @@ private fun DiscCaseNowPlayingCard(
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
     onCardClick: () -> Unit,
+    onCollapseToIsland: (() -> Unit)? = null,
 ) {
     var discAngle by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(state.isPlaying) {
@@ -2561,6 +2790,7 @@ private fun DiscCaseNowPlayingCard(
     val shape = RoundedCornerShape(22.dp)
     val caseSize = if (isModalFocus) 148.dp else 96.dp
     val caseWidth = caseSize * 1.145f
+    val context = LocalContext.current
     val discSize = caseSize * 0.878f
     val discOffsetX = caseWidth * 0.0339f
     val discOffsetY = -caseSize * 0.0072f
@@ -2654,14 +2884,28 @@ private fun DiscCaseNowPlayingCard(
                             verticalArrangement = if (showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
                         ) {
                             Column {
-                                Text(
-                                    text = state.title.ifBlank { "Audio" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.title.ifBlank { "Audio" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                                    )
+                                    if (onCollapseToIsland != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        IslandCollapseButton(
+                                            lightOnDark = true,
+                                            onClick = onCollapseToIsland,
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = formatPlaybackSubtitle(state),
@@ -2673,7 +2917,6 @@ private fun DiscCaseNowPlayingCard(
                             }
                             if (showSpectrum) {
                                 AudioSpectrumStrip(
-                                    bands = spectrumBands,
                                     isPlaying = state.isPlaying,
                                     lightOnDark = true,
                                     barHeight = 34.dp,
@@ -2686,14 +2929,13 @@ private fun DiscCaseNowPlayingCard(
 
                 if (isModalFocus && showSpectrum) {
                     AudioSpectrumStrip(
-                        bands = spectrumBands,
                         isPlaying = state.isPlaying,
                         lightOnDark = true,
                         barHeight = 38.dp,
                         topSpacing = 10.dp,
                     )
                 }
-                NowPlayingSeekSection(progress = progress, lightOnDark = true)
+                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
                 NowPlayingTransportRow(
                     state = state,
                     lightOnDark = true,
@@ -2719,6 +2961,7 @@ private fun JewelCaseDiscGraphic(
     discAngle: Float,
 ) {
     val caseWidth = caseSize * 1.145f
+    val context = LocalContext.current
     Box(
         modifier = Modifier
             .width(caseWidth)
@@ -2737,10 +2980,13 @@ private fun JewelCaseDiscGraphic(
         ) {
             if (!state.thumbnailUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = state.thumbnailUrl,
+                    model = ImageRequest.Builder(context)
+                        .data(state.thumbnailUrl)
+                        .crossfade(180)
+                        .build(),
                     contentDescription = state.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Icon(
@@ -2812,7 +3058,6 @@ private fun JewelCaseDiscGraphic(
 private fun CompactNowPlayingCard(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
-    spectrumBands: List<Float>,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -2821,6 +3066,7 @@ private fun CompactNowPlayingCard(
     onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
+    onCollapseToIsland: (() -> Unit)? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -2839,6 +3085,7 @@ private fun CompactNowPlayingCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val context = LocalContext.current
                 val thumbSize = if (isModalFocus) 78.dp else 74.dp
                 Box(
                     modifier = Modifier
@@ -2850,10 +3097,13 @@ private fun CompactNowPlayingCard(
                 ) {
                     if (!state.thumbnailUrl.isNullOrBlank()) {
                         AsyncImage(
-                            model = state.thumbnailUrl,
+                            model = ImageRequest.Builder(context)
+                                .data(state.thumbnailUrl)
+                                .crossfade(180)
+                                .build(),
                             contentDescription = state.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize(),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         Icon(
@@ -2884,13 +3134,27 @@ private fun CompactNowPlayingCard(
                     verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
                 ) {
                     Column {
-                        Text(
-                            text = state.title.ifBlank { "Audio" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = state.title.ifBlank { "Audio" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                            )
+                            if (!isModalFocus && onCollapseToIsland != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                IslandCollapseButton(
+                                    lightOnDark = false,
+                                    onClick = onCollapseToIsland,
+                                )
+                            }
+                        }
                         Text(
                             text = formatPlaybackSubtitle(state),
                             style = MaterialTheme.typography.bodySmall,
@@ -2905,7 +3169,6 @@ private fun CompactNowPlayingCard(
                     }
                     if (!isModalFocus && showSpectrum) {
                         AudioSpectrumStrip(
-                            bands = spectrumBands,
                             isPlaying = state.isPlaying,
                             lightOnDark = false,
                             barHeight = 28.dp,
@@ -2917,14 +3180,13 @@ private fun CompactNowPlayingCard(
 
             if (isModalFocus && showSpectrum) {
                 AudioSpectrumStrip(
-                    bands = spectrumBands,
                     isPlaying = state.isPlaying,
                     lightOnDark = false,
                     barHeight = 36.dp,
                     topSpacing = 10.dp,
                 )
             }
-            NowPlayingSeekSection(progress = progress, lightOnDark = false)
+            NowPlayingSeekSection(state = state, progress = progress, lightOnDark = false)
             NowPlayingTransportRow(
                 state = state,
                 lightOnDark = false,
@@ -2940,10 +3202,41 @@ private fun CompactNowPlayingCard(
 }
 
 @Composable
+private fun IslandCollapseButton(
+    lightOnDark: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (lightOnDark) {
+            Color.White.copy(alpha = 0.12f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = stringResource(R.string.music_island_collapse),
+                tint = if (lightOnDark) {
+                    Color.White.copy(alpha = 0.85f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun SpotlightFocusOverlay(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
-    spectrumBands: List<Float>,
     showSpectrum: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -2987,7 +3280,6 @@ private fun SpotlightFocusOverlay(
                     MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
                         state = state,
                         progress = progress,
-                        spectrumBands = spectrumBands,
                         showSpectrum = showSpectrum,
                         isModalFocus = true,
                         onTogglePlayPause = onTogglePlayPause,
@@ -3002,7 +3294,6 @@ private fun SpotlightFocusOverlay(
                     MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
                         state = state,
                         progress = progress,
-                        spectrumBands = spectrumBands,
                         showSpectrum = showSpectrum,
                         isModalFocus = true,
                         onTogglePlayPause = onTogglePlayPause,
@@ -3017,7 +3308,6 @@ private fun SpotlightFocusOverlay(
                     MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
                         state = state,
                         progress = progress,
-                        spectrumBands = spectrumBands,
                         showSpectrum = showSpectrum,
                         isModalFocus = true,
                         onTogglePlayPause = onTogglePlayPause,

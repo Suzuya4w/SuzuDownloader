@@ -12,15 +12,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,12 +75,14 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -132,6 +141,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.ui.components.MiniIslandEqualizer
+import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.browser.BrowserActivity
 import androidx.lifecycle.Lifecycle
@@ -149,6 +160,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -157,6 +169,8 @@ import com.suzu.downloader.data.network.DualNetworkBinder
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.preferences.VideoResumeMode
+import com.suzu.downloader.data.repository.VideoPlaybackPositionRepository
 import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -186,6 +200,7 @@ import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -622,6 +637,16 @@ fun VideoPlayerSlide(
     var skipDurationMs by remember {
         mutableLongStateOf(UserPreferencesRepository.getPlayerSkipDurationMsSync(context))
     }
+    val resumeMode = remember { UserPreferencesRepository.getVideoResumeModeSync(context) }
+    val initialSavedResumePosMs = remember(slides, safeInitialIndex, isStreaming, initialPositionMs, resumeMode) {
+        if (initialPositionMs <= 0L && resumeMode != VideoResumeMode.OFF && safeInitialIndex in slides.indices) {
+            VideoPlaybackPositionRepository.getSavedPositionMs(context, slides[safeInitialIndex], isStreaming)
+        } else {
+            0L
+        }
+    }
+    var resumePromptPosMs by remember { mutableStateOf<Long?>(null) }
+    var autoResumedFromMs by remember { mutableStateOf<Long?>(null) }
     val skipSeconds = (skipDurationMs / 1000).toInt().coerceAtLeast(1)
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var preferSoftwareDecoder by remember(slides) { mutableStateOf(false) }
@@ -664,7 +689,12 @@ fun VideoPlayerSlide(
             builder.setMediaSourceFactory(mediaSourceFactory)
         }
         val startIdx = if (preferSoftwareDecoder) resumeSlideIndexOnDecoderSwitch else safeInitialIndex
-        val startPos = if (preferSoftwareDecoder) resumePositionMsOnDecoderSwitch else initialPositionMs.coerceAtLeast(0L)
+        val startPos = when {
+            preferSoftwareDecoder -> resumePositionMsOnDecoderSwitch
+            initialPositionMs > 0L -> initialPositionMs.coerceAtLeast(0L)
+            resumeMode == VideoResumeMode.AUTO_RESUME && initialSavedResumePosMs > 0L -> initialSavedResumePosMs
+            else -> 0L
+        }
         builder.build().apply {
             setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (slides.isNotEmpty()) {
@@ -837,7 +867,17 @@ fun VideoPlayerSlide(
 
         val observer = LifecycleEventObserver { _, event ->
             val isActivityInPiP = activity?.isInPictureInPictureMode == true || isInPiP
-            onPlaybackSnapshot(currentSlideIndex, exoPlayer.currentPosition.coerceAtLeast(0L))
+            val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val curDur = exoPlayer.duration.coerceAtLeast(0L)
+            val activeIdx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            onPlaybackSnapshot(activeIdx, curPos)
+            if ((event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) &&
+                resumeMode != VideoResumeMode.OFF && curDur > 0L
+            ) {
+                slides.getOrNull(activeIdx)?.let { activeSlide ->
+                    VideoPlaybackPositionRepository.recordPosition(context, activeSlide, isStreaming, curPos, curDur)
+                }
+            }
             if (event == Lifecycle.Event.ON_STOP && !isActivityInPiP) {
                 exoPlayer.pause()
             }
@@ -845,6 +885,16 @@ fun VideoPlayerSlide(
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
+            if (resumeMode != VideoResumeMode.OFF) {
+                val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val curDur = exoPlayer.duration.coerceAtLeast(0L)
+                val activeIdx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                if (curDur > 0L) {
+                    slides.getOrNull(activeIdx)?.let { activeSlide ->
+                        VideoPlaybackPositionRepository.recordPosition(context, activeSlide, isStreaming, curPos, curDur)
+                    }
+                }
+            }
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -905,13 +955,46 @@ fun VideoPlayerSlide(
         }
     }
 
+    LaunchedEffect(currentSlide.mediaUri, isStreaming, resumeMode, initialPositionMs) {
+        resumePromptPosMs = null
+        autoResumedFromMs = null
+        if (initialPositionMs > 0L || resumeMode == VideoResumeMode.OFF) return@LaunchedEffect
+
+        val saved = VideoPlaybackPositionRepository.getSavedPositionMs(context, currentSlide, isStreaming)
+        if (saved <= 0L) return@LaunchedEffect
+
+        if (resumeMode == VideoResumeMode.ASK_PILL) {
+            resumePromptPosMs = saved
+            delay(6500L)
+            resumePromptPosMs = null
+        } else if (resumeMode == VideoResumeMode.AUTO_RESUME) {
+            if (currentSlideIndex != safeInitialIndex && exoPlayer.currentPosition < 4_000L) {
+                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                exoPlayer.seekTo(saved)
+            }
+            autoResumedFromMs = saved
+            delay(5000L)
+            autoResumedFromMs = null
+        }
+    }
+
     LaunchedEffect(isPlaying, isDraggingSlider) {
+        var lastPersistElapsedMs = 0L
         while (isPlaying && !isDraggingSlider) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             currentPositionMs = pos
             onPlaybackSnapshot(currentSlideIndex, pos)
             if (durationMs <= 0L && exoPlayer.duration > 0) {
                 durationMs = exoPlayer.duration
+            }
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            val effectiveDur = if (durationMs > 0L) durationMs else exoPlayer.duration
+            if (resumeMode != VideoResumeMode.OFF &&
+                effectiveDur > 0L &&
+                nowElapsed - lastPersistElapsedMs >= 5000L
+            ) {
+                lastPersistElapsedMs = nowElapsed
+                VideoPlaybackPositionRepository.recordPosition(context, currentSlide, isStreaming, pos, effectiveDur)
             }
             delay(250)
         }
@@ -1718,6 +1801,122 @@ fun VideoPlayerSlide(
             }
         }
 
+        // Pill "Lanjutkan dari MM:SS" / "Mulai dari Awal" (opsional & tidak mengganggu kontrol tengah)
+        val activeResumeTarget = resumePromptPosMs
+        val activeRestartPos = autoResumedFromMs
+        val showResumeBanner = !isInPiP && playbackErrorMessage == null &&
+            (activeResumeTarget != null || activeRestartPos != null)
+        val pillBottomOffset by animateDpAsState(
+            targetValue = if (controlsVisibleState.targetState) 118.dp else 28.dp,
+            animationSpec = tween(durationMillis = 200),
+            label = "resume_pill_bottom_offset",
+        )
+        AnimatedVisibility(
+            visible = showResumeBanner,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = pillBottomOffset, start = 16.dp, end = 16.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xDE0E1018),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (activeResumeTarget != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                    exoPlayer.seekTo(activeResumeTarget)
+                                    currentPositionMs = activeResumeTarget
+                                    exoPlayer.play()
+                                    resumePromptPosMs = null
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.player_resume_pill_action,
+                                    DownloadFormatUtils.formatDuration(activeResumeTarget),
+                                ),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = { resumePromptPosMs = null },
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    } else if (activeRestartPos != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                    exoPlayer.seekTo(0L)
+                                    currentPositionMs = 0L
+                                    VideoPlaybackPositionRepository.clearPosition(context, currentSlide, isStreaming)
+                                    autoResumedFromMs = null
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Replay,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.player_restart_pill_action),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = { autoResumedFromMs = null },
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Error Playback / Token Expired Overlay
         if (playbackErrorMessage != null && !isInPiP) {
             Box(
@@ -2517,7 +2716,7 @@ fun AudioPlayerSlide(
         mutableLongStateOf(existingSameTrackPlayer?.duration?.takeIf { it > 0L } ?: 0L)
     }
     var isDraggingSlider by remember { mutableStateOf(false) }
-    var sliderPositionMs by remember { mutableFloatStateOf(0f) }
+    var sliderPositionMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember(slide.mediaUri) {
         mutableFloatStateOf(existingSameTrackPlayer?.playbackParameters?.speed ?: 1.0f)
     }
@@ -2559,16 +2758,50 @@ fun AudioPlayerSlide(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "disc_rotation")
-    val rotationAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "rotation",
-    )
+    val dynamicIslandEnabled by remember {
+        UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
+    }.collectAsState()
+
+    var discAngle by remember(slide.mediaUri) { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, slide.mediaUri) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
+                    discAngle = (discAngle + deltaSec * 36f) % 360f
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+
+    val discEntryScale = remember(slide.mediaUri) {
+        Animatable(if (dynamicIslandEnabled) 0.76f else 1f)
+    }
+    val discEntryAlpha = remember(slide.mediaUri) {
+        Animatable(if (dynamicIslandEnabled) 0f else 1f)
+    }
+    LaunchedEffect(slide.mediaUri, dynamicIslandEnabled) {
+        if (!dynamicIslandEnabled) {
+            discEntryScale.snapTo(1f)
+            discEntryAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        launch {
+            discEntryAlpha.animateTo(1f, animationSpec = tween(durationMillis = 200))
+        }
+        launch {
+            discEntryScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
 
     DisposableEffect(slide.mediaUri, headersJson) {
         val player = PlaybackService.activePlayer
@@ -2681,73 +2914,154 @@ fun AudioPlayerSlide(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Center Rotating Vinyl / Music Disc
+        if (dynamicIslandEnabled) {
+            // Compact Dynamic Island Status Pill
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF0E1018),
+                border = BorderStroke(
+                    1.dp,
+                    if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else Color.White.copy(alpha = 0.14f),
+                ),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clickable { showSpeedDialog = true },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isPlaying) {
+                        MiniIslandEqualizer(
+                            barColor = MaterialTheme.colorScheme.primary,
+                            peakColor = Color.White,
+                            isPlaying = isPlaying,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.45f)),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (isPlaying) R.string.mini_player_playing else R.string.mini_player_paused
+                        ),
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "• ${playbackSpeed}x",
+                        color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        // Center Rotating Vinyl / Music Disc with lightweight radial glow & spring bloom
         val artworkData: Any? = when {
             !artworkLoadFailed && initialArtworkUrl != null -> initialArtworkUrl
             embeddedArtworkBytes != null -> embeddedArtworkBytes
             else -> null
         }
+        val glowColor = MaterialTheme.colorScheme.primary
         Box(
             modifier = Modifier
-                .size(220.dp)
+                .size(if (dynamicIslandEnabled) 252.dp else 220.dp)
                 .align(Alignment.CenterHorizontally)
-                .rotate(if (isPlaying) rotationAngle else 0f)
-                .clip(CircleShape)
-                .background(Color(0xFF262638), CircleShape)
-                .padding(8.dp),
+                .graphicsLayer {
+                    scaleX = discEntryScale.value
+                    scaleY = discEntryScale.value
+                    alpha = discEntryAlpha.value
+                }
+                .then(
+                    if (dynamicIslandEnabled) {
+                        Modifier.background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    glowColor.copy(alpha = if (isPlaying) 0.24f else 0.10f),
+                                    Color.Transparent,
+                                )
+                            ),
+                            shape = CircleShape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(220.dp)
+                    .graphicsLayer { rotationZ = discAngle }
                     .clip(CircleShape)
-                    .background(Color(0xFF151520), CircleShape),
+                    .background(Color(0xFF262638), CircleShape)
+                    .padding(8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (artworkData != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artworkData)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = slide.fileName,
-                        contentScale = ContentScale.Crop,
-                        onError = {
-                            if (artworkData === initialArtworkUrl) {
-                                artworkLoadFailed = true
-                            } else {
-                                embeddedArtworkBytes = null
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Image(
-                        painter = painterResource(id = R.drawable.cd_disc_sheen),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xCC0F0F17)),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(Color(0xFF151520), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (artworkData != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(artworkData)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = slide.fileName,
+                            contentScale = ContentScale.Crop,
+                            onError = {
+                                if (artworkData === initialArtworkUrl) {
+                                    artworkLoadFailed = true
+                                } else {
+                                    embeddedArtworkBytes = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.cd_disc_sheen),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                         Box(
                             modifier = Modifier
-                                .size(14.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF0A0A10)),
+                                .background(Color(0xCC0F0F17)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A0A10)),
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Audiotrack,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(64.dp),
                         )
                     }
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(64.dp),
-                    )
                 }
             }
         }
@@ -2776,24 +3090,31 @@ fun AudioPlayerSlide(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
         ) {
-            Slider(
-                value = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat(),
-                onValueChange = { newVal ->
+            val displayPos = if (isDraggingSlider) {
+                sliderPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+            } else if (durationMs > 0L) {
+                currentPositionMs.coerceIn(0L, durationMs)
+            } else {
+                0L
+            }
+            SleekMusicSeekBar(
+                positionMs = displayPos,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                isResolving = durationMs <= 0L,
+                lightOnDark = true,
+                onSeekPreview = { ms ->
                     isDraggingSlider = true
-                    sliderPositionMs = newVal
+                    sliderPositionMs = ms
                 },
-                onValueChangeFinished = {
-                    PlaybackService.activePlayer?.seekTo(sliderPositionMs.toLong())
-                    currentPositionMs = sliderPositionMs.toLong()
+                onSeekCommit = { ms ->
+                    PlaybackService.activePlayer?.seekTo(ms)
+                    currentPositionMs = ms
                     isDraggingSlider = false
                 },
-                valueRange = 0f..maxOf(durationMs.toFloat(), 1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                ),
-                modifier = Modifier.fillMaxWidth(),
+                onSeekCancel = {
+                    isDraggingSlider = false
+                },
             )
 
             Row(
@@ -2801,15 +3122,15 @@ fun AudioPlayerSlide(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = DownloadFormatUtils.formatDuration(
-                        if (isDraggingSlider) sliderPositionMs.toLong() else currentPositionMs
-                    ),
-                    color = Color.White.copy(alpha = 0.7f),
+                    text = DownloadFormatUtils.formatDuration(displayPos),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.72f),
                     fontSize = 12.sp,
                 )
                 Text(
-                    text = DownloadFormatUtils.formatDuration(durationMs),
-                    color = Color.White.copy(alpha = 0.7f),
+                    text = if (durationMs > 0L) DownloadFormatUtils.formatDuration(durationMs) else "--:--",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.72f),
                     fontSize = 12.sp,
                 )
             }
