@@ -26,7 +26,7 @@ object LyricsClient {
 
     private const val BASE_URL = "https://lrclib.net/api"
     private const val MAX_MEMORY_ENTRIES = 64
-    private const val DISK_CACHE_DIR = "lyrics_cache"
+    private const val DISK_CACHE_DIR = "lyrics_cache_v2"
     private val memoryCache = ConcurrentHashMap<String, TrackLyrics?>()
     private val notFoundSentinel = TrackLyrics(
         lines = emptyList(),
@@ -117,9 +117,16 @@ object LyricsClient {
             }
 
             if (resolved != null) {
-                putMemoryCache(cacheKey, resolved)
-                writeDiskCache(context, cacheKey, resolved)
-                LyricsLookupResult.Found(resolved)
+                val warning = LrcParser.evaluateSyncWarning(
+                    rawTrackTitle = rawTitle,
+                    rawTrackArtist = rawArtist,
+                    trackDurationSec = durationSec,
+                    lyrics = resolved,
+                )
+                val finalLyrics = resolved.copy(syncWarning = warning)
+                putMemoryCache(cacheKey, finalLyrics)
+                writeDiskCache(context, cacheKey, finalLyrics)
+                LyricsLookupResult.Found(finalLyrics)
             } else {
                 putMemoryCache(cacheKey, notFoundSentinel)
                 LyricsLookupResult.NotFound
@@ -166,6 +173,9 @@ object LyricsClient {
             val plainText = obj.optString("plainText", "")
             val matchedTitle = obj.optString("matchedTitle", "")
             val matchedArtist = obj.optString("matchedArtist", "")
+            val matchedDurationSec = obj.optInt("matchedDurationSec", -1).takeIf { it > 0 }
+            val warningName = obj.optString("syncWarning", "")
+            val syncWarning = LyricsSyncWarning.entries.firstOrNull { it.name == warningName }
             val linesArr = obj.optJSONArray("lines") ?: return null
             val lines = buildList {
                 for (i in 0 until linesArr.length()) {
@@ -184,6 +194,8 @@ object LyricsClient {
                 sourceLabel = "LRCLIB (Cache)",
                 matchedTitle = matchedTitle,
                 matchedArtist = matchedArtist,
+                matchedDurationSec = matchedDurationSec,
+                syncWarning = syncWarning,
             )
         } catch (_: Exception) {
             null
@@ -209,6 +221,8 @@ object LyricsClient {
                 put("plainText", lyrics.plainText)
                 put("matchedTitle", lyrics.matchedTitle)
                 put("matchedArtist", lyrics.matchedArtist)
+                lyrics.matchedDurationSec?.let { put("matchedDurationSec", it) }
+                lyrics.syncWarning?.let { put("syncWarning", it.name) }
                 put("lines", linesArr)
             }
             file.writeText(payload.toString(), Charsets.UTF_8)

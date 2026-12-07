@@ -3408,7 +3408,7 @@ private fun SpotlightFocusOverlay(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(18.dp),
+                                    .padding(14.dp),
                             ) {
                                 val resolvedDurationSec = (progress.durationMs.takeIf { it > 0L } ?: state.durationHintMs)
                                     .takeIf { it > 0L }
@@ -3419,6 +3419,8 @@ private fun SpotlightFocusOverlay(
                                     durationSec = resolvedDurationSec,
                                     isPlaying = state.isPlaying,
                                     lightOnDark = true,
+                                    viewportMinHeight = 300.dp,
+                                    viewportMaxHeight = 420.dp,
                                 )
                                 NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
                                 NowPlayingTransportRow(

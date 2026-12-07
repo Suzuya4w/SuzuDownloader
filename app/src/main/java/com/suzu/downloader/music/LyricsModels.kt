@@ -5,6 +5,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
+enum class LyricsSyncWarning {
+    REMIX_OR_ALTERNATE_VERSION,
+    DURATION_MISMATCH,
+}
+
 data class LyricLine(
     val timeMs: Long,
     val text: String,
@@ -17,6 +22,8 @@ data class TrackLyrics(
     val sourceLabel: String = "LRCLIB",
     val matchedTitle: String = "",
     val matchedArtist: String = "",
+    val matchedDurationSec: Int? = null,
+    val syncWarning: LyricsSyncWarning? = null,
 )
 
 data class CleanedLyricsQuery(
@@ -37,6 +44,29 @@ object LrcParser {
     private val FEAT_TAIL_REGEX = Regex("\\s*[(\\[]?(?:feat\\.?|ft\\.?|featuring)\\b[^)\\]]*[)\\]]?", RegexOption.IGNORE_CASE)
     private val PAREN_NOISE_REGEX = Regex("\\((?:[^)]*(?:official|audio|video|lyric|visualizer|hd|4k|hq|remaster|version|live)[^)]*)\\)", RegexOption.IGNORE_CASE)
     private val BRACKET_NOISE_REGEX = Regex("\\[(?:[^\\]]*(?:official|audio|video|lyric|visualizer|hd|4k|hq|remaster|version|live)[^\\]]*)\\]", RegexOption.IGNORE_CASE)
+    private val NON_OFFICIAL_VARIANT_KEYWORDS = listOf(
+        "remix",
+        "dubstep",
+        "mashup",
+        "nightcore",
+        "slowed",
+        "sped up",
+        "speed up",
+        "reverb",
+        "bootleg",
+        "phonk",
+        "hardstyle",
+        "8d audio",
+        "8d",
+        "lofi",
+        "lo-fi",
+        "vip mix",
+        "cover",
+        "karaoke",
+        "instrumental",
+        "live",
+        "acoustic",
+    )
 
     fun parse(rawLrc: String): List<LyricLine> {
         if (rawLrc.isBlank()) return emptyList()
@@ -153,6 +183,9 @@ object LrcParser {
         val syncedLines = syncedRaw?.let { parse(it) }.orEmpty()
         val matchedTitle = jsonObject.optString("trackName", "").ifBlank { jsonObject.optString("name", "") }
         val matchedArtist = jsonObject.optString("artistName", "")
+        val matchedDurationSec = jsonObject.optDouble("duration", -1.0)
+            .takeIf { it > 0.0 }
+            ?.toInt()
 
         return when {
             syncedLines.isNotEmpty() -> TrackLyrics(
@@ -162,6 +195,7 @@ object LrcParser {
                 sourceLabel = "LRCLIB",
                 matchedTitle = matchedTitle,
                 matchedArtist = matchedArtist,
+                matchedDurationSec = matchedDurationSec,
             )
             !plainRaw.isNullOrBlank() -> {
                 val plainLines = parsePlainText(plainRaw)
@@ -173,10 +207,39 @@ object LrcParser {
                     sourceLabel = "LRCLIB",
                     matchedTitle = matchedTitle,
                     matchedArtist = matchedArtist,
+                    matchedDurationSec = matchedDurationSec,
                 )
             }
             else -> null
         }
+    }
+
+    fun evaluateSyncWarning(
+        rawTrackTitle: String,
+        rawTrackArtist: String,
+        trackDurationSec: Int?,
+        lyrics: TrackLyrics,
+    ): LyricsSyncWarning? {
+        if (!lyrics.isSynced) return null
+        val sourceCombined = "$rawTrackTitle $rawTrackArtist".lowercase()
+        val matchedCombined = "${lyrics.matchedTitle} ${lyrics.matchedArtist}".lowercase()
+
+        val unmatchedVariant = NON_OFFICIAL_VARIANT_KEYWORDS.firstOrNull { kw ->
+            val inSource = Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(sourceCombined)
+            val inMatched = Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(matchedCombined)
+            inSource && !inMatched
+        }
+        if (unmatchedVariant != null) {
+            return LyricsSyncWarning.REMIX_OR_ALTERNATE_VERSION
+        }
+
+        val matchedDur = lyrics.matchedDurationSec
+        if (trackDurationSec != null && trackDurationSec > 0 && matchedDur != null && matchedDur > 0) {
+            if (abs(trackDurationSec - matchedDur) >= 25) {
+                return LyricsSyncWarning.DURATION_MISMATCH
+            }
+        }
+        return null
     }
 
     internal fun selectBestLrclibSearchResult(

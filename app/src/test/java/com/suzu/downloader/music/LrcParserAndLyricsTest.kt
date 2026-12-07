@@ -107,4 +107,45 @@ class LrcParserAndLyricsTest {
         val empty = LrcParser.selectBestLrclibSearchResult(JSONArray("[]"), "Idol", "YOASOBI", 213)
         assertNull(empty)
     }
+
+    @Test
+    fun `evaluateSyncWarning flags remix and duration mismatch against official lyrics`() {
+        val officialLyrics = TrackLyrics(
+            lines = listOf(LyricLine(1_000L, "We're the crowd")),
+            plainText = "We're the crowd",
+            isSynced = true,
+            matchedTitle = "Paparazzi",
+            matchedArtist = "Lady Gaga",
+            matchedDurationSec = 208,
+        )
+
+        assertEquals(
+            LyricsSyncWarning.REMIX_OR_ALTERNATE_VERSION,
+            LrcParser.evaluateSyncWarning(
+                rawTrackTitle = "Paparazzi (Dubstep Remix)",
+                rawTrackArtist = "Alximo",
+                trackDurationSec = 215,
+                lyrics = officialLyrics,
+            ),
+        )
+
+        assertEquals(
+            LyricsSyncWarning.DURATION_MISMATCH,
+            LrcParser.evaluateSyncWarning(
+                rawTrackTitle = "Paparazzi",
+                rawTrackArtist = "Lady Gaga",
+                trackDurationSec = 280,
+                lyrics = officialLyrics,
+            ),
+        )
+
+        assertNull(
+            LrcParser.evaluateSyncWarning(
+                rawTrackTitle = "Paparazzi",
+                rawTrackArtist = "Lady Gaga",
+                trackDurationSec = 210,
+                lyrics = officialLyrics,
+            ),
+        )
+    }
 }

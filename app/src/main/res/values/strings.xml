@@ -871,4 +871,8 @@
     <string name="lyrics_badge_plain">Plain Text</string>
     <string name="lyrics_tap_line_hint">Tap any line to jump</string>
     <string name="lyrics_sync_resume_scroll">Resume sync scroll</string>
+    <string name="lyrics_warning_remix">Remix/non-official version detected — plain lyrics active</string>
+    <string name="lyrics_warning_duration">Track duration differs — plain lyrics active</string>
+    <string name="lyrics_force_sync">Force Sync</string>
+    <string name="lyrics_use_plain">Plain Mode</string>
 </resources>

@@ -871,4 +871,8 @@
     <string name="lyrics_badge_plain">Teks Biasa</string>
     <string name="lyrics_tap_line_hint">Ketuk baris lirik untuk melompat</string>
     <string name="lyrics_sync_resume_scroll">Kembali ke baris aktif</string>
+    <string name="lyrics_warning_remix">Versi remix/non-official terdeteksi — mode teks aktif</string>
+    <string name="lyrics_warning_duration">Durasi lagu berbeda — mode teks aktif</string>
+    <string name="lyrics_force_sync">Paksa Sync</string>
+    <string name="lyrics_use_plain">Mode Teks</string>
 </resources>
