@@ -838,6 +838,11 @@ class PlaybackService : MediaSessionService() {
                 spectrumLatencyOffsetMs = offset
             }
         }
+        serviceScope.launch {
+            _playbackState.collect { st ->
+                SharedDiscRotation.updatePlayback(isActive = st.isActive, isPlaying = st.isPlaying)
+            }
+        }
 
         val spectrumSink = SpectrumAudioBufferSink(
             shouldAnalyze = { _spectrumBands.subscriptionCount.value > 0 },
@@ -1599,6 +1604,7 @@ class PlaybackService : MediaSessionService() {
             infiniteRadioEnabled = _infiniteRadioEnabled.value,
             repeatMode = _repeatMode.value,
         )
+        SharedDiscRotation.updatePlayback(isActive = false, isPlaying = false)
         _spectrumBands.value = List(SPECTRUM_BAND_COUNT) { 0f }
         stopForegroundCompat(removeNotification = true)
         activeInstance = null

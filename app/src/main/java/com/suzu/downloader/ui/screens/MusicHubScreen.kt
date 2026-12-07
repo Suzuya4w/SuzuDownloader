@@ -181,6 +181,7 @@ import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
+import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -2772,20 +2773,10 @@ private fun DiscCaseNowPlayingCard(
     onCardClick: () -> Unit,
     onCollapseToIsland: (() -> Unit)? = null,
 ) {
-    var discAngle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(state.isPlaying) {
-        if (!state.isPlaying) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                    discAngle = (discAngle + deltaSec * 28f) % 360f
-                }
-                lastNanos = frameNanos
-            }
-        }
-    }
+    val discAngleState = rememberSynchronizedDiscAngle(
+        isActive = state.isActive,
+        isPlaying = state.isPlaying,
+    )
 
     val shape = RoundedCornerShape(22.dp)
     val caseSize = if (isModalFocus) 148.dp else 96.dp
@@ -2841,7 +2832,7 @@ private fun DiscCaseNowPlayingCard(
                             discSize = discSize,
                             discOffsetX = discOffsetX,
                             discOffsetY = discOffsetY,
-                            discAngle = discAngle,
+                            discAngleProvider = { discAngleState.floatValue },
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -2872,7 +2863,7 @@ private fun DiscCaseNowPlayingCard(
                             discSize = discSize,
                             discOffsetX = discOffsetX,
                             discOffsetY = discOffsetY,
-                            discAngle = discAngle,
+                            discAngleProvider = { discAngleState.floatValue },
                         )
 
                         Spacer(modifier = Modifier.width(14.dp))
@@ -2958,7 +2949,7 @@ private fun JewelCaseDiscGraphic(
     discSize: Dp,
     discOffsetX: Dp,
     discOffsetY: Dp,
-    discAngle: Float,
+    discAngleProvider: () -> Float,
 ) {
     val caseWidth = caseSize * 1.145f
     val context = LocalContext.current
@@ -2968,46 +2959,56 @@ private fun JewelCaseDiscGraphic(
             .height(caseSize),
         contentAlignment = Alignment.Center,
     ) {
-        // Spinning disc aligned inside the jewel case circular tray
+        // Disc container inside the jewel case circular tray
         Box(
             modifier = Modifier
                 .offset(x = discOffsetX, y = discOffsetY)
                 .size(discSize)
-                .graphicsLayer { rotationZ = discAngle }
                 .clip(CircleShape)
                 .background(Color(0xFF0D0F14)),
             contentAlignment = Alignment.Center,
         ) {
-            if (!state.thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(state.thumbnailUrl)
-                        .crossfade(180)
-                        .build(),
-                    contentDescription = state.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Audiotrack,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(discSize * 0.38f),
-                )
+            // Spinning artwork layer (GPU-only rotation via graphicsLayer)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = discAngleProvider() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!state.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(state.thumbnailUrl)
+                            .crossfade(180)
+                            .build(),
+                        contentDescription = state.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(discSize * 0.38f),
+                    )
+                }
             }
+            // Static specular CD sheen so light reflection stays natural while disc spins
             Image(
                 painter = painterResource(id = R.drawable.cd_disc_sheen),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
             )
-            // Center star spindle hub (ala retro CD jewel deck)
+            // Center star spindle hub rotating in sync with the disc
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF10131C),
                 border = BorderStroke(1.2.dp, Color(0xFFEAF0FA).copy(alpha = 0.9f)),
-                modifier = Modifier.size(discSize * 0.165f),
+                modifier = Modifier
+                    .size(discSize * 0.165f)
+                    .graphicsLayer { rotationZ = discAngleProvider() },
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f

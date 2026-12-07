@@ -55,12 +55,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -187,20 +185,11 @@ fun DynamicIslandMiniPlayer(
             }
         }
 
-        var miniDiscAngle by remember { mutableFloatStateOf(0f) }
-        LaunchedEffect(state.isPlaying, style) {
-            if (!state.isPlaying || style != MusicPlayerStyle.DISC_CASE) return@LaunchedEffect
-            var lastNanos = 0L
-            while (true) {
-                withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L) {
-                        val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                        miniDiscAngle = (miniDiscAngle + deltaSec * 40f) % 360f
-                    }
-                    lastNanos = frameNanos
-                }
-            }
-        }
+        val miniDiscAngleState = rememberSynchronizedDiscAngle(
+            isActive = state.isActive,
+            isPlaying = state.isPlaying,
+            animate = state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+        )
 
         val isDarkStyle = style != MusicPlayerStyle.COMPACT
         val containerColor = if (isDarkStyle) Color(0xFF0E1018) else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -301,7 +290,7 @@ fun DynamicIslandMiniPlayer(
                                         state = state,
                                         style = style,
                                         size = 36.dp,
-                                        discAngle = miniDiscAngle,
+                                        discAngleProvider = { miniDiscAngleState.floatValue },
                                         isDarkStyle = isDarkStyle,
                                     )
 
@@ -441,7 +430,7 @@ fun DynamicIslandMiniPlayer(
                                             state = state,
                                             style = style,
                                             size = 46.dp,
-                                            discAngle = miniDiscAngle,
+                                            discAngleProvider = { miniDiscAngleState.floatValue },
                                             isDarkStyle = isDarkStyle,
                                         )
                                     }
@@ -638,7 +627,7 @@ private fun MiniIslandCover(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
     size: Dp,
-    discAngle: Float,
+    discAngleProvider: () -> Float,
     isDarkStyle: Boolean,
 ) {
     val context = LocalContext.current
@@ -648,9 +637,6 @@ private fun MiniIslandCover(
         modifier = Modifier
             .size(size)
             .aspectRatio(1f)
-            .graphicsLayer {
-                if (isDiscStyle) rotationZ = discAngle
-            }
             .clip(coverShape)
             .background(
                 if (isDarkStyle) Color.White.copy(alpha = 0.12f)
@@ -658,23 +644,32 @@ private fun MiniIslandCover(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!state.thumbnailUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(state.thumbnailUrl)
-                    .crossfade(180)
-                    .build(),
-                contentDescription = state.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.Audiotrack,
-                contentDescription = null,
-                tint = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(size * 0.48f),
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (isDiscStyle) rotationZ = discAngleProvider()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!state.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(state.thumbnailUrl)
+                        .crossfade(180)
+                        .build(),
+                    contentDescription = state.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Audiotrack,
+                    contentDescription = null,
+                    tint = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(size * 0.48f),
+                )
+            }
         }
 
         if (isDiscStyle) {

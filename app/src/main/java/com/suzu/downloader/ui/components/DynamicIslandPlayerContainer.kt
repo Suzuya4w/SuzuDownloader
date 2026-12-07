@@ -54,7 +54,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -392,20 +391,11 @@ private fun ActiveDynamicIslandPill(
         else -> accentColor.copy(alpha = 0.25f)
     }
 
-    var miniDiscAngle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(state.isPlaying, style) {
-        if (!state.isPlaying || style != MusicPlayerStyle.DISC_CASE) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                    miniDiscAngle = (miniDiscAngle + deltaSec * 42f) % 360f
-                }
-                lastNanos = frameNanos
-            }
-        }
-    }
+    val miniDiscAngleState = rememberSynchronizedDiscAngle(
+        isActive = state.isActive,
+        isPlaying = state.isPlaying,
+        animate = state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+    )
 
     val clampedProgress = progressFraction.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
@@ -454,9 +444,6 @@ private fun ActiveDynamicIslandPill(
                         modifier = Modifier
                             .size(36.dp)
                             .aspectRatio(1f)
-                            .graphicsLayer {
-                                if (isDiscStyle) rotationZ = miniDiscAngle
-                            }
                             .clip(coverShape)
                             .background(
                                 if (isDarkStyle) Color.White.copy(alpha = 0.12f)
@@ -464,23 +451,32 @@ private fun ActiveDynamicIslandPill(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!state.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(state.thumbnailUrl)
-                                    .crossfade(180)
-                                    .build(),
-                                contentDescription = state.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Audiotrack,
-                                contentDescription = null,
-                                tint = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp),
-                            )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (isDiscStyle) rotationZ = miniDiscAngleState.floatValue
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!state.thumbnailUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(state.thumbnailUrl)
+                                        .crossfade(180)
+                                        .build(),
+                                    contentDescription = state.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Audiotrack,
+                                    contentDescription = null,
+                                    tint = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
 
                         if (isDiscStyle) {

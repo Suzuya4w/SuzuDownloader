@@ -160,7 +160,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -198,6 +197,7 @@ import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -2762,20 +2762,10 @@ fun AudioPlayerSlide(
         UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
     }.collectAsState()
 
-    var discAngle by remember(slide.mediaUri) { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, slide.mediaUri) {
-        if (!isPlaying) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                    discAngle = (discAngle + deltaSec * 36f) % 360f
-                }
-                lastNanos = frameNanos
-            }
-        }
-    }
+    val discAngleState = rememberSynchronizedDiscAngle(
+        isActive = true,
+        isPlaying = isPlaying,
+    )
 
     val discEntryScale = remember(slide.mediaUri) {
         Animatable(if (dynamicIslandEnabled) 0.76f else 1f)
@@ -3004,7 +2994,6 @@ fun AudioPlayerSlide(
             Box(
                 modifier = Modifier
                     .size(220.dp)
-                    .graphicsLayer { rotationZ = discAngle }
                     .clip(CircleShape)
                     .background(Color(0xFF262638), CircleShape)
                     .padding(8.dp),
@@ -3032,7 +3021,9 @@ fun AudioPlayerSlide(
                                     embeddedArtworkBytes = null
                                 }
                             },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { rotationZ = discAngleState.floatValue },
                         )
                         Image(
                             painter = painterResource(id = R.drawable.cd_disc_sheen),
