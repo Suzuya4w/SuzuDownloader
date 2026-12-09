@@ -1,17 +1,23 @@
 package com.suzu.downloader.service
 
+import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.suzu.downloader.notification.DownloadNotificationManager
 
 /**
- * Foreground Service ringan untuk mempertahankan Notifikasi Siaga (Induk)
- * di status bar Android ketika fitur diaktifkan pada Pengaturan.
+ * Pengelola Notifikasi Siaga (Induk) di status bar Android ketika fitur diaktifkan pada Pengaturan.
+ *
+ * Menampilkan notifikasi ongoing secara langsung melalui [NotificationManagerCompat] tanpa menjalankan
+ * Foreground Service `dataSync` terus-menerus agar tidak menghabiskan kuota 6 jam/24 jam Android 15+
+ * yang dibutuhkan oleh `DownloadWorker` dan menjaga jejak RAM tetap nol saat idle.
  */
 class StandbyService : Service() {
 
@@ -20,23 +26,39 @@ class StandbyService : Service() {
         const val ACTION_STOP = "com.suzu.downloader.service.ACTION_STOP"
 
         fun start(context: Context) {
-            val intent = Intent(context, StandbyService::class.java).apply {
-                action = ACTION_START
+            val appContext = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return
             }
             try {
-                ContextCompat.startForegroundService(context, intent)
+                // Pastikan service legacy (jika masih berjalan dari versi lama) dihentikan agar tidak memakan kuota dataSync
+                appContext.stopService(Intent(appContext, StandbyService::class.java))
+            } catch (_: Exception) {
+            }
+            try {
+                val notification = DownloadNotificationManager.buildStandbyNotification(appContext)
+                NotificationManagerCompat.from(appContext).notify(
+                    DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
+                    notification,
+                )
+            } catch (_: SecurityException) {
             } catch (_: Exception) {
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, StandbyService::class.java).apply {
-                action = ACTION_STOP
-            }
+            val appContext = context.applicationContext
             try {
-                context.startService(intent)
+                appContext.stopService(Intent(appContext, StandbyService::class.java))
             } catch (_: Exception) {
             }
+            DownloadNotificationManager.cancelNotification(
+                appContext,
+                DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
+            )
         }
     }
 
@@ -44,59 +66,49 @@ class StandbyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-            stopSelf()
+            stopStandbyForeground(removeNotification = true)
             return START_NOT_STICKY
         }
 
+        // Jika service pernah dipicu lewat startForegroundService (kompatibilitas upgrade),
+        // penuhi kontrak startForeground lalu langsung lepas foreground & pertahankan notifikasi.
         val notification = DownloadNotificationManager.buildStandbyNotification(this)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(
-                DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
-                notification,
-            )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(
+                    DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
+                    notification,
+                )
+            }
+        } catch (_: Exception) {
         }
-
+        stopStandbyForeground(removeNotification = false)
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int) {
-        stopStandbyForeground()
+        stopStandbyForeground(removeNotification = false)
         super.onTimeout(startId)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopStandbyForeground()
+        stopStandbyForeground(removeNotification = false)
         super.onTimeout(startId, fgsType)
     }
 
-    private fun stopStandbyForeground() {
+    private fun stopStandbyForeground(removeNotification: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopForeground(if (removeNotification) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
         } else {
             @Suppress("DEPRECATION")
-            stopForeground(true)
+            stopForeground(removeNotification)
         }
         stopSelf()
-    }
-
-    override fun onDestroy() {
-        DownloadNotificationManager.cancelNotification(
-            this,
-            DownloadNotificationManager.STANDBY_NOTIFICATION_ID,
-        )
-        super.onDestroy()
     }
 }

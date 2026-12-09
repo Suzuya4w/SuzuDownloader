@@ -83,9 +83,9 @@ class SettingsViewModel(
     private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
     private val _stagingCacheBytes = MutableStateFlow(0L)
     private val _isUpdatingAdblock = MutableStateFlow(false)
-    private val _lastAdblockUpdateTimestamp = MutableStateFlow(
-        application?.let { UserPreferencesRepository.getLastAdblockUpdateTimestampSync(it) } ?: 0L
-    )
+    private val lastAdblockUpdateFlow: StateFlow<Long> = application?.let {
+        UserPreferencesRepository.observeLastAdblockUpdateTimestamp(it)
+    } ?: MutableStateFlow(0L)
 
     init {
         refreshCacheSize()
@@ -131,7 +131,7 @@ class SettingsViewModel(
         preferencesRepository.autoDetectClipboardEnabled,
         preferencesRepository.experimentalDualNetwork,
         _isUpdatingAdblock,
-        _lastAdblockUpdateTimestamp,
+        lastAdblockUpdateFlow,
         preferencesRepository.playerSkipDurationMs,
         updateDownloadStateFlow,
     ) { args: Array<Any?> ->
@@ -285,8 +285,6 @@ class SettingsViewModel(
                 val result = com.suzu.downloader.adblock.BraveAdblockManager.getInstance(app).updateFilterLists(app)
                 if (result.isSuccess) {
                     val count = result.getOrNull() ?: 0
-                    val now = System.currentTimeMillis()
-                    _lastAdblockUpdateTimestamp.value = now
                     _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.adblock_update_success, listOf(count)))
                 } else {
                     val errMsg = result.exceptionOrNull()?.message

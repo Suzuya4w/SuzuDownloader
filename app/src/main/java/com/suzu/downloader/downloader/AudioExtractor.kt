@@ -18,6 +18,21 @@ import java.nio.ByteBuffer
 object AudioExtractor {
 
     /**
+     * Memetakan bitmask flag sampel dari [MediaExtractor] (`SAMPLE_FLAG_*`) ke flag
+     * [MediaCodec.BufferInfo] (`BUFFER_FLAG_*`) yang valid untuk [MediaMuxer].
+     */
+    fun mapExtractorFlagsToBufferFlags(sampleFlags: Int): Int {
+        var flags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return flags
+    }
+
+    /**
      * Memeriksa apakah MIME audio merupakan stream Opus.
      */
     fun isOpusMime(mime: String?): Boolean {
@@ -410,7 +425,7 @@ object AudioExtractor {
                 }
                 lastPtsUs = safePtsUs
                 bufferInfo.presentationTimeUs = safePtsUs
-                bufferInfo.flags = extractor.sampleFlags
+                bufferInfo.flags = mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
                 muxer.writeSampleData(muxerTrackIndex, buffer, bufferInfo)
                 extractor.advance()
             }
@@ -537,7 +552,7 @@ object AudioExtractor {
                 bufferInfo.size = videoExtractor.readSampleData(videoBuffer, 0)
                 if (bufferInfo.size < 0) break
                 bufferInfo.presentationTimeUs = videoExtractor.sampleTime
-                bufferInfo.flags = videoExtractor.sampleFlags
+                bufferInfo.flags = mapExtractorFlagsToBufferFlags(videoExtractor.sampleFlags)
                 muxer.writeSampleData(muxerVideoTrack, videoBuffer, bufferInfo)
                 videoExtractor.advance()
             }
@@ -558,7 +573,7 @@ object AudioExtractor {
                     bufferInfo.size = audioExtractor.readSampleData(audioBuffer, 0)
                     if (bufferInfo.size < 0) break
                     bufferInfo.presentationTimeUs = audioExtractor.sampleTime
-                    bufferInfo.flags = audioExtractor.sampleFlags
+                    bufferInfo.flags = mapExtractorFlagsToBufferFlags(audioExtractor.sampleFlags)
                     muxer.writeSampleData(muxerAudioTrack, audioBuffer, bufferInfo)
                     audioExtractor.advance()
                 }

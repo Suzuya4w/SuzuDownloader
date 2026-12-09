@@ -118,7 +118,7 @@ fun DynamicIslandPlayerContainer(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
-    expandedContent: @Composable () -> Unit,
+    expandedContent: @Composable (MusicPlayerStyle) -> Unit,
 ) {
     var previousIsActive by remember { mutableStateOf(state.isActive) }
     var autoEntrancePending by remember { mutableStateOf(false) }
@@ -250,8 +250,8 @@ fun DynamicIslandPlayerContainer(
                             )
                         },
                         label = "island_theme_morph",
-                    ) {
-                        expandedContent()
+                    ) { animatedStyle ->
+                        expandedContent(animatedStyle)
                     }
                 }
             }

@@ -52,6 +52,32 @@ enum class VideoResumeMode {
     OFF,
 }
 
+enum class SubtitleStylePreset {
+    OUTLINE,
+    DROP_SHADOW,
+    SEMI_TRANSPARENT,
+    BLACK_BOX,
+}
+
+enum class SubtitleSizePreset(val fractionalTextSize: Float) {
+    SMALL(0.042f),
+    MEDIUM(0.0533f),
+    LARGE(0.066f),
+    EXTRA_LARGE(0.080f),
+}
+
+enum class RarBufferingMode {
+    AUTO,
+    DEVICE_ONLY,
+    PC_RELAY,
+}
+
+enum class RarStreamStrategy {
+    STREAMING,
+    MARATHON_PRELOAD,
+    PC_FAST_PULL,
+}
+
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val context: Context? = null,
@@ -98,10 +124,22 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_VOLUME = "music_player_volume"
         private const val KEY_STREAM_VOLUME = "stream_player_volume"
         private const val KEY_AUDIO_MIX_MODE_ENABLED = "audio_mix_mode_enabled"
+        private const val KEY_SNIFFER_GROUP_MODE = "sniffer_group_mode"
+        private const val KEY_WATCH_QUEUE_GROUPED = "watch_queue_grouped"
+        private const val KEY_STREAM_DATA_SAVER = "stream_data_saver_enabled"
+        private const val KEY_SUBTITLE_STYLE_PRESET = "player_subtitle_style_preset"
+        private const val KEY_SUBTITLE_SIZE_PRESET = "player_subtitle_size_preset"
+        private const val KEY_RAR_BUFFERING_MODE = "rar_buffering_mode"
+        private const val KEY_RAR_RELAY_MANUAL_HOST = "rar_relay_manual_host"
+        private const val KEY_RAR_INSTANT_START_MKV = "rar_instant_start_mkv"
+        private const val KEY_RAR_STREAM_STRATEGY = "rar_stream_strategy"
         const val DEFAULT_SPLIT_VOLUME = 1.0f
         private val _spectrumLatencyOffsetMsFlow = MutableStateFlow(DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
         @Volatile
         private var spectrumLatencyOffsetInitialized = false
+        private val _lastAdblockUpdateTimestampFlow = MutableStateFlow(0L)
+        @Volatile
+        private var lastAdblockUpdateInitialized = false
         private val _dynamicIslandEnabledFlow = MutableStateFlow(true)
         @Volatile
         private var dynamicIslandFlowInitialized = false
@@ -117,6 +155,21 @@ class UserPreferencesRepository(
         private val _audioMixModeFlow = MutableStateFlow(false)
         @Volatile
         private var audioMixModeInitialized = false
+        private val _streamDataSaverFlow = MutableStateFlow(false)
+        @Volatile
+        private var streamDataSaverInitialized = false
+        private val _rarBufferingModeFlow = MutableStateFlow(RarBufferingMode.AUTO)
+        @Volatile
+        private var rarBufferingModeInitialized = false
+        private val _rarRelayManualHostFlow = MutableStateFlow("")
+        @Volatile
+        private var rarRelayManualHostInitialized = false
+        private val _rarInstantStartMkvFlow = MutableStateFlow(true)
+        @Volatile
+        private var rarInstantStartMkvInitialized = false
+        private val _rarStreamStrategyFlow = MutableStateFlow(RarStreamStrategy.STREAMING)
+        @Volatile
+        private var rarStreamStrategyInitialized = false
 
         fun clampSplitAudioVolume(volume: Float): Float {
             return if (volume.isNaN()) DEFAULT_SPLIT_VOLUME else volume.coerceIn(0f, 1f)
@@ -214,6 +267,72 @@ class UserPreferencesRepository(
             } catch (_: Exception) {}
         }
 
+        fun getSnifferGroupModeSync(context: Context): String {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getString(KEY_SNIFFER_GROUP_MODE, "SERIES") ?: "SERIES"
+            } catch (_: Exception) {
+                "SERIES"
+            }
+        }
+
+        fun saveSnifferGroupModeSync(context: Context, modeName: String) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_SNIFFER_GROUP_MODE, modeName).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isWatchQueueGroupedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_WATCH_QUEUE_GROUPED, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveWatchQueueGroupedSync(context: Context, grouped: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_WATCH_QUEUE_GROUPED, grouped).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSubtitleStylePresetSync(context: Context): SubtitleStylePreset {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val saved = prefs.getString(KEY_SUBTITLE_STYLE_PRESET, SubtitleStylePreset.OUTLINE.name)
+                SubtitleStylePreset.entries.firstOrNull { it.name == saved } ?: SubtitleStylePreset.OUTLINE
+            } catch (_: Exception) {
+                SubtitleStylePreset.OUTLINE
+            }
+        }
+
+        fun saveSubtitleStylePresetSync(context: Context, preset: SubtitleStylePreset) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_SUBTITLE_STYLE_PRESET, preset.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSubtitleSizePresetSync(context: Context): SubtitleSizePreset {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val saved = prefs.getString(KEY_SUBTITLE_SIZE_PRESET, SubtitleSizePreset.MEDIUM.name)
+                SubtitleSizePreset.entries.firstOrNull { it.name == saved } ?: SubtitleSizePreset.MEDIUM
+            } catch (_: Exception) {
+                SubtitleSizePreset.MEDIUM
+            }
+        }
+
+        fun saveSubtitleSizePresetSync(context: Context, preset: SubtitleSizePreset) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_SUBTITLE_SIZE_PRESET, preset.name).apply()
+            } catch (_: Exception) {}
+        }
+
         fun hasSeenSignatureIntroSync(context: Context): Boolean {
             return try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -308,6 +427,159 @@ class UserPreferencesRepository(
             } catch (_: Exception) {}
         }
 
+        fun isStreamDataSaverEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_STREAM_DATA_SAVER, false)
+            } catch (_: Exception) {
+                false
+            }
+            if (!streamDataSaverInitialized) {
+                streamDataSaverInitialized = true
+                _streamDataSaverFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeStreamDataSaverEnabled(context: Context): StateFlow<Boolean> {
+            if (!streamDataSaverInitialized) {
+                isStreamDataSaverEnabledSync(context)
+            }
+            return _streamDataSaverFlow.asStateFlow()
+        }
+
+        fun saveStreamDataSaverEnabledSync(context: Context, enabled: Boolean) {
+            streamDataSaverInitialized = true
+            _streamDataSaverFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_STREAM_DATA_SAVER, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getRarBufferingModeSync(context: Context): RarBufferingMode {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_RAR_BUFFERING_MODE, RarBufferingMode.AUTO.name)
+                RarBufferingMode.entries.firstOrNull { it.name == raw } ?: RarBufferingMode.AUTO
+            } catch (_: Exception) {
+                RarBufferingMode.AUTO
+            }
+            if (!rarBufferingModeInitialized) {
+                rarBufferingModeInitialized = true
+                _rarBufferingModeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeRarBufferingMode(context: Context): StateFlow<RarBufferingMode> {
+            if (!rarBufferingModeInitialized) {
+                getRarBufferingModeSync(context)
+            }
+            return _rarBufferingModeFlow.asStateFlow()
+        }
+
+        fun saveRarBufferingModeSync(context: Context, mode: RarBufferingMode) {
+            rarBufferingModeInitialized = true
+            _rarBufferingModeFlow.value = mode
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_RAR_BUFFERING_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getRarRelayManualHostSync(context: Context): String {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getString(KEY_RAR_RELAY_MANUAL_HOST, "")?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            if (!rarRelayManualHostInitialized) {
+                rarRelayManualHostInitialized = true
+                _rarRelayManualHostFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeRarRelayManualHost(context: Context): StateFlow<String> {
+            if (!rarRelayManualHostInitialized) {
+                getRarRelayManualHostSync(context)
+            }
+            return _rarRelayManualHostFlow.asStateFlow()
+        }
+
+        fun saveRarRelayManualHostSync(context: Context, host: String) {
+            val clean = host.trim()
+            rarRelayManualHostInitialized = true
+            _rarRelayManualHostFlow.value = clean
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_RAR_RELAY_MANUAL_HOST, clean).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isRarInstantStartMkvEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_RAR_INSTANT_START_MKV, true)
+            } catch (_: Exception) {
+                true
+            }
+            if (!rarInstantStartMkvInitialized) {
+                rarInstantStartMkvInitialized = true
+                _rarInstantStartMkvFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeRarInstantStartMkvEnabled(context: Context): StateFlow<Boolean> {
+            if (!rarInstantStartMkvInitialized) {
+                isRarInstantStartMkvEnabledSync(context)
+            }
+            return _rarInstantStartMkvFlow.asStateFlow()
+        }
+
+        fun saveRarInstantStartMkvEnabledSync(context: Context, enabled: Boolean) {
+            rarInstantStartMkvInitialized = true
+            _rarInstantStartMkvFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_RAR_INSTANT_START_MKV, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getRarStreamStrategySync(context: Context): RarStreamStrategy {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_RAR_STREAM_STRATEGY, RarStreamStrategy.STREAMING.name)
+                RarStreamStrategy.entries.firstOrNull { it.name == raw } ?: RarStreamStrategy.STREAMING
+            } catch (_: Exception) {
+                RarStreamStrategy.STREAMING
+            }
+            if (!rarStreamStrategyInitialized) {
+                rarStreamStrategyInitialized = true
+                _rarStreamStrategyFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeRarStreamStrategy(context: Context): StateFlow<RarStreamStrategy> {
+            if (!rarStreamStrategyInitialized) {
+                getRarStreamStrategySync(context)
+            }
+            return _rarStreamStrategyFlow.asStateFlow()
+        }
+
+        fun saveRarStreamStrategySync(context: Context, strategy: RarStreamStrategy) {
+            rarStreamStrategyInitialized = true
+            _rarStreamStrategyFlow.value = strategy
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_RAR_STREAM_STRATEGY, strategy.name).apply()
+            } catch (_: Exception) {}
+        }
+
         fun getVideoResumeModeSync(context: Context): VideoResumeMode {
             val resolved = try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -390,15 +662,29 @@ class UserPreferencesRepository(
         }
 
         fun getLastAdblockUpdateTimestampSync(context: Context): Long {
-            return try {
+            val resolved = try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.getLong(KEY_LAST_ADBLOCK_UPDATE, 0L)
             } catch (_: Exception) {
                 0L
             }
+            if (!lastAdblockUpdateInitialized) {
+                lastAdblockUpdateInitialized = true
+                _lastAdblockUpdateTimestampFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeLastAdblockUpdateTimestamp(context: Context): StateFlow<Long> {
+            if (!lastAdblockUpdateInitialized) {
+                getLastAdblockUpdateTimestampSync(context)
+            }
+            return _lastAdblockUpdateTimestampFlow.asStateFlow()
         }
 
         fun saveLastAdblockUpdateTimestampSync(context: Context, timestamp: Long) {
+            lastAdblockUpdateInitialized = true
+            _lastAdblockUpdateTimestampFlow.value = timestamp
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putLong(KEY_LAST_ADBLOCK_UPDATE, timestamp).apply()

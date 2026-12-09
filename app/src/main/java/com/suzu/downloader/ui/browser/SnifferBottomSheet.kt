@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -76,6 +79,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,6 +108,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,12 +117,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -128,9 +136,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.SnifferGroupMode
+import com.suzu.downloader.sniffer.SnifferMediaGroup
+import com.suzu.downloader.sniffer.SnifferMediaGrouper
+import com.suzu.downloader.sniffer.StreamUrlResolver
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
@@ -162,6 +175,16 @@ internal fun isSniffedArchive(item: SniffedMediaItem): Boolean {
     return FileHosterResolver.isArchiveNameOrUrl(item.title) ||
         FileHosterResolver.isArchiveNameOrUrl(item.url) ||
         item.displayExt in setOf("RAR", "ZIP", "7Z", "File")
+}
+
+private val STREAMABLE_ARCHIVE_REGEX = Regex("(?i)\\.(zip|rar)(\\?.*|#.*)?$")
+
+internal fun isStreamableSniffedArchive(item: SniffedMediaItem): Boolean {
+    if (item.displayExt in setOf("ZIP", "RAR")) return true
+    val cleanTitle = item.title.trim()
+    val cleanUrl = item.url.trim()
+    return STREAMABLE_ARCHIVE_REGEX.containsMatchIn(cleanTitle) ||
+        STREAMABLE_ARCHIVE_REGEX.containsMatchIn(cleanUrl)
 }
 
 internal fun matchesSnifferTypeFilter(
@@ -218,6 +241,7 @@ fun SnifferBottomSheet(
     onBatchDownload: ((items: List<SniffedMediaItem>, saveToVault: Boolean) -> Unit)? = null,
     onScheduleDownload: ((items: List<SniffedMediaItem>, saveToVault: Boolean, targetTimestamp: Long, networkRequirement: String) -> Unit)? = null,
     onUpdateItem: ((updated: SniffedMediaItem) -> Unit)? = null,
+    onUpdateItemsCustomGroup: ((updatesById: Map<String, String?>) -> Unit)? = null,
     onRefreshItemMetadata: ((item: SniffedMediaItem) -> Unit)? = null,
     onRescanPage: (() -> Unit)? = null,
     onDeleteBatch: ((items: List<SniffedMediaItem>) -> Unit)? = null,
@@ -231,6 +255,13 @@ fun SnifferBottomSheet(
     var selectedFilter by remember { mutableStateOf(SnifferFilter.ALL) }
     var selectedTypeFilter by remember { mutableStateOf(SnifferMediaTypeFilter.ALL) }
     var selectedSort by remember { mutableStateOf(SnifferSortOrder.DEFAULT) }
+    var selectedGroupMode by remember {
+        mutableStateOf(
+            runCatching { SnifferGroupMode.valueOf(UserPreferencesRepository.getSnifferGroupModeSync(context)) }
+                .getOrDefault(SnifferGroupMode.SERIES)
+        )
+    }
+    var collapsedGroupKeys by remember { mutableStateOf(setOf<String>()) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -241,6 +272,18 @@ fun SnifferBottomSheet(
 
     var renamingItem by remember { mutableStateOf<SniffedMediaItem?>(null) }
     var pendingScheduleTarget by remember { mutableStateOf<Pair<List<SniffedMediaItem>, Boolean>?>(null) }
+    var assignGroupTargets by remember { mutableStateOf<Pair<List<SniffedMediaItem>, Boolean>?>(null) }
+    var renamingGroupTarget by remember { mutableStateOf<SnifferMediaGroup?>(null) }
+    var mergingGroupTarget by remember { mutableStateOf<SnifferMediaGroup?>(null) }
+
+    var sheetRootInRoot by remember { mutableStateOf(Offset.Zero) }
+    var draggingGroupItem by remember { mutableStateOf<SniffedMediaItem?>(null) }
+    var draggingSourceGroupKey by remember { mutableStateOf<String?>(null) }
+    var dragPointerInRoot by remember { mutableStateOf(Offset.Zero) }
+    var hoveredDropTarget by remember { mutableStateOf<SnifferDropTargetEntry?>(null) }
+    val dropTargetsMap = remember { mutableStateMapOf<String, SnifferDropTargetEntry>() }
+
+    val otherGroupLabel = stringResource(R.string.sniffer_group_other)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -289,6 +332,121 @@ fun SnifferBottomSheet(
     }
     val selectedItemsList = remember(allCombined, selectedIds) {
         allCombined.filter { it.id in selectedIds }
+    }
+    val currentItemIdSet = remember(currentItemsSnapshot) {
+        currentItemsSnapshot.map { it.id }.toSet()
+    }
+    val isGroupedMode = selectedGroupMode != SnifferGroupMode.FLAT && totalCount > 1 && visibleItems.isNotEmpty()
+    val mediaGroups = remember(visibleItems, selectedGroupMode, selectedSort, otherGroupLabel, isGroupedMode) {
+        if (!isGroupedMode) {
+            emptyList()
+        } else {
+            SnifferMediaGrouper.groupItems(
+                items = visibleItems,
+                mode = selectedGroupMode,
+                otherGroupLabel = otherGroupLabel,
+                naturalSortEpisodes = selectedSort == SnifferSortOrder.DEFAULT,
+            )
+        }
+    }
+    val availableGroupTitles = remember(allCombined, selectedGroupMode, otherGroupLabel) {
+        SnifferMediaGrouper.collectAvailableGroupTitles(
+            allItems = allCombined,
+            mode = selectedGroupMode,
+            otherGroupLabel = otherGroupLabel,
+        )
+    }
+    val visibleStreamableItems = remember(visibleItems, mediaGroups, isGroupedMode) {
+        val ordered = if (isGroupedMode) mediaGroups.flatMap { it.items } else visibleItems
+        ordered.filter { !isSniffedArchive(it) }
+    }
+
+    fun selectGroupMode(mode: SnifferGroupMode) {
+        selectedGroupMode = mode
+        UserPreferencesRepository.saveSnifferGroupModeSync(context, mode.name)
+    }
+
+    fun applyCustomGroupUpdates(
+        targets: List<SniffedMediaItem>,
+        newGroupName: String?,
+        snackbarMessage: String,
+    ) {
+        val handler = onUpdateItemsCustomGroup ?: return
+        if (targets.isEmpty()) return
+        val normalized = newGroupName?.trim()?.takeIf { it.isNotBlank() }
+        val previousMap = targets.associate { it.id to it.customGroup }
+        val nextMap = targets.associate { it.id to normalized }
+        handler(nextMap)
+        if (normalized != null && selectedGroupMode == SnifferGroupMode.FLAT && totalCount > 1) {
+            selectGroupMode(SnifferGroupMode.SERIES)
+        }
+        undoJob?.cancel()
+        undoJob = coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val snackbarTask = launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = snackbarMessage,
+                    actionLabel = context.getString(R.string.undo),
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    handler(previousMap)
+                }
+            }
+            kotlinx.coroutines.delay(3500L)
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarTask.cancel()
+        }
+    }
+
+    fun resolveHoveredDropTarget(pointerInRoot: Offset): SnifferDropTargetEntry? {
+        return dropTargetsMap.values
+            .asSequence()
+            .filter { entry ->
+                val expanded = entry.boundsInRoot.inflate(14f)
+                expanded.contains(pointerInRoot)
+            }
+            .sortedByDescending { it.priority }
+            .firstOrNull()
+    }
+
+    fun finishGroupDrag(commitDrop: Boolean) {
+        val dragged = draggingGroupItem
+        val target = hoveredDropTarget
+        draggingGroupItem = null
+        draggingSourceGroupKey = null
+        hoveredDropTarget = null
+        if (!commitDrop || dragged == null || target == null) return
+
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        when (val action = target.action) {
+            is SnifferDropAction.AssignGroup -> {
+                applyCustomGroupUpdates(
+                    targets = listOf(dragged),
+                    newGroupName = action.groupTitle,
+                    snackbarMessage = context.getString(R.string.sniffer_group_moved_snackbar, action.groupTitle),
+                )
+            }
+            SnifferDropAction.ResetToAuto -> {
+                applyCustomGroupUpdates(
+                    targets = listOf(dragged),
+                    newGroupName = null,
+                    snackbarMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                )
+            }
+            SnifferDropAction.CreateNewGroup -> {
+                assignGroupTargets = listOf(dragged) to true
+            }
+        }
+    }
+
+    fun playStreamItemsNow(streamTargets: List<SniffedMediaItem>) {
+        val streamable = streamTargets.filter { !isSniffedArchive(it) }
+        if (streamable.isEmpty()) {
+            Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+            return
+        }
+        MediaViewerActivity.startOnlineStreamPlaylist(context, streamable, 0)
     }
 
     fun toggleSelection(id: String) {
@@ -510,12 +668,84 @@ fun SnifferBottomSheet(
         )
     }
 
+    assignGroupTargets?.let { (targets, focusNewOnly) ->
+        AssignSnifferGroupDialog(
+            targetCount = targets.size,
+            existingGroups = availableGroupTitles,
+            hasCustomAssigned = targets.any { !it.customGroup.isNullOrBlank() },
+            focusNewGroupOnly = focusNewOnly,
+            onSelectGroup = { chosenGroup ->
+                applyCustomGroupUpdates(
+                    targets = targets,
+                    newGroupName = chosenGroup,
+                    snackbarMessage = context.getString(R.string.sniffer_group_moved_snackbar, chosenGroup),
+                )
+                assignGroupTargets = null
+                if (isSelectionMode) {
+                    selectedIds = emptySet()
+                    isSelectionMode = false
+                }
+            },
+            onResetToAuto = {
+                applyCustomGroupUpdates(
+                    targets = targets,
+                    newGroupName = null,
+                    snackbarMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                )
+                assignGroupTargets = null
+                if (isSelectionMode) {
+                    selectedIds = emptySet()
+                    isSelectionMode = false
+                }
+            },
+            onDismiss = { assignGroupTargets = null },
+        )
+    }
+
+    renamingGroupTarget?.let { group ->
+        RenameSnifferGroupDialog(
+            initialGroupName = group.title,
+            onConfirm = { newName ->
+                applyCustomGroupUpdates(
+                    targets = group.items,
+                    newGroupName = newName,
+                    snackbarMessage = context.getString(R.string.sniffer_group_moved_snackbar, newName),
+                )
+                renamingGroupTarget = null
+            },
+            onDismiss = { renamingGroupTarget = null },
+        )
+    }
+
+    mergingGroupTarget?.let { sourceGroup ->
+        val mergeCandidates = availableGroupTitles.filterNot {
+            SnifferMediaGrouper.normalizeGroupKey(it) == SnifferMediaGrouper.normalizeGroupKey(sourceGroup.title)
+        }
+        MergeSnifferGroupDialog(
+            sourceGroupTitle = sourceGroup.title,
+            targetGroupTitles = mergeCandidates,
+            onConfirmMerge = { targetTitle ->
+                applyCustomGroupUpdates(
+                    targets = sourceGroup.items,
+                    newGroupName = targetTitle,
+                    snackbarMessage = context.getString(R.string.sniffer_group_merged_snackbar, targetTitle),
+                )
+                mergingGroupTarget = null
+            },
+            onDismiss = { mergingGroupTarget = null },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords -> sheetRootInRoot = coords.positionInRoot() },
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -547,12 +777,15 @@ fun SnifferBottomSheet(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Column(modifier = Modifier.padding(end = 10.dp)) {
                             Text(
                                 text = stringResource(R.string.sniffer_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 19.sp,
+                                ),
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
@@ -567,47 +800,23 @@ fun SnifferBottomSheet(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!isSelectionMode && queuedItems.isNotEmpty()) {
-                            Button(
-                                onClick = {
-                                    MediaViewerActivity.startPlaylist(context)
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = stringResource(R.string.sniffer_play_queue, queuedItems.size),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(2.dp))
-                        }
-
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         if (!isSelectionMode && onRescanPage != null) {
                             IconButton(
                                 onClick = {
                                     onRescanPage()
                                     Toast.makeText(context, context.getString(R.string.sniffer_rescan_triggered), Toast.LENGTH_SHORT).show()
                                 },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = stringResource(R.string.sniffer_rescan_page),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             }
                         }
@@ -618,13 +827,13 @@ fun SnifferBottomSheet(
                                     showSearchBar = !showSearchBar
                                     if (!showSearchBar) searchQuery = ""
                                 },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = stringResource(R.string.sniffer_search_hint),
                                     tint = if (showSearchBar || searchQuery.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             }
                         }
@@ -633,13 +842,13 @@ fun SnifferBottomSheet(
                             Box {
                                 IconButton(
                                     onClick = { showSortMenu = true },
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.Sort,
                                         contentDescription = stringResource(R.string.sniffer_sort_default),
                                         tint = if (selectedSort != SnifferSortOrder.DEFAULT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
                                 DropdownMenu(
@@ -679,13 +888,13 @@ fun SnifferBottomSheet(
                                         isSelectionMode = true
                                     }
                                 },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
                                     contentDescription = stringResource(R.string.sniffer_select_mode),
                                     tint = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             }
                         }
@@ -693,13 +902,74 @@ fun SnifferBottomSheet(
                         if (!isSelectionMode && totalCount > 0) {
                             IconButton(
                                 onClick = { showClearConfirmDialog = true },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteSweep,
                                     contentDescription = stringResource(R.string.sniffer_clear),
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!isSelectionMode && (visibleStreamableItems.size > 1 || queuedItems.isNotEmpty())) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (visibleStreamableItems.size > 1) {
+                            Button(
+                                onClick = { playStreamItemsNow(visibleStreamableItems) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_play_visible_list, visibleStreamableItems.size),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        if (queuedItems.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = { MediaViewerActivity.startPlaylist(context) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_play_queue, queuedItems.size),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -851,7 +1121,35 @@ fun SnifferBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                if (totalCount > 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SnifferGroupModeBar(
+                        selectedMode = selectedGroupMode,
+                        onSelectMode = { selectGroupMode(it) },
+                    )
+                }
+
+                if (isGroupedMode && !isSelectionMode && onUpdateItemsCustomGroup != null) {
+                    SnifferGroupDropZoneBar(
+                        visible = draggingGroupItem != null,
+                        draggedItem = draggingGroupItem,
+                        sourceGroupKey = draggingSourceGroupKey,
+                        availableGroupTitles = availableGroupTitles,
+                        hoveredTargetKey = hoveredDropTarget?.key,
+                        onRegisterDropTarget = { key, entry -> dropTargetsMap[key] = entry },
+                        onUnregisterDropTarget = { key -> dropTargetsMap.remove(key) },
+                    )
+                    if (draggingGroupItem == null && mediaGroups.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.sniffer_group_drag_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 if (totalCount == 0) {
                     // Empty state
@@ -899,23 +1197,187 @@ fun SnifferBottomSheet(
                     var draggedItemKey by remember { mutableStateOf<String?>(null) }
                     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
                     val currentOnMoveItem by rememberUpdatedState(onMoveItem)
-                    val canReorderCurrent = !isSelectionMode &&
+                    val canReorderCurrent = !isGroupedMode &&
+                        !isSelectionMode &&
                         onMoveItem != null &&
                         items.size > 1 &&
                         searchQuery.isBlank() &&
                         selectedTypeFilter == SnifferMediaTypeFilter.ALL &&
                         selectedSort == SnifferSortOrder.DEFAULT
+                    val canDragToGroup = isGroupedMode &&
+                        !isSelectionMode &&
+                        onUpdateItemsCustomGroup != null
                     val showSectionHeaders = savedItems.isNotEmpty()
 
                     LazyColumn(
                         state = listState,
-                        userScrollEnabled = draggedItemKey == null,
+                        userScrollEnabled = draggedItemKey == null && draggingGroupItem == null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .preventSheetBounceOnScroll { listState.canScrollBackward },
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (isGroupedMode) {
+                            mediaGroups.forEach { group ->
+                                val isExpanded = group.key !in collapsedGroupKeys
+                                val isSameSourceGroup = draggingSourceGroupKey == group.key
+                                val dropHeaderKey = "drop_header_${group.key}"
+                                val canAcceptHeaderDrop = draggingGroupItem != null && !isSameSourceGroup && !group.isFallbackOther
+                                val otherGroupsCount = availableGroupTitles.count {
+                                    SnifferMediaGrouper.normalizeGroupKey(it) != SnifferMediaGrouper.normalizeGroupKey(group.title)
+                                }
+
+                                item(key = "grp_hdr_${group.key}") {
+                                    SnifferGroupHeaderRow(
+                                        group = group,
+                                        isExpanded = isExpanded,
+                                        isSelectionMode = isSelectionMode,
+                                        isDraggingAnyItem = draggingGroupItem != null,
+                                        isDropHovered = hoveredDropTarget?.key == dropHeaderKey,
+                                        canAcceptDrop = canAcceptHeaderDrop,
+                                        hasOtherGroupsToMerge = otherGroupsCount > 0,
+                                        onToggleExpand = {
+                                            collapsedGroupKeys = if (isExpanded) {
+                                                collapsedGroupKeys + group.key
+                                            } else {
+                                                collapsedGroupKeys - group.key
+                                            }
+                                        },
+                                        onPlayGroup = {
+                                            playStreamItemsNow(group.items)
+                                        },
+                                        onAddGroupToQueue = {
+                                            val streamable = group.items.filter { !isSniffedArchive(it) }
+                                            if (streamable.isEmpty()) {
+                                                Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val addedCount = StreamPlaylistRepository.addItems(streamable)
+                                                val msg = if (addedCount > 0) {
+                                                    context.getString(R.string.sniffer_batch_queue_added, addedCount)
+                                                } else {
+                                                    context.getString(R.string.sniffer_batch_queue_all_exist)
+                                                }
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onDownloadGroup = {
+                                            val targets = group.items.toList()
+                                            if (onBatchDownload != null) {
+                                                onBatchDownload(targets, false)
+                                            } else {
+                                                targets.forEach { onDownload(it, false) }
+                                            }
+                                        },
+                                        onRenameGroup = if (onUpdateItemsCustomGroup != null && !group.isFallbackOther) {
+                                            { renamingGroupTarget = group }
+                                        } else null,
+                                        onMergeGroup = if (onUpdateItemsCustomGroup != null && otherGroupsCount > 0) {
+                                            { mergingGroupTarget = group }
+                                        } else null,
+                                        onResetGroupToAuto = if (onUpdateItemsCustomGroup != null) {
+                                            {
+                                                applyCustomGroupUpdates(
+                                                    targets = group.items,
+                                                    newGroupName = null,
+                                                    snackbarMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                                                )
+                                            }
+                                        } else null,
+                                        onRegisterHeaderDropTarget = { k, entry -> dropTargetsMap[k] = entry },
+                                        onUnregisterHeaderDropTarget = { k -> dropTargetsMap.remove(k) },
+                                    )
+                                }
+
+                                if (isExpanded) {
+                                    itemsIndexed(
+                                        items = group.items,
+                                        key = { _, item -> "grp_${group.key}_${item.id}" },
+                                    ) { idxInGroup, item ->
+                                        val isFromSaved = item.id !in currentItemIdSet
+                                        val itemKey = "grp_${group.key}_${item.id}"
+                                        val isQueued = queuedItems.any { it.url == item.url || it.effectiveMediaUrl == item.effectiveMediaUrl }
+                                        val isBeingGroupDragged = draggingGroupItem?.id == item.id
+                                        SnifferDismissibleItemRow(
+                                            item = item,
+                                            itemKey = itemKey,
+                                            listState = listState,
+                                            isQueued = isQueued,
+                                            canReorder = false,
+                                            canDragToGroup = canDragToGroup,
+                                            isGroupDragged = isBeingGroupDragged,
+                                            isAnyGroupDragActive = draggingGroupItem != null,
+                                            showSessionTag = showSectionHeaders,
+                                            isFromSavedSession = isFromSaved,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = item.id in selectedIds,
+                                            onToggleSelect = { toggleSelection(item.id) },
+                                            draggedItemKey = draggedItemKey,
+                                            draggingOffsetY = draggingOffsetY,
+                                            isDeleting = item.id in deletingIds,
+                                            onDragStart = {},
+                                            onDragDelta = {},
+                                            onDragOffsetAdjust = {},
+                                            onDragEnd = {},
+                                            onMoveByKeys = { _, _ -> false },
+                                            onGroupDragStart = { pointer ->
+                                                draggingGroupItem = item
+                                                draggingSourceGroupKey = group.key
+                                                dragPointerInRoot = pointer
+                                                hoveredDropTarget = resolveHoveredDropTarget(pointer)
+                                            },
+                                            onGroupDragMove = { pointer ->
+                                                dragPointerInRoot = pointer
+                                                val nextTarget = resolveHoveredDropTarget(pointer)
+                                                if (nextTarget?.key != hoveredDropTarget?.key && nextTarget != null) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                hoveredDropTarget = nextTarget
+                                            },
+                                            onGroupDragEnd = { finishGroupDrag(commitDrop = true) },
+                                            onGroupDragCancel = { finishGroupDrag(commitDrop = false) },
+                                            onDeleteSwipe = {
+                                                val origIdx = if (isFromSaved) {
+                                                    filteredSavedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                                } else {
+                                                    filteredCurrentItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                                }
+                                                performDeleteItem(origIdx, item, isFromSaved = isFromSaved, withExitAnim = false)
+                                            },
+                                            onDeleteButton = {
+                                                val origIdx = if (isFromSaved) {
+                                                    filteredSavedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                                } else {
+                                                    filteredCurrentItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                                }
+                                                performDeleteItem(origIdx, item, isFromSaved = isFromSaved, withExitAnim = true)
+                                            },
+                                            onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                            onCopyUrl = {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
+                                                Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                            },
+                                            onRenameClick = if (onUpdateItem != null) {
+                                                { renamingItem = item }
+                                            } else null,
+                                            onMoveToGroupClick = if (onUpdateItemsCustomGroup != null) {
+                                                { assignGroupTargets = listOf(item) to false }
+                                            } else null,
+                                            onScheduleClick = if (onScheduleDownload != null) {
+                                                { saveToVault -> pendingScheduleTarget = listOf(item) to saveToVault }
+                                            } else null,
+                                            onRefreshMetadataClick = if (onRefreshItemMetadata != null) {
+                                                { onRefreshItemMetadata(item) }
+                                            } else null,
+                                            onSelectVariant = if (onUpdateItem != null) {
+                                                { variantUrl -> onUpdateItem(item.copy(selectedVariantUrl = variantUrl)) }
+                                            } else null,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                         if (showCurrentSection) {
                             if (showSectionHeaders) {
                                 item(key = "header_current_session") {
@@ -978,6 +1440,9 @@ fun SnifferBottomSheet(
                                     },
                                     onRenameClick = if (onUpdateItem != null) {
                                         { renamingItem = item }
+                                    } else null,
+                                    onMoveToGroupClick = if (onUpdateItemsCustomGroup != null) {
+                                        { assignGroupTargets = listOf(item) to false }
                                     } else null,
                                     onScheduleClick = if (onScheduleDownload != null) {
                                         { saveToVault -> pendingScheduleTarget = listOf(item) to saveToVault }
@@ -1056,6 +1521,9 @@ fun SnifferBottomSheet(
                                     onRenameClick = if (onUpdateItem != null) {
                                         { renamingItem = item }
                                     } else null,
+                                    onMoveToGroupClick = if (onUpdateItemsCustomGroup != null) {
+                                        { assignGroupTargets = listOf(item) to false }
+                                    } else null,
                                     onScheduleClick = if (onScheduleDownload != null) {
                                         { saveToVault -> pendingScheduleTarget = listOf(item) to saveToVault }
                                     } else null,
@@ -1068,6 +1536,7 @@ fun SnifferBottomSheet(
                                 )
                             }
                         }
+                        }
                     }
 
                     // Batch Action Bar (saat Selection Mode aktif & ada item terpilih)
@@ -1077,6 +1546,17 @@ fun SnifferBottomSheet(
                             selectedItems = selectedItemsList,
                             saveToVault = batchSaveToVault,
                             onSaveToVaultChange = { batchSaveToVault = it },
+                            onPlaySelected = {
+                                val targets = selectedItemsList.toList()
+                                playStreamItemsNow(targets)
+                                selectedIds = emptySet()
+                                isSelectionMode = false
+                            },
+                            onGroupSelected = if (onUpdateItemsCustomGroup != null) {
+                                {
+                                    assignGroupTargets = selectedItemsList.toList() to false
+                                }
+                            } else null,
                             onDownloadSelected = {
                                 val targets = selectedItemsList.toList()
                                 if (onBatchDownload != null) {
@@ -1124,6 +1604,16 @@ fun SnifferBottomSheet(
                 }
             }
 
+            // Floating Drag Ghost saat menyeret item ke grup tujuan
+            draggingGroupItem?.let { dragged ->
+                SnifferFloatingDragGhost(
+                    item = dragged,
+                    pointerInRoot = dragPointerInRoot,
+                    sheetRootInRoot = sheetRootInRoot,
+                    hoveredTargetLabel = hoveredDropTarget?.label,
+                )
+            }
+
             // Snackbar Host ditempatkan mengambang di bawah bottom sheet (dapat di-swipe untuk langsung dibuang)
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -1161,6 +1651,9 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     listState: androidx.compose.foundation.lazy.LazyListState,
     isQueued: Boolean,
     canReorder: Boolean,
+    canDragToGroup: Boolean = false,
+    isGroupDragged: Boolean = false,
+    isAnyGroupDragActive: Boolean = false,
     showSessionTag: Boolean,
     isFromSavedSession: Boolean,
     isSelectionMode: Boolean,
@@ -1174,11 +1667,16 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     onDragOffsetAdjust: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onMoveByKeys: (fromKey: String, toKey: String) -> Boolean,
+    onGroupDragStart: ((pointerInRoot: Offset) -> Unit)? = null,
+    onGroupDragMove: ((pointerInRoot: Offset) -> Unit)? = null,
+    onGroupDragEnd: (() -> Unit)? = null,
+    onGroupDragCancel: (() -> Unit)? = null,
     onDeleteSwipe: () -> Unit,
     onDeleteButton: () -> Unit,
     onDownload: (saveToVault: Boolean) -> Unit,
     onCopyUrl: () -> Unit,
     onRenameClick: (() -> Unit)? = null,
+    onMoveToGroupClick: (() -> Unit)? = null,
     onScheduleClick: ((saveToVault: Boolean) -> Unit)? = null,
     onRefreshMetadataClick: (() -> Unit)? = null,
     onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
@@ -1187,6 +1685,12 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     val isDragging = draggedItemKey == itemKey
     val currentDraggingOffsetY by rememberUpdatedState(draggingOffsetY)
     val currentOnDeleteSwipe by rememberUpdatedState(onDeleteSwipe)
+    val currentOnGroupDragStart by rememberUpdatedState(onGroupDragStart)
+    val currentOnGroupDragMove by rememberUpdatedState(onGroupDragMove)
+    val currentOnGroupDragEnd by rememberUpdatedState(onGroupDragEnd)
+    val currentOnGroupDragCancel by rememberUpdatedState(onGroupDragCancel)
+    var cardPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var handlePosInRoot by remember { mutableStateOf(Offset.Zero) }
 
     fun handleVerticalDragStep(dragAmount: Float) {
         onDragDelta(dragAmount)
@@ -1269,6 +1773,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
 
     val cardScale by animateFloatAsState(
         targetValue = when {
+            isGroupDragged -> 0.96f
             isDragging -> 1.02f
             isPastThreshold -> 0.90f
             isSwiping -> 0.96f
@@ -1279,6 +1784,11 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
             stiffness = Spring.StiffnessMediumLow,
         ),
         label = "sniffer_card_scale",
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isGroupDragged) 0.35f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "sniffer_card_alpha",
     )
     val cardCornerRadius by animateDpAsState(
         targetValue = if (isSwiping) 20.dp else 16.dp,
@@ -1299,49 +1809,90 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
         )
     }
 
-    val dragHandleModifier = if (canReorder) {
-        Modifier.pointerInput(itemKey) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onDragStart(itemKey)
-
-                val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                    change.consume()
-                    handleVerticalDragStep(overSlop)
-                }
-                if (drag != null) {
-                    verticalDrag(drag.id) { change ->
-                        val dragAmount = change.positionChange().y
-                        change.consume()
-                        handleVerticalDragStep(dragAmount)
+    val dragHandleModifier = when {
+        canDragToGroup -> {
+            Modifier
+                .onGloballyPositioned { coords -> handlePosInRoot = coords.positionInRoot() }
+                .pointerInput(itemKey, canDragToGroup) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnGroupDragStart?.invoke(handlePosInRoot + down.position)
+                        val finishedNormally = drag(down.id) { change ->
+                            change.consume()
+                            currentOnGroupDragMove?.invoke(handlePosInRoot + change.position)
+                        }
+                        if (finishedNormally) {
+                            currentOnGroupDragEnd?.invoke()
+                        } else {
+                            currentOnGroupDragCancel?.invoke()
+                        }
                     }
                 }
-                onDragEnd()
-            }
         }
-    } else {
-        Modifier
-    }
-
-    val longPressCardDragModifier = if (canReorder) {
-        Modifier.pointerInput(itemKey) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = {
+        canReorder -> {
+            Modifier.pointerInput(itemKey) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onDragStart(itemKey)
-                },
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragEnd,
-                onDrag = { change, dragAmount ->
-                    change.consume()
-                    handleVerticalDragStep(dragAmount.y)
-                },
-            )
+
+                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                        change.consume()
+                        handleVerticalDragStep(overSlop)
+                    }
+                    if (drag != null) {
+                        verticalDrag(drag.id) { change ->
+                            val dragAmount = change.positionChange().y
+                            change.consume()
+                            handleVerticalDragStep(dragAmount)
+                        }
+                    }
+                    onDragEnd()
+                }
+            }
         }
-    } else {
-        Modifier
+        else -> Modifier
+    }
+
+    val longPressCardDragModifier = when {
+        canDragToGroup -> {
+            Modifier
+                .onGloballyPositioned { coords -> cardPosInRoot = coords.positionInRoot() }
+                .pointerInput(itemKey, canDragToGroup) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { localOffset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnGroupDragStart?.invoke(cardPosInRoot + localOffset)
+                        },
+                        onDragEnd = { currentOnGroupDragEnd?.invoke() },
+                        onDragCancel = { currentOnGroupDragCancel?.invoke() },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            currentOnGroupDragMove?.invoke(cardPosInRoot + change.position)
+                        },
+                    )
+                }
+        }
+        canReorder -> {
+            Modifier.pointerInput(itemKey) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDragStart(itemKey)
+                    },
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragEnd,
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        handleVerticalDragStep(dragAmount.y)
+                    },
+                )
+            }
+        }
+        else -> Modifier
     }
 
     AnimatedVisibility(
@@ -1357,7 +1908,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
         SwipeToDismissBox(
             state = dismissState,
             enableDismissFromStartToEnd = false,
-            enableDismissFromEndToStart = draggedItemKey == null && !isSelectionMode,
+            enableDismissFromEndToStart = draggedItemKey == null && !isAnyGroupDragActive && !isSelectionMode,
             onDismiss = { direction ->
                 if (direction == SwipeToDismissBoxValue.EndToStart) {
                     currentOnDeleteSwipe()
@@ -1399,6 +1950,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     translationY = if (isDragging) draggingOffsetY else 0f
                     scaleX = cardScale
                     scaleY = cardScale
+                    alpha = cardAlpha
                     clip = true
                     shape = RoundedCornerShape(cardCornerRadius)
                 }
@@ -1406,7 +1958,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                 SniffedItemCard(
                     item = item,
                     isQueued = isQueued,
-                    showDragHandle = canReorder,
+                    showDragHandle = canReorder || canDragToGroup,
                     dragHandleModifier = dragHandleModifier,
                     showSessionTag = showSessionTag,
                     isFromSavedSession = isFromSavedSession,
@@ -1417,6 +1969,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     onCopyUrl = onCopyUrl,
                     onDelete = onDeleteButton,
                     onRenameClick = onRenameClick,
+                    onMoveToGroupClick = onMoveToGroupClick,
                     onScheduleClick = onScheduleClick,
                     onRefreshMetadataClick = onRefreshMetadataClick,
                     onSelectVariant = onSelectVariant,
@@ -1442,13 +1995,16 @@ private fun SniffedItemCard(
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
     onRenameClick: (() -> Unit)? = null,
+    onMoveToGroupClick: (() -> Unit)? = null,
     onScheduleClick: ((saveToVault: Boolean) -> Unit)? = null,
     onRefreshMetadataClick: (() -> Unit)? = null,
     onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val cardScope = rememberCoroutineScope()
     var saveToVault by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var archiveActionLoading by remember { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     Card(
@@ -1726,7 +2282,7 @@ private fun SniffedItemCard(
                                     Spacer(modifier = Modifier.width(2.dp))
                                 }
 
-                                if (onRenameClick != null || onScheduleClick != null || onRefreshMetadataClick != null) {
+                                if (onRenameClick != null || onMoveToGroupClick != null || onScheduleClick != null || onRefreshMetadataClick != null) {
                                     Box {
                                         IconButton(
                                             onClick = { showOverflowMenu = true },
@@ -1743,6 +2299,16 @@ private fun SniffedItemCard(
                                             expanded = showOverflowMenu,
                                             onDismissRequest = { showOverflowMenu = false },
                                         ) {
+                                            if (onMoveToGroupClick != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.sniffer_move_to_group)) },
+                                                    leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onMoveToGroupClick()
+                                                    },
+                                                )
+                                            }
                                             if (onRenameClick != null) {
                                                 DropdownMenuItem(
                                                     text = { Text(stringResource(R.string.sniffer_rename_title)) },
@@ -1939,8 +2505,9 @@ private fun SniffedItemCard(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Streaming / Watch Playlist Actions (sembunyikan untuk berkas arsip/dokumen non-media)
+                // Streaming / Watch Playlist Actions
                 val isArchiveItem = isSniffedArchive(item)
+                val isStreamableArchive = isArchiveItem && isStreamableSniffedArchive(item)
                 if (!isArchiveItem) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2013,6 +2580,128 @@ private fun SniffedItemCard(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
+                } else if (isStreamableArchive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (archiveActionLoading != null) return@Button
+                                archiveActionLoading = "stream"
+                                cardScope.launch {
+                                    when (val result = StreamUrlResolver.resolveSniffedArchiveItem(context, item)) {
+                                        is StreamUrlResolver.BatchResolveResult.Success -> {
+                                            MediaViewerActivity.startOnlineStreamPlaylist(
+                                                context = context,
+                                                items = result.sniffedItems,
+                                                initialIndex = 0,
+                                            )
+                                        }
+                                        is StreamUrlResolver.BatchResolveResult.Error -> {
+                                            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                    archiveActionLoading = null
+                                }
+                            },
+                            enabled = archiveActionLoading == null,
+                            modifier = Modifier.weight(1.15f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                        ) {
+                            if (archiveActionLoading == "stream") {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSecondary,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_archive_scanning),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_stream_archive_now),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (archiveActionLoading != null) return@OutlinedButton
+                                archiveActionLoading = "queue"
+                                cardScope.launch {
+                                    when (val result = StreamUrlResolver.resolveSniffedArchiveItem(context, item)) {
+                                        is StreamUrlResolver.BatchResolveResult.Success -> {
+                                            val beforeCount = StreamPlaylistRepository.size()
+                                            StreamPlaylistRepository.addItems(result.sniffedItems)
+                                            val addedCount = (StreamPlaylistRepository.size() - beforeCount).coerceAtLeast(0)
+                                            val msg = if (addedCount > 0) {
+                                                context.getString(R.string.watch_queue_items_added, addedCount)
+                                            } else {
+                                                context.getString(R.string.watch_queue_all_items_exist)
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        is StreamUrlResolver.BatchResolveResult.Error -> {
+                                            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                    archiveActionLoading = null
+                                }
+                            },
+                            enabled = archiveActionLoading == null,
+                            modifier = Modifier.weight(0.95f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            if (archiveActionLoading == "queue") {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_archive_scanning),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.sniffer_add_to_queue),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 // Download & Copy URL Actions
@@ -2073,6 +2762,8 @@ private fun SnifferBatchActionBar(
     selectedItems: List<SniffedMediaItem>,
     saveToVault: Boolean,
     onSaveToVaultChange: (Boolean) -> Unit,
+    onPlaySelected: (() -> Unit)? = null,
+    onGroupSelected: (() -> Unit)? = null,
     onDownloadSelected: () -> Unit,
     onQueueSelected: () -> Unit,
     onScheduleSelected: (() -> Unit)?,
@@ -2080,7 +2771,8 @@ private fun SnifferBatchActionBar(
     onDeleteSelected: () -> Unit,
 ) {
     val count = selectedItems.size
-    val hasStreamable = selectedItems.any { !isSniffedArchive(it) }
+    val streamableCount = selectedItems.count { !isSniffedArchive(it) }
+    val hasStreamable = streamableCount > 0
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -2123,6 +2815,26 @@ private fun SnifferBatchActionBar(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (hasStreamable && onPlaySelected != null) {
+                    Button(
+                        onClick = onPlaySelected,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        ),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.sniffer_play_selected, streamableCount),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 Button(
                     onClick = onDownloadSelected,
                     modifier = Modifier.weight(1f),
@@ -2136,20 +2848,43 @@ private fun SnifferBatchActionBar(
                         maxLines = 1,
                     )
                 }
+            }
 
-                if (hasStreamable) {
-                    OutlinedButton(
-                        onClick = onQueueSelected,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.sniffer_queue_selected, count),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
+            if (hasStreamable || onGroupSelected != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (hasStreamable) {
+                        OutlinedButton(
+                            onClick = onQueueSelected,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.sniffer_queue_selected, streamableCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (onGroupSelected != null) {
+                        OutlinedButton(
+                            onClick = onGroupSelected,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.sniffer_group_selected, count),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

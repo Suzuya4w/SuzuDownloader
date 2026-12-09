@@ -432,4 +432,92 @@ class RemoteRarReaderTest {
             assertEquals(RemoteRarReader.UnsupportedReason.COMPRESSED_UNSUPPORTED, e.reason)
         }
     }
+
+    @Test
+    fun rarRollingStreamValidation_rejectsHttp200OnSeekAndHtmlResponses() {
+        // HTTP 206 dengan offset cocok -> valid (null error)
+        assertEquals(
+            null,
+            com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+                code = 206,
+                requestedStart = 650_000_000L,
+                contentType = "application/octet-stream",
+                contentRangeHeader = "bytes 650000000-1300000000/9000000000",
+            ),
+        )
+        // HTTP 200 untuk startPos == 0 -> valid
+        assertEquals(
+            null,
+            com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+                code = 200,
+                requestedStart = 0L,
+                contentType = "application/x-rar-compressed",
+                contentRangeHeader = null,
+            ),
+        )
+        // HTTP 200 saat startPos > 0 -> WAJIB ditolak agar byte-0 tidak disuapkan sebagai offset 650 MB (ARCHIVE_ERROR)
+        val err200OnRange = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 200,
+            requestedStart = 650_000_000L,
+            contentType = "application/octet-stream",
+            contentRangeHeader = null,
+        )
+        assertTrue(err200OnRange != null && err200OnRange.contains("HTTP 200"))
+
+        // Respons HTML generik (link kedaluwarsa) -> WAJIB ditolak
+        val errHtml = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 200,
+            requestedStart = 0L,
+            contentType = "text/html; charset=utf-8",
+            contentRangeHeader = null,
+        )
+        assertTrue(errHtml != null && errHtml.contains("HTML"))
+
+        // Respons HTML Google Drive Quota exceeded -> pesan spesifik kuota habis
+        val errQuota = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 200,
+            requestedStart = 650_000_000L,
+            contentType = "text/html; charset=utf-8",
+            contentRangeHeader = null,
+            htmlBodySnippet = "<html><title>Google Drive - Quota exceeded</title><body>Too many users have viewed or downloaded this file recently.</body></html>",
+        )
+        assertTrue(errQuota != null && errQuota.contains("Quota exceeded"))
+
+        // Respons HTML login Google Drive -> pesan spesifik privat/login
+        val errPrivate = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 200,
+            requestedStart = 0L,
+            contentType = "text/html; charset=utf-8",
+            contentRangeHeader = null,
+            htmlBodySnippet = "<html><body>Sign in</body></html>",
+            finalUrl = "https://accounts.google.com/ServiceLogin",
+        )
+        assertTrue(errPrivate != null && errPrivate.contains("privat"))
+
+        // Respons HTML rate-limit Google Drive (/sorry/) -> pesan spesifik rate limit
+        val errRateLimit = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 429,
+            requestedStart = 0L,
+            contentType = "text/html; charset=utf-8",
+            contentRangeHeader = null,
+            htmlBodySnippet = "<html><body>Our systems have detected unusual traffic from your computer network.</body></html>",
+            finalUrl = "https://www.google.com/sorry/index",
+        )
+        assertTrue(errRateLimit != null && errRateLimit.contains("rate limit"))
+
+        // Offset Content-Range tidak cocok -> ditolak
+        val errMismatch = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
+            code = 206,
+            requestedStart = 650_000_000L,
+            contentType = "application/octet-stream",
+            contentRangeHeader = "bytes 0-650000000/9000000000",
+        )
+        assertTrue(errMismatch != null && errMismatch.contains("Offset"))
+
+        // Ekstraksi token dari URI proxy lokal
+        assertEquals(
+            "abc123def456",
+            LocalZipStreamServer.extractTokenFromLocalUri("http://127.0.0.1:45678/rar-cache/abc123def456/Mabotai%20BD%20-%2001.mkv"),
+        )
+    }
 }

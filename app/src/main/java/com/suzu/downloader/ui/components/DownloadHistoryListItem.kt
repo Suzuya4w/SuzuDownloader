@@ -71,6 +71,7 @@ fun DownloadHistoryListItem(
     thumbnailReloadKey: Int = 0,
     onRetryClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
+    onRenameClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -367,6 +368,15 @@ fun DownloadHistoryListItem(
                                     onClick = {
                                         showMenu = false
                                         onInfo()
+                                    },
+                                )
+                            }
+                            onRenameClick?.let { onRename ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_rename_file)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onRename()
                                     },
                                 )
                             }

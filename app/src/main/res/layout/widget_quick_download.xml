@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_quick_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -16,7 +17,8 @@
         android:contentDescription="@string/widget_quick_download_name"
         android:padding="6dp"
         android:src="@drawable/ic_quick_download_tile"
-        android:tint="@color/widget_on_primary_container" />
+        android:tint="@color/widget_on_primary_container"
+        tools:ignore="UseAppTint" />
 
     <TextView
         android:id="@+id/widget_quick_title"

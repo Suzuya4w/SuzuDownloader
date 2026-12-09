@@ -1,9 +1,14 @@
 package com.suzu.downloader.sniffer
 
 import android.content.Context
+import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.preferences.RarBufferingMode
+import com.suzu.downloader.data.preferences.RarStreamStrategy
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.scraper.FileHosterResolver
+import com.suzu.downloader.scraper.MegaResolver
 import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import okhttp3.Call
@@ -23,10 +28,15 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +59,7 @@ object LocalZipStreamServer {
         val isDeflated: Boolean = false,
         val requiresNativeDecompression: Boolean = false,
         val headerOffset: Long = dataOffset,
+        val isSolid: Boolean = false,
     )
 
     data class RegisteredArchiveEntry(
@@ -65,16 +76,202 @@ object LocalZipStreamServer {
         val totalBytes: Long,
         val downloadedBytes: Long,
         val errorMessage: String? = null,
+        val isCompleted: Boolean = false,
+        val isPcRelay: Boolean = false,
+        val relayHostName: String? = null,
+    )
+
+    data class RegisteredMegaEntry(
+        val token: String,
+        val cdnUrl: String,
+        val fileName: String,
+        val fileSize: Long,
+        val aesKey: ByteArray,
+        val nonce: ByteArray,
     )
 
     private val entries = ConcurrentHashMap<String, RegisteredArchiveEntry>()
-    private val rollingSessions = ConcurrentHashMap<String, RarRollingStreamSession>()
+    private val megaEntries = ConcurrentHashMap<String, RegisteredMegaEntry>()
+    private val rollingSessions = ConcurrentHashMap<String, RarStreamSessionHandle>()
+    private val lastProgressByToken = ConcurrentHashMap<String, RollingProgress>()
+    private val sessionCreateLock = Any()
     private val activeDirectCalls = ConcurrentHashMap.newKeySet<Call>()
     private val executor = Executors.newCachedThreadPool()
     private val rollingProducerExecutor = Executors.newCachedThreadPool()
+    private val cleanupScheduler = Executors.newSingleThreadScheduledExecutor()
 
     private val _activeRollingProgress = MutableStateFlow<RollingProgress?>(null)
     val activeRollingProgress: StateFlow<RollingProgress?> = _activeRollingProgress.asStateFlow()
+
+    @Volatile
+    private var activePlaybackToken: String? = null
+
+    @Volatile
+    private var activePreloadToken: String? = null
+
+    @Volatile
+    private var deferredCleanupFuture: ScheduledFuture<*>? = null
+
+    private val sessionLastTouchMs = ConcurrentHashMap<String, Long>()
+
+    private const val MAX_RETAINED_ROLLING_SESSIONS = 2
+    private const val MAX_MARATHON_ROLLING_SESSIONS = 3
+    const val DEFAULT_ROLLING_GRACE_PERIOD_MS = 180_000L
+
+    fun extractTokenFromLocalUri(uri: String?): String? {
+        if (uri.isNullOrBlank()) return null
+        val match = Regex("/(?:rar-cache|archive|zip)/([^/?#]+)").find(uri)
+        return match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Menandai token episode RAR yang sedang benar-benar ditonton pengguna agar request preload
+     * dari ExoPlayer ke episode berikutnya tidak membunuh & menghapus cache episode aktif.
+     */
+    fun setActivePlaybackToken(token: String?) {
+        cancelDeferredRollingCleanup()
+        val cleanToken = token?.takeIf { it.isNotBlank() }
+        activePlaybackToken = cleanToken
+        if (cleanToken != null) {
+            sessionLastTouchMs[cleanToken] = System.currentTimeMillis()
+            // Prioritas dinamis: bila pengguna lompat/mundur ke episode lain sementara background preload
+            // episode berbeda masih berjalan (< 100%), hentikan preload agar 100% bandwidth fokus ke episode aktif!
+            val prevPreload = activePreloadToken
+            if (prevPreload != null && prevPreload != cleanToken) {
+                val preloadSess = rollingSessions[prevPreload]
+                if (preloadSess != null && !preloadSess.isCompleted()) {
+                    rollingSessions.remove(prevPreload, preloadSess)
+                    lastProgressByToken.remove(prevPreload)
+                    sessionLastTouchMs.remove(prevPreload)
+                    try {
+                        preloadSess.cancel()
+                    } catch (_: Exception) {}
+                }
+                activePreloadToken = null
+            } else if (prevPreload == cleanToken) {
+                activePreloadToken = null
+            }
+
+            val cachedProg = lastProgressByToken[cleanToken]
+            if (cachedProg != null) {
+                _activeRollingProgress.value = cachedProg
+            } else {
+                val curProgress = _activeRollingProgress.value
+                if (curProgress != null && curProgress.token != cleanToken) {
+                    _activeRollingProgress.value = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Memicu pre-buffering otomatis di background untuk episode berikutnya ([nextToken]) saat
+     * episode aktif ([expectedActiveToken]) sudah 100% selesai pada mode Maraton Pintar / PC Fast-Pull.
+     */
+    fun triggerMarathonPreload(nextToken: String?, expectedActiveToken: String?) {
+        if (nextToken.isNullOrBlank() || nextToken == expectedActiveToken) return
+        val appCtx = appContextRef ?: return
+        val strategy = UserPreferencesRepository.getRarStreamStrategySync(appCtx)
+        if (strategy == RarStreamStrategy.STREAMING) return
+        if (!expectedActiveToken.isNullOrBlank() && activePlaybackToken != expectedActiveToken) return
+        if (!expectedActiveToken.isNullOrBlank() && !isRollingSessionCompleted(expectedActiveToken)) return
+
+        val nextReg = entries[nextToken] ?: return
+        if (!nextReg.entry.requiresNativeDecompression) return
+        val existing = rollingSessions[nextToken]
+        if (existing != null && !existing.isCancelledOrFailed()) return
+
+        activePreloadToken = nextToken
+        rollingProducerExecutor.execute {
+            try {
+                if (activePlaybackToken != expectedActiveToken) return@execute
+                getOrCreateRollingSession(nextReg)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Menyimpan episode RAR yang sudah 100% ter-buffer ke penyimpanan permanen perangkat
+     * tanpa mengunduh ulang dari internet (0 detik dari cache lokal HP, atau transfer LAN cepat dari PC Relay).
+     */
+    fun saveRollingEpisodeToStorage(
+        context: Context,
+        token: String?,
+        displayName: String,
+        isVideo: Boolean,
+    ): android.net.Uri? {
+        if (token.isNullOrBlank()) return null
+        val session = rollingSessions[token] ?: return null
+        if (!session.isCompleted() || session.isCancelledOrFailed()) return null
+
+        val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
+        val mediaStore = MediaStoreManager(context)
+
+        val localReady = session.getCompletedLocalCacheFile()
+        if (localReady != null && localReady.exists() && localReady.length() > 0L) {
+            return mediaStore.saveDownloadedMedia(
+                tempFile = localReady,
+                displayName = displayName,
+                isVideo = isVideo,
+                customFolderUri = customFolderUri,
+                platform = "RAR",
+            )
+        }
+
+        // Fallback untuk PC Relay tanpa mirror lokal: tarik cepat via LAN ke file ekspor sementara lalu simpan
+        val reg = entries[token]
+        val totalSize = reg?.entry?.let { if (it.uncompressedSize > 0L) it.uncompressedSize else it.compressedSize }
+            ?: session.expectedSize
+        if (totalSize <= 0L) return null
+
+        val exportDir = File(resolveCacheRootDir(), "rar_stream").apply { if (!exists()) mkdirs() }
+        val exportFile = File(exportDir, "export_${token}.tmp")
+        return try {
+            java.io.BufferedOutputStream(java.io.FileOutputStream(exportFile), 128 * 1024).use { out ->
+                session.streamSlice(0L, totalSize - 1L, out)
+                out.flush()
+            }
+            if (!exportFile.exists() || exportFile.length() <= 0L) {
+                null
+            } else {
+                mediaStore.saveDownloadedMedia(
+                    tempFile = exportFile,
+                    displayName = displayName,
+                    isVideo = isVideo,
+                    customFolderUri = customFolderUri,
+                    platform = "RAR",
+                )
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                if (exportFile.exists()) exportFile.delete()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Menjadwalkan pembersihan cache RAR dengan grace period (default 3 menit) saat pengguna
+     * keluar dari layar pemutar—jika tidak sengaja ter-close lalu dibuka lagi, cache langsung lanjut!
+     */
+    @Synchronized
+    fun scheduleDeferredRollingCleanup(gracePeriodMs: Long = DEFAULT_ROLLING_GRACE_PERIOD_MS) {
+        deferredCleanupFuture?.cancel(false)
+        activePlaybackToken = null
+        deferredCleanupFuture = cleanupScheduler.schedule(
+            { cancelAllRollingSessions() },
+            gracePeriodMs.coerceAtLeast(1000L),
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    @Synchronized
+    fun cancelDeferredRollingCleanup() {
+        deferredCleanupFuture?.cancel(false)
+        deferredCleanupFuture = null
+    }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -84,6 +281,9 @@ object LocalZipStreamServer {
 
     @Volatile
     private var appCacheDir: File? = null
+
+    @Volatile
+    private var appContextRef: Context? = null
 
     @Volatile
     private var dualCellularClient: OkHttpClient? = null
@@ -97,9 +297,53 @@ object LocalZipStreamServer {
         get() = NetworkClientProvider.defaultClient
 
     fun init(context: Context) {
-        val dir = context.applicationContext.cacheDir
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
+        val dir = appCtx.cacheDir
         appCacheDir = dir
         cleanupStaleRollingCache(dir)
+    }
+
+    fun isRollingSessionCompleted(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        return rollingSessions[token]?.isCompleted() == true
+    }
+
+    fun supportsProgressiveClusterSeek(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        return rollingSessions[token]?.supportsProgressiveClusterSeek() == true
+    }
+
+    fun getMaxIndexedTimeMs(token: String?): Long {
+        if (token.isNullOrBlank()) return -1L
+        val us = rollingSessions[token]?.getMaxIndexedTimeUs() ?: -1L
+        return if (us >= 0L) us / 1000L else -1L
+    }
+
+    fun findClusterSeekPoints(
+        token: String?,
+        targetTimeUs: Long,
+    ): Pair<MkvProgressiveClusterIndex.ClusterPoint, MkvProgressiveClusterIndex.ClusterPoint>? {
+        if (token.isNullOrBlank()) return null
+        return rollingSessions[token]?.findClusterSeekPoints(targetTimeUs)
+    }
+
+    /**
+     * Menghapus sesi rolling yang error/kedaluwarsa agar tombol "Coba Lagi" membangun sesi baru.
+     */
+    fun resetRollingSessionIfFailed(token: String?) {
+        if (token.isNullOrBlank()) return
+        val existing = rollingSessions[token] ?: return
+        if (existing.isCancelledOrFailed()) {
+            rollingSessions.remove(token, existing)
+            lastProgressByToken.remove(token)
+            try {
+                existing.cancel()
+            } catch (_: Exception) {}
+            if (_activeRollingProgress.value?.token == token) {
+                _activeRollingProgress.value = null
+            }
+        }
     }
 
     fun attachDualNetwork(cellularClient: OkHttpClient?, bufferedDurationMs: AtomicLong?) {
@@ -115,7 +359,12 @@ object LocalZipStreamServer {
     }
 
     fun cancelAllRollingSessions() {
+        cancelDeferredRollingCleanup()
+        activePlaybackToken = null
+        activePreloadToken = null
         _activeRollingProgress.value = null
+        lastProgressByToken.clear()
+        sessionLastTouchMs.clear()
         val sessions = rollingSessions.values.toList()
         rollingSessions.clear()
         sessions.forEach { session ->
@@ -220,6 +469,34 @@ object LocalZipStreamServer {
         return "http://127.0.0.1:$port/$pathPrefix/$token/$encodedName"
     }
 
+    /**
+     * Mendaftarkan berkas publik MEGA untuk dekripsi AES-128-CTR on-the-fly pada endpoint lokal
+     * `http://127.0.0.1:<port>/mega/<token>/<filename>` dengan dukungan penuh HTTP Range seek.
+     */
+    fun registerRemoteMegaEntry(
+        megaCdnUrl: String,
+        fileName: String,
+        fileSize: Long,
+        aesKey: ByteArray,
+        nonce: ByteArray,
+    ): String {
+        val port = ensureStarted()
+        val existing = megaEntries.values.firstOrNull {
+            it.cdnUrl == megaCdnUrl && it.fileName == fileName && it.fileSize == fileSize
+        }
+        val token = existing?.token ?: UUID.randomUUID().toString().replace("-", "").take(16)
+        megaEntries[token] = RegisteredMegaEntry(
+            token = token,
+            cdnUrl = megaCdnUrl,
+            fileName = fileName,
+            fileSize = fileSize,
+            aesKey = aesKey.copyOf(),
+            nonce = nonce.copyOf(),
+        )
+        val encodedName = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
+        return "http://127.0.0.1:$port/mega/$token/$encodedName"
+    }
+
     fun registerLocalFileEntry(
         file: File,
         entry: RemoteZipReader.RemoteZipEntry,
@@ -294,6 +571,7 @@ object LocalZipStreamServer {
             isDeflated = false,
             requiresNativeDecompression = useNative,
             headerOffset = headerOffset,
+            isSolid = isSolid,
         )
     }
 
@@ -329,6 +607,27 @@ object LocalZipStreamServer {
                 val method = firstParts[0].uppercase()
                 val rawPath = firstParts[1].substringBefore('?')
 
+                var rangeHeader: String? = null
+                for (i in 1 until requestLines.size) {
+                    val line = requestLines[i]
+                    val colon = line.indexOf(':')
+                    if (colon > 0 && line.substring(0, colon).trim().equals("Range", ignoreCase = true)) {
+                        rangeHeader = line.substring(colon + 1).trim()
+                        break
+                    }
+                }
+
+                if (rawPath.startsWith("/mega/")) {
+                    val megaToken = rawPath.removePrefix("/mega/").substringBefore('/')
+                    val megaReg = megaEntries[megaToken]
+                    if (megaReg == null) {
+                        writeSimpleResponse(output, 404, "Not Found")
+                        return
+                    }
+                    serveMegaEntry(method, rangeHeader, megaReg, output)
+                    return
+                }
+
                 val token = when {
                     rawPath.startsWith("/zip/") -> rawPath.removePrefix("/zip/").substringBefore('/')
                     rawPath.startsWith("/archive/") -> rawPath.removePrefix("/archive/").substringBefore('/')
@@ -345,16 +644,6 @@ object LocalZipStreamServer {
                     return
                 }
 
-                var rangeHeader: String? = null
-                for (i in 1 until requestLines.size) {
-                    val line = requestLines[i]
-                    val colon = line.indexOf(':')
-                    if (colon > 0 && line.substring(0, colon).trim().equals("Range", ignoreCase = true)) {
-                        rangeHeader = line.substring(colon + 1).trim()
-                        break
-                    }
-                }
-
                 serveEntry(method, rangeHeader, reg, output)
             } catch (_: Throwable) {
                 // Koneksi ditutup oleh ExoPlayer saat seek/close
@@ -362,44 +651,294 @@ object LocalZipStreamServer {
         }
     }
 
-    private fun getOrCreateRollingSession(reg: RegisteredArchiveEntry): RarRollingStreamSession {
-        val existing = rollingSessions[reg.token]
-        if (existing != null && !existing.isCancelledOrFailed()) {
-            return existing
+    private fun publishRollingProgress(progress: RollingProgress) {
+        lastProgressByToken[progress.token] = progress
+        val curActive = activePlaybackToken
+        if (curActive == null || curActive == progress.token) {
+            _activeRollingProgress.value = progress
+        }
+    }
+
+    private fun getOrCreateRollingSession(reg: RegisteredArchiveEntry): RarStreamSessionHandle {
+        cancelDeferredRollingCleanup()
+        sessionLastTouchMs[reg.token] = System.currentTimeMillis()
+        val fastExisting = rollingSessions[reg.token]
+        if (fastExisting != null && !fastExisting.isCancelledOrFailed()) {
+            return fastExisting
         }
 
-        // Jaga agar cacheDir hanya menyimpan 1 rolling cache aktif per sesi tontonan
-        val staleKeys = rollingSessions.keys.filter { it != reg.token }
-        staleKeys.forEach { key ->
-            rollingSessions.remove(key)?.cancel()
+        return synchronized(sessionCreateLock) {
+            val existing = rollingSessions[reg.token]
+            if (existing != null && !existing.isCancelledOrFailed()) {
+                return@synchronized existing
+            }
+
+            // Jangan bunuh sesi episode yang sedang ditonton; jendela 3 slot untuk mode Maraton / Fast-Pull
+            val activeToken = activePlaybackToken
+            val appCtx = appContextRef
+            val streamStrategy = appCtx?.let { UserPreferencesRepository.getRarStreamStrategySync(it) }
+                ?: RarStreamStrategy.STREAMING
+            val maxRetained = if (streamStrategy == RarStreamStrategy.STREAMING) {
+                MAX_RETAINED_ROLLING_SESSIONS
+            } else {
+                MAX_MARATHON_ROLLING_SESSIONS
+            }
+            if (rollingSessions.size >= maxRetained) {
+                val evictCandidates = rollingSessions.keys
+                    .filter { it != reg.token && it != activeToken }
+                    .sortedBy { sessionLastTouchMs[it] ?: 0L }
+                val toEvict = (rollingSessions.size - maxRetained + 1).coerceAtLeast(0)
+                evictCandidates.take(toEvict).forEach { key ->
+                    sessionLastTouchMs.remove(key)
+                    lastProgressByToken.remove(key)
+                    rollingSessions.remove(key)?.cancel()
+                }
+            }
+
+            val expectedSize = if (reg.entry.uncompressedSize > 0L) {
+                reg.entry.uncompressedSize
+            } else {
+                reg.entry.compressedSize
+            }
+            val bufferingMode = appCtx?.let { UserPreferencesRepository.getRarBufferingModeSync(it) } ?: RarBufferingMode.AUTO
+            val manualHost = appCtx?.let { UserPreferencesRepository.getRarRelayManualHostSync(it) }.orEmpty()
+
+            // Coba PC/Laptop Relay bila sumbernya remote dan mode AUTO atau PC_RELAY
+            if (reg.remoteUrl != null && reg.localFile == null && bufferingMode != RarBufferingMode.DEVICE_ONLY) {
+                val relay = RarRelayClient.resolveActiveRelay(manualHostInput = manualHost)
+                if (relay != null) {
+                    val mirrorDir = if (streamStrategy == RarStreamStrategy.PC_FAST_PULL) {
+                        resolveCacheRootDir()
+                    } else {
+                        null
+                    }
+                    val pcSession = PcRelayRollingSession(
+                        token = reg.token,
+                        relay = relay,
+                        entryName = reg.entry.fileName,
+                        expectedSize = expectedSize,
+                        remoteUrl = reg.remoteUrl,
+                        headers = reg.headers,
+                        headerOffset = reg.entry.headerOffset,
+                        dataOffset = reg.entry.dataOffset,
+                        compressedSize = reg.entry.compressedSize,
+                        isSolidArchive = reg.entry.isSolid,
+                        producerExecutor = rollingProducerExecutor,
+                        localMirrorCacheDir = mirrorDir,
+                        onProgressUpdate = { written, total, downloaded, err ->
+                            val sessionDone = rollingSessions[reg.token]?.isCompleted() == true
+                            val done = err == null && (sessionDone || (total > 0L && written >= total))
+                            publishRollingProgress(
+                                RollingProgress(
+                                    token = reg.token,
+                                    writtenBytes = written,
+                                    totalBytes = total,
+                                    downloadedBytes = downloaded,
+                                    errorMessage = err,
+                                    isCompleted = done,
+                                    isPcRelay = true,
+                                    relayHostName = relay.hostName,
+                                ),
+                            )
+                        },
+                    )
+                    rollingSessions[reg.token] = pcSession
+                    pcSession.ensureStarted()
+                    return@synchronized pcSession
+                } else if (bufferingMode == RarBufferingMode.PC_RELAY) {
+                    val errMsg = "PC/Laptop Relay tidak ditemukan di Wi-Fi lokal. Jalankan suzu-rar-relay di PC atau ubah mode ke Otomatis."
+                    publishRollingProgress(
+                        RollingProgress(
+                            token = reg.token,
+                            writtenBytes = 0L,
+                            totalBytes = expectedSize,
+                            downloadedBytes = 0L,
+                            errorMessage = errMsg,
+                            isCompleted = false,
+                            isPcRelay = true,
+                        ),
+                    )
+                    return@synchronized object : RarStreamSessionHandle {
+                        override val token: String = reg.token
+                        override val expectedSize: Long = expectedSize
+                        override fun ensureStarted() = Unit
+                        override fun streamSlice(start: Long, endInclusive: Long, output: OutputStream) = Unit
+                        override fun cancel() = Unit
+                        override fun isCompleted(): Boolean = false
+                        override fun isCancelledOrFailed(): Boolean = true
+                    }
+                }
+            }
+
+            val dataEndOffset = if (!reg.entry.isSolid && reg.entry.dataOffset > 0L && reg.entry.compressedSize > 0L) {
+                reg.entry.dataOffset + reg.entry.compressedSize
+            } else {
+                -1L
+            }
+
+            val session = RarRollingStreamSession(
+                token = reg.token,
+                entryName = reg.entry.fileName,
+                expectedSize = expectedSize,
+                remoteUrl = reg.remoteUrl,
+                localFile = reg.localFile,
+                headers = reg.headers,
+                cacheRootDir = resolveCacheRootDir(),
+                getWifiClient = { NetworkClientProvider.downloadClient },
+                getCellularClient = { dualCellularClient },
+                getBufferedDurationMs = { dualBufferedDurationMs?.get() ?: Long.MAX_VALUE },
+                isBoostDisabled = isDualBoostDisabled,
+                producerExecutor = rollingProducerExecutor,
+                targetHeaderOffset = reg.entry.headerOffset,
+                targetDataEndOffset = dataEndOffset,
+                isSolidArchive = reg.entry.isSolid,
+                onProgressUpdate = { written, total, downloaded, err ->
+                    val sessionDone = rollingSessions[reg.token]?.isCompleted() == true
+                    val done = err == null && (sessionDone || (total > 0L && written >= total))
+                    publishRollingProgress(
+                        RollingProgress(
+                            token = reg.token,
+                            writtenBytes = written,
+                            totalBytes = total,
+                            downloadedBytes = downloaded,
+                            errorMessage = err,
+                            isCompleted = done,
+                            isPcRelay = false,
+                            relayHostName = null,
+                        ),
+                    )
+                },
+            )
+            rollingSessions[reg.token] = session
+            session.ensureStarted()
+            session
+        }
+    }
+
+    private fun serveMegaEntry(
+        method: String,
+        rangeHeader: String?,
+        reg: RegisteredMegaEntry,
+        output: OutputStream,
+    ) {
+        val totalSize = reg.fileSize
+        if (totalSize <= 0L) {
+            writeSimpleResponse(output, 416, "Empty entry")
+            return
         }
 
-        val session = RarRollingStreamSession(
-            token = reg.token,
-            entryName = reg.entry.fileName,
-            expectedSize = reg.entry.uncompressedSize.coerceAtLeast(reg.entry.compressedSize),
-            remoteUrl = reg.remoteUrl,
-            localFile = reg.localFile,
-            headers = reg.headers,
-            cacheRootDir = resolveCacheRootDir(),
-            getWifiClient = { NetworkClientProvider.downloadClient },
-            getCellularClient = { dualCellularClient },
-            getBufferedDurationMs = { dualBufferedDurationMs?.get() ?: Long.MAX_VALUE },
-            isBoostDisabled = isDualBoostDisabled,
-            producerExecutor = rollingProducerExecutor,
-            onProgressUpdate = { written, total, downloaded, err ->
-                _activeRollingProgress.value = RollingProgress(
-                    token = reg.token,
-                    writtenBytes = written,
-                    totalBytes = total,
-                    downloadedBytes = downloaded,
-                    errorMessage = err,
-                )
-            },
+        val mime = DownloadFormatUtils.resolveMimeType(
+            reg.fileName,
+            FileHosterResolver.inferIsVideo(reg.fileName),
         )
-        rollingSessions[reg.token] = session
-        session.ensureStarted()
-        return session
+
+        val parsedRange = parseByteRange(rangeHeader, totalSize)
+        if (rangeHeader != null && parsedRange == null) {
+            val headers = buildString {
+                append("HTTP/1.1 416 Range Not Satisfiable\r\n")
+                append("Content-Range: bytes */$totalSize\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            output.write(headers.toByteArray(StandardCharsets.US_ASCII))
+            output.flush()
+            return
+        }
+
+        val start = parsedRange?.first ?: 0L
+        val end = parsedRange?.second ?: (totalSize - 1L)
+        val contentLength = end - start + 1L
+        val isPartial = parsedRange != null
+
+        val headerStr = buildString {
+            append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            append("Content-Type: $mime\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            append("Content-Length: $contentLength\r\n")
+            if (isPartial) {
+                append("Content-Range: bytes $start-$end/$totalSize\r\n")
+            }
+            append("Connection: close\r\n\r\n")
+        }
+        output.write(headerStr.toByteArray(StandardCharsets.US_ASCII))
+        output.flush()
+
+        if (method == "HEAD") return
+
+        val alignedStart = (start / 16L) * 16L
+        val req = Request.Builder()
+            .url(reg.cdnUrl)
+            .get()
+            .header("Range", "bytes=$alignedStart-$end")
+            .header("User-Agent", FileHosterResolver.DESKTOP_UA)
+            .build()
+
+        val call = client.newCall(req)
+        activeDirectCalls.add(call)
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val bodyStream = resp.body?.byteStream() ?: return
+                decryptMegaSliceStream(
+                    input = bodyStream,
+                    output = output,
+                    aesKey = reg.aesKey,
+                    nonce = reg.nonce,
+                    startOffset = start,
+                    contentLength = contentLength,
+                )
+            }
+        } finally {
+            activeDirectCalls.remove(call)
+        }
+    }
+
+    /**
+     * Mendekripsi potongan stream AES-128-CTR MEGA mulai dari [startOffset] sepanjang [contentLength]
+     * dengan asumsi [input] sudah disejajarkan pada batas blok 16-byte `(startOffset / 16) * 16`.
+     */
+    internal fun decryptMegaSliceStream(
+        input: InputStream,
+        output: OutputStream,
+        aesKey: ByteArray,
+        nonce: ByteArray,
+        startOffset: Long,
+        contentLength: Long,
+    ) {
+        val blockIndex = startOffset / 16L
+        var toSkip = (startOffset % 16L).toInt()
+        val iv = MegaResolver.buildCtrIv(nonce, blockIndex)
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
+        }
+
+        val inBuf = ByteArray(64 * 1024)
+        var remaining = contentLength
+        while (remaining > 0L) {
+            val read = input.read(inBuf)
+            if (read <= 0) break
+            val decrypted = cipher.update(inBuf, 0, read) ?: continue
+            if (decrypted.isEmpty()) continue
+
+            val offsetInDec = if (toSkip > 0) {
+                if (decrypted.size <= toSkip) {
+                    toSkip -= decrypted.size
+                    continue
+                }
+                val skipNow = toSkip
+                toSkip = 0
+                skipNow
+            } else {
+                0
+            }
+
+            val available = decrypted.size - offsetInDec
+            val toWrite = minOf(available.toLong(), remaining).toInt()
+            if (toWrite > 0) {
+                output.write(decrypted, offsetInDec, toWrite)
+                remaining -= toWrite
+            }
+        }
+        output.flush()
     }
 
     private fun serveEntry(
@@ -409,7 +948,11 @@ object LocalZipStreamServer {
         output: OutputStream,
     ) {
         val entry = reg.entry
-        val totalSize = entry.uncompressedSize.coerceAtLeast(entry.compressedSize)
+        val totalSize = if (entry.uncompressedSize > 0L) {
+            entry.uncompressedSize
+        } else {
+            entry.compressedSize
+        }
         if (totalSize <= 0L) {
             writeSimpleResponse(output, 416, "Empty entry")
             return
@@ -436,6 +979,22 @@ object LocalZipStreamServer {
         val end = parsedRange?.second ?: (totalSize - 1L)
         val contentLength = end - start + 1L
         val isPartial = parsedRange != null
+
+        // Jika ExoPlayer sedang preload episode RAR lain saat episode aktif masih buffering,
+        // tunda preload (503) agar bandwidth single-thread dan cache episode aktif tidak terganggu.
+        if (entry.requiresNativeDecompression) {
+            val activeToken = activePlaybackToken
+            val activeSession = activeToken?.let { rollingSessions[it] }
+            val isPreloadForOtherEpisode = activeToken != null &&
+                activeToken != reg.token &&
+                activeSession != null &&
+                !activeSession.isCompleted() &&
+                !activeSession.isCancelledOrFailed()
+            if (isPreloadForOtherEpisode) {
+                writeSimpleResponse(output, 503, "Service Unavailable")
+                return
+            }
+        }
 
         val headerStr = buildString {
             append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
@@ -526,7 +1085,9 @@ object LocalZipStreamServer {
             activeDirectCalls.add(cellCall)
             try {
                 cellCall.execute().use { resp ->
-                    if (resp.code == 206 || (resp.isSuccessful && absStart == 0L)) {
+                    val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                    val isHtml = ct.contains("text/html") || ct.contains("application/xhtml")
+                    if (!isHtml && (resp.code == 206 || (resp.isSuccessful && absStart == 0L))) {
                         val stream = resp.body?.byteStream()
                         if (stream != null) {
                             copyExactly(stream, output, expectedBytes)
@@ -547,6 +1108,10 @@ object LocalZipStreamServer {
         activeDirectCalls.add(wifiCall)
         try {
             wifiCall.execute().use { resp ->
+                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                if (ct.contains("text/html") || ct.contains("application/xhtml")) {
+                    return
+                }
                 if (resp.code != 206 && !(resp.isSuccessful && absStart == 0L)) {
                     return
                 }

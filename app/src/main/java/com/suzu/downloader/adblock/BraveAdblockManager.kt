@@ -8,6 +8,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -360,29 +363,35 @@ class BraveAdblockManager private constructor(context: Context) {
             "https://raw.githubusercontent.com/abpindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
         )
         val client = NetworkClientProvider.defaultClient
-        val combinedRules = StringBuilder()
-        var downloadedCount = 0
-
-        for (url in filterUrls) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) SuzuDownloader/1.0")
-                    .build()
-                client.newCall(req).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body?.string()
-                        if (!body.isNullOrBlank()) {
-                            combinedRules.append("\n! ----- Source: $url -----\n")
-                            combinedRules.append(body)
-                            combinedRules.append("\n")
-                            downloadedCount++
+        val downloadedBodies = coroutineScope {
+            filterUrls.map { url ->
+                async(Dispatchers.IO) {
+                    try {
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) SuzuDownloader/1.0")
+                            .build()
+                        client.newCall(req).execute().use { response ->
+                            if (response.isSuccessful) {
+                                val body = response.body?.string()
+                                if (!body.isNullOrBlank()) url to body else null
+                            } else null
                         }
+                    } catch (e: Exception) {
+                        Log.w("BraveAdblockManager", "Gagal mengunduh filter dari $url: ${e.message}")
+                        null
                     }
                 }
-            } catch (e: Exception) {
-                Log.w("BraveAdblockManager", "Gagal mengunduh filter dari $url: ${e.message}")
-            }
+            }.awaitAll().filterNotNull()
+        }
+
+        val combinedRules = StringBuilder()
+        var downloadedCount = 0
+        for ((url, body) in downloadedBodies) {
+            combinedRules.append("\n! ----- Source: $url -----\n")
+            combinedRules.append(body)
+            combinedRules.append("\n")
+            downloadedCount++
         }
 
         if (downloadedCount == 0 || combinedRules.isBlank()) {

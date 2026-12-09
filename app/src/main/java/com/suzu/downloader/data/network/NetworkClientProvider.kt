@@ -49,9 +49,33 @@ object NetworkClientProvider {
     fun applyConfig(config: NetworkConfig) {
         currentConfig = config
         BandwidthLimiter.global.maxBytesPerSecond = config.speedLimitBytesPerSec
+        configureGlobalSocksAuthenticator(config)
         defaultClient = buildClient(isDownload = false, config)
         browserClient = buildClient(isDownload = false, config, enableRetry = false, useCookieJar = false)
         downloadClient = buildClient(isDownload = true, config)
+    }
+
+    private fun configureGlobalSocksAuthenticator(config: NetworkConfig) {
+        val useSocksAuth = config.proxyType == AppProxyType.SOCKS5 &&
+            config.proxyHost.isNotBlank() &&
+            config.proxyAuthEnabled &&
+            config.proxyUsername.isNotBlank()
+        if (useSocksAuth) {
+            Authenticator.setDefault(object : Authenticator() {
+                override fun getPasswordAuthentication(): PasswordAuthentication? {
+                    val hostMatches = requestingHost.equals(config.proxyHost, ignoreCase = true) ||
+                        requestingSite?.hostAddress.equals(config.proxyHost, ignoreCase = true) ||
+                        (requestingHost.isNullOrBlank() && requestingSite == null)
+                    val portMatches = requestingPort == config.proxyPort
+                    if (hostMatches && portMatches) {
+                        return PasswordAuthentication(config.proxyUsername, config.proxyPassword.toCharArray())
+                    }
+                    return null
+                }
+            })
+        } else {
+            Authenticator.setDefault(null)
+        }
     }
 
     private fun buildClient(isDownload: Boolean, config: NetworkConfig, enableRetry: Boolean = !isDownload, useCookieJar: Boolean = true): OkHttpClient {
@@ -90,30 +114,19 @@ object NetworkClientProvider {
             val socketAddress = InetSocketAddress.createUnresolved(config.proxyHost, config.proxyPort)
             builder.proxy(Proxy(javaProxyType, socketAddress))
 
-            // Penanganan Autentikasi Proxy:
-            // SOCKS5 di Java memerlukan java.net.Authenticator.setDefault global
-            if (config.proxyType == AppProxyType.SOCKS5) {
-                if (config.proxyAuthEnabled && config.proxyUsername.isNotBlank()) {
-                    Authenticator.setDefault(object : Authenticator() {
-                        override fun getPasswordAuthentication(): PasswordAuthentication? {
-                            if (requestingHost.equals(config.proxyHost, ignoreCase = true) || requestingPort == config.proxyPort) {
-                                return PasswordAuthentication(config.proxyUsername, config.proxyPassword.toCharArray())
-                            }
-                            return null
-                        }
-                    })
-                } else {
-                    Authenticator.setDefault(null)
-                }
-            } else if (config.proxyType == AppProxyType.HTTP) {
-                // HTTP Proxy menggunakan OkHttp proxyAuthenticator (HTTP 407)
-                if (config.proxyAuthEnabled && config.proxyUsername.isNotBlank()) {
-                    builder.proxyAuthenticator { _, response ->
-                        val credential = Credentials.basic(config.proxyUsername, config.proxyPassword)
-                        response.request.newBuilder()
-                            .header("Proxy-Authorization", credential)
-                            .build()
+            // Penanganan Autentikasi HTTP Proxy (HTTP 407) — cegah loop 407 bila kredensial ditolak
+            if (config.proxyType == AppProxyType.HTTP &&
+                config.proxyAuthEnabled &&
+                config.proxyUsername.isNotBlank()
+            ) {
+                builder.proxyAuthenticator { _, response ->
+                    if (response.request.header("Proxy-Authorization") != null) {
+                        return@proxyAuthenticator null
                     }
+                    val credential = Credentials.basic(config.proxyUsername, config.proxyPassword)
+                    response.request.newBuilder()
+                        .header("Proxy-Authorization", credential)
+                        .build()
                 }
             }
         }

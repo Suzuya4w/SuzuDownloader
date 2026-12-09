@@ -19,6 +19,9 @@ class FileHosterResolverTest {
         assertTrue(FileHosterResolver.isSupportedFileHoster("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view"))
         assertTrue(FileHosterResolver.isSupportedFileHoster("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz"))
         assertTrue(FileHosterResolver.isSupportedFileHoster("https://pixeldrain.com/u/abcd1234"))
+        assertTrue(FileHosterResolver.isSupportedFileHoster("https://gofile.io/d/AbCdEf"))
+        assertTrue(FileHosterResolver.isSupportedFileHoster("https://buzzheavier.com/abcd1234ef"))
+        assertTrue(FileHosterResolver.isSupportedFileHoster("https://mega.nz/file/AbCdEf12#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
         assertFalse(FileHosterResolver.isSupportedFileHoster("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
     }
 
@@ -27,6 +30,7 @@ class FileHosterResolverTest {
         assertTrue(FileHosterResolver.isFolderUrl("https://www.mediafire.com/folder/xyz789/Anime"))
         assertTrue(FileHosterResolver.isFolderUrl("https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz"))
         assertTrue(FileHosterResolver.isFolderUrl("https://pixeldrain.com/l/album123"))
+        assertTrue(FileHosterResolver.isFolderUrl("https://gofile.io/d/AbCdEf"))
         assertFalse(FileHosterResolver.isFolderUrl("https://www.mediafire.com/file/abc123/ep01.mp4/file"))
         assertFalse(FileHosterResolver.isFolderUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view"))
     }
@@ -171,6 +175,107 @@ class FileHosterResolverTest {
     }
 
     @Test
+    fun resolveSingleFile_googleDriveQuotaExceeded_detectsQuotaUsingOpenEndedRange() = runBlocking {
+        val quotaHtml = """
+            <html>
+              <head><title>Google Drive - Quota exceeded</title></head>
+              <body>Sorry, you can&#39;t view or download this file at this time. Too many users have viewed or downloaded this file recently.</body>
+            </html>
+        """.trimIndent()
+
+        var seenRangeHeader: String? = null
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val reqUrl = chain.request().url.toString()
+                if (reqUrl.contains("drive.usercontent.google.com")) {
+                    val range = chain.request().header("Range")
+                    seenRangeHeader = range
+                    // Simulasi perilaku nyata Google Drive: bytes=0-0 lolos 206, bytes=0- balas HTML Quota exceeded
+                    if (range == "bytes=0-0") {
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(206)
+                            .message("Partial Content")
+                            .header("Content-Type", "application/octet-stream")
+                            .header("Content-Range", "bytes 0-0/7523562843")
+                            .header("Content-Disposition", "attachment; filename=\"Anime_Batch.rar\"")
+                            .body(byteArrayOf(0x52).toResponseBody())
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "text/html; charset=utf-8")
+                            .body(quotaHtml.toResponseBody())
+                            .build()
+                    }
+                } else {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .body("<html><head><title>Anime_Batch.rar - Google Drive</title></head></html>".toResponseBody())
+                        .build()
+                }
+            }
+            .build()
+
+        val resolver = FileHosterResolver(mockClient)
+        val result = resolver.resolveSingleFile(
+            "https://drive.usercontent.google.com/download?id=1t44KV5BqhFlP-2C-kdzZE5QqBwuBmRJQ&export=download&confirm=t&uuid=abc"
+        )
+
+        assertEquals("bytes=0-", seenRangeHeader)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is FileHosterResolver.PrivateOrQuotaException)
+    }
+
+    @Test
+    fun resolveSingleFile_googleDriveHealthyArchive_extractsFilenameAndSizeFromOpenEndedRange() = runBlocking {
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val reqUrl = chain.request().url.toString()
+                if (reqUrl.contains("drive.usercontent.google.com")) {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(206)
+                        .message("Partial Content")
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Content-Range", "bytes 0-7523562842/7523562843")
+                        .header("Content-Disposition", "attachment; filename=\"Anime_Batch.rar\"")
+                        .body(ByteArray(16).toResponseBody())
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .body("<html><head><title>Google Drive</title></head></html>".toResponseBody())
+                        .build()
+                }
+            }
+            .build()
+
+        val resolver = FileHosterResolver(mockClient)
+        val result = resolver.resolveSingleFile(
+            "https://drive.usercontent.google.com/download?id=1fbZ9Lr88h7j0_vreUS9bywLdnyUvH4JM&export=download"
+        )
+
+        assertTrue(result.isSuccess)
+        val media = result.getOrThrow()
+        assertEquals("Anime_Batch.rar", media.title)
+        assertEquals(7523562843L, media.formatOptions.first().fileSizeEstimate)
+    }
+
+    @Test
     fun expandFolderIfNeeded_googleDrivePublicFolder_parsesFlipEntries() = runBlocking {
         val folderHtml = """
             <html>
@@ -201,5 +306,94 @@ class FileHosterResolverTest {
         assertEquals("Ep 01.mp4", entries?.get(0)?.title)
         assertEquals("https://drive.google.com/file/d/1AbCdEfGhIj00/view", entries?.get(0)?.url)
         assertEquals("Ep 02.mp4", entries?.get(1)?.title)
+    }
+
+    @Test
+    fun resolveSingleFile_gofileFolder_extractsFilesAndGuestCookieHeader() = runBlocking {
+        val accountJson = """{"status":"ok","data":{"token":"guest_tok_123"}}"""
+        val contentJson = """
+            {
+              "status": "ok",
+              "data": {
+                "children": {
+                  "c1": {
+                    "type": "file",
+                    "name": "Anime_Ep_01.mp4",
+                    "size": 98765432,
+                    "link": "https://store1.gofile.io/download/web/c1/Anime_Ep_01.mp4"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val reqUrl = chain.request().url.toString()
+                val body = if (reqUrl.contains("/accounts")) accountJson else contentJson
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val resolver = FileHosterResolver(mockClient)
+        val result = resolver.resolveSingleFile("https://gofile.io/d/GoFileId1")
+
+        assertTrue(result.isSuccess)
+        val media = result.getOrThrow()
+        assertEquals("Anime_Ep_01.mp4", media.title)
+        assertTrue(media.isVideo)
+        assertEquals("https://store1.gofile.io/download/web/c1/Anime_Ep_01.mp4", media.downloadUrls.first())
+        assertTrue(media.customHeaders["Cookie"]?.contains("accountToken=") == true)
+    }
+
+    @Test
+    fun resolveSingleFile_buzzheavier_extractsHxRedirectUrlAndTitle() = runBlocking {
+        val pageHtml = """
+            <html>
+              <head><title>Episode_05_1080p.mkv - Buzzheavier</title></head>
+              <body><span class="text-2xl">Episode_05_1080p.mkv</span></body>
+            </html>
+        """.trimIndent()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val reqUrl = chain.request().url.toString()
+                if (reqUrl.endsWith("/download")) {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("HX-Redirect", "https://dl9.buzzheavier.com/dl/Episode_05_1080p.mkv")
+                        .body("".toResponseBody())
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .body(pageHtml.toResponseBody())
+                        .build()
+                }
+            }
+            .build()
+
+        val resolver = FileHosterResolver(mockClient)
+        val result = resolver.resolveSingleFile("https://buzzheavier.com/abc12345")
+
+        assertTrue(result.isSuccess)
+        val media = result.getOrThrow()
+        assertEquals("Episode_05_1080p.mkv", media.title)
+        assertTrue(media.isVideo)
+        assertEquals("https://dl9.buzzheavier.com/dl/Episode_05_1080p.mkv", media.downloadUrls.first())
     }
 }

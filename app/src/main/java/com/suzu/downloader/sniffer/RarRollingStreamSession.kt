@@ -14,12 +14,29 @@ import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+interface RarStreamSessionHandle {
+    val token: String
+    val expectedSize: Long
+    fun ensureStarted()
+    fun streamSlice(start: Long, endInclusive: Long, output: OutputStream)
+    fun cancel()
+    fun isCompleted(): Boolean
+    fun isCancelledOrFailed(): Boolean
+    fun getCompletedLocalCacheFile(): File? = null
+    fun findClusterSeekPoints(
+        targetTimeUs: Long,
+    ): Pair<MkvProgressiveClusterIndex.ClusterPoint, MkvProgressiveClusterIndex.ClusterPoint>? = null
+    fun getMaxIndexedTimeUs(): Long = -1L
+    fun supportsProgressiveClusterSeek(): Boolean = false
+}
 
 /**
  * Mengelola sesi streaming & rolling cache di `cacheDir/rar_stream/` untuk arsip `.rar`
@@ -34,9 +51,9 @@ import kotlin.concurrent.withLock
  *   dan menghapus file sementara di `cacheDir`.
  */
 class RarRollingStreamSession(
-    val token: String,
+    override val token: String,
     private val entryName: String,
-    val expectedSize: Long,
+    override val expectedSize: Long,
     private val remoteUrl: String?,
     private val localFile: File?,
     private val headers: Map<String, String>,
@@ -46,11 +63,16 @@ class RarRollingStreamSession(
     private val getBufferedDurationMs: () -> Long = { Long.MAX_VALUE },
     private val isBoostDisabled: AtomicBoolean = AtomicBoolean(false),
     private val producerExecutor: ExecutorService,
+    private val targetHeaderOffset: Long = 0L,
+    private val targetDataEndOffset: Long = -1L,
+    private val isSolidArchive: Boolean = false,
     private val onProgressUpdate: (writtenBytes: Long, totalBytes: Long, downloadedBytes: Long, error: String?) -> Unit = { _, _, _, _ -> },
-) {
+) : RarStreamSessionHandle {
     private val cacheFile: File = File(File(cacheRootDir, "rar_stream"), "$token.tmp")
     private val lock = ReentrantLock()
     private val dataAvailable = lock.newCondition()
+    private val clusterIndex = MkvProgressiveClusterIndex()
+    private var lastClusterScanBytes: Long = 0L
 
     @Volatile
     private var writtenBytes: Long = 0L
@@ -73,7 +95,7 @@ class RarRollingStreamSession(
     @Volatile
     private var currentSource: StreamingSeekableHttpSource? = null
 
-    fun ensureStarted() {
+    override fun ensureStarted() {
         if (!started.compareAndSet(false, true)) return
         if (cancelled.get()) return
 
@@ -126,10 +148,15 @@ class RarRollingStreamSession(
                         val finalLen = if (cacheFile.exists()) cacheFile.length() else writtenBytes
                         writtenBytes = maxOf(writtenBytes, finalLen)
                         isCompleted = true
+                        refreshClusterIndexIfNeeded(writtenBytes, force = true)
                         onProgressUpdate(writtenBytes, maxOf(expectedSize, writtenBytes), downloadedBytes.get(), null)
                     }
                     RarArchiveBridge.StreamResult.CANCELLED -> {
-                        errorMessage = "Dibatalkan"
+                        errorMessage = if (cancelled.get()) {
+                            "Dibatalkan"
+                        } else {
+                            currentSource?.lastUpstreamError ?: "Koneksi streaming RAR terputus"
+                        }
                     }
                     RarArchiveBridge.StreamResult.ENCRYPTED -> {
                         errorMessage = "Arsip RAR terenkripsi"
@@ -138,7 +165,8 @@ class RarRollingStreamSession(
                         errorMessage = "Berkas video tidak ditemukan di dalam RAR"
                     }
                     else -> {
-                        errorMessage = "Gagal mendekode arsip RAR (${res.name})"
+                        errorMessage = currentSource?.lastUpstreamError
+                            ?: "Gagal mendekode arsip RAR (${res.name})"
                     }
                 }
                 if (errorMessage != null && !cancelled.get()) {
@@ -167,7 +195,7 @@ class RarRollingStreamSession(
         }
     }
 
-    fun streamSlice(start: Long, endInclusive: Long, output: OutputStream) {
+    override fun streamSlice(start: Long, endInclusive: Long, output: OutputStream) {
         ensureStarted()
         var pos = start
         val buf = ByteArray(64 * 1024)
@@ -222,7 +250,7 @@ class RarRollingStreamSession(
         }
     }
 
-    fun cancel() {
+    override fun cancel() {
         if (!cancelled.compareAndSet(false, true)) return
         cancelActiveCalls()
         currentSource?.close()
@@ -234,8 +262,44 @@ class RarRollingStreamSession(
         deleteCacheFileQuietly()
     }
 
-    fun isCancelledOrFailed(): Boolean {
+    override fun isCompleted(): Boolean = isCompleted
+
+    override fun isCancelledOrFailed(): Boolean {
         return cancelled.get() || errorMessage != null
+    }
+
+    override fun getCompletedLocalCacheFile(): File? {
+        return if (isCompleted && !cancelled.get() && cacheFile.exists() && cacheFile.length() > 0L) {
+            cacheFile
+        } else {
+            null
+        }
+    }
+
+    private fun refreshClusterIndexIfNeeded(availBytes: Long = writtenBytes, force: Boolean = false) {
+        if (availBytes < 64L || cancelled.get()) return
+        if (!force && availBytes - lastClusterScanBytes < 512 * 1024L && clusterIndex.clusterCount() > 0) {
+            return
+        }
+        lastClusterScanBytes = availBytes
+        clusterIndex.scanFileUpTo(cacheFile, availBytes)
+    }
+
+    override fun findClusterSeekPoints(
+        targetTimeUs: Long,
+    ): Pair<MkvProgressiveClusterIndex.ClusterPoint, MkvProgressiveClusterIndex.ClusterPoint>? {
+        refreshClusterIndexIfNeeded(writtenBytes, force = true)
+        return clusterIndex.findSeekPoints(targetTimeUs)
+    }
+
+    override fun getMaxIndexedTimeUs(): Long {
+        refreshClusterIndexIfNeeded(writtenBytes, force = false)
+        return clusterIndex.maxIndexedTimeUs()
+    }
+
+    override fun supportsProgressiveClusterSeek(): Boolean {
+        refreshClusterIndexIfNeeded(writtenBytes, force = clusterIndex.clusterCount() == 0)
+        return clusterIndex.isSupported()
     }
 
     private fun cancelActiveCalls() {
@@ -293,6 +357,7 @@ class RarRollingStreamSession(
             }
             if (totalWritten - lastReported >= 256 * 1024L) {
                 lastReported = totalWritten
+                refreshClusterIndexIfNeeded(totalWritten, force = false)
                 onProgressUpdate(totalWritten, expectedSize, totalWritten, null)
             }
             return !cancelled.get()
@@ -326,30 +391,130 @@ class RarRollingStreamSession(
             }
             if (totalWritten - lastReported >= 256 * 1024L) {
                 lastReported = totalWritten
+                refreshClusterIndexIfNeeded(totalWritten, force = false)
                 onProgressUpdate(totalWritten, expectedSize, downloadedBytes.get(), null)
             }
             return !cancelled.get()
         }
     }
 
+    internal companion object {
+        /**
+         * Memvalidasi apakah respons HTTP aman untuk posisi byte [requestedStart]:
+         * - Menolak halaman HTML (membedakan kuota Google Drive habis, akses privat, rate-limit, vs tautan kedaluwarsa).
+         * - Untuk `requestedStart > 0`, WAJIB HTTP 206 dengan awal `Content-Range` cocok (tidak pernah
+         *   menerima HTTP 200 dari byte 0 lalu menyamar sebagai offset jauh yang memicu ARCHIVE_ERROR).
+         */
+        fun validateRangeHttpResponse(
+            code: Int,
+            requestedStart: Long,
+            contentType: String?,
+            contentRangeHeader: String?,
+            htmlBodySnippet: String? = null,
+            finalUrl: String? = null,
+        ): String? {
+            val ct = contentType?.lowercase().orEmpty()
+            if (ct.contains("text/html") || ct.contains("application/xhtml")) {
+                val snippet = htmlBodySnippet.orEmpty()
+                val urlStr = finalUrl.orEmpty()
+                return when {
+                    FileHosterResolver.isGoogleDriveQuotaHtml(snippet) ->
+                        "Kuota unduhan Google Drive habis (Quota exceeded). Coba gunakan mirror lain atau tunggu hingga 24 jam."
+                    FileHosterResolver.isGoogleDrivePrivateOrLoginHtml(snippet, urlStr) ->
+                        "Berkas Google Drive bersifat privat atau memerlukan login."
+                    FileHosterResolver.isGoogleDriveRateLimitHtml(snippet, urlStr) ->
+                        "Server Google Drive membatasi permintaan sementara (rate limit). Coba lagi beberapa saat."
+                    else ->
+                        "Tautan RAR kedaluwarsa atau server mengembalikan halaman HTML"
+                }
+            }
+            if (requestedStart > 0L) {
+                if (code == 200) {
+                    return "Server mengabaikan HTTP Range saat melompat ke episode ini (HTTP 200)"
+                }
+                if (code != 206) {
+                    return "Gagal membaca potongan RAR (HTTP $code)"
+                }
+                if (!contentRangeHeader.isNullOrBlank()) {
+                    val rangeStart = Regex("bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
+                        .find(contentRangeHeader)
+                        ?.groupValues?.getOrNull(1)
+                        ?.toLongOrNull()
+                    if (rangeStart != null && rangeStart != requestedStart) {
+                        return "Offset HTTP Range tidak cocok ($rangeStart != $requestedStart)"
+                    }
+                }
+            } else if (code != 200 && code != 206) {
+                return "Gagal membuka arsip RAR (HTTP $code)"
+            }
+            return null
+        }
+
+        private fun readHtmlSnippetQuietly(body: okhttp3.ResponseBody?, maxBytes: Int = 16 * 1024): String {
+            if (body == null) return ""
+            return try {
+                val stream = body.byteStream()
+                val buf = ByteArray(maxBytes)
+                var totalRead = 0
+                while (totalRead < maxBytes) {
+                    val n = stream.read(buf, totalRead, maxBytes - totalRead)
+                    if (n <= 0) break
+                    totalRead += n
+                }
+                String(buf, 0, totalRead, Charsets.UTF_8)
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
     /**
-     * Seekable HTTP stream berkesinambungan dengan ring-buffer mundur 128 KB di RAM:
-     * - Tidak memutus koneksi Wi-Fi utama selama `libarchive` membaca sekuensial.
-     * - `seek()` mundur maupun maju di dalam jendela 128 KB terakhir disajikan langsung dari
-     *   ring-buffer di RAM tanpa menutup socket Google Drive.
-     * - Jika koneksi Wi-Fi utama gagal setelah retry dan jalur seluler tersedia, otomatis
-     *   fallback ke `cellularClient`.
+     * Seekable HTTP stream dengan:
+     * - Bounded Header-Walk (16 KB) saat `libarchive` melompati header episode sebelum [targetHeaderOffset]
+     *   agar pindah ke episode 2..N tidak membuka belasan koneksi penuh ke Google Drive.
+     * - Multi-Thread Sliding-Window Prefetch (3 worker × 2 MB chunk, maks 4 chunk = 8 MB RAM)
+     *   sehingga unduhan jaringan berjalan paralel sambil `libarchive` mendekompresi RAR5 di CPU.
+     * - Ring-buffer mundur 128 KB di RAM untuk backward seek pendek `libarchive`.
+     * - Fallback otomatis ke single-stream bila server menolak HTTP 206 Range.
      */
     private inner class StreamingSeekableHttpSource(
         private val url: String,
     ) {
+        private val prefetchChunkSize = 2L * 1024L * 1024L
+        private val prefetchWorkerCount = 3
+        private val prefetchWindowChunks = 4
+        private val headerWalkChunkSize = 16 * 1024L
+
         private var position: Long = 0L
         private var totalSize: Long = -1L
+
+        @Volatile
+        var lastUpstreamError: String? = null
+            private set
+
+        @Volatile
+        private var fatalUpstreamError: Boolean = false
+
+        @Volatile
+        private var rangePrefetchSupported: Boolean = true
 
         private var activeCall: Call? = null
         private var activeResponseBody: okhttp3.ResponseBody? = null
         private var activeStream: BufferedInputStream? = null
         private var streamOffset: Long = -1L
+
+        // Bounded header-walk cache (digunakan hanya saat melompati header episode sebelum targetHeaderOffset)
+        private var headerBufStart: Long = -1L
+        private var headerBufData: ByteArray = ByteArray(0)
+        private var consecutivePreHeaderBytes: Long = 0L
+
+        // Sliding-window multi-thread prefetch state
+        private var prefetchExecutor: ExecutorService? = null
+        private var prefetchBaseOffset: Long = -1L
+        private var prefetchUpperBound: Long = -1L
+        private val prefetchFutures = ConcurrentHashMap<Long, Future<PrefetchChunkResult>>()
+        private var currentChunkIdx: Long = -1L
+        private var currentChunkData: ByteArray? = null
 
         // Ring buffer 128 KB menyimpan byte terakhir yang terbaca dari jaringan untuk backward seek pendek
         private val ringCapacity = 128 * 1024
@@ -359,7 +524,6 @@ class RarRollingStreamSession(
         private fun recordIntoRing(data: ByteArray, offset: Int, len: Int, startFileOffset: Long) {
             if (len <= 0) return
             if (startFileOffset != ringTotalWritten) {
-                // Lompatan non-kontigu: reset ring ke blok baru
                 ringTotalWritten = startFileOffset
             }
             if (len >= ringCapacity) {
@@ -406,8 +570,277 @@ class RarRollingStreamSession(
 
         private fun ensureTotalSize(): Long {
             if (totalSize > 0L) return totalSize
+            if (targetHeaderOffset > 0L && !isSolidArchive) {
+                // Probe 16 KB pertama untuk header RAR + totalSize tanpa membuka koneksi penuh
+                if (fetchHeaderWalkChunk(0L) && totalSize > 0L) {
+                    return totalSize
+                }
+                if (fatalUpstreamError) return -1L
+            }
             openStreamAt(0L)
             return totalSize
+        }
+
+        private fun fetchHeaderWalkChunk(startPos: Long): Boolean {
+            val endInclusive = if (totalSize > 0L) {
+                minOf(totalSize - 1L, startPos + headerWalkChunkSize - 1L)
+            } else {
+                startPos + headerWalkChunkSize - 1L
+            }
+            val req = buildRequest(url, "bytes=$startPos-$endInclusive")
+            val call = getWifiClient().newCall(req)
+            activeCalls.add(call)
+            return try {
+                call.execute().use { resp ->
+                    val code = resp.code
+                    val contentType = resp.header("Content-Type")
+                    val contentRange = resp.header("Content-Range")
+                    val isHtml = contentType?.contains("html", ignoreCase = true) == true
+                    val htmlSnippet = if (isHtml) readHtmlSnippetQuietly(resp.body) else null
+                    val finalRespUrl = resp.request.url.toString()
+                    val validationErr = validateRangeHttpResponse(
+                        code = code,
+                        requestedStart = startPos,
+                        contentType = contentType,
+                        contentRangeHeader = contentRange,
+                        htmlBodySnippet = htmlSnippet,
+                        finalUrl = finalRespUrl,
+                    )
+                    if (validationErr != null) {
+                        lastUpstreamError = validationErr
+                        if (isHtml || (code in 400..499 && code != 408 && code != 429)) {
+                            fatalUpstreamError = true
+                            call.cancel()
+                        }
+                        return false
+                    }
+                    if (code != 206) {
+                        rangePrefetchSupported = false
+                        call.cancel()
+                        return false
+                    }
+                    if (totalSize <= 0L) {
+                        val parsedTotal = contentRange?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                        if (parsedTotal > 0L) totalSize = parsedTotal
+                    }
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    if (bytes.isEmpty()) return false
+                    headerBufStart = startPos
+                    headerBufData = bytes
+                    downloadedBytes.addAndGet(bytes.size.toLong())
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            } finally {
+                activeCalls.remove(call)
+            }
+        }
+
+        private fun readFromHeaderWalk(pos: Long, out: ByteArray): Int {
+            val bufEnd = headerBufStart + headerBufData.size
+            if (headerBufStart < 0L || pos < headerBufStart || pos >= bufEnd) {
+                if (!fetchHeaderWalkChunk(pos)) return -1
+            }
+            val startIdx = (pos - headerBufStart).toInt()
+            val avail = headerBufData.size - startIdx
+            if (avail <= 0) return -1
+            val toCopy = minOf(out.size, avail)
+            System.arraycopy(headerBufData, startIdx, out, 0, toCopy)
+            recordIntoRing(out, 0, toCopy, pos)
+            return toCopy
+        }
+
+        private fun resetPrefetcher() {
+            prefetchFutures.values.forEach { future ->
+                try {
+                    future.cancel(true)
+                } catch (_: Exception) {}
+            }
+            prefetchFutures.clear()
+            prefetchBaseOffset = -1L
+            prefetchUpperBound = -1L
+            currentChunkIdx = -1L
+            currentChunkData = null
+        }
+
+        private fun getOrCreatePrefetchExecutor(): ExecutorService {
+            val existing = prefetchExecutor
+            if (existing != null && !existing.isShutdown) return existing
+            val created = Executors.newFixedThreadPool(prefetchWorkerCount) { r ->
+                Thread(r, "rar-prefetch-${token.take(6)}").apply { isDaemon = true }
+            }
+            prefetchExecutor = created
+            return created
+        }
+
+        private fun ensurePrefetchWindow(pos: Long) {
+            val upper = if (!isSolidArchive && targetDataEndOffset > 0L && pos >= targetHeaderOffset) {
+                minOf(totalSize, targetDataEndOffset + 64 * 1024L).coerceAtLeast(pos + 1L)
+            } else {
+                totalSize
+            }
+            if (prefetchBaseOffset < 0L || pos < prefetchBaseOffset || pos >= upper) {
+                resetPrefetcher()
+                prefetchBaseOffset = pos
+                prefetchUpperBound = upper
+            } else if (upper > prefetchUpperBound) {
+                prefetchUpperBound = upper
+            }
+
+            val curIdx = (pos - prefetchBaseOffset) / prefetchChunkSize
+            // Hapus chunk lama yang sudah terlewati
+            val staleKeys = prefetchFutures.keys.filter { it < curIdx }
+            staleKeys.forEach { k ->
+                prefetchFutures.remove(k)?.cancel(true)
+            }
+
+            val exec = getOrCreatePrefetchExecutor()
+            for (offsetIdx in 0 until prefetchWindowChunks) {
+                val idx = curIdx + offsetIdx
+                val chunkStart = prefetchBaseOffset + idx * prefetchChunkSize
+                if (chunkStart >= prefetchUpperBound) break
+                if (!prefetchFutures.containsKey(idx)) {
+                    val chunkEnd = minOf(prefetchUpperBound - 1L, chunkStart + prefetchChunkSize - 1L)
+                    prefetchFutures[idx] = exec.submit<PrefetchChunkResult> {
+                        downloadPrefetchChunk(idx, chunkStart, chunkEnd)
+                    }
+                }
+            }
+        }
+
+        private fun downloadPrefetchChunk(
+            chunkIdx: Long,
+            chunkStart: Long,
+            chunkEnd: Long,
+        ): PrefetchChunkResult {
+            var attempt = 0
+            val maxAttempts = 4
+            val preferCellular = chunkIdx % 3L == 2L && !isBoostDisabled.get() && getCellularClient() != null
+            while (attempt < maxAttempts && !cancelled.get() && !fatalUpstreamError) {
+                val useCell = (preferCellular && attempt == 0) ||
+                    (attempt == maxAttempts - 1 && !isBoostDisabled.get() && getCellularClient() != null)
+                val clientToUse = if (useCell) getCellularClient() ?: getWifiClient() else getWifiClient()
+                val req = buildRequest(url, "bytes=$chunkStart-$chunkEnd")
+                val call = clientToUse.newCall(req)
+                activeCalls.add(call)
+                try {
+                    call.execute().use { resp ->
+                        val code = resp.code
+                        val contentType = resp.header("Content-Type")
+                        val contentRange = resp.header("Content-Range")
+                        val isHtml = contentType?.contains("html", ignoreCase = true) == true
+                        val htmlSnippet = if (isHtml) readHtmlSnippetQuietly(resp.body) else null
+                        val finalRespUrl = resp.request.url.toString()
+
+                        if (useCell && (code == 401 || code == 403)) {
+                            isBoostDisabled.set(true)
+                            attempt++
+                            continue
+                        }
+
+                        val validationErr = validateRangeHttpResponse(
+                            code = code,
+                            requestedStart = chunkStart,
+                            contentType = contentType,
+                            contentRangeHeader = contentRange,
+                            htmlBodySnippet = htmlSnippet,
+                            finalUrl = finalRespUrl,
+                        )
+                        if (validationErr != null) {
+                            if (code == 200 && chunkStart > 0L && !isHtml) {
+                                call.cancel()
+                                return PrefetchChunkResult(rangeRejected = true, error = validationErr)
+                            }
+                            if (isHtml || (code in 400..499 && code != 408 && code != 429)) {
+                                call.cancel()
+                                return PrefetchChunkResult(fatal = true, error = validationErr)
+                            }
+                            lastUpstreamError = validationErr
+                        } else if (code != 206) {
+                            call.cancel()
+                            return PrefetchChunkResult(rangeRejected = true)
+                        } else {
+                            val expectedLen = (chunkEnd - chunkStart + 1L).toInt()
+                            val bytes = resp.body?.bytes() ?: ByteArray(0)
+                            if (bytes.isNotEmpty()) {
+                                val totalDl = downloadedBytes.addAndGet(bytes.size.toLong())
+                                onProgressUpdate(writtenBytes, expectedSize, totalDl, null)
+                                // Pastikan tidak terpotong di tengah koneksi
+                                if (bytes.size >= expectedLen || chunkStart + bytes.size >= totalSize) {
+                                    return PrefetchChunkResult(data = bytes)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (useCell) {
+                        isBoostDisabled.set(true)
+                    }
+                } finally {
+                    activeCalls.remove(call)
+                }
+                attempt++
+                if (attempt < maxAttempts && !cancelled.get() && !fatalUpstreamError) {
+                    try {
+                        Thread.sleep(350L * attempt)
+                    } catch (_: InterruptedException) {
+                        return PrefetchChunkResult(error = "Dibatalkan")
+                    }
+                }
+            }
+            return PrefetchChunkResult(error = lastUpstreamError ?: "Gagal mengunduh potongan RAR")
+        }
+
+        private fun readFromPrefetcher(pos: Long, out: ByteArray): Int {
+            ensurePrefetchWindow(pos)
+            val curIdx = (pos - prefetchBaseOffset) / prefetchChunkSize
+            val chunkData = if (currentChunkIdx == curIdx && currentChunkData != null) {
+                currentChunkData!!
+            } else {
+                val future = prefetchFutures[curIdx] ?: return -1
+                val res = try {
+                    future.get()
+                } catch (_: Exception) {
+                    return -1
+                }
+                if (res.fatal) {
+                    lastUpstreamError = res.error
+                    fatalUpstreamError = true
+                    resetPrefetcher()
+                    return -1
+                }
+                if (res.rangeRejected) {
+                    rangePrefetchSupported = false
+                    resetPrefetcher()
+                    return Int.MIN_VALUE // sinyal fallback ke single stream
+                }
+                val loaded = res.data
+                if (loaded == null || loaded.isEmpty()) {
+                    if (res.error != null) lastUpstreamError = res.error
+                    return -1
+                }
+                currentChunkIdx = curIdx
+                currentChunkData = loaded
+                prefetchFutures.remove(curIdx)
+                loaded
+            }
+
+            val chunkStart = prefetchBaseOffset + curIdx * prefetchChunkSize
+            val offsetInChunk = (pos - chunkStart).toInt()
+            if (offsetInChunk < 0 || offsetInChunk >= chunkData.size) {
+                currentChunkIdx = -1L
+                currentChunkData = null
+                return -1
+            }
+            val toCopy = minOf(out.size, chunkData.size - offsetInChunk)
+            System.arraycopy(chunkData, offsetInChunk, out, 0, toCopy)
+            recordIntoRing(out, 0, toCopy, pos)
+            if (offsetInChunk + toCopy >= chunkData.size) {
+                currentChunkIdx = -1L
+                currentChunkData = null
+            }
+            return toCopy
         }
 
         private fun openStreamAt(startPos: Long, maxAttempts: Int = 4): Boolean {
@@ -425,10 +858,24 @@ class RarRollingStreamSession(
                 activeCall = call
                 try {
                     val resp = call.execute()
-                    if (resp.isSuccessful || resp.code == 206) {
+                    val code = resp.code
+                    val contentType = resp.header("Content-Type")
+                    val contentRange = resp.header("Content-Range")
+                    val isHtml = contentType?.contains("html", ignoreCase = true) == true
+                    val htmlSnippet = if (isHtml) readHtmlSnippetQuietly(resp.body) else null
+                    val finalRespUrl = resp.request.url.toString()
+                    val validationErr = validateRangeHttpResponse(
+                        code = code,
+                        requestedStart = startPos,
+                        contentType = contentType,
+                        contentRangeHeader = contentRange,
+                        htmlBodySnippet = htmlSnippet,
+                        finalUrl = finalRespUrl,
+                    )
+                    if (validationErr == null) {
+                        lastUpstreamError = null
                         if (totalSize <= 0L) {
-                            val cr = resp.header("Content-Range")
-                            val parsedTotal = cr?.substringAfterLast('/')?.toLongOrNull()
+                            val parsedTotal = contentRange?.substringAfterLast('/')?.toLongOrNull()
                                 ?: resp.header("Content-Length")?.toLongOrNull()?.let { startPos + it }
                                 ?: -1L
                             if (parsedTotal > 0L) {
@@ -444,9 +891,15 @@ class RarRollingStreamSession(
                         }
                         resp.close()
                     } else {
-                        val code = resp.code
+                        lastUpstreamError = validationErr
+                        if (isHtml) {
+                            call.cancel()
+                        }
                         resp.close()
-                        if (code in 400..499 && code != 408 && code != 429) {
+                        val isFatalClientOrHtml = isHtml ||
+                            (code in 400..499 && code != 408 && code != 429)
+                        if (isFatalClientOrHtml) {
+                            fatalUpstreamError = true
                             return false
                         }
                     }
@@ -477,10 +930,22 @@ class RarRollingStreamSession(
             }
             if (target < 0L || target > total) return -1L
 
+            if (target != position) {
+                consecutivePreHeaderBytes = 0L
+            }
+
             val ringStart = (ringTotalWritten - ringCapacity).coerceAtLeast(0L)
             if (target >= ringStart && target <= ringTotalWritten) {
                 position = target
                 return target
+            }
+
+            // Jika seek jauh ke luar jendela prefetch aktif, reset jendela agar tidak membuang bandwidth
+            if (prefetchBaseOffset >= 0L) {
+                val windowMax = prefetchBaseOffset + (currentChunkIdx.coerceAtLeast(0L) + prefetchWindowChunks) * prefetchChunkSize
+                if (target < prefetchBaseOffset || target >= windowMax) {
+                    resetPrefetcher()
+                }
             }
 
             // Jika seek maju kecil (< 512 KB) di stream aktif yang sinkron, skip sambil mengisi ring buffer
@@ -503,18 +968,46 @@ class RarRollingStreamSession(
         }
 
         fun read(out: ByteArray): Int {
-            if (cancelled.get()) return -1
+            if (cancelled.get() || fatalUpstreamError) return -1
             val total = ensureTotalSize()
             if (total <= 0L) return -1
             if (position >= total) return 0
 
-            // Layani dari ring buffer bila posisi berada di dalam 128 KB terakhir yang sudah terbaca
+            // 1. Layani dari ring buffer bila posisi berada di dalam 128 KB terakhir yang sudah terbaca
             val fromRing = readFromRingIfAvailable(position, out)
             if (fromRing > 0) {
                 position += fromRing
                 return fromRing
             }
 
+            // 2. Bounded Header-Walk saat libarchive melewati header episode sebelum targetHeaderOffset
+            if (rangePrefetchSupported && !isSolidArchive && targetHeaderOffset > 0L &&
+                position < targetHeaderOffset && consecutivePreHeaderBytes < 64 * 1024L
+            ) {
+                val n = readFromHeaderWalk(position, out)
+                if (n > 0) {
+                    position += n
+                    consecutivePreHeaderBytes += n
+                    return n
+                }
+                if (fatalUpstreamError) return -1
+            }
+
+            // 3. Multi-Thread Sliding-Window Prefetch (3 koneksi paralel × 2 MB)
+            if (rangePrefetchSupported && total > prefetchChunkSize / 2) {
+                val prefetched = readFromPrefetcher(position, out)
+                if (prefetched > 0) {
+                    position += prefetched
+                    return prefetched
+                }
+                if (fatalUpstreamError || cancelled.get()) return -1
+                if (prefetched != Int.MIN_VALUE) {
+                    // Jika prefetcher gagal non-fatal, coba fallback ke single stream di bawah
+                    resetPrefetcher()
+                }
+            }
+
+            // 4. Fallback single-stream sekuensial
             if (activeStream == null || streamOffset != position) {
                 if (!openStreamAt(position)) return -1
             }
@@ -598,7 +1091,19 @@ class RarRollingStreamSession(
         }
 
         fun close() {
+            resetPrefetcher()
+            try {
+                prefetchExecutor?.shutdownNow()
+            } catch (_: Exception) {}
+            prefetchExecutor = null
             closeActiveStreamOnly()
         }
     }
+
+    private data class PrefetchChunkResult(
+        val data: ByteArray? = null,
+        val fatal: Boolean = false,
+        val rangeRejected: Boolean = false,
+        val error: String? = null,
+    )
 }

@@ -10,8 +10,10 @@ import org.schabi.newpipe.extractor.downloader.Response
 import java.io.IOException
 
 class NewPipeDownloader(
-    private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val clientProvider: () -> OkHttpClient = { NetworkClientProvider.defaultClient },
 ) : Downloader() {
+
+    constructor(client: OkHttpClient) : this({ client })
 
     @Throws(IOException::class)
     override fun execute(request: Request): Response {
@@ -54,7 +56,7 @@ class NewPipeDownloader(
             else -> throw IOException("Unsupported HTTP method: $httpMethod")
         }
 
-        val okResponse = client.newCall(reqBuilder.build()).execute()
+        val okResponse = clientProvider().newCall(reqBuilder.build()).execute()
         val responseBodyString = okResponse.body?.string().orEmpty()
         val latestUrl = okResponse.request.url.toString()
 

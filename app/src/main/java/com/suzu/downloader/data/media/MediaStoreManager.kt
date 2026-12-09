@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.IntentSender
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -36,6 +37,12 @@ sealed interface BulkDeleteResult {
     ) : BulkDeleteResult
 }
 
+sealed interface RenameResult {
+    data class Success(val newFileName: String, val newMediaUri: String) : RenameResult
+    data class RequiresPermission(val intentSender: IntentSender) : RenameResult
+    data class Failed(val message: String? = null) : RenameResult
+}
+
 class MediaStoreManager(private val context: Context) {
 
     init {
@@ -54,6 +61,35 @@ class MediaStoreManager(private val context: Context) {
             // Hanya MediaStore.Video dan MediaStore.Images yang memiliki kolom "description";
             // MediaStore.Audio dan MediaStore.Downloads akan melempar IllegalArgumentException jika diisi.
             return !isAudio && !isArchiveOrDoc && (isVideo || isImage)
+        }
+
+        /**
+         * Membersihkan nama file baru dari karakter ilegal dan mempertahankan ekstensi asli
+         * agar format media tidak rusak saat pengguna me-rename berkas.
+         */
+        fun sanitizeRenamedFileName(rawInput: String, currentFileName: String): String? {
+            val cleaned = rawInput
+                .replace(Regex("[\\\\/:*?\"<>|\\u0000\\r\\n]"), "_")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .trim('.')
+            if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return null
+
+            val dotIdx = currentFileName.lastIndexOf('.')
+            val originalExt = if (dotIdx > 0 && dotIdx < currentFileName.lastIndex) {
+                currentFileName.substring(dotIdx) // termasuk titik, mis. ".mp4"
+            } else {
+                ""
+            }
+            if (originalExt.isEmpty()) return cleaned
+
+            val base = if (cleaned.endsWith(originalExt, ignoreCase = true)) {
+                cleaned.dropLast(originalExt.length).trim().trim('.')
+            } else {
+                cleaned
+            }
+            if (base.isEmpty()) return null
+            return "$base$originalExt"
         }
 
         fun resolveRelativeSubDir(
@@ -102,6 +138,182 @@ class MediaStoreManager(private val context: Context) {
                 baseDir
             }
         }
+    }
+
+    /**
+     * Membaca DISPLAY_NAME aktual dari URI (MediaStore, SAF, atau file://) untuk mendeteksi
+     * jika file telah di-rename secara eksternal melalui Galeri atau File Manager.
+     */
+    fun queryDisplayName(uri: Uri): String? {
+        return try {
+            when {
+                uri.scheme.equals("file", ignoreCase = true) -> {
+                    File(uri.path.orEmpty()).name.takeIf { it.isNotBlank() }
+                }
+                DocumentsContract.isDocumentUri(context, uri) -> {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.takeIf { it.isNotBlank() }
+                        } else null
+                    }
+                }
+                else -> {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.takeIf { it.isNotBlank() }
+                        } else null
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Mengubah nama file fisik di penyimpanan perangkat (MediaStore, SAF, atau file langsung).
+     * Pada Android 10/11+, jika file dimiliki UID instalasi sebelumnya, mengembalikan
+     * RenameResult.RequiresPermission agar Activity meminta izin tulis sistem via MediaStore.
+     */
+    fun renamePhysicalMedia(
+        mediaUriString: String?,
+        currentFileName: String,
+        newFullFileName: String,
+    ): RenameResult {
+        val uri = findMediaStoreUri(mediaUriString, currentFileName)
+            ?: return RenameResult.Failed("File tidak ditemukan di penyimpanan")
+
+        // 1. Dokumen SAF
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            return try {
+                val renamedUri = DocumentsContract.renameDocument(
+                    context.contentResolver,
+                    uri,
+                    newFullFileName,
+                ) ?: return RenameResult.Failed("Gagal mengubah nama dokumen SAF")
+                val actualName = queryDisplayName(renamedUri) ?: newFullFileName
+                RenameResult.Success(actualName, renamedUri.toString())
+            } catch (e: Exception) {
+                RenameResult.Failed(e.message)
+            }
+        }
+
+        // 2. URI MediaStore (content://)
+        if (uri.authority == MediaStore.AUTHORITY || uri.scheme.equals("content", ignoreCase = true)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, newFullFileName)
+                    }
+                    val rows = context.contentResolver.update(uri, values, null, null)
+                    if (rows > 0) {
+                        val actualName = queryDisplayName(uri) ?: newFullFileName
+                        return RenameResult.Success(actualName, uri.toString())
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
+                        return RenameResult.RequiresPermission(pendingIntent.intentSender)
+                    }
+                } catch (e: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        return try {
+                            val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
+                            RenameResult.RequiresPermission(pendingIntent.intentSender)
+                        } catch (ex: Exception) {
+                            RenameResult.Failed(ex.message)
+                        }
+                    } else if (e is RecoverableSecurityException) {
+                        return RenameResult.RequiresPermission(e.userAction.actionIntent.intentSender)
+                    }
+                    return RenameResult.Failed(e.message)
+                } catch (e: Exception) {
+                    return RenameResult.Failed(e.message)
+                }
+            } else {
+                // Android 8-9 (Legacy): rename file fisik di jalur DATA lalu update MediaStore
+                try {
+                    var oldPath: String? = null
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(MediaStore.MediaColumns.DATA),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            oldPath = cursor.getString(0)
+                        }
+                    }
+                    if (!oldPath.isNullOrBlank()) {
+                        val oldFile = File(oldPath!!)
+                        if (oldFile.exists() && oldFile.parentFile != null) {
+                            val targetFile = File(oldFile.parentFile, newFullFileName)
+                            if (targetFile.exists() && targetFile.canonicalPath != oldFile.canonicalPath) {
+                                return RenameResult.Failed("Nama file sudah digunakan")
+                            }
+                            if (oldFile.renameTo(targetFile)) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetFile.name)
+                                    put(MediaStore.MediaColumns.DATA, targetFile.absolutePath)
+                                }
+                                try {
+                                    context.contentResolver.update(uri, values, null, null)
+                                } catch (_: Exception) {}
+                                MediaScannerConnection.scanFile(
+                                    context,
+                                    arrayOf(oldFile.absolutePath, targetFile.absolutePath),
+                                    null,
+                                    null,
+                                )
+                                return RenameResult.Success(targetFile.name, uri.toString())
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    return RenameResult.Failed(e.message)
+                }
+            }
+        }
+
+        // 3. File langsung (file://)
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            return try {
+                val oldFile = File(uri.path.orEmpty())
+                if (!oldFile.exists() || oldFile.parentFile == null) {
+                    return RenameResult.Failed("File tidak ditemukan di penyimpanan")
+                }
+                val targetFile = File(oldFile.parentFile, newFullFileName)
+                if (targetFile.exists() && targetFile.canonicalPath != oldFile.canonicalPath) {
+                    return RenameResult.Failed("Nama file sudah digunakan")
+                }
+                if (oldFile.renameTo(targetFile)) {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(oldFile.absolutePath, targetFile.absolutePath),
+                        null,
+                        null,
+                    )
+                    RenameResult.Success(targetFile.name, Uri.fromFile(targetFile).toString())
+                } else {
+                    RenameResult.Failed("Gagal mengubah nama file")
+                }
+            } catch (e: Exception) {
+                RenameResult.Failed(e.message)
+            }
+        }
+
+        return RenameResult.Failed("Gagal mengubah nama file")
     }
 
     /**

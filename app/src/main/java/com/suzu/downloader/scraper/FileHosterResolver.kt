@@ -6,8 +6,10 @@ import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URI
@@ -19,6 +21,9 @@ import java.nio.charset.StandardCharsets
  * - MediaFire (file tunggal & folder batch publik)
  * - Google Drive (file publik dengan bypass virus-scan warning & folder publik)
  * - PixelDrain (file tunggal & album/list)
+ * - Gofile (file tunggal & folder publik dengan guest accountToken otomatis)
+ * - Buzzheavier (file tunggal via HX-Redirect)
+ * - MEGA (file publik anonim dengan dekripsi AES-128-CTR on-the-fly)
  */
 class FileHosterResolver(
     private val client: OkHttpClient = NetworkClientProvider.defaultClient,
@@ -28,6 +33,7 @@ class FileHosterResolver(
         val url: String,
         val title: String,
         val sizeBytes: Long? = null,
+        val headers: Map<String, String> = emptyMap(),
     )
 
     class PrivateOrQuotaException(message: String) : Exception(message)
@@ -67,6 +73,21 @@ class FileHosterResolver(
             """https?://(?:www\.)?pixeldrain\.com/l/([a-zA-Z0-9_-]+)""",
             RegexOption.IGNORE_CASE,
         )
+        private val GOFILE_FOLDER_REGEX = Regex(
+            """https?://(?:www\.)?gofile\.io/d/([a-zA-Z0-9_-]+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val BUZZHEAVIER_FILE_REGEX = Regex(
+            """https?://(?:www\.)?(?:buzzheavier\.com|bzzhr\.co)/([a-zA-Z0-9_-]{6,})(?:/.*)?$""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private const val GOFILE_DEFAULT_WT = "4fd6sg89d7s6"
+        private const val GOFILE_TOKEN_TTL_MS = 25 * 60 * 1000L
+        @Volatile
+        private var cachedGofileToken: String? = null
+        @Volatile
+        private var cachedGofileTokenTs: Long = 0L
 
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -76,14 +97,18 @@ class FileHosterResolver(
             return lower.contains("mediafire.com/") ||
                 lower.contains("drive.google.com/") ||
                 lower.contains("drive.usercontent.google.com/") ||
-                lower.contains("pixeldrain.com/")
+                lower.contains("pixeldrain.com/") ||
+                lower.contains("gofile.io/d/") ||
+                BUZZHEAVIER_FILE_REGEX.containsMatchIn(url.trim()) ||
+                MegaResolver.isMegaFileUrl(url)
         }
 
         fun isFolderUrl(url: String): Boolean {
             val trimmed = url.trim()
             return MEDIAFIRE_FOLDER_REGEX.containsMatchIn(trimmed) ||
                 GDRIVE_FOLDER_REGEX.containsMatchIn(trimmed) ||
-                PIXELDRAIN_LIST_REGEX.containsMatchIn(trimmed)
+                PIXELDRAIN_LIST_REGEX.containsMatchIn(trimmed) ||
+                GOFILE_FOLDER_REGEX.containsMatchIn(trimmed)
         }
 
         fun isArchiveNameOrUrl(nameOrUrl: String): Boolean {
@@ -123,6 +148,31 @@ class FileHosterResolver(
                 null
             }
         }
+
+        fun isGoogleDriveQuotaHtml(html: String): Boolean {
+            if (html.isBlank()) return false
+            return html.contains("Quota exceeded", ignoreCase = true) ||
+                html.contains("Too many users have viewed or downloaded", ignoreCase = true) ||
+                html.contains("can't view or download this file at this time", ignoreCase = true) ||
+                html.contains("can&#39;t view or download this file at this time", ignoreCase = true) ||
+                html.contains("kuota unduhan", ignoreCase = true) ||
+                html.contains("terlalu banyak pengguna yang melihat atau mengunduh", ignoreCase = true)
+        }
+
+        fun isGoogleDrivePrivateOrLoginHtml(html: String, finalUrl: String = ""): Boolean {
+            if (finalUrl.contains("accounts.google.com", ignoreCase = true)) return true
+            if (html.isBlank()) return false
+            return html.contains("You need access", ignoreCase = true) ||
+                html.contains("Request access", ignoreCase = true) ||
+                html.contains("Anda perlu akses", ignoreCase = true)
+        }
+
+        fun isGoogleDriveRateLimitHtml(html: String, finalUrl: String = ""): Boolean {
+            if (finalUrl.contains("/sorry/", ignoreCase = true)) return true
+            if (html.isBlank()) return false
+            return html.contains("unusual traffic", ignoreCase = true) ||
+                html.contains("automated queries", ignoreCase = true)
+        }
     }
 
     /**
@@ -139,6 +189,9 @@ class FileHosterResolver(
         }
         PIXELDRAIN_LIST_REGEX.find(trimmed)?.let { match ->
             return@withContext expandPixelDrainList(match.groupValues[1])
+        }
+        GOFILE_FOLDER_REGEX.find(trimmed)?.let { match ->
+            return@withContext expandGofileFolder(match.groupValues[1])
         }
         null
     }
@@ -172,6 +225,15 @@ class FileHosterResolver(
                     } else {
                         resolvePixelDrainFile(trimmed)
                     }
+                }
+                GOFILE_FOLDER_REGEX.containsMatchIn(trimmed) -> {
+                    resolveGofileContent(trimmed, GOFILE_FOLDER_REGEX.find(trimmed)!!.groupValues[1])
+                }
+                BUZZHEAVIER_FILE_REGEX.containsMatchIn(trimmed) -> {
+                    resolveBuzzheavierFile(trimmed, BUZZHEAVIER_FILE_REGEX.find(trimmed)!!.groupValues[1])
+                }
+                MegaResolver.isMegaFileUrl(trimmed) -> {
+                    MegaResolver(client).resolveAsMediaItem(trimmed)
                 }
                 else -> throw IllegalArgumentException("Unsupported file hoster URL")
             }
@@ -207,6 +269,7 @@ class FileHosterResolver(
             formatOptions = options,
             isCarousel = entries.size > 1,
             sourceUrl = sourceUrl,
+            customHeaders = first.headers,
         )
     }
 
@@ -418,15 +481,22 @@ class FileHosterResolver(
         var detectedMime: String? = null
         var detectedSize: Long? = null
 
+        // Gunakan open-ended Range ("bytes=0-") alih-alih "bytes=0-0":
+        // Google Drive masih meloloskan range kecil terbatas (bytes=0-0 / 64 KB) dengan HTTP 206
+        // meski kuota unduhan 24 jam berkas sudah habis, dan baru mengembalikan HTML "Quota exceeded"
+        // pada permintaan unduhan penuh / range terbuka. Call langsung dibatalkan setelah membaca header
+        // bila respons biner agar tidak mengunduh body berkas.
         val probeReq = Request.Builder()
             .url(initialDownloadUrl)
             .header("User-Agent", DESKTOP_UA)
-            .header("Range", "bytes=0-0")
+            .header("Range", "bytes=0-")
             .build()
 
-        client.newCall(probeReq).execute().use { resp ->
+        val probeCall = client.newCall(probeReq)
+        probeCall.execute().use { resp ->
             val finalRespUrl = resp.request.url.toString()
             if (finalRespUrl.contains("accounts.google.com", ignoreCase = true)) {
+                probeCall.cancel()
                 throw PrivateOrQuotaException("Google Drive file requires login (private)")
             }
             val ct = resp.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
@@ -435,12 +505,16 @@ class FileHosterResolver(
                 fileName = cdName
             }
 
-            if (ct.contains("text/html")) {
+            if (ct.contains("text/html") || ct.contains("application/xhtml")) {
                 val html = resp.body?.string().orEmpty()
-                if (html.contains("Quota exceeded", ignoreCase = true) ||
-                    html.contains("Too many users have viewed or downloaded", ignoreCase = true)
-                ) {
+                if (isGoogleDriveQuotaHtml(html)) {
                     throw PrivateOrQuotaException("Google Drive download quota exceeded")
+                }
+                if (isGoogleDrivePrivateOrLoginHtml(html, finalRespUrl)) {
+                    throw PrivateOrQuotaException("Google Drive file is private")
+                }
+                if (isGoogleDriveRateLimitHtml(html, finalRespUrl)) {
+                    throw PrivateOrQuotaException("Google Drive rate limit exceeded")
                 }
                 val doc = Jsoup.parse(html, finalRespUrl)
                 val form = doc.selectFirst("form#download-form")
@@ -466,6 +540,8 @@ class FileHosterResolver(
                 val cr = resp.header("Content-Range")
                 detectedSize = cr?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0L }
                     ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
+                // Batalkan stream biner segera setelah metadata header dibaca
+                probeCall.cancel()
             }
         }
 
@@ -632,5 +708,193 @@ class FileHosterResolver(
             )
         }
         return entries
+    }
+
+    private fun obtainGofileGuestToken(): String {
+        val now = System.currentTimeMillis()
+        val cached = cachedGofileToken
+        if (!cached.isNullOrBlank() && (now - cachedGofileTokenTs) < GOFILE_TOKEN_TTL_MS) {
+            return cached
+        }
+        val req = Request.Builder()
+            .url("https://api.gofile.io/accounts")
+            .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept", "application/json")
+            .build()
+
+        val token = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Gofile auth HTTP ${resp.code}")
+            val json = JSONObject(resp.body?.string().orEmpty())
+            json.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gagal membuat sesi guest Gofile")
+        }
+        cachedGofileToken = token
+        cachedGofileTokenTs = now
+        return token
+    }
+
+    private fun expandGofileFolder(contentId: String): List<ExpandedFolderEntry> {
+        val token = obtainGofileGuestToken()
+        val apiUrl = "https://api.gofile.io/contents/$contentId?wt=$GOFILE_DEFAULT_WT"
+        val req = Request.Builder()
+            .url(apiUrl)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $token")
+            .header("Origin", "https://gofile.io")
+            .header("Referer", "https://gofile.io/")
+            .build()
+
+        val json = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Gofile HTTP ${resp.code}")
+            JSONObject(resp.body?.string().orEmpty())
+        }
+
+        val status = json.optString("status")
+        if (!status.equals("ok", ignoreCase = true)) {
+            throw IllegalStateException("Gofile mengembalikan status: ${status.ifBlank { "error" }}")
+        }
+
+        val data = json.optJSONObject("data") ?: return emptyList()
+        val children = data.optJSONObject("children") ?: return emptyList()
+        val headers = mapOf(
+            "Cookie" to "accountToken=$token",
+            "Referer" to "https://gofile.io/",
+            "User-Agent" to DESKTOP_UA,
+        )
+        val entries = mutableListOf<ExpandedFolderEntry>()
+        val keys = children.keys()
+        while (keys.hasNext()) {
+            val childObj = children.optJSONObject(keys.next()) ?: continue
+            if (!childObj.optString("type").equals("file", ignoreCase = true)) continue
+            val link = childObj.optString("link").trim()
+            if (link.isBlank()) continue
+            val name = DirectLinkScraper.sanitizeFileName(
+                childObj.optString("name").ifBlank { link.substringAfterLast('/') }
+            ).ifBlank { "gofile_file" }
+            val size = childObj.optLong("size").takeIf { it > 0L }
+            entries.add(
+                ExpandedFolderEntry(
+                    url = link,
+                    title = name,
+                    sizeBytes = size,
+                    headers = headers,
+                )
+            )
+        }
+        return entries.sortedBy { it.title.lowercase() }
+    }
+
+    private fun resolveGofileContent(sourceUrl: String, contentId: String): MediaItem {
+        val entries = expandGofileFolder(contentId)
+        if (entries.isEmpty()) {
+            throw IllegalStateException("Folder Gofile kosong atau diproteksi kata sandi")
+        }
+        if (entries.size == 1) {
+            val single = entries.first()
+            val isVid = inferIsVideo(single.title)
+            val ext = inferExtension(single.title, fallbackIsVideo = isVid)
+            return MediaItem(
+                title = single.title,
+                downloadUrls = listOf(single.url),
+                isVideo = isVid,
+                sourcePlatform = "DirectLink",
+                formatOptions = listOf(
+                    MediaFormatOption(
+                        id = "gofile_direct",
+                        label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                        downloadUrl = single.url,
+                        isVideo = isVid,
+                        fileSizeEstimate = single.sizeBytes,
+                        ext = ext,
+                    )
+                ),
+                sourceUrl = sourceUrl,
+                customHeaders = single.headers,
+            )
+        }
+        return buildFolderSummaryItem(sourceUrl, "Gofile Folder", entries)
+    }
+
+    private fun resolveBuzzheavierFile(url: String, fileId: String): MediaItem {
+        val baseHost = try {
+            val uri = URI(url)
+            "${uri.scheme ?: "https"}://${uri.host ?: "buzzheavier.com"}"
+        } catch (_: Exception) {
+            "https://buzzheavier.com"
+        }
+        val pageUrl = "$baseHost/$fileId"
+
+        val pageReq = Request.Builder()
+            .url(pageUrl)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .build()
+
+        var titleHint: String? = null
+        client.newCall(pageReq).execute().use { resp ->
+            if (resp.isSuccessful) {
+                val html = resp.body?.string().orEmpty()
+                val doc = Jsoup.parse(html, pageUrl)
+                titleHint = doc.selectFirst("span.text-2xl")?.text()?.takeIf { it.isNotBlank() }
+                    ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.takeIf { it.isNotBlank() }
+                    ?: doc.title().substringBefore(" - Buzzheavier").trim().takeIf { it.isNotBlank() }
+            }
+        }
+
+        val noRedirectClient = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        val dlReq = Request.Builder()
+            .url("$pageUrl/download")
+            .header("User-Agent", DESKTOP_UA)
+            .header("HX-Current-URL", pageUrl)
+            .header("HX-Request", "true")
+            .header("Referer", pageUrl)
+            .build()
+
+        val rawRedirect = noRedirectClient.newCall(dlReq).execute().use { resp ->
+            resp.header("HX-Redirect")?.takeIf { it.isNotBlank() }
+                ?: resp.header("Location")?.takeIf { it.isNotBlank() }
+        } ?: throw IllegalStateException("Tautan unduh Buzzheavier tidak ditemukan")
+
+        val directUrl = if (rawRedirect.startsWith("http://", ignoreCase = true) ||
+            rawRedirect.startsWith("https://", ignoreCase = true)
+        ) {
+            rawRedirect
+        } else {
+            URI(pageUrl).resolve(rawRedirect).toString()
+        }
+
+        val rawName = titleHint?.takeIf { it.isNotBlank() }
+            ?: directUrl.substringBefore('?').substringAfterLast('/').ifBlank { "buzzheavier_$fileId" }
+        val fileName = DirectLinkScraper.sanitizeFileName(rawName).ifBlank { "buzzheavier_$fileId" }
+        val isVid = inferIsVideo(fileName)
+        val ext = inferExtension(fileName, fallbackIsVideo = isVid)
+        val headers = mapOf(
+            "Referer" to pageUrl,
+            "User-Agent" to DESKTOP_UA,
+        )
+
+        return MediaItem(
+            title = fileName,
+            downloadUrls = listOf(directUrl),
+            isVideo = isVid,
+            sourcePlatform = "DirectLink",
+            formatOptions = listOf(
+                MediaFormatOption(
+                    id = "buzzheavier_direct",
+                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    downloadUrl = directUrl,
+                    isVideo = isVid,
+                    ext = ext,
+                )
+            ),
+            sourceUrl = pageUrl,
+            customHeaders = headers,
+        )
     }
 }

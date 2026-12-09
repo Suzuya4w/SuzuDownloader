@@ -9,6 +9,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -20,20 +22,238 @@ sealed class LyricsLookupResult {
 }
 
 /**
- * Mengambil lirik lagu (prioritas synced LRC) dari LRCLIB dengan cache memori + disk ringan.
+ * Mengambil lirik lagu (prioritas synced LRC) dari LRCLIB dengan cache memori + disk ringan,
+ * penyimpanan offset sinkronisasi permanen per lagu, serta pencarian multi-kandidat versi lirik.
  */
 object LyricsClient {
 
     private const val BASE_URL = "https://lrclib.net/api"
     private const val MAX_MEMORY_ENTRIES = 64
     private const val DISK_CACHE_DIR = "lyrics_cache_v2"
+    private const val OFFSETS_FILE_NAME = "lyrics_offsets_v1.json"
+    private const val MAX_SAVED_OFFSETS = 300
+    const val MIN_OFFSET_MS = -60_000L
+    const val MAX_OFFSET_MS = 60_000L
+
     private val memoryCache = ConcurrentHashMap<String, TrackLyrics?>()
+    private val offsetsLock = Any()
+    @Volatile
+    private var loadedOffsets: MutableMap<String, Long>? = null
     private val notFoundSentinel = TrackLyrics(
         lines = emptyList(),
         plainText = "",
         isSynced = false,
         sourceLabel = "NONE",
     )
+
+    fun buildOffsetKey(rawTitle: String, rawArtist: String, durationSec: Int?): String {
+        val cleaned = LrcParser.cleanTrackQuery(rawTitle = rawTitle, rawArtist = rawArtist)
+        val durBucket = durationSec?.takeIf { it > 0 }?.let { (it / 3) * 3 } ?: 0
+        return "${cleaned.artist.lowercase()}|${cleaned.title.lowercase()}|$durBucket"
+    }
+
+    fun getSavedOffsetMs(
+        context: Context,
+        rawTitle: String,
+        rawArtist: String,
+        durationSec: Int?,
+    ): Long {
+        val exactKey = buildOffsetKey(rawTitle, rawArtist, durationSec)
+        val fallbackKey = buildOffsetKey(rawTitle, rawArtist, null)
+        synchronized(offsetsLock) {
+            val map = ensureOffsetsLoaded(context)
+            return (map[exactKey] ?: map[fallbackKey] ?: 0L).coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS)
+        }
+    }
+
+    fun saveOffsetMs(
+        context: Context,
+        rawTitle: String,
+        rawArtist: String,
+        durationSec: Int?,
+        offsetMs: Long,
+    ) {
+        val clamped = offsetMs.coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS)
+        val exactKey = buildOffsetKey(rawTitle, rawArtist, durationSec)
+        synchronized(offsetsLock) {
+            val map = ensureOffsetsLoaded(context)
+            if (clamped == 0L) {
+                map.remove(exactKey)
+                val fallbackKey = buildOffsetKey(rawTitle, rawArtist, null)
+                if (fallbackKey != exactKey) map.remove(fallbackKey)
+            } else {
+                if (map.size >= MAX_SAVED_OFFSETS && !map.containsKey(exactKey)) {
+                    val oldestKey = map.keys.firstOrNull()
+                    if (oldestKey != null) map.remove(oldestKey)
+                }
+                map[exactKey] = clamped
+            }
+            persistOffsetsLocked(context, map)
+        }
+    }
+
+    fun reloadOffsetsFromDisk(context: Context) {
+        synchronized(offsetsLock) {
+            loadedOffsets = null
+            ensureOffsetsLoaded(context)
+        }
+    }
+
+    private fun ensureOffsetsLoaded(context: Context): MutableMap<String, Long> {
+        loadedOffsets?.let { return it }
+        val result = LinkedHashMap<String, Long>()
+        try {
+            val file = File(context.applicationContext.filesDir, OFFSETS_FILE_NAME)
+            if (file.exists() && file.length() > 0L) {
+                val obj = JSONObject(file.readText(Charsets.UTF_8))
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optLong(k, 0L)
+                    if (v != 0L) {
+                        result[k] = v.coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        loadedOffsets = result
+        return result
+    }
+
+    private fun persistOffsetsLocked(context: Context, map: Map<String, Long>) {
+        try {
+            val file = File(context.applicationContext.filesDir, OFFSETS_FILE_NAME)
+            val tmpFile = File(file.parentFile, "$OFFSETS_FILE_NAME.tmp")
+            val obj = JSONObject()
+            map.forEach { (k, v) -> obj.put(k, v) }
+            FileOutputStream(tmpFile).use { fos ->
+                OutputStreamWriter(fos, Charsets.UTF_8).use { writer ->
+                    writer.write(obj.toString())
+                    writer.flush()
+                }
+            }
+            if (tmpFile.exists()) {
+                if (file.exists()) file.delete()
+                tmpFile.renameTo(file)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun savePreferredLyrics(
+        context: Context,
+        rawTitle: String,
+        rawArtist: String,
+        durationSec: Int?,
+        selectedLyrics: TrackLyrics,
+    ): TrackLyrics = withContext(Dispatchers.IO) {
+        val cleaned = LrcParser.cleanTrackQuery(rawTitle = rawTitle, rawArtist = rawArtist)
+        val cacheKey = buildCacheKey(cleaned.title, cleaned.artist, durationSec)
+        val warning = LrcParser.evaluateSyncWarning(
+            rawTrackTitle = rawTitle,
+            rawTrackArtist = rawArtist,
+            trackDurationSec = durationSec,
+            lyrics = selectedLyrics,
+        )
+        val finalLyrics = selectedLyrics.copy(syncWarning = warning)
+        putMemoryCache(cacheKey, finalLyrics)
+        writeDiskCache(context, cacheKey, finalLyrics)
+        finalLyrics
+    }
+
+    suspend fun fetchAlternativeCandidates(
+        rawTitle: String,
+        rawArtist: String,
+        durationSec: Int? = null,
+        client: OkHttpClient = NetworkClientProvider.defaultClient,
+    ): List<TrackLyrics> = withContext(Dispatchers.IO) {
+        val cleaned = LrcParser.cleanTrackQuery(rawTitle = rawTitle, rawArtist = rawArtist)
+        if (cleaned.title.isBlank() && cleaned.artist.isBlank()) return@withContext emptyList()
+
+        val collected = mutableListOf<TrackLyrics>()
+        val seenKeys = mutableSetOf<String>()
+
+        fun addFromArray(rawJson: String?) {
+            if (rawJson.isNullOrBlank()) return
+            val ranked = runCatching {
+                LrcParser.rankLrclibSearchResults(
+                    jsonArray = JSONArray(rawJson),
+                    queryTitle = cleaned.title,
+                    queryArtist = cleaned.artist,
+                    durationSec = durationSec,
+                    limit = 10,
+                )
+            }.getOrDefault(emptyList())
+            ranked.forEach { cand ->
+                val dedupeKey = cand.candidateId.ifBlank {
+                    "${cand.matchedArtist.lowercase()}|${cand.matchedTitle.lowercase()}|${cand.matchedDurationSec ?: 0}|${cand.isSynced}|${cand.lines.firstOrNull()?.timeMs ?: -1L}"
+                }
+                if (seenKeys.add(dedupeKey)) {
+                    val warning = LrcParser.evaluateSyncWarning(
+                        rawTrackTitle = rawTitle,
+                        rawTrackArtist = rawArtist,
+                        trackDurationSec = durationSec,
+                        lyrics = cand,
+                    )
+                    collected.add(cand.copy(syncWarning = warning))
+                }
+            }
+        }
+
+        try {
+            if (cleaned.artist.isNotBlank() && cleaned.title.isNotBlank()) {
+                val structuredUrl = "$BASE_URL/search?track_name=${encode(cleaned.title)}&artist_name=${encode(cleaned.artist)}"
+                addFromArray(executeGet(client, structuredUrl))
+            }
+            if (collected.size < 4) {
+                val combined = listOf(cleaned.artist, cleaned.title).filter { it.isNotBlank() }.joinToString(" ")
+                if (combined.isNotBlank()) {
+                    addFromArray(executeGet(client, "$BASE_URL/search?q=${encode(combined)}"))
+                }
+            }
+            if (collected.size < 4) {
+                val variantFallback = LrcParser.extractVariantFallbackQuery(rawTitle, rawArtist)
+                if (variantFallback != null) {
+                    val vQuery = listOf(variantFallback.artist, variantFallback.title)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    if (vQuery.isNotBlank()) {
+                        val rawJson = executeGet(client, "$BASE_URL/search?q=${encode(vQuery)}")
+                        if (!rawJson.isNullOrBlank()) {
+                            val effectiveDur = if (LrcParser.isSpeedAlteredVariant(rawTitle, rawArtist)) null else durationSec
+                            val ranked = runCatching {
+                                LrcParser.rankLrclibSearchResults(
+                                    jsonArray = JSONArray(rawJson),
+                                    queryTitle = variantFallback.title,
+                                    queryArtist = variantFallback.artist,
+                                    durationSec = effectiveDur,
+                                    limit = 10,
+                                )
+                            }.getOrDefault(emptyList())
+                            ranked.forEach { cand ->
+                                val dedupeKey = cand.candidateId.ifBlank {
+                                    "${cand.matchedArtist.lowercase()}|${cand.matchedTitle.lowercase()}|${cand.matchedDurationSec ?: 0}|${cand.isSynced}|${cand.lines.firstOrNull()?.timeMs ?: -1L}"
+                                }
+                                if (seenKeys.add(dedupeKey)) {
+                                    val warning = LrcParser.evaluateSyncWarning(
+                                        rawTrackTitle = rawTitle,
+                                        rawTrackArtist = rawArtist,
+                                        trackDurationSec = durationSec,
+                                        lyrics = cand,
+                                    )
+                                    collected.add(cand.copy(syncWarning = warning))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        collected.take(10)
+    }
 
     suspend fun fetchLyrics(
         context: Context,
@@ -116,6 +336,42 @@ object LyricsClient {
                 }
             }
 
+            // 4. Fallback varian/re-uploader (mis. `Nightcore - Phoenix` oleh `Nightcore Zodiac` -> cari judul asli `Phoenix`)
+            if (resolved == null) {
+                val variantFallback = LrcParser.extractVariantFallbackQuery(rawTitle = rawTitle, rawArtist = rawArtist)
+                if (variantFallback != null) {
+                    val effectiveDur = if (LrcParser.isSpeedAlteredVariant(rawTitle, rawArtist)) null else durationSec
+                    val variantUrl = if (variantFallback.artist.isNotBlank() && variantFallback.title.isNotBlank()) {
+                        "$BASE_URL/search?track_name=${encode(variantFallback.title)}&artist_name=${encode(variantFallback.artist)}"
+                    } else {
+                        val combined = listOf(variantFallback.artist, variantFallback.title)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        "$BASE_URL/search?q=${encode(combined)}"
+                    }
+                    val variantBody = executeGet(client, variantUrl)
+                    if (variantBody != null) {
+                        resolved = LrcParser.selectBestLrclibSearchResult(
+                            jsonArray = JSONArray(variantBody),
+                            queryTitle = variantFallback.title,
+                            queryArtist = variantFallback.artist,
+                            durationSec = effectiveDur,
+                        )
+                    }
+                    if (resolved == null && variantFallback.artist.isNotBlank()) {
+                        val titleOnlyBody = executeGet(client, "$BASE_URL/search?q=${encode(variantFallback.title)}")
+                        if (titleOnlyBody != null) {
+                            resolved = LrcParser.selectBestLrclibSearchResult(
+                                jsonArray = JSONArray(titleOnlyBody),
+                                queryTitle = variantFallback.title,
+                                queryArtist = "",
+                                durationSec = effectiveDur,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (resolved != null) {
                 val warning = LrcParser.evaluateSyncWarning(
                     rawTrackTitle = rawTitle,
@@ -173,6 +429,8 @@ object LyricsClient {
             val plainText = obj.optString("plainText", "")
             val matchedTitle = obj.optString("matchedTitle", "")
             val matchedArtist = obj.optString("matchedArtist", "")
+            val matchedAlbum = obj.optString("matchedAlbum", "")
+            val candidateId = obj.optString("candidateId", "")
             val matchedDurationSec = obj.optInt("matchedDurationSec", -1).takeIf { it > 0 }
             val warningName = obj.optString("syncWarning", "")
             val syncWarning = LyricsSyncWarning.entries.firstOrNull { it.name == warningName }
@@ -194,8 +452,10 @@ object LyricsClient {
                 sourceLabel = "LRCLIB (Cache)",
                 matchedTitle = matchedTitle,
                 matchedArtist = matchedArtist,
+                matchedAlbum = matchedAlbum,
                 matchedDurationSec = matchedDurationSec,
                 syncWarning = syncWarning,
+                candidateId = candidateId,
             )
         } catch (_: Exception) {
             null
@@ -221,6 +481,8 @@ object LyricsClient {
                 put("plainText", lyrics.plainText)
                 put("matchedTitle", lyrics.matchedTitle)
                 put("matchedArtist", lyrics.matchedArtist)
+                put("matchedAlbum", lyrics.matchedAlbum)
+                put("candidateId", lyrics.candidateId)
                 lyrics.matchedDurationSec?.let { put("matchedDurationSec", it) }
                 lyrics.syncWarning?.let { put("syncWarning", it.name) }
                 put("lines", linesArr)

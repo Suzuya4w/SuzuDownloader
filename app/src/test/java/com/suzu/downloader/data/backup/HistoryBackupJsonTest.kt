@@ -138,4 +138,54 @@ class HistoryBackupJsonTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun fullBackupEnvelope_roundTripsV2AndSupportsLegacyV1Array() {
+        val entities = listOf(
+            DownloadHistoryEntity(
+                id = 1L,
+                fileName = "ep1.mp4",
+                platform = "Direct",
+                mediaUri = "content://media/1",
+                isVideo = true,
+                timestamp = 1700000000000L,
+            )
+        )
+        val rawWatchQueue = JSONArray().put(
+            JSONObject().apply {
+                put("url", "https://cdn.example.com/ep1.m3u8")
+                put("title", "Ep 1")
+                put("headersJson", """{"Referer":"https://example.com","Cookie":"secret=123"}""")
+            }
+        )
+        val extras = HistoryBackupManager.FullBackupExtras(
+            musicRadio = JSONObject().put("dislikedArtists", JSONArray().put("Bad Artist")),
+            lyricsOffsets = JSONObject().put("artist|song|180", -400L),
+            watchQueue = rawWatchQueue,
+            browserBookmarks = JSONArray().put(JSONObject().put("title", "Anime").put("url", "https://anime.test")),
+            audioEffects = JSONObject().put("enabled", true).put("preset", "ROCK"),
+        )
+
+        val envelope = HistoryBackupManager.buildFullBackupEnvelope(entities, extras, exportedAt = 12345L)
+        assertEquals(2, envelope.getInt("version"))
+
+        val (parsedHistory, parsedExtras) = HistoryBackupManager.parseBackupEnvelope(envelope.toString())
+        assertEquals(1, parsedHistory.length())
+        assertEquals("Bad Artist", parsedExtras.musicRadio?.getJSONArray("dislikedArtists")?.getString(0))
+        assertEquals(-400L, parsedExtras.lyricsOffsets?.getLong("artist|song|180"))
+        assertEquals("https://anime.test", parsedExtras.browserBookmarks?.getJSONObject(0)?.getString("url"))
+        assertEquals("ROCK", parsedExtras.audioEffects?.getString("preset"))
+
+        // Cookie pada Watch Queue juga harus disanitasi sebelum diekspor
+        val sanitizedQueueHeaders = parsedExtras.watchQueue?.getJSONObject(0)?.getString("headersJson").orEmpty()
+        assertTrue(sanitizedQueueHeaders.contains("Referer"))
+        assertFalse(sanitizedQueueHeaders.contains("secret=123"))
+
+        // Kompatibilitas balik format v1 (root JSONArray)
+        val legacyRaw = HistoryBackupManager.serializeHistoryToJsonArray(entities).toString()
+        val (legacyHistory, legacyExtras) = HistoryBackupManager.parseBackupEnvelope(legacyRaw)
+        assertEquals(1, legacyHistory.length())
+        assertNull(legacyExtras.musicRadio)
+        assertNull(legacyExtras.watchQueue)
+    }
 }

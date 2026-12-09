@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Security
@@ -117,6 +118,7 @@ fun FileInfoBottomSheet(
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
+    onRename: ((String) -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = item.fileName,
@@ -130,6 +132,7 @@ fun FileInfoBottomSheet(
         isVault = item.isVault,
         onExportToGallery = onExportToGallery,
         onMoveToVault = onMoveToVault,
+        onRename = onRename,
         onDismiss = onDismiss,
         sheetState = sheetState,
         onOpenUrl = onOpenUrl,
@@ -145,6 +148,7 @@ fun FileInfoBottomSheet(
     onOpenUrl: ((String) -> Unit)? = null,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
+    onRename: ((String) -> Unit)? = null,
 ) {
     FileInfoBottomSheet(
         fileName = slide.fileName,
@@ -160,6 +164,7 @@ fun FileInfoBottomSheet(
         onOpenUrl = onOpenUrl,
         onExportToGallery = onExportToGallery,
         onMoveToVault = onMoveToVault,
+        onRename = onRename,
     )
 }
 
@@ -177,6 +182,7 @@ fun FileInfoBottomSheet(
     isVault: Boolean = false,
     onExportToGallery: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
+    onRename: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onOpenUrl: ((String) -> Unit)? = null,
@@ -203,6 +209,7 @@ fun FileInfoBottomSheet(
 
     var showExportConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
     var showMoveToVaultConfirmDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
+    var showRenameDialog by remember(fileName, mediaUri) { mutableStateOf(false) }
 
     LaunchedEffect(fileName, mediaUri) {
         val updated = extractMediaFileInfo(
@@ -329,6 +336,19 @@ fun FileInfoBottomSheet(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                         )
+                    }
+                    if (onRename != null) {
+                        IconButton(
+                            onClick = { showRenameDialog = true },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DriveFileRenameOutline,
+                                contentDescription = stringResource(R.string.action_rename_file),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -630,6 +650,91 @@ fun FileInfoBottomSheet(
             }
         )
     }
+
+    if (showRenameDialog && onRename != null) {
+        RenameFileDialog(
+            currentFileName = fileName,
+            onDismiss = { showRenameDialog = false },
+            onConfirm = { newBaseOrFullName ->
+                showRenameDialog = false
+                onRename(newBaseOrFullName)
+            },
+        )
+    }
+}
+
+@Composable
+fun RenameFileDialog(
+    currentFileName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val dotIdx = currentFileName.lastIndexOf('.')
+    val hasExt = dotIdx > 0 && dotIdx < currentFileName.lastIndex
+    val initialBase = if (hasExt) currentFileName.substring(0, dotIdx) else currentFileName
+    val extension = if (hasExt) currentFileName.substring(dotIdx) else ""
+
+    var editedBase by remember(currentFileName) { mutableStateOf(initialBase) }
+    val sanitizedPreview = remember(editedBase, currentFileName) {
+        MediaStoreManager.sanitizeRenamedFileName(editedBase, currentFileName)
+    }
+    val canSave = sanitizedPreview != null && sanitizedPreview != currentFileName
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DriveFileRenameOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.rename_file_dialog_title),
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = editedBase,
+                    onValueChange = { editedBase = it },
+                    label = { Text(stringResource(R.string.rename_file_label)) },
+                    suffix = if (extension.isNotEmpty()) {
+                        {
+                            Text(
+                                text = extension,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.rename_file_preserve_url_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(editedBase) },
+                enabled = canSave,
+            ) {
+                Text(stringResource(R.string.rename_file_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable

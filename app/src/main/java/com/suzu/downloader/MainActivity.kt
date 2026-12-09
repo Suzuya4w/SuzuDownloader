@@ -7,10 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.fragment.app.FragmentActivity
@@ -121,6 +123,9 @@ class MainActivity : FragmentActivity() {
         private set
     var isViewerVideoSlide by mutableStateOf(false)
         private set
+    private var allowAutoEnterPiP by mutableStateOf(false)
+    private var pipAspectRatio by mutableStateOf(Rational(16, 9))
+    private var pipSourceRect by mutableStateOf<Rect?>(null)
     var isVaultSheetVisible by mutableStateOf(false)
     var isNavigatingAwayFromViewer = false
     private var wasInPiP = false
@@ -229,9 +234,16 @@ class MainActivity : FragmentActivity() {
 
     fun openPlaylistInViewer(initialIndex: Int = 0) {
         val playlist = StreamPlaylistRepository.getPlaylist()
-        if (playlist.isEmpty()) return
+        openOnlineStreamPlaylistInViewer(playlist, initialIndex)
+    }
+
+    fun openOnlineStreamPlaylistInViewer(
+        items: List<SniffedMediaItem>,
+        initialIndex: Int = 0,
+    ) {
+        if (items.isEmpty()) return
         val headersMap = mutableMapOf<String, Map<String, String>>()
-        val slideList = playlist.map { sniffed ->
+        val slideList = items.map { sniffed ->
             val streamUrl = sniffed.effectiveMediaUrl
             val hMap = DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
             if (hMap.isNotEmpty()) {
@@ -304,11 +316,63 @@ class MainActivity : FragmentActivity() {
         isViewerVideoSlide = isVideo
     }
 
+    fun updateViewerPiPConfig(autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) {
+        allowAutoEnterPiP = autoEnter
+        pipAspectRatio = aspectRatio
+        pipSourceRect = sourceRect
+        MediaViewerHelper.updatePiPParams(
+            activity = this,
+            autoEnterEnabled = autoEnter && !isInPiPMode,
+            aspectRatio = aspectRatio,
+            sourceRectHint = sourceRect,
+        )
+    }
+
+    fun requestViewerPiP() {
+        if (isViewerVideoSlide) {
+            MediaViewerHelper.enterPiP(
+                activity = this,
+                aspectRatio = pipAspectRatio,
+                sourceRectHint = pipSourceRect,
+                autoEnterEnabled = allowAutoEnterPiP,
+            )
+        }
+    }
+
+    fun updateViewerSlideAfterRename(itemId: Long, newFileName: String, newMediaUri: String) {
+        val currentSession = activeViewerSession ?: return
+        if (currentSession.slides.none { it.id == itemId }) return
+        activeViewerSession = currentSession.copy(
+            slides = currentSession.slides.map { slide ->
+                if (slide.id == itemId) {
+                    val updatedThumb = if (!slide.thumbnailUri.isNullOrBlank() &&
+                        !slide.thumbnailUri.startsWith("http://", ignoreCase = true) &&
+                        !slide.thumbnailUri.startsWith("https://", ignoreCase = true)
+                    ) {
+                        newMediaUri
+                    } else {
+                        slide.thumbnailUri
+                    }
+                    slide.copy(
+                        fileName = newFileName,
+                        mediaUri = newMediaUri,
+                        thumbnailUri = updatedThumb,
+                    )
+                } else {
+                    slide
+                }
+            }
+        )
+    }
+
     fun closeInAppViewer() {
         PiPResumeStore.pendingRestoreSession = null
         wasInPiP = false
         isNavigatingAwayFromViewer = false
         isViewerVideoSlide = false
+        allowAutoEnterPiP = false
+        pipSourceRect = null
+        MediaViewerHelper.updatePiPParams(this, autoEnterEnabled = false)
         activeViewerSession = null
     }
 
@@ -358,12 +422,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (activeViewerSession != null && isViewerVideoSlide && !isNavigatingAwayFromViewer &&
+        if (activeViewerSession != null && isViewerVideoSlide && allowAutoEnterPiP && !isNavigatingAwayFromViewer &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         ) {
             wasInPiP = true
             PiPResumeStore.pendingRestoreSession = buildPiPSnapshotSession()
-            MediaViewerHelper.enterPiP(this)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                MediaViewerHelper.enterPiP(this, pipAspectRatio, pipSourceRect)
+            }
         }
     }
 
@@ -376,6 +442,12 @@ class MainActivity : FragmentActivity() {
         if (isInPictureInPictureMode) {
             wasInPiP = true
         }
+        MediaViewerHelper.updatePiPParams(
+            activity = this,
+            autoEnterEnabled = activeViewerSession != null && allowAutoEnterPiP && !isInPictureInPictureMode,
+            aspectRatio = pipAspectRatio,
+            sourceRectHint = pipSourceRect,
+        )
         if (activeViewerSession != null) {
             MediaViewerHelper.applyImmersiveSystemBars(
                 activity = this,
@@ -530,6 +602,9 @@ fun MainApp(
     var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var pendingDeleteIsMultiple by remember { mutableStateOf(false) }
 
+    var pendingRenameItemId by remember { mutableStateOf<Long?>(null) }
+    var pendingRenameFileName by remember { mutableStateOf<String?>(null) }
+
     val deletePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -544,6 +619,21 @@ fun MainApp(
             pendingDeleteIsMultiple = false
             val locContext = LocaleHelper.getLocalizedContext(context)
             Toast.makeText(context, locContext.getString(R.string.delete_permission_denied), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val renamePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val targetId = pendingRenameItemId
+        val targetName = pendingRenameFileName
+        pendingRenameItemId = null
+        pendingRenameFileName = null
+        if (result.resultCode == Activity.RESULT_OK && targetId != null && !targetName.isNullOrBlank()) {
+            homeViewModel.retryRenameAfterPermission(targetId, targetName)
+        } else if (result.resultCode != Activity.RESULT_OK) {
+            val locContext = LocaleHelper.getLocalizedContext(context)
+            Toast.makeText(context, locContext.getString(R.string.rename_permission_denied), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -591,6 +681,26 @@ fun MainApp(
                     } catch (_: Exception) {
                         pendingDeleteIds = emptyList()
                     }
+                }
+                is HomeUiEvent.RequestRenamePermission -> {
+                    pendingRenameItemId = event.itemId
+                    pendingRenameFileName = event.newFileName
+                    try {
+                        activity?.isNavigatingAwayFromViewer = true
+                        val request = IntentSenderRequest.Builder(event.intentSender).build()
+                        renamePermissionLauncher.launch(request)
+                    } catch (_: Exception) {
+                        activity?.isNavigatingAwayFromViewer = false
+                        pendingRenameItemId = null
+                        pendingRenameFileName = null
+                    }
+                }
+                is HomeUiEvent.MediaRenamed -> {
+                    activity?.updateViewerSlideAfterRename(
+                        itemId = event.itemId,
+                        newFileName = event.newFileName,
+                        newMediaUri = event.newMediaUri,
+                    )
                 }
                 else -> {}
             }
@@ -810,6 +920,9 @@ fun MainApp(
                     onOpenExternal = { item ->
                         openInExternalApp(context, item)
                     },
+                    onRenameItem = { item, newName ->
+                        homeViewModel.renameHistoryItem(item.id, newName)
+                    },
                 )
 
                 AnimatedVisibility(
@@ -1006,9 +1119,7 @@ fun MainApp(
                             isInPiP = isInPiPMode,
                             onBackPressed = { activity.closeInAppViewer() },
                             onPipRequested = {
-                                if (activity.isViewerVideoSlide) {
-                                    MediaViewerHelper.enterPiP(activity)
-                                }
+                                activity.requestViewerPiP()
                             },
                             onOpenExternal = { slide ->
                                 MediaViewerHelper.openInExternalApp(
@@ -1032,6 +1143,14 @@ fun MainApp(
                                     activity.isNavigatingAwayFromViewer = it
                                 }
                             },
+                            onOpenExternalUrl = { url ->
+                                MediaViewerHelper.openExternalUrl(activity, url) {
+                                    activity.isNavigatingAwayFromViewer = it
+                                }
+                            },
+                            onRenameSlide = { slide, newName ->
+                                homeViewModel.renameHistoryItem(slide.id, newName)
+                            },
                             isStreaming = viewerSession.isStreaming,
                             headersMap = viewerSession.headersMap,
                             initialPositionMs = viewerSession.initialPositionMs,
@@ -1041,6 +1160,9 @@ fun MainApp(
                             },
                             onActiveSlideIsVideoChanged = { isVideo ->
                                 activity.updateViewerActiveSlideIsVideo(isVideo)
+                            },
+                            onPiPConfigChanged = { autoEnter, aspectRatio, sourceRect ->
+                                activity.updateViewerPiPConfig(autoEnter, aspectRatio, sourceRect)
                             },
                         )
                     }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -13,9 +14,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
+import com.suzu.downloader.data.local.PersistentHistoryIndex
 import com.suzu.downloader.data.media.BulkDeleteResult
 import com.suzu.downloader.data.media.DeleteResult
 import com.suzu.downloader.data.media.MediaStoreManager
+import com.suzu.downloader.data.media.RenameResult
+import com.suzu.downloader.data.media.SafHistoryHelper
+import com.suzu.downloader.data.vault.VaultManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
@@ -65,6 +70,8 @@ sealed interface HomeUiEvent {
     data class OpenMedia(val item: DownloadHistoryItem) : HomeUiEvent
     data class MediaFileNotFound(val item: DownloadHistoryItem) : HomeUiEvent
     data class RequestDeletePermission(val intentSender: IntentSender, val itemIds: List<Long>, val isMultiple: Boolean) : HomeUiEvent
+    data class RequestRenamePermission(val intentSender: IntentSender, val itemId: Long, val newFileName: String) : HomeUiEvent
+    data class MediaRenamed(val itemId: Long, val newFileName: String, val newMediaUri: String) : HomeUiEvent
 }
 
 data class ActiveDownloadTask(
@@ -601,14 +608,19 @@ class HomeViewModel(
             if (item.status == "COMPLETED") {
                 if (mediaExists) {
                     val activeUriStr = activeUri.toString()
+                    val actualDisplayName = mediaStoreManager.queryDisplayName(activeUri)
+                    val wasExternallyRenamed = !actualDisplayName.isNullOrBlank() &&
+                        actualDisplayName != item.fileName
+                    val resolvedFileName = if (wasExternallyRenamed) actualDisplayName!! else item.fileName
                     val isMediaUriMissing = item.mediaUri.isBlank()
                     val isThumbMissing = item.thumbnailUri.isNullOrBlank() ||
                             (!item.thumbnailUri.startsWith("http://", ignoreCase = true) &&
                              !item.thumbnailUri.startsWith("https://", ignoreCase = true) &&
                              item.thumbnailUri != activeUriStr)
 
-                    if (isMediaUriMissing || item.mediaUri != activeUriStr || isThumbMissing) {
+                    if (wasExternallyRenamed || isMediaUriMissing || item.mediaUri != activeUriStr || isThumbMissing) {
                         val healedItem = item.copy(
+                            fileName = resolvedFileName,
                             mediaUri = activeUriStr,
                             thumbnailUri = if (item.thumbnailUri.isNullOrBlank() ||
                                 (!item.thumbnailUri.startsWith("http://", ignoreCase = true) && !item.thumbnailUri.startsWith("https://", ignoreCase = true))) {
@@ -618,6 +630,29 @@ class HomeViewModel(
                             }
                         )
                         downloadRepository.insert(healedItem)
+                        if (wasExternallyRenamed) {
+                            seenFileNames.remove(item.fileName.lowercase().trim())
+                            seenFileNames.add(resolvedFileName.lowercase().trim())
+                            PersistentHistoryIndex.renameRecord(
+                                oldFileName = item.fileName,
+                                newFileName = resolvedFileName,
+                                fallbackSourceUrl = item.sourceUrl,
+                                fallbackPlatform = item.platform,
+                                fallbackThumbnailUrl = item.thumbnailUri,
+                                context = app,
+                            )
+                            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(app)
+                            if (!customFolderUri.isNullOrBlank()) {
+                                SafHistoryHelper.renameSafDownloadHistory(
+                                    context = app,
+                                    treeUriString = customFolderUri,
+                                    oldFileName = item.fileName,
+                                    newFileName = resolvedFileName,
+                                    fallbackSourceUrl = item.sourceUrl,
+                                    fallbackPlatform = item.platform,
+                                )
+                            }
+                        }
                         changedAnyEntry = true
                     }
                 } else {
@@ -1646,6 +1681,119 @@ class HomeViewModel(
                     ?: "File dan riwayat berhasil dihapus"
             }
             _uiEvent.emit(HomeUiEvent.ShowToast(msg))
+        }
+    }
+
+    fun renameHistoryItem(itemId: Long, rawNewName: String) {
+        if (application == null || itemId <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val entity = downloadRepository.getById(itemId) ?: return@launch
+            val locContext = LocaleHelper.getLocalizedContext(application)
+            val targetName = MediaStoreManager.sanitizeRenamedFileName(rawNewName, entity.fileName)
+            if (targetName.isNullOrBlank()) {
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.rename_file_invalid)))
+                return@launch
+            }
+            if (targetName == entity.fileName) return@launch
+
+            if (entity.isVault) {
+                val renamedFile = VaultManager.renameVaultFile(application, entity.toHistoryItem(), targetName)
+                if (renamedFile == null) {
+                    _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.rename_file_failed)))
+                    return@launch
+                }
+                val newUriStr = Uri.fromFile(renamedFile).toString()
+                val updatedThumb = if (!entity.thumbnailUri.isNullOrBlank() &&
+                    (entity.thumbnailUri == entity.mediaUri || entity.thumbnailUri.startsWith("file:", ignoreCase = true))
+                ) {
+                    newUriStr
+                } else {
+                    entity.thumbnailUri
+                }
+                downloadRepository.insert(
+                    entity.copy(
+                        fileName = renamedFile.name,
+                        mediaUri = newUriStr,
+                        thumbnailUri = updatedThumb,
+                    )
+                )
+                PersistentHistoryIndex.renameRecord(
+                    oldFileName = entity.fileName,
+                    newFileName = renamedFile.name,
+                    fallbackSourceUrl = entity.sourceUrl,
+                    fallbackPlatform = entity.platform,
+                    fallbackThumbnailUrl = updatedThumb,
+                    context = application,
+                )
+                _uiEvent.emit(HomeUiEvent.MediaRenamed(entity.id, renamedFile.name, newUriStr))
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.rename_file_success)))
+                return@launch
+            }
+
+            executeMediaStoreRename(entity, targetName)
+        }
+    }
+
+    fun retryRenameAfterPermission(itemId: Long, newFileName: String) {
+        if (application == null || itemId <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val entity = downloadRepository.getById(itemId) ?: return@launch
+            executeMediaStoreRename(entity, newFileName)
+        }
+    }
+
+    private suspend fun executeMediaStoreRename(
+        entity: com.suzu.downloader.data.local.entity.DownloadHistoryEntity,
+        targetName: String,
+    ) {
+        val app = application ?: return
+        val locContext = LocaleHelper.getLocalizedContext(app)
+        val mediaStoreManager = MediaStoreManager(app)
+        when (val result = mediaStoreManager.renamePhysicalMedia(entity.mediaUri, entity.fileName, targetName)) {
+            is RenameResult.Success -> {
+                val updatedThumb = if (!entity.thumbnailUri.isNullOrBlank() &&
+                    !entity.thumbnailUri.startsWith("http://", ignoreCase = true) &&
+                    !entity.thumbnailUri.startsWith("https://", ignoreCase = true)
+                ) {
+                    result.newMediaUri
+                } else {
+                    entity.thumbnailUri
+                }
+                downloadRepository.insert(
+                    entity.copy(
+                        fileName = result.newFileName,
+                        mediaUri = result.newMediaUri,
+                        thumbnailUri = updatedThumb,
+                    )
+                )
+                PersistentHistoryIndex.renameRecord(
+                    oldFileName = entity.fileName,
+                    newFileName = result.newFileName,
+                    fallbackSourceUrl = entity.sourceUrl,
+                    fallbackPlatform = entity.platform,
+                    fallbackThumbnailUrl = updatedThumb,
+                    context = app,
+                )
+                val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(app)
+                if (!customFolderUri.isNullOrBlank()) {
+                    SafHistoryHelper.renameSafDownloadHistory(
+                        context = app,
+                        treeUriString = customFolderUri,
+                        oldFileName = entity.fileName,
+                        newFileName = result.newFileName,
+                        fallbackSourceUrl = entity.sourceUrl,
+                        fallbackPlatform = entity.platform,
+                    )
+                }
+                _uiEvent.emit(HomeUiEvent.MediaRenamed(entity.id, result.newFileName, result.newMediaUri))
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.rename_file_success)))
+            }
+            is RenameResult.RequiresPermission -> {
+                _uiEvent.emit(HomeUiEvent.RequestRenamePermission(result.intentSender, entity.id, targetName))
+            }
+            is RenameResult.Failed -> {
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.rename_file_failed)))
+            }
         }
     }
 

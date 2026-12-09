@@ -234,4 +234,43 @@ class TikTokScraperTest {
         assertTrue(result.isSuccess)
         assertEquals("sessionid=tt_sess_xyz", recordedTikTokCookie)
     }
+
+    @Test
+    fun parseTikWmAudioMetadata_extractsMusicInfoAndFullTrackQuery() {
+        val json = """
+            {
+                "code": 0,
+                "msg": "success",
+                "data": {
+                    "id": "7312345678901234567",
+                    "title": "POV driving at night #rock",
+                    "cover": "https://p16-sign.tiktokcdn.com/video_cover.jpg",
+                    "duration": 29,
+                    "music": "https://sf16-ies-music.tiktokcdn.com/fallback.mp3",
+                    "music_info": {
+                        "id": "7142393882486033178",
+                        "title": "Just Pretend",
+                        "play": "https://sf16-ies-music.tiktokcdn.com/just_pretend.mp3",
+                        "cover": "https://p16-sign.tiktokcdn.com/music_cover.jpg",
+                        "author": "Bad Omens",
+                        "original": false,
+                        "duration": 35,
+                        "album": "THE DEATH OF PEACE OF MIND"
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val result = scraper.parseTikWmAudioMetadata(json, "https://www.tiktok.com/@user/video/7312345678901234567")
+        assertTrue(result.isSuccess)
+        val meta = result.getOrThrow()
+        assertEquals("Just Pretend", meta.title)
+        assertEquals("Bad Omens", meta.artist)
+        assertEquals("THE DEATH OF PEACE OF MIND", meta.album)
+        assertEquals(35, meta.durationSec)
+        assertEquals("https://sf16-ies-music.tiktokcdn.com/just_pretend.mp3", meta.audioStreamUrl)
+        assertEquals("https://p16-sign.tiktokcdn.com/music_cover.jpg", meta.thumbnailUrl)
+        assertEquals("Bad Omens - Just Pretend", meta.fullTrackQuery)
+        assertFalse(meta.isOriginalSound)
+    }
 }

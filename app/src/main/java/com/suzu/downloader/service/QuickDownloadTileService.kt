@@ -1,5 +1,6 @@
 package com.suzu.downloader.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -13,6 +14,7 @@ import com.suzu.downloader.ui.QuickTileHandlerActivity
  */
 class QuickDownloadTileService : TileService() {
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, QuickTileHandlerActivity::class.java).apply {

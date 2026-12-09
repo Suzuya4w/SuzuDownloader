@@ -23,7 +23,10 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.ElectricBolt
+import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
@@ -72,10 +77,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,11 +102,17 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
+import com.suzu.downloader.data.preferences.RarBufferingMode
+import com.suzu.downloader.data.preferences.RarStreamStrategy
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.downloader.BandwidthLimiter
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -786,6 +799,524 @@ fun SettingsScreen(
                         showSkipDurationDialog = true
                     },
                 )
+            }
+            item {
+                val context = LocalContext.current
+                val streamDataSaverEnabled by remember {
+                    UserPreferencesRepository.observeStreamDataSaverEnabled(context)
+                }.collectAsState()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.stream_data_saver_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.stream_data_saver_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = streamDataSaverEnabled,
+                            onCheckedChange = { checked ->
+                                UserPreferencesRepository.saveStreamDataSaverEnabledSync(context, checked)
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        UserPreferencesRepository.saveStreamDataSaverEnabledSync(
+                            context,
+                            !streamDataSaverEnabled,
+                        )
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val rarMode by remember {
+                    UserPreferencesRepository.observeRarBufferingMode(context)
+                }.collectAsState()
+                val manualHost by remember {
+                    UserPreferencesRepository.observeRarRelayManualHost(context)
+                }.collectAsState()
+                var showRarRelayDialog by remember { mutableStateOf(false) }
+                var liveRelay by remember { mutableStateOf<RarRelayClient.DiscoveredRelay?>(RarRelayClient.getCachedRelay()) }
+                var isCheckingLiveRelay by remember { mutableStateOf(false) }
+
+                LaunchedEffect(rarMode, manualHost) {
+                    if (rarMode == RarBufferingMode.DEVICE_ONLY) {
+                        liveRelay = null
+                        isCheckingLiveRelay = false
+                        return@LaunchedEffect
+                    }
+                    isCheckingLiveRelay = true
+                    liveRelay = withContext(Dispatchers.IO) {
+                        RarRelayClient.resolveActiveRelay(manualHostInput = manualHost, forceRefresh = false)
+                    }
+                    isCheckingLiveRelay = false
+                }
+
+                val modeSummary = when (rarMode) {
+                    RarBufferingMode.AUTO -> stringResource(R.string.rar_buffering_mode_auto)
+                    RarBufferingMode.DEVICE_ONLY -> stringResource(R.string.rar_buffering_mode_device)
+                    RarBufferingMode.PC_RELAY -> stringResource(R.string.rar_buffering_mode_pc)
+                }
+
+                val liveStatusLine = when {
+                    rarMode == RarBufferingMode.DEVICE_ONLY -> null
+                    isCheckingLiveRelay -> stringResource(R.string.rar_relay_status_checking)
+                    liveRelay != null -> {
+                        val r = liveRelay!!
+                        stringResource(R.string.rar_relay_status_connected, r.hostName, r.addressLabel)
+                    }
+                    rarMode == RarBufferingMode.PC_RELAY -> stringResource(R.string.rar_relay_status_offline_pc)
+                    else -> stringResource(R.string.rar_relay_status_offline_auto)
+                }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.rar_buffering_mode_title))
+                    },
+                    supportingContent = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(modeSummary)
+                            if (liveStatusLine != null) {
+                                Text(
+                                    text = liveStatusLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = when {
+                                        liveRelay != null -> MaterialTheme.colorScheme.primary
+                                        rarMode == RarBufferingMode.PC_RELAY -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (liveRelay != null) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Computer,
+                            contentDescription = null,
+                            tint = if (liveRelay != null && rarMode != RarBufferingMode.DEVICE_ONLY) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    },
+                    trailingContent = {
+                        if (rarMode != RarBufferingMode.DEVICE_ONLY) {
+                            val refreshScope = rememberCoroutineScope()
+                            IconButton(
+                                onClick = {
+                                    if (isCheckingLiveRelay) return@IconButton
+                                    isCheckingLiveRelay = true
+                                    refreshScope.launch {
+                                        liveRelay = withContext(Dispatchers.IO) {
+                                            RarRelayClient.resolveActiveRelay(
+                                                manualHostInput = manualHost,
+                                                forceRefresh = true,
+                                            )
+                                        }
+                                        isCheckingLiveRelay = false
+                                    }
+                                },
+                            ) {
+                                if (isCheckingLiveRelay) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.rar_relay_scan_btn),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        showRarRelayDialog = true
+                    },
+                )
+
+                if (showRarRelayDialog) {
+                    var selectedMode by remember { mutableStateOf(rarMode) }
+                    var manualHostDraft by remember { mutableStateOf(manualHost) }
+                    var isScanning by remember { mutableStateOf(false) }
+                    var discoveredList by remember { mutableStateOf<List<RarRelayClient.DiscoveredRelay>>(emptyList()) }
+                    var hasScannedOnce by remember { mutableStateOf(false) }
+                    val scope = rememberCoroutineScope()
+
+                    fun runFullScan() {
+                        if (isScanning) return
+                        isScanning = true
+                        scope.launch {
+                            val found = withContext(Dispatchers.IO) {
+                                val list = RarRelayClient.discoverAllOnLan(timeoutMs = 750).toMutableList()
+                                val manual = RarRelayClient.parseHostAndPort(manualHostDraft)
+                                if (manual != null && list.none { it.host == manual.first && it.port == manual.second }) {
+                                    RarRelayClient.pingRelay(manual.first, manual.second, timeoutMs = 1000)?.let {
+                                        list.add(0, it)
+                                    }
+                                }
+                                list.toList()
+                            }
+                            discoveredList = found
+                            hasScannedOnce = true
+                            isScanning = false
+                        }
+                    }
+
+                    LaunchedEffect(selectedMode) {
+                        if (selectedMode != RarBufferingMode.DEVICE_ONLY && !hasScannedOnce) {
+                            runFullScan()
+                        }
+                    }
+
+                    AlertDialog(
+                        onDismissRequest = { showRarRelayDialog = false },
+                        title = { Text(stringResource(R.string.rar_buffering_mode_title)) },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val modeOptions = listOf(
+                                    Triple(
+                                        RarBufferingMode.AUTO,
+                                        stringResource(R.string.rar_buffering_mode_auto),
+                                        stringResource(R.string.rar_buffering_mode_auto_desc),
+                                    ),
+                                    Triple(
+                                        RarBufferingMode.DEVICE_ONLY,
+                                        stringResource(R.string.rar_buffering_mode_device),
+                                        stringResource(R.string.rar_buffering_mode_device_desc),
+                                    ),
+                                    Triple(
+                                        RarBufferingMode.PC_RELAY,
+                                        stringResource(R.string.rar_buffering_mode_pc),
+                                        stringResource(R.string.rar_buffering_mode_pc_desc),
+                                    ),
+                                )
+                                modeOptions.forEach { (mode, title, desc) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { selectedMode = mode }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedMode == mode,
+                                            onClick = { selectedMode = mode },
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = desc,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (selectedMode != RarBufferingMode.DEVICE_ONLY) {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { runFullScan() },
+                                            enabled = !isScanning,
+                                        ) {
+                                            if (isScanning) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                            }
+                                            Text(stringResource(R.string.rar_relay_scan_btn))
+                                        }
+                                        if (manualHostDraft.isNotBlank()) {
+                                            TextButton(onClick = { manualHostDraft = "" }) {
+                                                Text(stringResource(R.string.rar_relay_any_pc))
+                                            }
+                                        }
+                                    }
+
+                                    if (isScanning) {
+                                        Text(
+                                            text = stringResource(R.string.rar_relay_scanning),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else if (discoveredList.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.rar_relay_found_list_title, discoveredList.size),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        discoveredList.forEach { pc ->
+                                            val isSelectedPc = manualHostDraft.trim() == pc.addressLabel ||
+                                                (manualHostDraft.isBlank() && discoveredList.firstOrNull()?.addressLabel == pc.addressLabel)
+                                            val freeGbText = if (pc.freeMb >= 1024L) {
+                                                String.format(Locale.US, "%.1f GB", pc.freeMb / 1024f)
+                                            } else if (pc.freeMb > 0L) {
+                                                "${pc.freeMb} MB"
+                                            } else null
+                                            val detailText = listOfNotNull(
+                                                pc.addressLabel,
+                                                pc.extractor.takeIf { it.isNotBlank() },
+                                                freeGbText,
+                                            ).joinToString(" · ")
+
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                tonalElevation = if (isSelectedPc) 4.dp else 1.dp,
+                                                color = if (isSelectedPc) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { manualHostDraft = pc.addressLabel },
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSelectedPc) Icons.Outlined.CheckCircle else Icons.Outlined.Computer,
+                                                        contentDescription = null,
+                                                        tint = if (isSelectedPc) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = pc.hostName,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                        Text(
+                                                            text = detailText,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (hasScannedOnce) {
+                                        Text(
+                                            text = stringResource(R.string.rar_relay_not_found),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+
+                                    OutlinedTextField(
+                                        value = manualHostDraft,
+                                        onValueChange = { manualHostDraft = it },
+                                        label = { Text(stringResource(R.string.rar_relay_manual_host_label)) },
+                                        placeholder = { Text(stringResource(R.string.rar_relay_manual_host_hint)) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    UserPreferencesRepository.saveRarBufferingModeSync(context, selectedMode)
+                                    UserPreferencesRepository.saveRarRelayManualHostSync(context, manualHostDraft)
+                                    RarRelayClient.invalidateCache()
+                                    showRarRelayDialog = false
+                                },
+                            ) {
+                                Text(stringResource(R.string.action_save))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showRarRelayDialog = false }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                    )
+                }
+            }
+            item {
+                val context = LocalContext.current
+                val rarInstantStartEnabled by remember {
+                    UserPreferencesRepository.observeRarInstantStartMkvEnabled(context)
+                }.collectAsState()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.rar_instant_start_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.rar_instant_start_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.FlashOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = rarInstantStartEnabled,
+                            onCheckedChange = { checked ->
+                                UserPreferencesRepository.saveRarInstantStartMkvEnabledSync(context, checked)
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        UserPreferencesRepository.saveRarInstantStartMkvEnabledSync(
+                            context,
+                            !rarInstantStartEnabled,
+                        )
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val rarStrategy by remember {
+                    UserPreferencesRepository.observeRarStreamStrategy(context)
+                }.collectAsState()
+                var showStrategyDialog by remember { mutableStateOf(false) }
+
+                val strategySummary = when (rarStrategy) {
+                    RarStreamStrategy.STREAMING -> stringResource(R.string.rar_stream_strategy_streaming)
+                    RarStreamStrategy.MARATHON_PRELOAD -> stringResource(R.string.rar_stream_strategy_marathon)
+                    RarStreamStrategy.PC_FAST_PULL -> stringResource(R.string.rar_stream_strategy_pc_fast_pull)
+                }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.rar_stream_strategy_title))
+                    },
+                    supportingContent = {
+                        Text(strategySummary)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Storage,
+                            contentDescription = null,
+                            tint = if (rarStrategy != RarStreamStrategy.STREAMING) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showStrategyDialog = true
+                    },
+                )
+
+                if (showStrategyDialog) {
+                    var selectedStrategy by remember { mutableStateOf(rarStrategy) }
+                    val options = listOf(
+                        Triple(
+                            RarStreamStrategy.STREAMING,
+                            stringResource(R.string.rar_stream_strategy_streaming),
+                            stringResource(R.string.rar_stream_strategy_streaming_desc),
+                        ),
+                        Triple(
+                            RarStreamStrategy.MARATHON_PRELOAD,
+                            stringResource(R.string.rar_stream_strategy_marathon),
+                            stringResource(R.string.rar_stream_strategy_marathon_desc),
+                        ),
+                        Triple(
+                            RarStreamStrategy.PC_FAST_PULL,
+                            stringResource(R.string.rar_stream_strategy_pc_fast_pull),
+                            stringResource(R.string.rar_stream_strategy_pc_fast_pull_desc),
+                        ),
+                    )
+                    AlertDialog(
+                        onDismissRequest = { showStrategyDialog = false },
+                        title = { Text(stringResource(R.string.rar_stream_strategy_title)) },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                options.forEach { (mode, title, desc) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { selectedStrategy = mode }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedStrategy == mode,
+                                            onClick = { selectedStrategy = mode },
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = desc,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    UserPreferencesRepository.saveRarStreamStrategySync(context, selectedStrategy)
+                                    showStrategyDialog = false
+                                },
+                            ) {
+                                Text(stringResource(R.string.action_save))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showStrategyDialog = false }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                    )
+                }
             }
             item {
                 val context = LocalContext.current

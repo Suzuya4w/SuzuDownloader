@@ -34,6 +34,14 @@ object StreamPlaylistRepository {
         }
     }
 
+    @Synchronized
+    fun reloadFromDisk(context: Context? = null) {
+        if (context != null) {
+            appContext = context.applicationContext
+        }
+        loadPersistedPlaylist()
+    }
+
     private fun getQueueFile(): File? {
         val ctx = appContext ?: return null
         return File(ctx.filesDir, QUEUE_FILE_NAME)
@@ -83,6 +91,7 @@ object StreamPlaylistRepository {
                         durationMs = if (obj.has("durationMs")) obj.optLong("durationMs") else null,
                         thumbnailUri = obj.optString("thumbnailUri").takeIf { it.isNotBlank() },
                         selectedVariantUrl = obj.optString("selectedVariantUrl").takeIf { it.isNotBlank() },
+                        customGroup = obj.optString("customGroup").takeIf { it.isNotBlank() },
                     )
                 )
             }
@@ -114,6 +123,7 @@ object StreamPlaylistRepository {
                     item.durationMs?.let { put("durationMs", it) }
                     item.thumbnailUri?.let { put("thumbnailUri", it) }
                     item.selectedVariantUrl?.let { put("selectedVariantUrl", it) }
+                    item.customGroup?.takeIf { it.isNotBlank() }?.let { put("customGroup", it) }
                 }
                 jsonArray.put(obj)
             }
@@ -164,6 +174,7 @@ object StreamPlaylistRepository {
             thumbnailUri = updated.thumbnailUri?.takeIf { it.isNotBlank() } ?: existing.thumbnailUri,
             hlsVariants = updated.hlsVariants.ifEmpty { existing.hlsVariants },
             selectedVariantUrl = updated.selectedVariantUrl ?: existing.selectedVariantUrl,
+            customGroup = updated.customGroup?.trim()?.takeIf { it.isNotBlank() } ?: existing.customGroup,
             isResolvingMetadata = false,
         )
         if (merged == existing) return false
@@ -194,6 +205,43 @@ object StreamPlaylistRepository {
         val filtered = current.filter { it.id != itemId }
         if (filtered.size != current.size) {
             _playlist.value = filtered
+            savePersistedPlaylist()
+        }
+    }
+
+    @Synchronized
+    fun removeItems(itemIds: Set<String>): Int {
+        if (itemIds.isEmpty()) return 0
+        val current = _playlist.value
+        val filtered = current.filterNot { it.id in itemIds }
+        val removed = current.size - filtered.size
+        if (removed > 0) {
+            _playlist.value = filtered
+            savePersistedPlaylist()
+        }
+        return removed
+    }
+
+    @Synchronized
+    fun updateCustomGroups(updatesById: Map<String, String?>) {
+        if (updatesById.isEmpty()) return
+        val current = _playlist.value
+        var changed = false
+        val updated = current.map { item ->
+            if (updatesById.containsKey(item.id)) {
+                val nextGroup = updatesById[item.id]?.trim()?.takeIf { it.isNotBlank() }
+                if (item.customGroup != nextGroup) {
+                    changed = true
+                    item.copy(customGroup = nextGroup)
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            _playlist.value = updated
             savePersistedPlaylist()
         }
     }

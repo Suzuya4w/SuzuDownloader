@@ -33,12 +33,15 @@ class DualNetworkDataSourceFactory(
     private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>(initialHeadersMap)
     val isBoostDisabled = AtomicBoolean(false)
 
-    // Client khusus proxy lokal (127.0.0.1) dengan readTimeout panjang agar rolling cache RAR tidak putus di tengah dekompresi
+    // Client khusus proxy lokal (127.0.0.1) terisolasi penuh (tanpa Proxy/DoH/RetryInterceptor dari wifiClient)
+    // dengan readTimeout panjang agar rolling cache RAR tidak putus di tengah dekompresi
     private val localProxyClient: OkHttpClient by lazy {
-        wifiClient.newBuilder()
+        OkHttpClient.Builder()
+            .proxy(java.net.Proxy.NO_PROXY)
             .connectTimeout(5L, TimeUnit.SECONDS)
             .readTimeout(15L, TimeUnit.MINUTES)
             .writeTimeout(60L, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 

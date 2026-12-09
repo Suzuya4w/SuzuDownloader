@@ -23,18 +23,18 @@ class LrcParserAndLyricsTest {
 
         val lines = LrcParser.parse(raw)
         assertEquals(4, lines.size)
-        // 2500 + 500 offset = 3000
-        assertEquals(3000L, lines[0].timeMs)
+        // Standar LRC: [offset:+500] memajukan lirik 500ms lebih awal -> 2500 - 500 = 2000
+        assertEquals(2000L, lines[0].timeMs)
         assertEquals("First line", lines[0].text)
 
-        assertEquals(10500L, lines[1].timeMs)
+        assertEquals(9500L, lines[1].timeMs)
         assertEquals("Chorus line", lines[1].text)
 
-        assertEquals(20500L, lines[2].timeMs)
+        assertEquals(19500L, lines[2].timeMs)
         assertEquals("Colon millis line", lines[2].text)
 
-        // 45125 + 500 offset = 45625
-        assertEquals(45625L, lines[3].timeMs)
+        // 45125 - 500 offset = 44625
+        assertEquals(44625L, lines[3].timeMs)
         assertEquals("Chorus line", lines[3].text)
     }
 
@@ -69,6 +69,13 @@ class LrcParserAndLyricsTest {
         )
         assertEquals("Tulus", noArtist.artist)
         assertEquals("Hati-Hati di Jalan", noArtist.title)
+
+        val localFile = LrcParser.cleanTrackQuery(
+            rawTitle = "Aimer - Zankyosanka.mp3",
+            rawArtist = "",
+        )
+        assertEquals("Aimer", localFile.artist)
+        assertEquals("Zankyosanka", localFile.title)
     }
 
     @Test
@@ -147,5 +154,73 @@ class LrcParserAndLyricsTest {
                 lyrics = officialLyrics,
             ),
         )
+
+        // Selisih 15 detik sudah cukup memicu DURATION_MISMATCH
+        assertEquals(
+            LyricsSyncWarning.DURATION_MISMATCH,
+            LrcParser.evaluateSyncWarning(
+                rawTrackTitle = "Paparazzi",
+                rawTrackArtist = "Lady Gaga",
+                trackDurationSec = 223,
+                lyrics = officialLyrics,
+            ),
+        )
+    }
+
+    @Test
+    fun `rankLrclibSearchResults returns multiple versions prioritizing exact duration match`() {
+        val arr = JSONArray(
+            """
+            [
+              {
+                "id": 101,
+                "trackName": "Idol",
+                "artistName": "YOASOBI",
+                "albumName": "Idol (MV Edit)",
+                "duration": 227,
+                "syncedLyrics": "[00:14.00]Muteki no egao de"
+              },
+              {
+                "id": 102,
+                "trackName": "Idol",
+                "artistName": "YOASOBI",
+                "albumName": "THE BOOK 3",
+                "duration": 213,
+                "syncedLyrics": "[00:01.00]Muteki no egao de"
+              }
+            ]
+            """.trimIndent()
+        )
+
+        val ranked = LrcParser.rankLrclibSearchResults(
+            jsonArray = arr,
+            queryTitle = "Idol",
+            queryArtist = "YOASOBI",
+            durationSec = 213,
+        )
+        assertEquals(2, ranked.size)
+        assertEquals("102", ranked[0].candidateId)
+        assertEquals("THE BOOK 3", ranked[0].matchedAlbum)
+        assertEquals("101", ranked[1].candidateId)
+    }
+
+    @Test
+    fun `extractVariantFallbackQuery strips Nightcore prefix and reuploader channel`() {
+        val nightcoreSingle = LrcParser.extractVariantFallbackQuery(
+            rawTitle = "Nightcore - Phoenix (Lyrics)",
+            rawArtist = "Nightcore Zodiac",
+        )
+        assertNotNull(nightcoreSingle)
+        assertEquals("Phoenix", nightcoreSingle!!.title)
+        assertEquals("", nightcoreSingle.artist)
+        assertTrue(LrcParser.isSpeedAlteredVariant("Nightcore - Phoenix (Lyrics)", "Nightcore Zodiac"))
+
+        val nightcoreWithArtist = LrcParser.extractVariantFallbackQuery(
+            rawTitle = "Nightcore - Fall Out Boy - Centuries (Lyrics)",
+            rawArtist = "Nightcore Channel",
+        )
+        assertNotNull(nightcoreWithArtist)
+        assertEquals("Centuries", nightcoreWithArtist!!.title)
+        assertEquals("Fall Out Boy", nightcoreWithArtist.artist)
     }
 }

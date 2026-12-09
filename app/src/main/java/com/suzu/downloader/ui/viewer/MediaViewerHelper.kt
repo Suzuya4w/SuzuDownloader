@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -115,13 +116,68 @@ object MediaViewerHelper {
         }
     }
 
-    fun enterPiP(activity: Activity) {
+    fun clampPiPRational(width: Int, height: Int): Rational {
+        if (width <= 0 || height <= 0) return Rational(16, 9)
+        val ratio = width.toFloat() / height.toFloat()
+        if (ratio in 0.42f..2.38f) {
+            return Rational(width, height)
+        }
+        val clamped = ratio.coerceIn(0.42f, 2.38f)
+        return Rational((clamped * 1000f).toInt(), 1000)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    fun buildPiPParams(
+        aspectRatio: Rational = Rational(16, 9),
+        autoEnterEnabled: Boolean = false,
+        sourceRectHint: Rect? = null,
+    ): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(aspectRatio)
+        if (sourceRectHint != null && sourceRectHint.width() > 0 && sourceRectHint.height() > 0) {
+            builder.setSourceRectHint(sourceRectHint)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnterEnabled)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    fun updatePiPParams(
+        activity: Activity,
+        autoEnterEnabled: Boolean,
+        aspectRatio: Rational = Rational(16, 9),
+        sourceRectHint: Rect? = null,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.isFinishing && !activity.isDestroyed) {
+            try {
+                activity.setPictureInPictureParams(
+                    buildPiPParams(
+                        aspectRatio = aspectRatio,
+                        autoEnterEnabled = autoEnterEnabled,
+                        sourceRectHint = sourceRectHint,
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun enterPiP(
+        activity: Activity,
+        aspectRatio: Rational = Rational(16, 9),
+        sourceRectHint: Rect? = null,
+        autoEnterEnabled: Boolean = false,
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val pipParams = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .build()
-                activity.enterPictureInPictureMode(pipParams)
+                activity.enterPictureInPictureMode(
+                    buildPiPParams(
+                        aspectRatio = aspectRatio,
+                        autoEnterEnabled = autoEnterEnabled,
+                        sourceRectHint = sourceRectHint,
+                    )
+                )
             } catch (_: Exception) {
                 try {
                     activity.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
@@ -281,6 +337,25 @@ object MediaViewerHelper {
         try {
             onNavigatingAway(true)
             val intent = BrowserActivity.createIntent(activity, url).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            onNavigatingAway(false)
+            val locContext = LocaleHelper.getLocalizedContext(activity)
+            Toast.makeText(activity, locContext.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openExternalUrl(
+        activity: Activity,
+        url: String,
+        onNavigatingAway: (Boolean) -> Unit,
+    ) {
+        if (url.isBlank()) return
+        try {
+            onNavigatingAway(true)
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             activity.startActivity(intent)

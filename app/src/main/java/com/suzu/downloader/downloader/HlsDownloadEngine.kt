@@ -672,7 +672,7 @@ class HlsDownloadEngine(
                     }
 
                     bufferInfo.presentationTimeUs = sampleTimeUs
-                    bufferInfo.flags = sampleFlags
+                    bufferInfo.flags = AudioExtractor.mapExtractorFlagsToBufferFlags(sampleFlags)
                     muxer.writeSampleData(targetMuxerTrack, buffer, bufferInfo)
                 }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Project-wide opt-in for Jetpack Media3 @UnstableApi declarations -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
+    </issue>
+
+    <!-- Suzu wraps LocalContext with LocaleHelper.createLocalizedContextWrapper for runtime locale switching
+         and uses context.getString(...) inside event/Toast callbacks; keep as warning instead of failing CI. -->
+    <issue id="LocalContextGetResourceValueCall" severity="warning" />
+</lint>

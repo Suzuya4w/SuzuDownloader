@@ -223,6 +223,7 @@ class LocalDohProxyServer(
                 } else {
                     val proxySock = Socket().apply {
                         connect(InetSocketAddress(config.proxyHost, config.proxyPort), 15_000)
+                        soTimeout = 15_000
                     }
                     val pOut = proxySock.getOutputStream()
                     val pIn = proxySock.getInputStream()

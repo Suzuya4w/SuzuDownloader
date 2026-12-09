@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -33,6 +35,9 @@ class MediaViewerActivity : ComponentActivity() {
 
     private var isInPiPMode by mutableStateOf(false)
     private var isVideoSlide by mutableStateOf(false)
+    private var allowAutoEnterPiP by mutableStateOf(false)
+    private var pipAspectRatio by mutableStateOf(Rational(16, 9))
+    private var pipSourceRect by mutableStateOf<Rect?>(null)
     private var isNavigatingAway = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
@@ -52,6 +57,7 @@ class MediaViewerActivity : ComponentActivity() {
         const val EXTRA_IS_STREAMING = "extra_is_streaming"
         const val EXTRA_STREAM_HEADERS_JSON = "extra_stream_headers_json"
         const val EXTRA_PLAYLIST_MODE = "extra_playlist_mode"
+        const val EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE = "extra_ephemeral_stream_playlist_mode"
         const val EXTRA_LOCAL_PLAYLIST_MODE = "extra_local_playlist_mode"
         const val EXTRA_INITIAL_PLAYLIST_INDEX = "extra_initial_playlist_index"
         const val EXTRA_IS_VAULT = "extra_is_vault"
@@ -81,7 +87,9 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_FILE_SIZE, item.totalBytes)
                 putExtra(EXTRA_IS_STREAMING, false)
                 putExtra(EXTRA_IS_VAULT, item.isVault)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -104,7 +112,47 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_FILE_SIZE, item.sizeBytes ?: 0L)
                 putExtra(EXTRA_IS_STREAMING, true)
                 putExtra(EXTRA_STREAM_HEADERS_JSON, item.headersJson)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+        }
+
+        fun startOnlineStreamPlaylist(
+            context: Context,
+            items: List<com.suzu.downloader.sniffer.SniffedMediaItem>,
+            initialIndex: Int = 0,
+        ) {
+            if (items.isEmpty()) return
+            if (items.size == 1) {
+                startOnlineStream(context, items.first())
+                return
+            }
+            val safeIdx = initialIndex.coerceIn(0, items.lastIndex)
+            val mainActivity = context.findMainActivity()
+            if (mainActivity != null) {
+                mainActivity.openOnlineStreamPlaylistInViewer(items, safeIdx)
+                return
+            }
+            resolvePlaylistStore(context).setPendingStreamPlaylist(items)
+            val initialItem = items[safeIdx]
+            val intent = Intent(context, MediaViewerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM_ID, initialItem.id.hashCode().toLong())
+                putExtra(EXTRA_FILE_NAME, initialItem.title)
+                putExtra(EXTRA_MEDIA_URI, initialItem.effectiveMediaUrl)
+                putExtra(EXTRA_IS_VIDEO, initialItem.isVideo)
+                putExtra(EXTRA_SOURCE_PLATFORM, initialItem.displayExt)
+                putExtra(EXTRA_SOURCE_URL, initialItem.pageUrl)
+                putExtra(EXTRA_THUMBNAIL_URI, initialItem.thumbnailUri)
+                putExtra(EXTRA_TIMESTAMP, initialItem.timestamp)
+                putExtra(EXTRA_FILE_SIZE, initialItem.sizeBytes ?: 0L)
+                putExtra(EXTRA_IS_STREAMING, true)
+                putExtra(EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE, true)
+                putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, safeIdx)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -131,7 +179,9 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_IS_STREAMING, true)
                 putExtra(EXTRA_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, initialIndex)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -159,7 +209,10 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_IS_STREAMING, false)
                 putExtra(EXTRA_LOCAL_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, safeIdx)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -178,7 +231,10 @@ class MediaViewerActivity : ComponentActivity() {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
                 setClass(context, MediaViewerActivity::class.java)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context.findActivity() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -220,13 +276,14 @@ class MediaViewerActivity : ComponentActivity() {
 
         isStreamingActive = isStreaming
         val isPlaylistMode = intent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
+        val isEphemeralStreamPlaylistMode = intent.getBooleanExtra(EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE, false)
         val isLocalPlaylistMode = intent.getBooleanExtra(EXTRA_LOCAL_PLAYLIST_MODE, false)
         val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
         val initialPlaylistIndex = intent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
         val extraIsVault = intent.getBooleanExtra(EXTRA_IS_VAULT, false)
         streamHeadersMap.clear()
 
-        isVideoSlide = isVideo
+        isVideoSlide = isVideo || isStreaming
 
         val isVaultDirect = extraIsVault || MediaViewerHelper.isVaultUri(this, mediaUri)
 
@@ -252,6 +309,31 @@ class MediaViewerActivity : ComponentActivity() {
                 slidesState = localSlides
                 initialIndexState = initialPlaylistIndex.coerceIn(0, (localSlides.size - 1).coerceAtLeast(0))
                 isVideoSlide = localSlides[initialIndexState].isVideo
+            }
+        } else if (isEphemeralStreamPlaylistMode) {
+            val playlist = resolvePlaylistStore(this).consumePendingStreamPlaylist()
+            if (playlist.isNotEmpty()) {
+                val slideList = playlist.map { sniffed ->
+                    val streamUrl = sniffed.effectiveMediaUrl
+                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
+                    if (hMap.isNotEmpty()) {
+                        streamHeadersMap[streamUrl] = hMap
+                    }
+                    MediaSlide(
+                        id = sniffed.id.hashCode().toLong(),
+                        fileName = sniffed.title,
+                        mediaUri = streamUrl,
+                        isVideo = sniffed.isVideo,
+                        thumbnailUri = sniffed.thumbnailUri,
+                        platform = sniffed.displayExt,
+                        sourceUrl = sniffed.pageUrl,
+                        timestamp = sniffed.timestamp,
+                        fileSize = sniffed.sizeBytes ?: 0L,
+                    )
+                }
+                slidesState = slideList
+                initialIndexState = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
+                isVideoSlide = slideList[initialIndexState].isVideo
             }
         } else if (isPlaylistMode) {
             val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
@@ -311,7 +393,14 @@ class MediaViewerActivity : ComponentActivity() {
                     initialIndex = initialIndexState,
                     isInPiP = isInPiPMode,
                     onBackPressed = { finish() },
-                    onPipRequested = { MediaViewerHelper.enterPiP(this) },
+                    onPipRequested = {
+                        MediaViewerHelper.enterPiP(
+                            activity = this,
+                            aspectRatio = pipAspectRatio,
+                            sourceRectHint = pipSourceRect,
+                            autoEnterEnabled = allowAutoEnterPiP,
+                        )
+                    },
                     onOpenExternal = { slide ->
                         MediaViewerHelper.openInExternalApp(
                             activity = this,
@@ -332,11 +421,25 @@ class MediaViewerActivity : ComponentActivity() {
                     onOpenSourceUrl = { url ->
                         MediaViewerHelper.openSourceUrl(this, url) { isNavigatingAway = it }
                     },
+                    onOpenExternalUrl = { url ->
+                        MediaViewerHelper.openExternalUrl(this, url) { isNavigatingAway = it }
+                    },
                     isStreaming = isStreaming,
                     headersMap = streamHeadersMap,
                     onActiveSlideIsVideoChanged = { activeIsVideo ->
                         isVideoSlide = activeIsVideo
                         MediaViewerHelper.applyImmersiveSystemBars(this, activeIsVideo && !isInPiPMode)
+                    },
+                    onPiPConfigChanged = { autoEnter, aspectRatio, sourceRect ->
+                        allowAutoEnterPiP = autoEnter
+                        pipAspectRatio = aspectRatio
+                        pipSourceRect = sourceRect
+                        MediaViewerHelper.updatePiPParams(
+                            activity = this,
+                            autoEnterEnabled = autoEnter && !isInPiPMode,
+                            aspectRatio = aspectRatio,
+                            sourceRectHint = sourceRect,
+                        )
                     },
                 )
             }
@@ -358,8 +461,18 @@ class MediaViewerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (isVideoSlide && !isNavigatingAway && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            MediaViewerHelper.enterPiP(this)
+        // Pada Android 12+ (API 31+), setAutoEnterEnabled(true) menangani swipe-home ke PiP secara langsung
+        // tanpa jeda transisi gestur; onUserLeaveHint dipakai sebagai fallback pada Android 8-11.
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            isVideoSlide &&
+            allowAutoEnterPiP &&
+            !isNavigatingAway
+        ) {
+            MediaViewerHelper.enterPiP(
+                activity = this,
+                aspectRatio = pipAspectRatio,
+                sourceRectHint = pipSourceRect,
+            )
         }
     }
 
@@ -370,5 +483,11 @@ class MediaViewerActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPiPMode = isInPictureInPictureMode
         MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPictureInPictureMode)
+        MediaViewerHelper.updatePiPParams(
+            activity = this,
+            autoEnterEnabled = allowAutoEnterPiP && !isInPictureInPictureMode,
+            aspectRatio = pipAspectRatio,
+            sourceRectHint = pipSourceRect,
+        )
     }
 }

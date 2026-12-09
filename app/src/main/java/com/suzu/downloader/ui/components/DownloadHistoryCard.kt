@@ -76,6 +76,7 @@ fun DownloadHistoryCard(
     onShareClick: (() -> Unit)? = null,
     onRetryClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
+    onRenameClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -278,6 +279,15 @@ fun DownloadHistoryCard(
                                             onClick = {
                                                 showMenu = false
                                                 onInfo()
+                                            },
+                                        )
+                                    }
+                                    onRenameClick?.let { onRename ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_rename_file)) },
+                                            onClick = {
+                                                showMenu = false
+                                                onRename()
                                             },
                                         )
                                     }

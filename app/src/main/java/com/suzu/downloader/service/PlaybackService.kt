@@ -47,11 +47,16 @@ import com.suzu.downloader.R
 import com.suzu.downloader.SuzuApplication
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.model.AudioQueueItem
+import com.suzu.downloader.data.model.AudioStreamStats
+import com.suzu.downloader.data.model.RadioMood
+import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.music.SmartRadioEngine
+import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.scraper.TikTokScraper
 import com.suzu.downloader.scraper.YouTubeScraper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,6 +186,40 @@ class PlaybackService : MediaSessionService() {
         private val _remainingRepeats = MutableStateFlow<Int?>(null)
         val remainingRepeats: StateFlow<Int?> = _remainingRepeats.asStateFlow()
 
+        data class RadioSessionContext(
+            val anchorSeeds: List<String> = emptyList(),
+            val anchorVideoIds: List<String> = emptyList(),
+            val continuationToken: String? = null,
+            val playlistId: String? = null,
+            val visitorData: String? = null,
+            val relatedBrowseId: String? = null,
+        )
+
+        @Volatile
+        private var activeRadioSession: RadioSessionContext? = null
+
+        fun updateRadioSession(
+            anchorSeeds: List<String>,
+            anchorVideoIds: List<String>,
+            continuationToken: String?,
+            playlistId: String?,
+            visitorData: String?,
+            relatedBrowseId: String?,
+        ) {
+            activeRadioSession = RadioSessionContext(
+                anchorSeeds = anchorSeeds,
+                anchorVideoIds = anchorVideoIds,
+                continuationToken = continuationToken,
+                playlistId = playlistId,
+                visitorData = visitorData,
+                relatedBrowseId = relatedBrowseId,
+            )
+        }
+
+        fun clearRadioSessionContinuation() {
+            activeRadioSession = activeRadioSession?.copy(continuationToken = null)
+        }
+
         const val SPECTRUM_BAND_COUNT = 24
         private const val SPEAKER_OUTPUT_LATENCY_MS = 35L
         private const val WIRED_OUTPUT_LATENCY_MS = 25L
@@ -190,6 +229,59 @@ class PlaybackService : MediaSessionService() {
 
         internal fun resolveEffectiveLatencyMs(baseLatencyMs: Long, offsetMs: Long): Long =
             maxOf(0L, baseLatencyMs + offsetMs)
+
+        fun getCurrentOutputLatencyMs(): Long {
+            val inst = activeInstance ?: return SPEAKER_OUTPUT_LATENCY_MS
+            return resolveEffectiveLatencyMs(inst.estimatedOutputLatencyMs, inst.spectrumLatencyOffsetMs)
+        }
+
+        /**
+         * Membaca metrik teknis pemutaran audio terkini dari ExoPlayer untuk dialog "Stats for Nerds".
+         */
+        @OptIn(UnstableApi::class)
+        fun getActiveAudioStats(): AudioStreamStats? {
+            val player = activePlayer ?: return null
+            val st = _playbackState.value
+            if (!st.isActive) return null
+            val fmt = player.audioFormat
+            val mime = fmt?.sampleMimeType ?: fmt?.containerMimeType ?: "unknown"
+            val codecLabel = when {
+                mime.contains("opus", ignoreCase = true) -> "Opus"
+                mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC"
+                mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> "MP3"
+                mime.contains("flac", ignoreCase = true) -> "FLAC"
+                mime.contains("vorbis", ignoreCase = true) -> "Vorbis"
+                mime.contains("raw", ignoreCase = true) -> "PCM"
+                else -> fmt?.codecs?.takeIf { it.isNotBlank() } ?: mime
+            }
+            val rawBitrate = fmt?.bitrate?.takeIf { it > 0 } ?: fmt?.averageBitrate?.takeIf { it > 0 }
+            val bitrateKbps = rawBitrate?.let { (it / 1000).coerceAtLeast(1) }
+            val sampleRateHz = fmt?.sampleRate?.takeIf { it > 0 }
+            val channelCount = fmt?.channelCount?.takeIf { it > 0 }
+            val bufferedMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            val currentUri = player.currentMediaItem?.localConfiguration?.uri
+            val scheme = currentUri?.scheme?.lowercase().orEmpty()
+            val isOffline = scheme == "file" || scheme == "content"
+            val host = if (isOffline) {
+                "Local Storage"
+            } else {
+                currentUri?.host?.takeIf { it.isNotBlank() } ?: "Remote Stream"
+            }
+            return AudioStreamStats(
+                title = st.title,
+                artist = st.artist,
+                isOffline = isOffline,
+                codecLabel = codecLabel,
+                mimeType = mime,
+                bitrateKbps = bitrateKbps,
+                sampleRateHz = sampleRateHz,
+                channelCount = channelCount,
+                bufferedMs = bufferedMs,
+                outputLatencyMs = getCurrentOutputLatencyMs(),
+                streamHost = host,
+                audioSessionId = player.audioSessionId,
+            )
+        }
 
         internal fun estimateOutputLatencyMs(devices: List<AudioDeviceInfo>): Long {
             var hasBleAudio = false
@@ -254,8 +346,12 @@ class PlaybackService : MediaSessionService() {
             context: Context,
             items: List<AudioQueueItem>,
             startIndex: Int = 0,
+            preserveRadioSession: Boolean = false,
         ) {
             if (items.isEmpty()) return
+            if (!preserveRadioSession) {
+                activeRadioSession = null
+            }
             val safeIdx = startIndex.coerceIn(0, items.lastIndex)
             if (_repeatMode.value == AudioRepeatMode.SELECTED) {
                 val validIds = items.map { it.id }.toSet()
@@ -319,8 +415,27 @@ class PlaybackService : MediaSessionService() {
                 playQueue(context, items, 0)
                 return
             }
-            val existingUrls = queue.map { it.sourceUrl }.toSet()
-            val uniqueNew = items.filter { it.sourceUrl.isBlank() || it.sourceUrl !in existingUrls }
+            val existingUrls = queue.map { it.sourceUrl }.filter { it.isNotBlank() }.toMutableSet()
+            val existingVideoIds = queue.mapNotNull { YouTubeScraper.extractVideoId(it.sourceUrl) }.toMutableSet()
+            val existingTrackKeys = queue.mapNotNull { track ->
+                val key = SmartRadioEngine.normalizeForDedupe(track.artist, track.title)
+                key.takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
+            }.toMutableSet()
+
+            val uniqueNew = mutableListOf<AudioQueueItem>()
+            for (cand in items) {
+                val urlDup = cand.sourceUrl.isNotBlank() && cand.sourceUrl in existingUrls
+                val vid = YouTubeScraper.extractVideoId(cand.sourceUrl)
+                val vidDup = vid != null && vid in existingVideoIds
+                val trackKey = SmartRadioEngine.normalizeForDedupe(cand.artist, cand.title)
+                val keyDup = trackKey.first.isNotBlank() && trackKey.second.isNotBlank() && trackKey in existingTrackKeys
+                if (urlDup || vidDup || keyDup) continue
+
+                if (cand.sourceUrl.isNotBlank()) existingUrls.add(cand.sourceUrl)
+                if (vid != null) existingVideoIds.add(vid)
+                if (trackKey.first.isNotBlank() && trackKey.second.isNotBlank()) existingTrackKeys.add(trackKey)
+                uniqueNew.add(cand)
+            }
             if (uniqueNew.isEmpty()) return
             _audioQueue.value = queue + uniqueNew
             refreshQueueStateMetadata()
@@ -387,9 +502,27 @@ class PlaybackService : MediaSessionService() {
             return null
         }
 
+        private fun recordManualSkipSignalIfApplicable() {
+            val player = activePlayer ?: return
+            val queue = _audioQueue.value
+            val currentItem = queue.getOrNull(_currentQueueIndex.value) ?: return
+            if (_playbackState.value.isResolvingTrack) return
+            val posMs = player.currentPosition
+            val durMs = player.duration.takeIf { it > 0L }
+                ?: currentItem.durationSec?.takeIf { it > 0 }?.toLong()?.times(1000L)
+                ?: 0L
+            // Skip cepat (didengar 1.5–20 detik lalu di-skip) -> penalti sementara untuk artis tersebut di sesi radio
+            if (posMs in 1_500L..20_000L && (durMs == 0L || posMs < durMs * 0.35)) {
+                MusicRadioRepository.recordQuickSkip(currentItem.artist)
+            } else if (durMs >= 45_000L && posMs >= durMs * 0.75) {
+                MusicRadioRepository.recordFullPlay(currentItem.artist)
+            }
+        }
+
         fun skipToNext(context: Context): Boolean {
             val queue = _audioQueue.value
             if (queue.isEmpty()) return false
+            recordManualSkipSignalIfApplicable()
             val currentIdx = _currentQueueIndex.value
             val targetIdx = if (_repeatMode.value == AudioRepeatMode.SELECTED) {
                 val selectedNext = findNextSelectedQueueIndex(queue, currentIdx, _repeatTargetIds.value)
@@ -732,6 +865,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun stopPlayback(context: Context) {
+            activeRadioSession = null
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
             _repeatTargetIds.value = emptySet()
@@ -883,6 +1017,7 @@ class PlaybackService : MediaSessionService() {
 
         val initialMusicVolume = UserPreferencesRepository.getMusicVolumeSync(this)
         val initialMixMode = UserPreferencesRepository.isAudioMixModeEnabledSync(this)
+        AudioEffectsController.init(this)
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -895,6 +1030,7 @@ class PlaybackService : MediaSessionService() {
                 volume = initialMusicVolume
                 syncExoRepeatMode(this)
             }
+        AudioEffectsController.attachToAudioSession(player.audioSessionId)
 
         serviceScope.launch {
             UserPreferencesRepository.observeMusicVolume(this@PlaybackService).collect { vol ->
@@ -909,6 +1045,10 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(
             object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    AudioEffectsController.attachToAudioSession(audioSessionId)
+                }
+
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     isAudioActivelyPlaying = isPlaying
                     if (!isPlaying) {
@@ -920,6 +1060,16 @@ class PlaybackService : MediaSessionService() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     syncPlaybackState(player)
                     if (playbackState == Player.STATE_ENDED) {
+                        if (isInQueueMode()) {
+                            val finishedItem = _audioQueue.value.getOrNull(_currentQueueIndex.value)
+                            val durMs = player.duration.takeIf { it > 0L }
+                                ?: finishedItem?.durationSec?.takeIf { it > 0 }?.toLong()?.times(1000L)
+                                ?: 0L
+                            if (finishedItem != null && durMs >= 45_000L && finishedItem.artist.isNotBlank()) {
+                                MusicRadioRepository.recordFullPlay(finishedItem.artist)
+                                MusicRadioRepository.recordLikedSeed(finishedItem.displayTitle)
+                            }
+                        }
                         if (_repeatMode.value == AudioRepeatMode.ONE) {
                             val rem = _remainingRepeats.value
                             when {
@@ -1393,8 +1543,9 @@ class PlaybackService : MediaSessionService() {
         val sourceUrl = item.sourceUrl
         val isYouTube = sourceUrl.contains("youtube.com", ignoreCase = true) ||
             sourceUrl.contains("youtu.be", ignoreCase = true)
+        val isTikTok = PlatformDetector.detectPlatform(sourceUrl) == SupportedPlatform.TIKTOK
 
-        if (!isYouTube) {
+        if (!isYouTube && !isTikTok) {
             playResolvedUri(player, Uri.parse(sourceUrl), item, startPositionMs)
             return
         }
@@ -1405,8 +1556,17 @@ class PlaybackService : MediaSessionService() {
                 var urlResult: String? = null
                 for (attempt in 0..1) {
                     urlResult = try {
-                        val extracted = YouTubeScraper().extract(sourceUrl).getOrNull()
-                        extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
+                        if (isTikTok) {
+                            val scraper = TikTokScraper()
+                            val meta = scraper.extractAudioMetadata(sourceUrl).getOrNull()
+                            meta?.audioStreamUrl ?: run {
+                                val extracted = scraper.extract(sourceUrl).getOrNull()
+                                extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
+                            }
+                        } else {
+                            val extracted = YouTubeScraper().extract(sourceUrl).getOrNull()
+                            extracted?.audioUrl ?: extracted?.downloadUrls?.firstOrNull()
+                        }
                     } catch (_: Exception) {
                         null
                     }
@@ -1419,6 +1579,12 @@ class PlaybackService : MediaSessionService() {
                 return@launch
             }
             if (!resolvedStreamUrl.isNullOrBlank()) {
+                if (isTikTok) {
+                    perUrlHeaders[resolvedStreamUrl] = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                        "Referer" to "https://www.tiktok.com/",
+                    )
+                }
                 playResolvedUri(player, Uri.parse(resolvedStreamUrl), item, startPositionMs)
             } else {
                 // Lagu gagal di-resolve -> otomatis lanjut ke lagu berikutnya jika tersedia
@@ -1485,36 +1651,71 @@ class PlaybackService : MediaSessionService() {
         _playbackState.value = _playbackState.value.copy(isRefillingRadio = true)
         refillJob = serviceScope.launch {
             try {
-                val seedPool = queue.takeLast(minOf(3, queue.size))
+                val session = activeRadioSession
+                val recentQueueItems = queue.takeLast(minOf(4, queue.size))
+                val anchorSeeds = session?.anchorSeeds.orEmpty().take(1)
+                val recentSeeds = recentQueueItems
+                    .asReversed()
                     .map { it.displayTitle }
                     .filter { it.isNotBlank() }
-                if (seedPool.isEmpty()) return@launch
+                val seedPool = (anchorSeeds + recentSeeds).distinct().take(3)
 
-                val newTracks = withContext(Dispatchers.IO) {
+                val anchorVids = session?.anchorVideoIds.orEmpty().take(1)
+                val recentVids = recentQueueItems
+                    .asReversed()
+                    .mapNotNull { YouTubeScraper.extractVideoId(it.sourceUrl) }
+                val seedVideoIds = (anchorVids + recentVids).distinct().take(2)
+                if (seedPool.isEmpty() && seedVideoIds.isEmpty() && session?.continuationToken.isNullOrBlank()) {
+                    return@launch
+                }
+
+                val recentArtists = recentQueueItems.map { it.artist }.filter { it.isNotBlank() }
+                val currentMood = MusicRadioRepository.radioMood.value
+
+                val radioResult = withContext(Dispatchers.IO) {
                     try {
                         val excludeKeys = _audioQueue.value.map {
                             SmartRadioEngine.normalizeForDedupe(it.artist, it.title)
                         }.toSet()
+                        val excludeVideoIds = _audioQueue.value
+                            .mapNotNull { YouTubeScraper.extractVideoId(it.sourceUrl) }
+                            .toSet()
                         val repo = (applicationContext as? SuzuApplication)?.downloadRepository
                             ?: com.suzu.downloader.data.repository.DownloadRepository(
                                 AppDatabase.getInstance(applicationContext).downloadHistoryDao()
                             )
                         val history = repo.getAllHistoryList()
                         val disliked = MusicRadioRepository.dislikedArtists.value
-                        SmartRadioEngine().generateRadio(
+                        SmartRadioEngine().generateRadioWithSession(
                             rawSeeds = seedPool,
                             localHistory = history,
                             excludeTrackKeys = excludeKeys,
                             dislikedArtists = disliked,
-                            limit = 8,
+                            limit = 10,
                             resolveYouTubeLinks = true,
+                            seedVideoIds = seedVideoIds,
+                            excludeVideoIds = excludeVideoIds,
+                            mood = currentMood,
+                            continuationToken = session?.continuationToken,
+                            playlistId = session?.playlistId,
+                            visitorData = session?.visitorData,
+                            relatedBrowseId = session?.relatedBrowseId,
+                            initialRecentArtists = recentArtists,
                         )
                     } catch (_: Exception) {
-                        emptyList()
+                        com.suzu.downloader.data.model.RadioGenerationResult(emptyList())
                     }
                 }
-                if (_infiniteRadioEnabled.value && newTracks.isNotEmpty() && isInQueueMode()) {
-                    enqueueAll(this@PlaybackService, newTracks)
+                if (_infiniteRadioEnabled.value && radioResult.tracks.isNotEmpty() && isInQueueMode()) {
+                    activeRadioSession = RadioSessionContext(
+                        anchorSeeds = session?.anchorSeeds?.ifEmpty { seedPool } ?: seedPool,
+                        anchorVideoIds = session?.anchorVideoIds?.ifEmpty { seedVideoIds } ?: seedVideoIds,
+                        continuationToken = radioResult.continuationToken,
+                        playlistId = radioResult.playlistId ?: session?.playlistId,
+                        visitorData = radioResult.visitorData ?: session?.visitorData,
+                        relatedBrowseId = radioResult.relatedBrowseId ?: session?.relatedBrowseId,
+                    )
+                    enqueueAll(this@PlaybackService, radioResult.tracks)
                 }
             } finally {
                 _playbackState.value = _playbackState.value.copy(isRefillingRadio = false)
@@ -1572,6 +1773,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun stopAndClearPlayback() {
+        activeRadioSession = null
         resolveJob?.cancel()
         refillJob?.cancel()
         retryJob?.cancel()
@@ -1624,6 +1826,7 @@ class PlaybackService : MediaSessionService() {
         stopForegroundCompat(removeNotification = true)
         activeInstance = null
         activePlayer = null
+        AudioEffectsController.release()
         mediaSession?.run {
             player.release()
             release()
@@ -1752,6 +1955,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun seekToNext() {
             if (isInQueueMode()) {
+                recordManualSkipSignalIfApplicable()
                 advanceQueueOnEnded()
             } else {
                 super.seekToNext()
@@ -1760,6 +1964,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun seekToNextMediaItem() {
             if (isInQueueMode()) {
+                recordManualSkipSignalIfApplicable()
                 advanceQueueOnEnded()
             } else {
                 super.seekToNextMediaItem()
@@ -2056,12 +2261,12 @@ internal class SpectrumAnalyzer(
         const val BASS_BAND_COUNT = 6
         const val HOP_SIZE = 512
 
-        private const val ABS_NOISE_FLOOR_DB = -50f
+        private const val ABS_NOISE_FLOOR_DB = -58f
         private const val INITIAL_GLOBAL_PEAK_DB = -14f
-        private const val MIN_GLOBAL_PEAK_DB = -18f
-        private const val MAX_GLOBAL_PEAK_DB = 6f
-        private const val DYNAMIC_RANGE_DB = 26f
-        private const val CONTRAST_GAMMA = 1.70f
+        private const val MIN_GLOBAL_PEAK_DB = -22f
+        private const val MAX_GLOBAL_PEAK_DB = 8f
+        private const val DYNAMIC_RANGE_DB = 34f
+        private const val CONTRAST_GAMMA = 1.55f
         private const val GLOBAL_PEAK_DECAY_DB_PER_HOP = 0.025f
 
         // 24 pita logaritmik 48 Hz - 11.2 kHz (pemisahan presisi untuk kick, bass, snare, gitar, vokal, cymbal)
@@ -2074,15 +2279,15 @@ internal class SpectrumAnalyzer(
             6750f, 8000f, 9400f, 11200f,
         )
 
-        // Kalibrasi pink-noise tilt (~1.8 dB/oktaf) agar mid/high tetap proporsional
-        // terhadap bass di bawah satu referensi puncak global pada skala dB.
+        // Kalibrasi pink-noise tilt (~2.45 dB/oktaf) untuk kompensasi lebar bin konstan
+        // agar vokal, gitar distorsi, dan cymbal di sisi kanan tetap aktif seimbang dengan sub-bass.
         val BAND_GAINS = floatArrayOf(
-            1.00f, 1.04f, 1.08f, 1.12f,
-            1.18f, 1.26f, 1.36f, 1.48f,
-            1.62f, 1.78f, 1.95f, 2.14f,
-            2.35f, 2.58f, 2.84f, 3.12f,
-            3.42f, 3.74f, 4.06f, 4.36f,
-            4.62f, 4.85f, 5.04f, 5.20f,
+            1.00f, 1.05f, 1.12f, 1.22f,
+            1.35f, 1.52f, 1.72f, 1.96f,
+            2.24f, 2.56f, 2.92f, 3.32f,
+            3.78f, 4.28f, 4.84f, 5.44f,
+            6.08f, 6.72f, 7.34f, 7.90f,
+            8.38f, 8.76f, 9.02f, 9.20f,
         )
     }
 }

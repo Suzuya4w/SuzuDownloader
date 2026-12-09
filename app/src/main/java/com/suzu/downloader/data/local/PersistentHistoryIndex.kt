@@ -308,6 +308,110 @@ object PersistentHistoryIndex {
     }
 
     /**
+     * Memindahkan entri indeks persisten dari nama berkas lama ke nama baru agar
+     * tautan sumber dan thumbnail tetap terjaga pasca rename (baik in-app maupun eksternal).
+     */
+    @Synchronized
+    fun renameRecord(
+        oldFileName: String,
+        newFileName: String,
+        fallbackSourceUrl: String? = null,
+        fallbackPlatform: String = "Direct",
+        fallbackThumbnailUrl: String? = null,
+        context: Context? = null,
+    ) {
+        if (context != null && appContext == null) {
+            appContext = context.applicationContext
+        }
+        if (oldFileName.isBlank() || newFileName.isBlank()) return
+        val oldNorm = oldFileName.lowercase().trim()
+        val newNorm = newFileName.lowercase().trim()
+        if (oldNorm == newNorm) return
+
+        loadCacheIfNeeded()
+        val resolvedUrl = memoryCache[oldNorm]?.takeIf { it.isNotBlank() }
+            ?: fallbackSourceUrl?.takeIf { it.isNotBlank() }
+        val resolvedThumb = thumbnailCache[oldNorm]?.takeIf { it.isNotBlank() }
+            ?: fallbackThumbnailUrl?.takeIf { it.isNotBlank() }
+
+        if (resolvedUrl.isNullOrBlank() && resolvedThumb.isNullOrBlank()) return
+
+        memoryCache.remove(oldNorm)
+        thumbnailCache.remove(oldNorm)
+        if (!resolvedUrl.isNullOrBlank()) {
+            memoryCache[newNorm] = resolvedUrl
+        }
+        if (!resolvedThumb.isNullOrBlank()) {
+            thumbnailCache[newNorm] = resolvedThumb
+        }
+
+        val entry = JSONObject().apply {
+            if (!resolvedUrl.isNullOrBlank()) put("sourceUrl", resolvedUrl)
+            put("platform", fallbackPlatform)
+            if (!resolvedThumb.isNullOrBlank()) put("thumbnailUrl", resolvedThumb)
+            put("timestamp", System.currentTimeMillis())
+        }
+
+        val ctx = appContext
+        if (ctx != null) {
+            try {
+                val internalFile = getInternalIndexFile(ctx)
+                val internalJson = if (internalFile.exists() && internalFile.length() > 0L) {
+                    readJsonObjectSafe(internalFile.readText(Charsets.UTF_8))
+                } else {
+                    JSONObject()
+                }
+                val existingObj = internalJson.optJSONObject(oldNorm)
+                if (existingObj != null) {
+                    if (!entry.has("sourceUrl") && existingObj.has("sourceUrl")) {
+                        entry.put("sourceUrl", existingObj.optString("sourceUrl"))
+                    }
+                    if (!entry.has("thumbnailUrl") && existingObj.has("thumbnailUrl")) {
+                        entry.put("thumbnailUrl", existingObj.optString("thumbnailUrl"))
+                    }
+                    if (existingObj.optString("platform").isNotBlank()) {
+                        entry.put("platform", existingObj.optString("platform"))
+                    }
+                }
+                internalJson.remove(oldNorm)
+                internalJson.put(newNorm, entry)
+                val jsonText = internalJson.toString(2)
+
+                FileOutputStream(internalFile).use { fos ->
+                    OutputStreamWriter(fos, Charsets.UTF_8).use { writer ->
+                        writer.write(jsonText)
+                        writer.flush()
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    writeJsonToMediaStoreDownloads(ctx, jsonText)
+                } else {
+                    try {
+                        val legacyFile = getLegacyPublicFile()
+                        val legacyJson = if (legacyFile.exists() && legacyFile.canRead() && legacyFile.length() > 0L) {
+                            readJsonObjectSafe(legacyFile.readText(Charsets.UTF_8))
+                        } else {
+                            JSONObject()
+                        }
+                        legacyJson.remove(oldNorm)
+                        legacyJson.put(newNorm, entry)
+                        FileOutputStream(legacyFile).use { fos ->
+                            OutputStreamWriter(fos, Charsets.UTF_8).use { writer ->
+                                writer.write(legacyJson.toString(2))
+                                writer.flush()
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal memindahkan indeks persisten $oldFileName -> $newFileName: ${e.message}")
+            }
+        }
+    }
+
+    /**
      * Mencari tautan sumber asli dari nama berkas jika tidak tersimpan di database lokal.
      */
     @Synchronized

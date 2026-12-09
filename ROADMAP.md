@@ -289,6 +289,116 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
+### 🟢 FASE 12: Dynamic Island Player, Universal Sniffer, Video Resume & DSP Refinement (SELESAI ✅)
+
+- [x] **12.1. Dynamic Island Player & Custom Seekbar**
+  - [x] `DynamicIslandPlayerContainer` dengan 3 state (`IDLE_PILL`, `ACTIVE_PILL`, `EXPANDED`), morphing berbasis `graphicsLayer` (GPU-only), `MiniIslandEqualizer`, `IslandCollapseButton`, dan morph transisi pergantian tema pemutar di `MusicHubScreen`.
+  - [x] `DynamicIslandMiniPlayer` melayang di `HomeScreen` (termasuk fallback `StaticMiniPlayerBar`), toggle **Pemutar Dynamic Island** (`KEY_MUSIC_DYNAMIC_ISLAND_ENABLED`) di `SettingsScreen`, serta indikator pill Dynamic Island + rotasi CD berbasis `withFrameNanos` (mempertahankan sudut saat jeda) di `MediaViewerScreen` (`AudioPlayerSlide`).
+  - [x] `SleekMusicSeekBar` dengan kapsul gradien, ekspansi thumb taktil, glow halo, animasi shimmer saat resolving, angka tabular (`tnum`), dan dukungan `durationHintMs` pada `AudioPlaybackState` agar seekbar tidak menghilang ketika berpindah ke lagu berikutnya.
+
+- [x] **12.2. Tuning DSP Rock 1024-Sample, Anti-Live-Show Search & Undo Antrean**
+  - [x] Refaktor DSP ke `SpectrumAnalyzer` (`FFT_WINDOW = 1024`, `EMIT_INTERVAL_MS = 28L`), normalisasi peak adaptif 3-zona (*Low/Mid/High*), deteksi *positive spectral-flux* (`kickPunch` & `snarePunch`), dan `BAND_GAINS` seimbang, serta tuning decay visual `AudioSpectrumStrip` (`0.034f`, glow `raw > 0.16f`), diverifikasi via `SpectrumAnalyzerTest`.
+  - [x] Filter studio `isLiveShowOrEvent` (`LIVE_EVENT_KEYWORDS` & `LIVE_BADGE_REGEX`) di `SmartRadioEngine`, fungsi peringkat `MusicSearchClient.rankStudioResults`, fallback *official audio* bila hasil YTM < 2, perluasan pool `resolveStudioTrack` ke 12 kandidat, dan tombol **Refresh Studio** (`forceStudioBias = true`) di tab Pencarian (`SmartRadioEngineTest`).
+  - [x] Snapshot antrean `QueueUndoSnapshot` (`captureQueueSnapshot` / `restoreQueueSnapshot`) di `PlaybackService` untuk tombol **Urungkan (`Undo`)** via Snackbar pada aksi blokir artis atau hapus lagu di *Up Next*, disertai pemulihan kunci string & paritas lokalisasi (`values`, `values-in`, `values-id`) via `StringsLocalizationParityTest`.
+
+- [x] **12.3. Universal Cross-Tab Media Sniffer**
+  - [x] Deteksi sniffer universal lintas seluruh `BrowserTab` yang sedang terbuka di `BrowserActivity` (`otherTabsMedia + cachedSnifferItems`), dengan sinkronisasi aksi hapus satuan, bersihkan cache, update item, dan refresh lintas semua tab.
+  - [x] Penambahan `SnifferCacheRepository.clearExceptUrls` (diverifikasi di `SnifferCacheRepositoryTest`) agar pembersihan riwayat tidak menghapus stream aktif di tab lain.
+
+- [x] **12.4. Fitur Lanjutkan Menonton Video (*Resume Watching*)**
+  - [x] `VideoPlaybackPositionRepository` (`video_resume_positions.json`, TTL 30 hari, maks 40 entri) dengan normalisasi key stream tanpa query token (`pageUrl + fileName`) serta ambang otomatis (abaikan <8 detik; hapus otomatis saat >=92% atau <=15 detik tersisa), diverifikasi lewat `VideoPlaybackPositionRepositoryTest`.
+  - [x] Integrasi `VideoPlayerSlide` di `MediaViewerScreen` dengan penyimpanan periodik tiap 5 detik + event lifecycle (`ON_PAUSE`/`ON_STOP`/`onDispose`) dan preferensi **Ingat Posisi Video Terakhir** (`VideoResumeMode`: `ASK_PILL`, `AUTO_RESUME`, `OFF`) di `UserPreferencesRepository` & `SettingsScreen`.
+
+---
+
+### 🟢 FASE 13: Synced Lyrics, Split Audio Mixer, Hybrid Grouping, Direct Archive Streaming, Native YTM Radio & Hardening (SELESAI ✅)
+> **Tujuan:** Menyempurnakan sinkronisasi lirik & kualitas kurasi radio/pencarian musik, menambahkan pengelompokan hibrida + streaming `.zip`/`.rar` langsung di Sniffer & Daftar Streaming (dengan pengurutan blok folder utuh), serta menuntaskan bug gestur bottom sheet, overlay seek, dan pembaruan filter adblock.
+
+- [x] **13.1. Split Audio Mixer & Synced LRC Lyrics (`LRCLIB`)**
+  - [x] `AudioMixerBottomSheet` untuk kontrol volume terpisah antara **Musik** dan **Stream Video**, termasuk perbaikan tinggi & `contentWindowInsets` pada mode layar penuh.
+  - [x] `LyricsClient`, `LyricsModels`, dan `TrackLyricsPanel`: kompensasi latensi output (`PlaybackService.getCurrentOutputLatencyMs()`), perbaikan arah standar LRC `[offset:]`, skoring kandidat ketat + pemilih multi-versi, penyimpanan offset persisten per lagu (`lyrics_offsets_v1.json`), tombol kalibrasi `±0.2s`/`±1s`, tekan lama baris untuk *snap sync*, ekstraksi tag ID3 lokal di `MediaViewerScreen`, serta fallback judul varian/re-uploader (mis. `Nightcore - Phoenix` oleh `Nightcore Zodiac`), diverifikasi via `LrcParserAndLyricsTest`.
+
+- [x] **13.2. Pencarian Musik Sadar Lokal & Overhaul Native YouTube Music Radio**
+  - [x] `MusicSearchClient`: permintaan sadar lokal (`gl`/`hl`), penghapusan filter keras palsu pada kata *"live"*, prioritas ranking kreator/artis asli atas kanal *re-uploader*, serta `fetchYouTubeMusicRadio` berbasis playlist native `RDAMVM`/`RD` + fallback `compactVideoRenderer`.
+  - [x] `SmartRadioEngine`: pencocokan seed Deezer ketat (`selectMatchingDeezerSeed`), jalur cepat `watchUrl` langsung untuk trek YouTube, dan penerusan `seedVideoIds`/`excludeVideoIds` dari `MusicHubScreen` & `PlaybackService`, diverifikasi via perluasan `SmartRadioEngineTest`.
+
+- [x] **13.3. Media Sniffer Hybrid Grouping, Instant Stream Playlist & Direct `.zip`/`.rar` Streaming**
+  - [x] `SnifferMediaGrouper`, `SnifferGroupComponents`, & `SnifferBottomSheet`: pengelompokan hibrida (*Per Seri*, *Per Halaman*, *Daftar* + grup kustom via *drag-and-drop* / Drop Zone Bar / Rename / Merge / Reset / Batch Group), header 2 baris agar judul panjang tidak terjepit tombol, serta pemutaran *Instant Stream Playlist* (`MediaViewerActivity.startOnlineStreamPlaylist` & `LocalPlaylistStore`, diverifikasi via `LocalPlaylistStoreTest`) tanpa mengotori antrian.
+  - [x] `StreamUrlResolver.resolveSniffedArchiveItem(...)` & tombol **`▶ Putar Isi Arsip`** + **`+ Antrian`** langsung pada kartu `.zip`/`.rar` di `SnifferBottomSheet` dengan penerusan header/cookie WebView dan pemberian nama grup otomatis (`cleanArchiveGroupTitle`).
+
+- [x] **13.4. Daftar Streaming (*Watch Queue*) Bergrup & Pengurutan Blok Folder Utuh**
+  - [x] `WatchQueueBottomSheet`, `StreamPlaylistRepository` (`removeItems`, `updateCustomGroups`), & `UserPreferencesRepository` (`isWatchQueueGroupedSync`): toggle persisten **Per Seri** (default) vs **Daftar**, mode `preserveGroupOrder = true` agar seri 1 episode bisa disisipkan di antara folder anime multi-episode, tombol **`▲`/`▼`** di header grup (`SnifferMediaGrouper.reorderGroupBlocks`) untuk menggeser blok folder utuh sekaligus menyinkronkan urutan `Putar Semua`, *smart initial collapse*, *drag-to-group*, dan aksi per grup (*Putar*, *Ganti Nama*, *Gabung*, *Reset*, *Unduh*, *Hapus Grup*), diverifikasi via `SnifferMediaGrouperTest` & `StringsLocalizationParityTest`.
+
+- [x] **13.5. Hardening Gestur Bottom Sheet, Double-Tap Seek Overlay & Adblock Paralel**
+  - [x] `BottomSheetNestedScroll`: menghentikan konsumsi `NestedScrollSource.SideEffect` dan melacak `sheetDraggedDownInGesture` untuk menghilangkan bug `ModalBottomSheet` macet melayang di tengah layar (diverifikasi via `BottomSheetNestedScrollTest`), plus perbaikan `contentWindowInsets` modal di `MediaViewerScreen` & `AudioMixerBottomSheet`.
+  - [x] `MediaViewerScreen`: perbaikan race condition overlay double-tap `+10s`/`-10s` & HUD kecerahan/volume dengan counter monotonik `seq`, akumulasi `seekByDelta`, dan deteksi lengkap seluruh 7 modal + mode PiP untuk auto-hide kontrol.
+  - [x] `BraveAdblockManager`, `SuzuApplication`, & `SettingsViewModel`: pengunduhan paralel filter adblock (`async`/`awaitAll`), pemicu auto-update background saat *fresh install* atau cache > 3 hari, dan pembaruan reaktif `observeLastAdblockUpdateTimestamp`.
+
+---
+
+### 🟢 FASE 14: Evolusi Smart Radio & Music Hub (Artis/Album/TikTok/Playlist/Stats), Subtitle Bergaya Anime & Hardening RAR Rolling Stream (SELESAI ✅)
+> **Tujuan:** Meningkatkan kualitas kurasi Smart Radio agar setara YouTube Music native (*continuation*, mood tuner, tab *Related*, sinyal sesi, & deduplikasi label), memperkaya eksplorasi Hub Musik (Artis, Album, TikTok, Liked Songs, Playlist CRUD, Share, Stats for Nerds), mempercantik tampilan subtitle video, serta menuntaskan bug `ARCHIVE_ERROR` dan *cache-thrashing* saat streaming arsip RAR multi-episode.
+
+- [x] **14.1. Overhaul Native YTM Radio (`continuationToken`, Mood Tuner, Sinyal Sesi & Deduplikasi Label)**
+  - [x] `MusicSearchClient`: perbaikan parsing `playlistPanelVideoWrapperRenderer` (`collectPrimaryPlaylistPanelRenderers` melewati `counterpart`/`counterpartRenderer`), `fetchYouTubeMusicRadioPage` (`YtMusicRadioPage` dengan `continuationToken`, `visitorData`, `relatedBrowseId` `MPTRt_...`, `RadioMood.tunerSettingValue`, & otentikasi opsional cookie YouTube `SAPISIDHASH`), serta `fetchYouTubeMusicRelated`.
+  - [x] `SmartRadioEngine` & `PlaybackService`: `generateRadioWithSession`, `RadioSessionContext` (refill berbasis *continuation*, kontinuitas `initialRecentArtists`, boost `likedSeeds`/`likedSongs`, penalti quick-skip 1.5–20s & bonus full-play ≥ 45s), deduplikasi `enqueueAll` (URL/`videoId`/`normalizeForDedupe`), serta normalisasi sadar label rekaman (`isLikelyRecordLabel`, `cleanLabelArtistAndTitle`, `primaryArtistKey`, `normalizeForDedupe`).
+  - [x] `MusicHubScreen` & `MusicRadioRepository`: persistensi `radioMood` dan chip **Radio Mood Tuner** (`Normal`, `Familiar`, `Discover`, `Popular`, `Deep Cuts`) di *Up Next*.
+
+- [x] **14.2. Eksplorasi Artis & Album, Multi-Artis Kolaborasi & Audio TikTok**
+  - [x] `MusicSearchClient` & `MusicHubScreen`: mode pencarian `Artis` (`MusicSearchMode.ARTISTS`, `searchArtists`), kartu artis inline di hasil *YT Music (Studio)* (`selectInlineArtistsForSongQuery`), halaman **Profil Artis** (`fetchArtistProfile` + ekspansi `VL...` top songs hingga 25 lagu, *Albums & Singles*, *Similar Artists* dengan navigasi stack `BackHandler`), halaman **Detail Album** (`fetchAlbumDetail`, `searchAlbums`), serta dukungan tautan multi-artis (`MusicArtistLink` / `resolvedArtistLinks()`) dan `albumBrowseId` di menu `⋮`.
+  - [x] `TikTokScraper`, `SmartRadioEngine`, `PlaybackService`, & `MusicHubScreen`: `extractAudioMetadata` (`data.music_info` & `/music/<slug>-<id>` ➔ `buildFullTrackQuery`), parser bulk campur URL/koma/teks share TikTok tanpa memutus `_` pada URL (`extractSupportedMediaUrl`), pemutaran TikTok *lazy-resolve* dengan header `Referer: https://www.tiktok.com/`, opsi **"Tambah Antrean"** di dialog Bulk, dan aksi **"Cari versi full di YT Music"** (diverifikasi via `TikTokScraperTest` & `SmartRadioEngineTest`).
+
+- [x] **14.3. Liked Songs, Manajemen Playlist Penuh, Menu `⋮` *Up Next*, Share & Stats for Nerds**
+  - [x] `MusicRadioRepository` & `MusicHubScreen`: persistensi `likedSongs`, kartu & detail **Lagu Disukai**, dialog **Simpan ke Playlist** (pilih playlist / buat baru), halaman detail playlist tersimpan (`SavedCollectionDetailSection`) dengan aksi *Ganti Nama* & *Hapus Lagu*, menu `⋮` lengkap + tombol ❤️ pada `UpNextQueueRow`, Android Share Sheet (**Bagikan**), dan dialog **Stats for Nerds (`Info Audio`)** live-updating (`PlaybackService.getActiveAudioStats()`) beserta tombol salin.
+
+- [x] **14.4. Hardening RAR Rolling Stream (Grace Period 3 Menit, Anti Preload Thrashing & Validasi HTTP 206)**
+  - [x] `RarRollingStreamSession`: penambahan `validateRangeHttpResponse` (menolak `Content-Type: text/html` dan respons non-`206` / `Content-Range` tidak sesuai saat `startPos > 0` agar byte 0 tidak memicu `ARCHIVE_ERROR` di `libarchive`) serta `isCompleted()` dan pelaporan `lastUpstreamError` yang jelas (diverifikasi via `RemoteRarReaderTest`).
+  - [x] `LocalZipStreamServer` & `MediaViewerScreen`: pelacakan token aktif (`extractTokenFromLocalUri`, `setActivePlaybackToken`), blokir preload ExoPlayer untuk episode RAR non-aktif (HTTP `503`) saat episode aktif masih buffering, retensi LRU maks 2 sesi (`MAX_RETAINED_ROLLING_SESSIONS = 2`), **grace period 3 menit** (`scheduleDeferredRollingCleanup` / `cancelDeferredRollingCleanup`) saat pemutar ditutup, dan pencocokan status `rollingProgress` berbasis token aktif.
+
+- [x] **14.5. Subtitle Bergaya Player Anime & Pemilih Tampilan Subtitle Live**
+  - [x] `UserPreferencesRepository` & `MediaViewerScreen`: penambahan `SubtitleStylePreset` (`OUTLINE` default, `DROP_SHADOW`, `SEMI_TRANSPARENT`, `BLACK_BOX`), `SubtitleSizePreset` (`SMALL`, `MEDIUM`, `LARGE`, `EXTRA_LARGE`), `applyPlayerSubtitleAppearance` (default latar transparan + outline hitam `EDGE_TYPE_OUTLINE`), dan pemilih **Tampilan Subtitle** secara *live* di bottom sheet *Audio & Subtitle*, disertai sinkronisasi lokalisasi `values`/`values-id`/`values-in` (lolos `StringsLocalizationParityTest`).
+
+---
+
+### 🟢 FASE 15: PC/Laptop RAR Relay v2, Progressive MKV Seeking, Crash-Safe ASS Subtitle & Strategi Maraton/Fast-Pull (SELESAI ✅)
+> **Tujuan:** Mempercepat & menstabilkan streaming arsip RAR terkompresi via PC Companion Relay (anti-putus di tengah jalan), memungkinkan skip maju/mundur progresif sebelum buffering 100% tanpa reset ke `00:00`, mengatasi crash subtitle ASS fansub di Media3 1.5.1, serta menghadirkan pilihan strategi cache (*On-the-Fly*, *Maraton Pintar*, *PC Fast-Pull*) + simpan permanen 1-klik.
+
+- [x] **15.1. Hardening PC Companion RAR Relay (`suzu-rar-relay/relay.py`, `RarRelayClient`, `DualNetworkDataSourceFactory`)**
+  - [x] `relay.py`: pelacakan `active_streams` (`begin_stream`/`end_stream`) agar `cleanup_idle_loop()` tidak pernah menghapus sesi yang masih streaming, kenaikan `IDLE_SESSION_TTL_SEC = 1800` (30 menit idle), pembaruan `sess.touch()` di dalam loop transfer + flush berkala 256 KB, serta opsi soket `TCP_NODELAY` & `SO_KEEPALIVE`.
+  - [x] `RarRelayClient` & `SuzuApplication`: *pre-warm* auto-discovery saat startup, UDP broadcast 2-burst (~850 ms) + fallback TCP `/health` ke `lastKnownRelay`, *heartbeat* 45 dtk pasca-100%, *auto-reconnect/resume* hingga 10× pada `streamSlice()` + pemulihan HTTP `404` & cek ulang IP LAN, serta isolasi penuh `localProxyClient` (`Proxy.NO_PROXY`) di `DualNetworkDataSourceFactory`.
+  - [x] `MediaViewerScreen`: auto-recovery diam-diam hingga 2× untuk error IO lokal sementara, perbaikan `Content-Length` (`uncompressedSize`) dan sinkronisasi `sessionCreateLock` + `lastProgressByToken` di `LocalZipStreamServer`.
+
+- [x] **15.2. Progressive MKV Cluster Seeking & Crash-Safe ASS Subtitle Parser**
+  - [x] `MkvProgressiveClusterIndex`, `MkvClusterScanner` (`relay.py`), & `ProgressiveMkvExtractor`: pemindaian EBML struktural (`Segment` ➔ `Info/TimecodeScale` ➔ `Cluster/Timecode`, melewati `Attachments`/font) secara inkremental di HP maupun PC Relay (`?fromCluster=N`) untuk menyediakan `ProgressiveClusterSeekMap` aktif sejak awal video; pengaman `safeSeekTo()` di `MediaViewerScreen` menampilkan batas `"Skip s/d MM:SS"` dan tidak pernah memanggil `seekTo()` pada stream `Unseekable` (mencegah reset ke `00:00`).
+  - [x] `SafeSubtitleParserFactory`: membungkus `DefaultSubtitleParserFactory` (baik streaming maupun lokal) untuk menangkap `IllegalStateException` dari bug Media3 1.5.1 `SsaParser` pada paket subtitle ASS fansub tanpa `BlockDuration` (diverifikasi via `SafeSubtitleParserFactoryTest` & `MkvProgressiveClusterIndexTest`).
+
+- [x] **15.3. Opsi Strategi Cache & Maraton RAR + Simpan Episode 1-Klik**
+  - [x] `UserPreferencesRepository` & `SettingsScreen`: penambahan pilihan `RarStreamStrategy` (**On-the-Fly**, **Maraton Pintar**, **PC Fast-Pull ke Cache HP**) lengkap dengan lokalisasi `values`/`values-id`/`values-in` (lolos `StringsLocalizationParityTest`).
+  - [x] `PcRelayRollingSession` (`localMirrorCacheDir`), `LocalZipStreamServer`, & `MediaViewerScreen`: *PC Fast-Pull* menyalin hasil ekstraksi PC ke cache lokal HP secepat Wi-Fi LAN sehingga kebal Wi-Fi putus/PC mati (diverifikasi via `RarRelayClientTest`), **Maraton Pintar** dengan jendela 3 episode + `triggerMarathonPreload()` + prioritas dinamis pembatalan preload saat pindah/mundur episode, serta tombol **Simpan Episode ke Penyimpanan** di menu `⋮` pemutar (`saveRollingEpisodeToStorage`).
+
+---
+
+### 🟢 FASE 16: Animasi Keluar Spotlight, Drag-and-Drop Playlist Tersimpan, Penyeragaman Tautan & Manajemen Rename File (SELESAI ✅)
+> **Tujuan:** Memperhalus transisi penutupan `SpotlightFocusOverlay` di Smart Music & Radio, menghadirkan pengurutan *drag-and-drop* pada daftar playlist tersimpan beserta isi lagunya, menyeragamkan perilaku *Buka Tautan* antara Beranda dan Player, serta menambahkan fitur Ubah Nama File in-app + sinkronisasi otomatis rename eksternal tanpa kehilangan tautan sumber.
+
+- [x] **16.1. Animasi Masuk & Keluar Spotlight Cover Music (`MusicHubScreen`)**
+  - [x] Memindahkan `AnimatedVisibility` ke level luar `SpotlightFocusOverlay` dengan `fadeIn`/`fadeOut` pada backdrop gelap dan `animateEnterExit(scaleIn / scaleOut)` pada kartu fokus agar animasi keluar berjalan mulus saat tap area luar, tombol Back (`BackHandler`), maupun saat playback berhenti.
+  - [x] Menyimpan snapshot state playback terakhir (`lastSpotlightState`) agar kartu tidak berkedip kosong selama animasi keluar dan otomatis mereset `showSpotlightFocus` ketika playback nonaktif.
+
+- [x] **16.2. Drag-and-Drop Daftar Playlist Tersimpan, Isi Playlist & Lagu Disukai (`MusicRadioRepository`, `MusicHubScreen`)**
+  - [x] Menambahkan `moveSavedPlaylist`, `moveTrackInPlaylist`, `moveLikedSong`, dan `persistChanges` pada `MusicRadioRepository` (update in-memory instan selama *drag* dan tulis ke `suzu_music_radio.json` saat *drag* selesai).
+  - [x] Menambahkan `SectionDragReorderState` (handle `≡` + *long-press*, *haptic feedback*, *edge auto-scroll* terbatas dalam seksi, efek angkat + dimming, dan *spring settling*) pada daftar Playlist Tersimpan maupun `SavedCollectionDetailSection` (Playlist & Lagu Disukai).
+
+- [x] **16.3. Penyeragaman Buka Tautan Info File di Beranda & Player (`MediaViewerHelper`, `MediaViewerScreen`, `MainActivity`, `MediaViewerActivity`)**
+  - [x] Menambahkan `MediaViewerHelper.openExternalUrl` (`Intent.ACTION_VIEW` + flag `onNavigatingAway` anti auto-PiP) untuk `FileInfoBottomSheet` pada media lokal/unduhan di dalam Player agar konsisten membuka aplikasi native (Facebook, YouTube, TikTok, dll.) seperti di Beranda & Spotlight, sementara mode streaming online (`isStreaming == true`) tetap membuka di in-app `BrowserActivity`.
+
+- [x] **16.4. Fitur Ubah Nama File In-App & Sinkronisasi Otomatis Rename Eksternal (`MediaStoreManager`, `VaultManager`, `PersistentHistoryIndex`, `SafHistoryHelper`, `HomeViewModel`, `FileInfoBottomSheet`)**
+  - [x] Menambahkan `MediaStoreManager.sanitizeRenamedFileName`, `queryDisplayName`, dan `renamePhysicalMedia` (mendukung MediaStore Android 8–15+ termasuk alur izin `MediaStore.createWriteRequest`/`RecoverableSecurityException`, SAF `DocumentsContract.renameDocument`, dan `file://`) serta `VaultManager.renameVaultFile` (termasuk pemindahan thumbnail brankas).
+  - [x] Menambahkan `PersistentHistoryIndex.renameRecord` dan `SafHistoryHelper.renameSafDownloadHistory`, serta sinkronisasi otomatis rename *in-place* eksternal (Galeri/File Manager) di `HomeViewModel.performHistorySyncPass` agar `fileName` dan tautan sumber selalu sinkron.
+  - [x] Menambahkan `RenameFileDialog` (ekstensi terkunci sebagai *suffix*) dan akses aksi **Ubah Nama** di menu `⋮` (`DownloadHistoryCard`, `DownloadHistoryListItem`), `SpotlightHistoryItemDialog`, Brankas Pribadi, dan `FileInfoBottomSheet` (Beranda & Player dengan `MainActivity.updateViewerSlideAfterRename`), lengkap dengan lokalisasi `values`/`values-id`/`values-in`.
+
+---
+
 ## 📌 Aturan Pengerjaan Lanjutan
 1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
 2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.

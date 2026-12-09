@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +73,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,20 +93,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -116,11 +126,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.suzu.downloader.R
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.SnifferGroupMode
+import com.suzu.downloader.sniffer.SnifferMediaGroup
+import com.suzu.downloader.sniffer.SnifferMediaGrouper
 import com.suzu.downloader.sniffer.StreamUrlResolver
+import com.suzu.downloader.ui.browser.AssignSnifferGroupDialog
 import com.suzu.downloader.ui.browser.BrowserActivity
+import com.suzu.downloader.ui.browser.MergeSnifferGroupDialog
+import com.suzu.downloader.ui.browser.RenameSnifferGroupDialog
+import com.suzu.downloader.ui.browser.SnifferDropAction
+import com.suzu.downloader.ui.browser.SnifferDropTargetEntry
+import com.suzu.downloader.ui.browser.SnifferFloatingDragGhost
+import com.suzu.downloader.ui.browser.SnifferGroupDropZoneBar
+import com.suzu.downloader.ui.browser.SnifferGroupHeaderRow
 import com.suzu.downloader.ui.viewer.MediaViewerActivity
 import kotlinx.coroutines.launch
 
@@ -140,6 +162,183 @@ fun WatchQueueBottomSheet(
     var isResolving by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showTipBanner by remember { mutableStateOf(true) }
+
+    // Mode tampilan Daftar Streaming (Per Seri vs Daftar) + state grouping interaktif
+    var isGroupedView by remember {
+        mutableStateOf(UserPreferencesRepository.isWatchQueueGroupedSync(context))
+    }
+    var collapsedGroupKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hasInitializedCollapse by remember { mutableStateOf(false) }
+
+    // Dialog & Drag-to-Group state
+    var assignGroupTargets by remember { mutableStateOf<Pair<List<SniffedMediaItem>, Boolean>?>(null) }
+    var renamingGroupTarget by remember { mutableStateOf<SnifferMediaGroup?>(null) }
+    var mergingGroupTarget by remember { mutableStateOf<SnifferMediaGroup?>(null) }
+    var draggingGroupItem by remember { mutableStateOf<SniffedMediaItem?>(null) }
+    var draggingSourceGroupKey by remember { mutableStateOf<String?>(null) }
+    var dragPointerInRoot by remember { mutableStateOf(Offset.Zero) }
+    var sheetRootInRoot by remember { mutableStateOf(Offset.Zero) }
+    var hoveredDropTarget by remember { mutableStateOf<SnifferDropTargetEntry?>(null) }
+    val dropTargetsMap = remember { mutableStateMapOf<String, SnifferDropTargetEntry>() }
+    val haptic = LocalHapticFeedback.current
+
+    val otherGroupLabel = stringResource(R.string.sniffer_group_other)
+    val queueGroups = remember(queuedItems, otherGroupLabel) {
+        SnifferMediaGrouper.groupItems(
+            items = queuedItems,
+            mode = SnifferGroupMode.SERIES,
+            otherGroupLabel = otherGroupLabel,
+            naturalSortEpisodes = false,
+            preserveGroupOrder = true,
+        )
+    }
+    val availableGroupTitles = remember(queueGroups) {
+        queueGroups
+            .filter { !it.isFallbackOther }
+            .map { it.title }
+            .distinctBy { SnifferMediaGrouper.normalizeGroupKey(it) }
+    }
+    val itemGlobalIndexMap = remember(queuedItems) {
+        queuedItems.mapIndexed { idx, item -> item.id to idx }.toMap()
+    }
+
+    // Smart initial collapse: jika antrian panjang (> 8) & punya beberapa grup, lipat folder besar
+    // agar user langsung melihat seluruh urutan seri (misal Konosuba -> Sakurasou -> Nisekoi).
+    LaunchedEffect(isGroupedView, queueGroups.size, queuedItems.size) {
+        if (!hasInitializedCollapse && isGroupedView && queuedItems.size > 8 && queueGroups.size > 1) {
+            val largeGroupKeys = queueGroups.filter { it.items.size >= 3 }.map { it.key }.toSet()
+            if (largeGroupKeys.isNotEmpty()) {
+                collapsedGroupKeys = largeGroupKeys
+            }
+            hasInitializedCollapse = true
+        }
+    }
+
+    fun applyQueueGroupChange(
+        targets: List<SniffedMediaItem>,
+        newGroupName: String?,
+        preserveInPlace: Boolean = false,
+        toastMessage: String? = null,
+    ) {
+        if (targets.isEmpty()) return
+        val cleanGroup = newGroupName?.trim()?.takeIf { it.isNotEmpty() }
+        val targetIds = targets.map { it.id }.toSet()
+
+        if (preserveInPlace && cleanGroup != null) {
+            StreamPlaylistRepository.updateCustomGroups(targetIds.associateWith { cleanGroup })
+        } else if (cleanGroup != null) {
+            val targetNormKey = SnifferMediaGrouper.normalizeGroupKey(cleanGroup)
+            val sourceGroupIndex = queueGroups.indexOfFirst { grp -> grp.items.any { it.id in targetIds } }
+            val movedItems = queuedItems
+                .filter { it.id in targetIds }
+                .map { it.copy(customGroup = cleanGroup) }
+            val hadTargetGroup = queueGroups.any { grp ->
+                !grp.isFallbackOther && SnifferMediaGrouper.normalizeGroupKey(grp.title) == targetNormKey
+            }
+            val reordered = buildList {
+                queueGroups.forEachIndexed { grpIdx, grp ->
+                    val remaining = grp.items.filter { it.id !in targetIds }
+                    val isTargetGroup = !grp.isFallbackOther &&
+                        SnifferMediaGrouper.normalizeGroupKey(grp.title) == targetNormKey
+                    addAll(remaining)
+                    if (isTargetGroup) {
+                        addAll(movedItems)
+                    } else if (!hadTargetGroup && grpIdx == sourceGroupIndex) {
+                        addAll(movedItems)
+                    }
+                }
+                if (!hadTargetGroup && sourceGroupIndex !in queueGroups.indices) {
+                    addAll(movedItems)
+                }
+            }
+            StreamPlaylistRepository.setPlaylist(reordered)
+        } else {
+            val updatedList = queuedItems.map { item ->
+                if (item.id in targetIds) item.copy(customGroup = null) else item
+            }
+            val regrouped = SnifferMediaGrouper.groupItems(
+                items = updatedList,
+                mode = SnifferGroupMode.SERIES,
+                otherGroupLabel = otherGroupLabel,
+                naturalSortEpisodes = false,
+                preserveGroupOrder = true,
+            )
+            StreamPlaylistRepository.setPlaylist(regrouped.flatMap { it.items })
+        }
+
+        if (!toastMessage.isNullOrBlank()) {
+            Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun resolveHoveredDropTarget(pointerInRoot: Offset): SnifferDropTargetEntry? {
+        return dropTargetsMap.values
+            .filter { entry ->
+                val expanded = entry.boundsInRoot.inflate(14f)
+                expanded.contains(pointerInRoot)
+            }
+            .maxByOrNull { it.priority }
+    }
+
+    fun finishGroupDrag(commitDrop: Boolean) {
+        val dragged = draggingGroupItem
+        val target = hoveredDropTarget
+        draggingGroupItem = null
+        draggingSourceGroupKey = null
+        hoveredDropTarget = null
+        if (!commitDrop || dragged == null || target == null) return
+
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        when (val action = target.action) {
+            is SnifferDropAction.AssignGroup -> {
+                applyQueueGroupChange(
+                    targets = listOf(dragged),
+                    newGroupName = action.groupTitle,
+                    toastMessage = context.getString(R.string.sniffer_group_moved_snackbar, action.groupTitle),
+                )
+            }
+            SnifferDropAction.CreateNewGroup -> {
+                assignGroupTargets = listOf(dragged) to true
+            }
+            SnifferDropAction.ResetToAuto -> {
+                applyQueueGroupChange(
+                    targets = listOf(dragged),
+                    newGroupName = null,
+                    toastMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                )
+            }
+        }
+    }
+
+    fun enqueueDownloadItems(itemsToDownload: List<SniffedMediaItem>) {
+        if (itemsToDownload.isEmpty()) return
+        coroutineScope.launch {
+            var successCount = 0
+            itemsToDownload.forEach { target ->
+                try {
+                    QueueOrchestrator.enqueue(
+                        context = context,
+                        url = target.pageUrl.ifBlank { target.url },
+                        isAudioOnly = !target.isVideo,
+                        customTitle = target.title,
+                        directMediaUrl = target.url,
+                        thumbnailUri = target.thumbnailUri,
+                        preferredQuality = target.quality,
+                        headersJson = target.headersJson,
+                    )
+                    successCount++
+                } catch (_: Exception) {
+                }
+            }
+            if (successCount > 0) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.sniffer_download_enqueued),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     fun addUrlToQueue() {
         val raw = inputUrlText.trim()
@@ -224,11 +423,80 @@ fun WatchQueueBottomSheet(
         )
     }
 
+    // Dialog Pindah / Buat Grup Kustom untuk Item Antrian
+    assignGroupTargets?.let { (targets, focusNewOnly) ->
+        AssignSnifferGroupDialog(
+            targetCount = targets.size,
+            existingGroups = availableGroupTitles,
+            hasCustomAssigned = targets.any { !it.customGroup.isNullOrBlank() },
+            focusNewGroupOnly = focusNewOnly,
+            onSelectGroup = { groupName ->
+                applyQueueGroupChange(
+                    targets = targets,
+                    newGroupName = groupName,
+                    toastMessage = context.getString(R.string.sniffer_group_moved_snackbar, groupName),
+                )
+                assignGroupTargets = null
+            },
+            onResetToAuto = {
+                applyQueueGroupChange(
+                    targets = targets,
+                    newGroupName = null,
+                    toastMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                )
+                assignGroupTargets = null
+            },
+            onDismiss = { assignGroupTargets = null },
+        )
+    }
+
+    // Dialog Ganti Nama Grup Antrian (posisi grup tetap di tempatnya)
+    renamingGroupTarget?.let { group ->
+        RenameSnifferGroupDialog(
+            initialGroupName = group.title,
+            onConfirm = { newName ->
+                applyQueueGroupChange(
+                    targets = group.items,
+                    newGroupName = newName,
+                    preserveInPlace = true,
+                    toastMessage = context.getString(R.string.sniffer_group_moved_snackbar, newName),
+                )
+                renamingGroupTarget = null
+            },
+            onDismiss = { renamingGroupTarget = null },
+        )
+    }
+
+    // Dialog Gabungkan Grup Antrian ke Grup Lain
+    mergingGroupTarget?.let { sourceGroup ->
+        val otherTargets = availableGroupTitles.filter {
+            SnifferMediaGrouper.normalizeGroupKey(it) != SnifferMediaGrouper.normalizeGroupKey(sourceGroup.title)
+        }
+        MergeSnifferGroupDialog(
+            sourceGroupTitle = sourceGroup.title,
+            targetGroupTitles = otherTargets,
+            onConfirmMerge = { targetTitle ->
+                applyQueueGroupChange(
+                    targets = sourceGroup.items,
+                    newGroupName = targetTitle,
+                    toastMessage = context.getString(R.string.sniffer_group_merged_snackbar, targetTitle),
+                )
+                mergingGroupTarget = null
+            },
+            onDismiss = { mergingGroupTarget = null },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords -> sheetRootInRoot = coords.positionInRoot() },
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -511,7 +779,93 @@ fun WatchQueueBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Mode Toggle Bar (Per Seri vs Daftar) + Drop Zone Bar saat dragging ke grup
+            if (queuedItems.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = isGroupedView,
+                        onClick = {
+                            if (!isGroupedView) {
+                                isGroupedView = true
+                                UserPreferencesRepository.saveWatchQueueGroupedSync(context, true)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.VideoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.sniffer_group_mode_series),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isGroupedView) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                            )
+                        },
+                    )
+
+                    FilterChip(
+                        selected = !isGroupedView,
+                        onClick = {
+                            if (isGroupedView) {
+                                isGroupedView = false
+                                draggingGroupItem = null
+                                draggingSourceGroupKey = null
+                                hoveredDropTarget = null
+                                UserPreferencesRepository.saveWatchQueueGroupedSync(context, false)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.sniffer_group_mode_flat),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (!isGroupedView) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                if (isGroupedView) {
+                    SnifferGroupDropZoneBar(
+                        visible = draggingGroupItem != null,
+                        draggedItem = draggingGroupItem,
+                        sourceGroupKey = draggingSourceGroupKey,
+                        availableGroupTitles = availableGroupTitles,
+                        hoveredTargetKey = hoveredDropTarget?.key,
+                        onRegisterDropTarget = { key, entry -> dropTargetsMap[key] = entry },
+                        onUnregisterDropTarget = { key -> dropTargetsMap.remove(key) },
+                    )
+                    if (draggingGroupItem == null && queueGroups.size > 1) {
+                        Text(
+                            text = stringResource(R.string.watch_queue_group_mode_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
             // Body: Empty State vs Playlist Items
             if (queuedItems.isEmpty()) {
@@ -547,258 +901,156 @@ fun WatchQueueBottomSheet(
                 var draggedItemKey by remember { mutableStateOf<String?>(null) }
                 var draggingOffsetY by remember { mutableFloatStateOf(0f) }
                 var deletingIds by remember { mutableStateOf(setOf<String>()) }
-                val canReorder = queuedItems.size > 1
-                val haptic = LocalHapticFeedback.current
+                val effectiveGrouped = isGroupedView && queuedItems.size > 1
+                val canFlatReorder = !effectiveGrouped && queuedItems.size > 1
 
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = draggedItemKey == null,
+                    userScrollEnabled = draggedItemKey == null && draggingGroupItem == null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .preventSheetBounceOnScroll { listState.canScrollBackward },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(
-                        items = queuedItems,
-                        key = { _, item -> item.id },
-                    ) { index, item ->
-                        val isDragging = draggedItemKey == item.id
-                        val isDeleting = item.id in deletingIds
-
-                        fun handleVerticalDragStep(dragAmount: Float) {
-                            draggingOffsetY += dragAmount
-                            val visibleItems = listState.layoutInfo.visibleItemsInfo
-                            val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
-                            val currentIdx = currentInfo.index
-                            val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
-
-                            val targetInfo = if (draggingOffsetY > 0f) {
-                                visibleItems.firstOrNull { info ->
-                                    info.index == currentIdx + 1 &&
-                                        draggedCenterY > info.offset + info.size / 2f
-                                }
-                            } else if (draggingOffsetY < 0f) {
-                                visibleItems.firstOrNull { info ->
-                                    info.index == currentIdx - 1 &&
-                                        draggedCenterY < info.offset + info.size / 2f
-                                }
-                            } else null
-
-                            if (targetInfo != null) {
-                                val targetIdx = targetInfo.index
-                                val stepDelta = if (targetIdx > currentIdx) {
-                                    (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
-                                } else {
-                                    targetInfo.offset - currentInfo.offset
-                                }
-                                if (StreamPlaylistRepository.moveItem(currentIdx, targetIdx)) {
-                                    draggingOffsetY -= stepDelta
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
+                    if (effectiveGrouped) {
+                        queueGroups.forEachIndexed { groupIndex, group ->
+                            val isExpanded = group.key !in collapsedGroupKeys
+                            val isSameSourceGroup = draggingSourceGroupKey == group.key
+                            val dropHeaderKey = "drop_header_${group.key}"
+                            val canAcceptHeaderDrop = draggingGroupItem != null && !isSameSourceGroup && !group.isFallbackOther
+                            val otherGroupsCount = availableGroupTitles.count {
+                                SnifferMediaGrouper.normalizeGroupKey(it) != SnifferMediaGrouper.normalizeGroupKey(group.title)
                             }
-                        }
 
-                        @Suppress("DEPRECATION")
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { value ->
-                                if (value == SwipeToDismissBoxValue.EndToStart) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    StreamPlaylistRepository.removeItem(item.id)
-                                    Toast.makeText(context, context.getString(R.string.watch_queue_item_swiped), Toast.LENGTH_SHORT).show()
-                                    true
-                                } else false
-                            },
-                            positionalThreshold = { totalDistance -> totalDistance * 0.65f },
-                        )
-
-                        val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-                        val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
-
-                        // Haptic feedback saat swipe melewati threshold batas hapus
-                        LaunchedEffect(isPastThreshold) {
-                            if (isPastThreshold) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                        }
-
-                        // Animasi pegas (Spring Physics Animation) bouncer pada ikon tempat sampah
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isPastThreshold) 1.25f else if (isSwiping) 0.95f else 0.4f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessLow,
-                            ),
-                            label = "trash_scale",
-                        )
-                        val iconRotation by animateFloatAsState(
-                            targetValue = if (isPastThreshold) -12f else 0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            label = "trash_rot",
-                        )
-                        val iconAlpha by animateFloatAsState(
-                            targetValue = if (isSwiping) 1f else 0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            label = "trash_alpha",
-                        )
-
-                        // Predictive Back gesture animation (sensasi ketarik / elastis dengan spring physics)
-                        val cardScale by animateFloatAsState(
-                            targetValue = when {
-                                isDragging -> 1.02f
-                                isPastThreshold -> 0.90f
-                                isSwiping -> 0.96f
-                                else -> 1f
-                            },
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                            label = "card_predictive_scale",
-                        )
-                        val cardCornerRadius by animateDpAsState(
-                            targetValue = if (isSwiping) 20.dp else 12.dp,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                            label = "card_corner",
-                        )
-
-                        val itemModifier = if (isDragging) {
-                            Modifier.zIndex(1f)
-                        } else {
-                            Modifier.animateItem(
-                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                fadeOutSpec = tween(220),
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                        }
-
-                        val dragHandleModifier = if (canReorder) {
-                            Modifier.pointerInput(item.id) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    down.consume()
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    draggedItemKey = item.id
-                                    draggingOffsetY = 0f
-
-                                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                                        change.consume()
-                                        handleVerticalDragStep(overSlop)
-                                    }
-                                    if (drag != null) {
-                                        verticalDrag(drag.id) { change ->
-                                            val dragAmount = change.positionChange().y
-                                            change.consume()
-                                            handleVerticalDragStep(dragAmount)
+                            item(key = "wq_grp_hdr_${group.key}") {
+                                SnifferGroupHeaderRow(
+                                    group = group,
+                                    isExpanded = isExpanded,
+                                    isSelectionMode = false,
+                                    isDraggingAnyItem = draggingGroupItem != null,
+                                    isDropHovered = hoveredDropTarget?.key == dropHeaderKey,
+                                    canAcceptDrop = canAcceptHeaderDrop,
+                                    hasOtherGroupsToMerge = otherGroupsCount > 0,
+                                    canMoveGroupUp = groupIndex > 0,
+                                    canMoveGroupDown = groupIndex < queueGroups.lastIndex,
+                                    onMoveGroupUp = if (queueGroups.size > 1) {
+                                        {
+                                            if (groupIndex > 0) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val reordered = SnifferMediaGrouper.reorderGroupBlocks(
+                                                    groups = queueGroups,
+                                                    fromGroupIndex = groupIndex,
+                                                    toGroupIndex = groupIndex - 1,
+                                                )
+                                                StreamPlaylistRepository.setPlaylist(reordered)
+                                            }
                                         }
-                                    }
-                                    draggedItemKey = null
-                                    draggingOffsetY = 0f
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-
-                        val longPressCardDragModifier = if (canReorder) {
-                            Modifier.pointerInput(item.id) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
+                                    } else null,
+                                    onMoveGroupDown = if (queueGroups.size > 1) {
+                                        {
+                                            if (groupIndex < queueGroups.lastIndex) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val reordered = SnifferMediaGrouper.reorderGroupBlocks(
+                                                    groups = queueGroups,
+                                                    fromGroupIndex = groupIndex,
+                                                    toGroupIndex = groupIndex + 1,
+                                                )
+                                                StreamPlaylistRepository.setPlaylist(reordered)
+                                            }
+                                        }
+                                    } else null,
+                                    onToggleExpand = {
+                                        collapsedGroupKeys = if (isExpanded) {
+                                            collapsedGroupKeys + group.key
+                                        } else {
+                                            collapsedGroupKeys - group.key
+                                        }
+                                    },
+                                    onPlayGroup = {
+                                        MediaViewerActivity.startOnlineStreamPlaylist(context, group.items, 0)
+                                        onDismissRequest()
+                                    },
+                                    onAddGroupToQueue = null,
+                                    onDownloadGroup = {
+                                        enqueueDownloadItems(group.items)
+                                    },
+                                    onRenameGroup = if (!group.isFallbackOther) {
+                                        { renamingGroupTarget = group }
+                                    } else null,
+                                    onMergeGroup = if (otherGroupsCount > 0) {
+                                        { mergingGroupTarget = group }
+                                    } else null,
+                                    onResetGroupToAuto = {
+                                        applyQueueGroupChange(
+                                            targets = group.items,
+                                            newGroupName = null,
+                                            toastMessage = context.getString(R.string.sniffer_group_reset_snackbar),
+                                        )
+                                    },
+                                    onDeleteGroup = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        draggedItemKey = item.id
-                                        draggingOffsetY = 0f
+                                        val removed = StreamPlaylistRepository.removeItems(group.items.map { it.id }.toSet())
+                                        if (removed > 0) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.watch_queue_group_removed, removed),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
                                     },
-                                    onDragEnd = {
-                                        draggedItemKey = null
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggedItemKey = null
-                                        draggingOffsetY = 0f
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        handleVerticalDragStep(dragAmount.y)
-                                    },
+                                    onRegisterHeaderDropTarget = { k, entry -> dropTargetsMap[k] = entry },
+                                    onUnregisterHeaderDropTarget = { k -> dropTargetsMap.remove(k) },
                                 )
                             }
-                        } else {
-                            Modifier
-                        }
 
-                        AnimatedVisibility(
-                            visible = !isDeleting,
-                            modifier = itemModifier,
-                            exit = shrinkVertically(
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                            ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
-                                targetOffsetX = { -it / 2 },
-                                animationSpec = tween(220),
-                            ),
-                        ) {
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = false,
-                                enableDismissFromEndToStart = draggedItemKey == null,
-                                backgroundContent = {
-                                    val color = if (isPastThreshold) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else if (isSwiping) {
-                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(color)
-                                            .padding(horizontal = 20.dp),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        if (isSwiping) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = stringResource(R.string.delete_history_item),
-                                                tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
-                                                    rotationZ = iconRotation
-                                                },
-                                            )
-                                        }
-                                    }
-                                },
-                            ) {
-                                Box(
-                                    modifier = longPressCardDragModifier.graphicsLayer {
-                                        translationY = if (isDragging) draggingOffsetY else 0f
-                                        scaleX = cardScale
-                                        scaleY = cardScale
-                                        clip = true
-                                        shape = RoundedCornerShape(cardCornerRadius)
-                                    }
-                                ) {
-                                    WatchQueueItemCard(
-                                        index = index,
-                                        totalCount = queuedItems.size,
+                            if (isExpanded) {
+                                itemsIndexed(
+                                    items = group.items,
+                                    key = { _, item -> "wq_grp_${group.key}_${item.id}" },
+                                ) { _, item ->
+                                    val globalIdx = itemGlobalIndexMap[item.id] ?: 0
+                                    val rowKey = "wq_grp_${group.key}_${item.id}"
+                                    WatchQueueDismissibleRow(
                                         item = item,
-                                        showDragHandle = canReorder,
-                                        dragHandleModifier = dragHandleModifier,
+                                        itemKey = rowKey,
+                                        globalIndex = globalIdx,
+                                        totalCount = queuedItems.size,
+                                        listState = listState,
+                                        canReorder = false,
+                                        canDragToGroup = true,
+                                        isDragging = false,
+                                        isGroupDragged = draggingGroupItem?.id == item.id,
+                                        isAnyDragActive = draggingGroupItem != null,
+                                        draggingOffsetY = 0f,
+                                        isDeleting = item.id in deletingIds,
+                                        onFlatDragStart = {},
+                                        onFlatDragDelta = {},
+                                        onFlatDragEnd = {},
+                                        onGroupDragStart = { pointer ->
+                                            draggingGroupItem = item
+                                            draggingSourceGroupKey = group.key
+                                            dragPointerInRoot = pointer
+                                            hoveredDropTarget = resolveHoveredDropTarget(pointer)
+                                        },
+                                        onGroupDragMove = { pointer ->
+                                            dragPointerInRoot = pointer
+                                            val nextTarget = resolveHoveredDropTarget(pointer)
+                                            if (nextTarget?.key != hoveredDropTarget?.key && nextTarget != null) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            hoveredDropTarget = nextTarget
+                                        },
+                                        onGroupDragEnd = { finishGroupDrag(commitDrop = true) },
+                                        onGroupDragCancel = { finishGroupDrag(commitDrop = false) },
                                         onPlayItem = {
-                                            MediaViewerActivity.startPlaylist(context, initialIndex = index)
+                                            MediaViewerActivity.startPlaylist(context, initialIndex = globalIdx)
                                             onDismissRequest()
                                         },
-                                        onRemoveItem = {
+                                        onRemoveSwipe = {
+                                            StreamPlaylistRepository.removeItem(item.id)
+                                            Toast.makeText(context, context.getString(R.string.watch_queue_item_swiped), Toast.LENGTH_SHORT).show()
+                                        },
+                                        onRemoveButton = {
                                             if (item.id !in deletingIds) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 deletingIds = deletingIds + item.id
@@ -810,35 +1062,10 @@ fun WatchQueueBottomSheet(
                                                 }
                                             }
                                         },
-                                        onMoveUp = {
-                                            StreamPlaylistRepository.moveUp(index)
-                                        },
-                                        onMoveDown = {
-                                            StreamPlaylistRepository.moveDown(index)
-                                        },
-                                        onDownloadItem = {
-                                            coroutineScope.launch {
-                                                try {
-                                                    QueueOrchestrator.enqueue(
-                                                        context = context,
-                                                        url = item.pageUrl.ifBlank { item.url },
-                                                        isAudioOnly = !item.isVideo,
-                                                        customTitle = item.title,
-                                                        directMediaUrl = item.url,
-                                                        thumbnailUri = item.thumbnailUri,
-                                                        preferredQuality = item.quality,
-                                                        headersJson = item.headersJson,
-                                                    )
-                                                    Toast.makeText(context, context.getString(R.string.sniffer_download_enqueued), Toast.LENGTH_SHORT).show()
-                                                } catch (e: Exception) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        context.getString(R.string.error_download_prefix, e.message ?: ""),
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                            }
-                                        },
+                                        onMoveUp = { StreamPlaylistRepository.moveUp(globalIdx) },
+                                        onMoveDown = { StreamPlaylistRepository.moveDown(globalIdx) },
+                                        onMoveToGroup = { assignGroupTargets = listOf(item) to false },
+                                        onDownloadItem = { enqueueDownloadItems(listOf(item)) },
                                         onOpenSourcePage = {
                                             if (item.pageUrl.isNotBlank()) {
                                                 val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
@@ -856,8 +1083,416 @@ fun WatchQueueBottomSheet(
                                 }
                             }
                         }
+                    } else {
+                        itemsIndexed(
+                            items = queuedItems,
+                            key = { _, item -> item.id },
+                        ) { index, item ->
+                            val isDragging = draggedItemKey == item.id
+                            fun handleVerticalDragStep(dragAmount: Float) {
+                                draggingOffsetY += dragAmount
+                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                val currentInfo = visibleItems.firstOrNull { it.key == item.id } ?: return
+                                val currentIdx = currentInfo.index
+                                val draggedCenterY = currentInfo.offset + draggingOffsetY + currentInfo.size / 2f
+
+                                val targetInfo = if (draggingOffsetY > 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx + 1 &&
+                                            draggedCenterY > info.offset + info.size / 2f
+                                    }
+                                } else if (draggingOffsetY < 0f) {
+                                    visibleItems.firstOrNull { info ->
+                                        info.index == currentIdx - 1 &&
+                                            draggedCenterY < info.offset + info.size / 2f
+                                    }
+                                } else null
+
+                                if (targetInfo != null) {
+                                    val targetIdx = targetInfo.index
+                                    val stepDelta = if (targetIdx > currentIdx) {
+                                        (targetInfo.offset + targetInfo.size) - (currentInfo.offset + currentInfo.size)
+                                    } else {
+                                        targetInfo.offset - currentInfo.offset
+                                    }
+                                    if (StreamPlaylistRepository.moveItem(currentIdx, targetIdx)) {
+                                        draggingOffsetY -= stepDelta
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            }
+
+                            WatchQueueDismissibleRow(
+                                item = item,
+                                itemKey = item.id,
+                                globalIndex = index,
+                                totalCount = queuedItems.size,
+                                listState = listState,
+                                canReorder = canFlatReorder,
+                                canDragToGroup = false,
+                                isDragging = isDragging,
+                                isGroupDragged = false,
+                                isAnyDragActive = draggedItemKey != null,
+                                draggingOffsetY = draggingOffsetY,
+                                isDeleting = item.id in deletingIds,
+                                onFlatDragStart = {
+                                    draggedItemKey = item.id
+                                    draggingOffsetY = 0f
+                                },
+                                onFlatDragDelta = { deltaY -> handleVerticalDragStep(deltaY) },
+                                onFlatDragEnd = {
+                                    draggedItemKey = null
+                                    draggingOffsetY = 0f
+                                },
+                                onGroupDragStart = {},
+                                onGroupDragMove = {},
+                                onGroupDragEnd = {},
+                                onGroupDragCancel = {},
+                                onPlayItem = {
+                                    MediaViewerActivity.startPlaylist(context, initialIndex = index)
+                                    onDismissRequest()
+                                },
+                                onRemoveSwipe = {
+                                    StreamPlaylistRepository.removeItem(item.id)
+                                    Toast.makeText(context, context.getString(R.string.watch_queue_item_swiped), Toast.LENGTH_SHORT).show()
+                                },
+                                onRemoveButton = {
+                                    if (item.id !in deletingIds) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        deletingIds = deletingIds + item.id
+                                        coroutineScope.launch {
+                                            kotlinx.coroutines.delay(220L)
+                                            StreamPlaylistRepository.removeItem(item.id)
+                                            deletingIds = deletingIds - item.id
+                                            Toast.makeText(context, context.getString(R.string.sniffer_queue_removed), Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onMoveUp = { StreamPlaylistRepository.moveUp(index) },
+                                onMoveDown = { StreamPlaylistRepository.moveDown(index) },
+                                onMoveToGroup = null,
+                                onDownloadItem = { enqueueDownloadItems(listOf(item)) },
+                                onOpenSourcePage = {
+                                    if (item.pageUrl.isNotBlank()) {
+                                        val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                onCopyUrl = {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cb?.setPrimaryClip(ClipData.newPlainText("Stream URL", item.url))
+                                    Toast.makeText(context, context.getString(R.string.sniffer_url_copied), Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
                     }
                 }
+            }
+        }
+
+        // Floating Drag Ghost saat menyeret item ke Drop Zone / Header Grup
+        draggingGroupItem?.let { dragged ->
+            SnifferFloatingDragGhost(
+                item = dragged,
+                pointerInRoot = dragPointerInRoot,
+                sheetRootInRoot = sheetRootInRoot,
+                hoveredTargetLabel = hoveredDropTarget?.label,
+            )
+        }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun androidx.compose.foundation.lazy.LazyItemScope.WatchQueueDismissibleRow(
+    item: SniffedMediaItem,
+    itemKey: String,
+    globalIndex: Int,
+    totalCount: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    canReorder: Boolean,
+    canDragToGroup: Boolean,
+    isDragging: Boolean,
+    isGroupDragged: Boolean,
+    isAnyDragActive: Boolean,
+    draggingOffsetY: Float,
+    isDeleting: Boolean,
+    onFlatDragStart: () -> Unit,
+    onFlatDragDelta: (Float) -> Unit,
+    onFlatDragEnd: () -> Unit,
+    onGroupDragStart: (Offset) -> Unit,
+    onGroupDragMove: (Offset) -> Unit,
+    onGroupDragEnd: () -> Unit,
+    onGroupDragCancel: () -> Unit,
+    onPlayItem: () -> Unit,
+    onRemoveSwipe: () -> Unit,
+    onRemoveButton: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onMoveToGroup: (() -> Unit)?,
+    onDownloadItem: () -> Unit,
+    onOpenSourcePage: () -> Unit,
+    onCopyUrl: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    var handlePosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var cardPosInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    val currentOnFlatDragStart by rememberUpdatedState(onFlatDragStart)
+    val currentOnFlatDragDelta by rememberUpdatedState(onFlatDragDelta)
+    val currentOnFlatDragEnd by rememberUpdatedState(onFlatDragEnd)
+    val currentOnGroupDragStart by rememberUpdatedState(onGroupDragStart)
+    val currentOnGroupDragMove by rememberUpdatedState(onGroupDragMove)
+    val currentOnGroupDragEnd by rememberUpdatedState(onGroupDragEnd)
+    val currentOnGroupDragCancel by rememberUpdatedState(onGroupDragCancel)
+
+    @Suppress("DEPRECATION")
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onRemoveSwipe()
+                true
+            } else false
+        },
+        positionalThreshold = { totalDistance -> totalDistance * 0.65f },
+    )
+
+    val isPastThreshold = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+    val isSwiping = isPastThreshold || dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+
+    LaunchedEffect(isPastThreshold) {
+        if (isPastThreshold) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (isPastThreshold) 1.25f else if (isSwiping) 0.95f else 0.4f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "trash_scale",
+    )
+    val iconRotation by animateFloatAsState(
+        targetValue = if (isPastThreshold) -12f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "trash_rot",
+    )
+    val iconAlpha by animateFloatAsState(
+        targetValue = if (isSwiping) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "trash_alpha",
+    )
+
+    val cardScale by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 1.02f
+            isGroupDragged -> 0.95f
+            isPastThreshold -> 0.90f
+            isSwiping -> 0.96f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "card_predictive_scale",
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isGroupDragged) 0.35f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "card_drag_alpha",
+    )
+    val cardCornerRadius by animateDpAsState(
+        targetValue = if (isSwiping) 20.dp else 12.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "card_corner",
+    )
+
+    val itemModifier = if (isDragging) {
+        Modifier.zIndex(1f)
+    } else {
+        Modifier.animateItem(
+            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            fadeOutSpec = tween(220),
+            placementSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+
+    val dragHandleModifier = when {
+        canDragToGroup -> {
+            Modifier
+                .onGloballyPositioned { coords -> handlePosInRoot = coords.positionInRoot() }
+                .pointerInput(itemKey, canDragToGroup) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnGroupDragStart(handlePosInRoot + down.position)
+                        val finishedNormally = drag(down.id) { change ->
+                            change.consume()
+                            currentOnGroupDragMove(handlePosInRoot + change.position)
+                        }
+                        if (finishedNormally) {
+                            currentOnGroupDragEnd()
+                        } else {
+                            currentOnGroupDragCancel()
+                        }
+                    }
+                }
+        }
+        canReorder -> {
+            Modifier.pointerInput(itemKey, canReorder) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnFlatDragStart()
+
+                    val dragEvent = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                        change.consume()
+                        currentOnFlatDragDelta(overSlop)
+                    }
+                    if (dragEvent != null) {
+                        verticalDrag(dragEvent.id) { change ->
+                            val dragAmount = change.positionChange().y
+                            change.consume()
+                            currentOnFlatDragDelta(dragAmount)
+                        }
+                    }
+                    currentOnFlatDragEnd()
+                }
+            }
+        }
+        else -> Modifier
+    }
+
+    val longPressCardDragModifier = when {
+        canDragToGroup -> {
+            Modifier
+                .onGloballyPositioned { coords -> cardPosInRoot = coords.positionInRoot() }
+                .pointerInput(itemKey, canDragToGroup) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { localOffset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnGroupDragStart(cardPosInRoot + localOffset)
+                        },
+                        onDragEnd = { currentOnGroupDragEnd() },
+                        onDragCancel = { currentOnGroupDragCancel() },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            currentOnGroupDragMove(cardPosInRoot + change.position)
+                        },
+                    )
+                }
+        }
+        canReorder -> {
+            Modifier.pointerInput(itemKey, canReorder) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnFlatDragStart()
+                    },
+                    onDragEnd = { currentOnFlatDragEnd() },
+                    onDragCancel = { currentOnFlatDragEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnFlatDragDelta(dragAmount.y)
+                    },
+                )
+            }
+        }
+        else -> Modifier
+    }
+
+    // Keep listState referenced cleanly for potential future auto-scroll hooks
+    @Suppress("UNUSED_EXPRESSION")
+    listState
+
+    AnimatedVisibility(
+        visible = !isDeleting,
+        modifier = itemModifier,
+        exit = shrinkVertically(
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+        ) + fadeOut(animationSpec = tween(220)) + slideOutHorizontally(
+            targetOffsetX = { -it / 2 },
+            animationSpec = tween(220),
+        ),
+    ) {
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = false,
+            enableDismissFromEndToStart = !isAnyDragActive,
+            backgroundContent = {
+                val color = if (isPastThreshold) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else if (isSwiping) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                } else {
+                    Color.Transparent
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(color)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    if (isSwiping) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = stringResource(R.string.delete_history_item),
+                            tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = iconAlpha),
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                                rotationZ = iconRotation
+                            },
+                        )
+                    }
+                }
+            },
+        ) {
+            Box(
+                modifier = longPressCardDragModifier.graphicsLayer {
+                    translationY = if (isDragging) draggingOffsetY else 0f
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    alpha = cardAlpha
+                    clip = true
+                    shape = RoundedCornerShape(cardCornerRadius)
+                }
+            ) {
+                WatchQueueItemCard(
+                    index = globalIndex,
+                    totalCount = totalCount,
+                    item = item,
+                    showDragHandle = canReorder || canDragToGroup,
+                    dragHandleModifier = dragHandleModifier,
+                    onPlayItem = onPlayItem,
+                    onRemoveItem = onRemoveButton,
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown,
+                    onMoveToGroup = onMoveToGroup,
+                    onDownloadItem = onDownloadItem,
+                    onOpenSourcePage = onOpenSourcePage,
+                    onCopyUrl = onCopyUrl,
+                )
             }
         }
     }
@@ -875,6 +1510,7 @@ private fun WatchQueueItemCard(
     onRemoveItem: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onMoveToGroup: (() -> Unit)? = null,
     onDownloadItem: () -> Unit,
     onOpenSourcePage: () -> Unit,
     onCopyUrl: () -> Unit,
@@ -1024,6 +1660,20 @@ private fun WatchQueueItemCard(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(2.dp))
+                            }
+
+                            if (onMoveToGroup != null) {
+                                IconButton(
+                                    onClick = onMoveToGroup,
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Folder,
+                                        contentDescription = stringResource(R.string.sniffer_move_to_group),
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
 
                             IconButton(

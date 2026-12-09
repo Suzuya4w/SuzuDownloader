@@ -102,6 +102,34 @@ object SnifferCacheRepository {
     }
 
     @Synchronized
+    fun updateCustomGroups(updatesById: Map<String, String?>, urlsById: Map<String, String> = emptyMap()) {
+        if (updatesById.isEmpty()) return
+        val current = _cachedItems.value
+        var changed = false
+        val updated = current.map { item ->
+            val matchedKey = when {
+                updatesById.containsKey(item.id) -> item.id
+                else -> urlsById.entries.firstOrNull { (_, url) -> url == item.url }?.key
+            }
+            if (matchedKey != null) {
+                val nextGroup = updatesById[matchedKey]?.trim()?.takeIf { it.isNotBlank() }
+                if (item.customGroup != nextGroup) {
+                    changed = true
+                    item.copy(customGroup = nextGroup)
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            _cachedItems.value = updated
+            savePersistedCache()
+        }
+    }
+
+    @Synchronized
     fun removeItem(itemId: String, url: String? = null) {
         val current = _cachedItems.value
         val filtered = current.filterNot { candidate ->
@@ -117,6 +145,16 @@ object SnifferCacheRepository {
     fun clearOlderThan(cutoffTimestampMs: Long) {
         val current = _cachedItems.value
         val remaining = current.filter { it.timestamp >= cutoffTimestampMs }
+        if (remaining.size != current.size) {
+            _cachedItems.value = remaining
+            savePersistedCache()
+        }
+    }
+
+    @Synchronized
+    fun clearExceptUrls(urlsToKeep: Set<String>) {
+        val current = _cachedItems.value
+        val remaining = current.filter { it.url in urlsToKeep }
         if (remaining.size != current.size) {
             _cachedItems.value = remaining
             savePersistedCache()
@@ -167,6 +205,7 @@ object SnifferCacheRepository {
                 hlsVariants = sanitized.hlsVariants.ifEmpty { existing.hlsVariants },
                 selectedVariantUrl = sanitized.selectedVariantUrl ?: existing.selectedVariantUrl,
                 httpStatusCode = sanitized.httpStatusCode ?: existing.httpStatusCode,
+                customGroup = sanitized.customGroup?.trim()?.takeIf { it.isNotBlank() } ?: existing.customGroup,
                 timestamp = maxOf(sanitized.timestamp, existing.timestamp),
             )
         } else {
@@ -196,6 +235,7 @@ object SnifferCacheRepository {
                 item.thumbnailUri?.let { put("thumbnailUri", it) }
                 item.selectedVariantUrl?.let { put("selectedVariantUrl", it) }
                 item.httpStatusCode?.let { put("httpStatusCode", it) }
+                item.customGroup?.takeIf { it.isNotBlank() }?.let { put("customGroup", it) }
                 if (item.hlsVariants.isNotEmpty()) {
                     val vArr = JSONArray()
                     item.hlsVariants.forEach { v ->
@@ -276,6 +316,7 @@ object SnifferCacheRepository {
                     hlsVariants = variants,
                     selectedVariantUrl = obj.optString("selectedVariantUrl").takeIf { it.isNotBlank() },
                     httpStatusCode = if (obj.has("httpStatusCode")) obj.optInt("httpStatusCode") else null,
+                    customGroup = obj.optString("customGroup").takeIf { it.isNotBlank() },
                 )
             )
         }

@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Rational
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -43,13 +46,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -76,6 +82,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward5
@@ -117,6 +124,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -139,8 +147,13 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.suzu.downloader.data.preferences.SubtitleSizePreset
+import com.suzu.downloader.data.preferences.SubtitleStylePreset
 import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
@@ -167,6 +180,9 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import com.suzu.downloader.data.network.BoundNetworks
 import com.suzu.downloader.data.network.DualNetworkBinder
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
@@ -186,6 +202,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -207,6 +225,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -220,12 +239,15 @@ fun MediaViewerScreen(
     onShare: (MediaSlide) -> Unit,
     modifier: Modifier = Modifier,
     onOpenSourceUrl: ((String) -> Unit)? = null,
+    onOpenExternalUrl: ((String) -> Unit)? = null,
+    onRenameSlide: ((MediaSlide, String) -> Unit)? = null,
     isStreaming: Boolean = false,
     headersMap: Map<String, Map<String, String>> = emptyMap(),
     initialPositionMs: Long = 0L,
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
     onActiveSlideIsVideoChanged: (Boolean) -> Unit = {},
+    onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
 ) {
     if (slides.isEmpty()) {
         Box(
@@ -288,6 +310,13 @@ fun MediaViewerScreen(
         var forcePauseVideo by remember { mutableStateOf(false) }
         val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
         var activeSlide by remember { mutableStateOf(slides.getOrElse(safeInitialIndex) { slides[0] }) }
+        val resolvedActiveSlide = remember(slides, activeSlide) {
+            if (activeSlide.id > 0L) {
+                slides.firstOrNull { it.id == activeSlide.id } ?: activeSlide
+            } else {
+                activeSlide
+            }
+        }
 
         Box(
             modifier = modifier
@@ -322,20 +351,37 @@ fun MediaViewerScreen(
                 onSlideChanged = { s ->
                     activeSlide = s
                     forcePauseVideo = false
-                    onActiveSlideIsVideoChanged(s.isVideo)
+                    onActiveSlideIsVideoChanged(s.isVideo || isStreaming)
                 },
                 initialPositionMs = initialPositionMs,
                 initialPlayWhenReady = initialPlayWhenReady,
                 onPlaybackSnapshot = onPlaybackSnapshot,
+                onPiPConfigChanged = onPiPConfigChanged,
             )
 
             if (showFileInfo) {
                 FileInfoBottomSheet(
-                    slide = activeSlide,
+                    slide = resolvedActiveSlide,
                     onDismiss = { showFileInfo = false },
+                    onRename = if (!isStreaming && resolvedActiveSlide.id > 0L && onRenameSlide != null) {
+                        { newName -> onRenameSlide(resolvedActiveSlide, newName) }
+                    } else null,
                     onOpenUrl = { url ->
                         forcePauseVideo = true
-                        onOpenSourceUrl?.invoke(url)
+                        if (isStreaming) {
+                            onOpenSourceUrl?.invoke(url)
+                        } else if (onOpenExternalUrl != null) {
+                            onOpenExternalUrl(url)
+                        } else {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                 )
             }
@@ -396,6 +442,7 @@ fun MediaViewerScreen(
                 initialPositionMs = initialPositionMs,
                 initialPlayWhenReady = initialPlayWhenReady,
                 onPlaybackSnapshot = { _, pos -> onPlaybackSnapshot(pagerState.currentPage, pos) },
+                onPiPConfigChanged = onPiPConfigChanged,
             )
         } else if (isAudio) {
             AudioPlayerSlide(
@@ -428,12 +475,28 @@ fun MediaViewerScreen(
             FileInfoBottomSheet(
                 slide = currentSlide,
                 onDismiss = { showFileInfo = false },
+                onRename = if (!isStreaming && currentSlide.id > 0L && onRenameSlide != null) {
+                    { newName -> onRenameSlide(currentSlide, newName) }
+                } else null,
                 onOpenUrl = { url ->
                     forcePauseVideo = true
                     if (isAudio) {
                         PlaybackService.activePlayer?.pause()
                     }
-                    onOpenSourceUrl?.invoke(url)
+                    if (isStreaming) {
+                        onOpenSourceUrl?.invoke(url)
+                    } else if (onOpenExternalUrl != null) {
+                        onOpenExternalUrl(url)
+                    } else {
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            Toast.makeText(context, context.getString(R.string.error_invalid_url), Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 },
             )
         }
@@ -462,6 +525,7 @@ fun VideoPlayerSlide(
     initialPositionMs: Long = 0L,
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
+    onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
 ) {
     VideoPlayerSlide(
         slides = listOf(slide),
@@ -481,6 +545,7 @@ fun VideoPlayerSlide(
         initialPositionMs = initialPositionMs,
         initialPlayWhenReady = initialPlayWhenReady,
         onPlaybackSnapshot = onPlaybackSnapshot,
+        onPiPConfigChanged = onPiPConfigChanged,
     )
 }
 
@@ -507,6 +572,7 @@ fun VideoPlayerSlide(
     initialPositionMs: Long = 0L,
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
+    onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -546,6 +612,8 @@ fun VideoPlayerSlide(
     }
 
     var isPlaying by remember { mutableStateOf(false) }
+    var videoAspectRational by remember { mutableStateOf(Rational(16, 9)) }
+    var videoSourceRect by remember { mutableStateOf<Rect?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
     var hasRenderedFirstFrame by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -584,9 +652,18 @@ fun VideoPlayerSlide(
     val externalSubtitles = remember { mutableStateMapOf<String, MediaItem.SubtitleConfiguration>() }
 
     var brightnessOverlay by remember { mutableStateOf<Int?>(null) }
+    var brightnessOverlaySeq by remember { mutableIntStateOf(0) }
     var volumeOverlay by remember { mutableStateOf<Int?>(null) }
-    var doubleTapSeekForward by remember { mutableStateOf(false) }
-    var doubleTapSeekBackward by remember { mutableStateOf(false) }
+    var volumeOverlaySeq by remember { mutableIntStateOf(0) }
+    var doubleTapSeekForwardSec by remember { mutableIntStateOf(0) }
+    var doubleTapSeekForwardSeq by remember { mutableIntStateOf(0) }
+    var doubleTapSeekBackwardSec by remember { mutableIntStateOf(0) }
+    var doubleTapSeekBackwardSeq by remember { mutableIntStateOf(0) }
+    var rarSeekNoticeMessage by remember { mutableStateOf<String?>(null) }
+    var rarSeekNoticeSeq by remember { mutableIntStateOf(0) }
+    var controlsInteractionSeq by remember { mutableIntStateOf(0) }
+    var lastBurstSeekElapsedMs by remember { mutableLongStateOf(0L) }
+    var lastBurstSeekTargetMs by remember { mutableLongStateOf(0L) }
     var dragStartX by remember { mutableFloatStateOf(0f) }
     var isDragInSystemEdgeZone by remember { mutableStateOf(false) }
     var volumeAccumulator by remember { mutableFloatStateOf(0f) }
@@ -612,33 +689,45 @@ fun VideoPlayerSlide(
     LaunchedEffect(currentSlide.mediaUri) {
         videoScale = 1f
         videoOffset = Offset.Zero
+        doubleTapSeekForwardSec = 0
+        doubleTapSeekBackwardSec = 0
+        brightnessOverlay = null
+        volumeOverlay = null
+        lastBurstSeekElapsedMs = 0L
     }
 
-    LaunchedEffect(brightnessOverlay) {
-        if (brightnessOverlay != null) {
-            delay(1500)
+    LaunchedEffect(brightnessOverlaySeq) {
+        if (brightnessOverlaySeq > 0 && brightnessOverlay != null) {
+            delay(1500L)
             brightnessOverlay = null
         }
     }
 
-    LaunchedEffect(volumeOverlay) {
-        if (volumeOverlay != null) {
-            delay(1500)
+    LaunchedEffect(volumeOverlaySeq) {
+        if (volumeOverlaySeq > 0 && volumeOverlay != null) {
+            delay(1500L)
             volumeOverlay = null
         }
     }
 
-    LaunchedEffect(doubleTapSeekForward) {
-        if (doubleTapSeekForward) {
-            delay(800)
-            doubleTapSeekForward = false
+    LaunchedEffect(doubleTapSeekForwardSeq) {
+        if (doubleTapSeekForwardSeq > 0 && doubleTapSeekForwardSec > 0) {
+            delay(800L)
+            doubleTapSeekForwardSec = 0
         }
     }
 
-    LaunchedEffect(doubleTapSeekBackward) {
-        if (doubleTapSeekBackward) {
-            delay(800)
-            doubleTapSeekBackward = false
+    LaunchedEffect(doubleTapSeekBackwardSeq) {
+        if (doubleTapSeekBackwardSeq > 0 && doubleTapSeekBackwardSec > 0) {
+            delay(800L)
+            doubleTapSeekBackwardSec = 0
+        }
+    }
+
+    LaunchedEffect(rarSeekNoticeSeq) {
+        if (rarSeekNoticeSeq > 0 && rarSeekNoticeMessage != null) {
+            delay(2200L)
+            rarSeekNoticeMessage = null
         }
     }
 
@@ -655,6 +744,7 @@ fun VideoPlayerSlide(
     }
     var resumePromptPosMs by remember { mutableStateOf<Long?>(null) }
     var autoResumedFromMs by remember { mutableStateOf<Long?>(null) }
+    var autoNextCancelledForSlide by remember(currentSlideIndex, currentSlide.mediaUri) { mutableStateOf(false) }
     val skipSeconds = (skipDurationMs / 1000).toInt().coerceAtLeast(1)
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var preferSoftwareDecoder by remember(slides) { mutableStateOf(false) }
@@ -662,22 +752,61 @@ fun VideoPlayerSlide(
     var resumePositionMsOnDecoderSwitch by remember(slides) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     val rollingProgress by com.suzu.downloader.sniffer.LocalZipStreamServer.activeRollingProgress.collectAsState()
     val isCurrentRarRolling = currentSlide.mediaUri.contains("/rar-cache/")
+    val currentRarToken = remember(currentSlide.mediaUri) {
+        com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(currentSlide.mediaUri)
+    }
+    var subtitleStylePreset by remember {
+        mutableStateOf(UserPreferencesRepository.getSubtitleStylePresetSync(context))
+    }
+    var subtitleSizePreset by remember {
+        mutableStateOf(UserPreferencesRepository.getSubtitleSizePresetSync(context))
+    }
 
-    LaunchedEffect(rollingProgress, isCurrentRarRolling) {
-        val err = rollingProgress?.errorMessage
+    LaunchedEffect(currentRarToken, isCurrentRarRolling) {
+        com.suzu.downloader.sniffer.LocalZipStreamServer.setActivePlaybackToken(
+            if (isCurrentRarRolling) currentRarToken else null
+        )
+    }
+
+    LaunchedEffect(rollingProgress, isCurrentRarRolling, currentRarToken) {
+        val progress = rollingProgress
+        val matchesCurrent = currentRarToken == null || progress?.token == currentRarToken
+        val err = if (matchesCurrent) progress?.errorMessage else null
         if (isCurrentRarRolling && !err.isNullOrBlank() && playbackErrorMessage == null && err != "Dibatalkan") {
             playbackErrorMessage = err
             isBuffering = false
         }
     }
 
-    val exoPlayer = remember(preferSoftwareDecoder) {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBackBuffer(
+    val streamDataSaverEnabled = remember {
+        UserPreferencesRepository.isStreamDataSaverEnabledSync(context)
+    }
+    val rarInstantStartMkvEnabled = remember {
+        UserPreferencesRepository.isRarInstantStartMkvEnabledSync(context)
+    }
+    val unlockedRarSeekTokens = remember(slides) { mutableSetOf<String>() }
+
+    val exoPlayer = remember(preferSoftwareDecoder, streamDataSaverEnabled, rarInstantStartMkvEnabled) {
+        val loadControlBuilder = DefaultLoadControl.Builder()
+        if (isStreaming && streamDataSaverEnabled) {
+            loadControlBuilder
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 10_000,
+                    /* maxBufferMs = */ 25_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                )
+                .setBackBuffer(
+                    /* backBufferDurationMs = */ 10_000,
+                    /* retainBackBufferFromKeyframe = */ true,
+                )
+        } else {
+            loadControlBuilder.setBackBuffer(
                 /* backBufferDurationMs = */ 30_000,
-                /* retainBackBufferFromKeyframe = */ true
+                /* retainBackBufferFromKeyframe = */ true,
             )
-            .build()
+        }
+        val loadControl = loadControlBuilder.build()
         val extensionMode = if (preferSoftwareDecoder) {
             androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         } else {
@@ -691,10 +820,47 @@ fun VideoPlayerSlide(
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(skipDurationMs)
             .setSeekForwardIncrementMs(skipDurationMs)
+        val safeSubtitleFactory = com.suzu.downloader.sniffer.SafeSubtitleParserFactory()
         if (isStreaming && dataSourceFactory != null) {
-            val mediaSourceFactory = DefaultMediaSourceFactory(context)
+            val defaultExtractors = DefaultExtractorsFactory()
+                .setSubtitleParserFactory(safeSubtitleFactory)
+            val instantStartExtractors = DefaultExtractorsFactory()
+                .setSubtitleParserFactory(safeSubtitleFactory)
+                .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+            val smartExtractorsFactory = object : ExtractorsFactory {
+                override fun createExtractors() = defaultExtractors.createExtractors()
+                override fun createExtractors(
+                    uri: android.net.Uri,
+                    responseHeaders: MutableMap<String, MutableList<String>>,
+                ): Array<androidx.media3.extractor.Extractor> {
+                    val uriStr = uri.toString()
+                    val token = com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(uriStr)
+                    val useInstantStart = rarInstantStartMkvEnabled &&
+                        uriStr.contains("/rar-cache/") &&
+                        (token == null || !com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(token))
+                    return if (useInstantStart) {
+                        instantStartExtractors.createExtractors(uri, responseHeaders).map { ext ->
+                            if (ext is MatroskaExtractor) {
+                                com.suzu.downloader.sniffer.ProgressiveMkvExtractor(ext, token)
+                            } else {
+                                ext
+                            }
+                        }.toTypedArray()
+                    } else {
+                        defaultExtractors.createExtractors(uri, responseHeaders)
+                    }
+                }
+            }
+            val mediaSourceFactory = DefaultMediaSourceFactory(context, smartExtractorsFactory)
+                .setSubtitleParserFactory(safeSubtitleFactory)
                 .setDataSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
             builder.setMediaSourceFactory(mediaSourceFactory)
+        } else {
+            val localSafeExtractors = DefaultExtractorsFactory()
+                .setSubtitleParserFactory(safeSubtitleFactory)
+            val localMediaSourceFactory = DefaultMediaSourceFactory(context, localSafeExtractors)
+                .setSubtitleParserFactory(safeSubtitleFactory)
+            builder.setMediaSourceFactory(localMediaSourceFactory)
         }
         val startIdx = if (preferSoftwareDecoder) resumeSlideIndexOnDecoderSwitch else safeInitialIndex
         val startPos = when {
@@ -766,6 +932,43 @@ fun VideoPlayerSlide(
         }
     }
 
+    // Auto-unlock full Cues seeking begitu background buffering RAR mencapai 100% pada mode Instant-Start MKV
+    // serta pemicu Maraton Pintar untuk menyiapkan episode berikutnya di background!
+    LaunchedEffect(rollingProgress?.isCompleted, currentRarToken, isCurrentRarRolling, rarInstantStartMkvEnabled, currentSlideIndex, slides) {
+        val tok = currentRarToken ?: return@LaunchedEffect
+        val prog = rollingProgress
+        val isDone = (prog != null && prog.token == tok && prog.isCompleted) ||
+            com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(tok)
+        if (isCurrentRarRolling && isDone) {
+            val nextSlideUri = slides.getOrNull(currentSlideIndex + 1)?.mediaUri
+            if (nextSlideUri != null && nextSlideUri.contains("/rar-cache/")) {
+                val nextTok = com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(nextSlideUri)
+                com.suzu.downloader.sniffer.LocalZipStreamServer.triggerMarathonPreload(
+                    nextToken = nextTok,
+                    expectedActiveToken = tok,
+                )
+            }
+        }
+        if (isCurrentRarRolling &&
+            rarInstantStartMkvEnabled &&
+            isDone &&
+            !exoPlayer.isCurrentMediaItemSeekable &&
+            unlockedRarSeekTokens.add(tok)
+        ) {
+            val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = exoPlayer.playWhenReady
+            val updatedItems = slides.map { s ->
+                PlayerTrackHelper.buildMediaItem(s, externalSubtitles[s.mediaUri])
+            }
+            exoPlayer.setMediaItems(updatedItems, idx, pos)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            rarSeekNoticeMessage = "Buffering RAR selesai 100% · Seek penuh aktif"
+            rarSeekNoticeSeq++
+        }
+    }
+
     LaunchedEffect(forcePause) {
         if (forcePause) {
             exoPlayer.pause()
@@ -777,12 +980,15 @@ fun VideoPlayerSlide(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, exoPlayer) {
+        var rarTransientRetries = 0
+        var lastRarRetryUri: String? = null
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (playing) {
                     playbackErrorMessage = null
                     isBuffering = false
+                    rarTransientRetries = 0
                 } else if (exoPlayer.playbackState == Player.STATE_BUFFERING) {
                     isBuffering = true
                 }
@@ -809,8 +1015,13 @@ fun VideoPlayerSlide(
                 isBuffering = false
             }
             override fun onPlayerError(error: PlaybackException) {
-                val rollingErr = if (isCurrentRarRolling) {
+                val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                val activeIsRar = activeUri.contains("/rar-cache/") || isCurrentRarRolling
+                val activeToken = com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(activeUri)
+                    ?: currentRarToken
+                val rollingErr = if (activeIsRar) {
                     com.suzu.downloader.sniffer.LocalZipStreamServer.activeRollingProgress.value
+                        ?.takeIf { activeToken == null || it.token == activeToken }
                         ?.errorMessage
                         ?.takeIf { it.isNotBlank() && it != "Dibatalkan" }
                 } else null
@@ -823,6 +1034,31 @@ fun VideoPlayerSlide(
                     playbackErrorMessage = null
                     isBuffering = true
                     preferSoftwareDecoder = true
+                    return
+                }
+
+                // Auto-recovery diam-diam untuk putus koneksi lokal/LAN sementara pada streaming RAR
+                val isTransientLocalIo = activeIsRar && rollingErr == null && (
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                    )
+                if (lastRarRetryUri != activeUri) {
+                    lastRarRetryUri = activeUri
+                    rarTransientRetries = 0
+                }
+                if (isTransientLocalIo && rarTransientRetries < 2) {
+                    rarTransientRetries++
+                    val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    com.suzu.downloader.sniffer.LocalZipStreamServer.resetRollingSessionIfFailed(activeToken)
+                    playbackErrorMessage = null
+                    isBuffering = true
+                    if (resumePos > 0L && exoPlayer.isCurrentMediaItemSeekable) {
+                        exoPlayer.seekTo(resumePos)
+                    }
+                    exoPlayer.prepare()
+                    exoPlayer.play()
                     return
                 }
 
@@ -867,6 +1103,7 @@ fun VideoPlayerSlide(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     isLandscapeVideo = videoSize.width > videoSize.height
+                    videoAspectRational = MediaViewerHelper.clampPiPRational(videoSize.width, videoSize.height)
                 }
             }
         }
@@ -910,10 +1147,19 @@ fun VideoPlayerSlide(
         }
     }
 
-    // Hentikan sesi rolling RAR & hapus cache hanya saat user benar-benar keluar dari VideoPlayerSlide
+    // Sinkronkan konfigurasi PiP (termasuk autoEnterEnabled Android 12+ & sourceRectHint)
+    LaunchedEffect(isPlaying, currentSlide.isVideo, isStreaming, videoAspectRational, videoSourceRect, isInPiP) {
+        val allowAutoPiP = (currentSlide.isVideo || isStreaming) && isPlaying && !isInPiP
+        onPiPConfigChanged(allowAutoPiP, videoAspectRational, videoSourceRect)
+    }
+
+    // Jadwalkan pembersihan cache RAR dengan grace period 3 menit saat user keluar dari VideoPlayerSlide
+    // agar jika tidak sengaja ter-close lalu dibuka ulang, progres buffering tidak mengulang dari 0%.
     DisposableEffect(Unit) {
+        com.suzu.downloader.sniffer.LocalZipStreamServer.cancelDeferredRollingCleanup()
         onDispose {
-            com.suzu.downloader.sniffer.LocalZipStreamServer.cancelAllRollingSessions()
+            onPiPConfigChanged(false, Rational(16, 9), null)
+            com.suzu.downloader.sniffer.LocalZipStreamServer.scheduleDeferredRollingCleanup()
         }
     }
 
@@ -942,9 +1188,102 @@ fun VideoPlayerSlide(
         }
     }
 
-    val seekByDelta: (Long) -> Unit = { deltaMs ->
+    val showRarSeekBufferingNotice: (Long) -> Unit = { maxAvailMs ->
+        val prog = rollingProgress
+        val relayTag = if (prog?.isPcRelay == true) " (PC)" else ""
+        val pctPart = if (prog != null && prog.totalBytes > 0L && prog.writtenBytes > 0L) {
+            val pct = ((prog.writtenBytes * 100L) / prog.totalBytes).coerceIn(0L, 99L)
+            " $pct%"
+        } else {
+            ""
+        }
+        rarSeekNoticeMessage = if (maxAvailMs > 0L) {
+            "Buffering RAR$relayTag$pctPart · skip tersedia s/d ${DownloadFormatUtils.formatDuration(maxAvailMs)}"
+        } else {
+            "Buffering RAR$relayTag$pctPart · tunggu progres bertambah untuk skip"
+        }
+        rarSeekNoticeSeq++
+    }
+
+    // Pengaman seek saat buffering RAR belum 100%:
+    // 1. Jika stream benar-benar Unseekable (!isCurrentMediaItemSeekable), JANGAN pernah memanggil
+    //    exoPlayer.seekTo() karena Media3 ProgressiveMediaPeriod.seekToUs() langsung memaksa
+    //    positionUs = 0L (mental kembali ke 00:00).
+    // 2. Jika ProgressiveClusterSeekMap aktif (isCurrentMediaItemSeekable == true), izinkan skip
+    //    maju/mundur bebas hingga batas waktu Cluster MKV yang sudah terekstrak di disk/PC Relay!
+    val safeSeekTo: (Long, SeekParameters) -> Boolean = { requestedPosMs, seekParams ->
+        val clampedReq = requestedPosMs.coerceAtLeast(0L)
+        val isRollingDone = !isCurrentRarRolling ||
+            com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(currentRarToken) ||
+            (rollingProgress?.token == currentRarToken && rollingProgress?.isCompleted == true)
+
+        if (isCurrentRarRolling && !isRollingDone) {
+            val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (!exoPlayer.isCurrentMediaItemSeekable) {
+                showRarSeekBufferingNotice(-1L)
+                lastBurstSeekElapsedMs = 0L
+                currentPositionMs = curPos
+                false
+            } else {
+                val maxIndexedMs = com.suzu.downloader.sniffer.LocalZipStreamServer.getMaxIndexedTimeMs(currentRarToken)
+                val bufPos = exoPlayer.bufferedPosition.coerceAtLeast(curPos)
+                val maxSafeForward = if (maxIndexedMs > 0L) {
+                    maxOf(bufPos, (maxIndexedMs - 2_000L).coerceAtLeast(0L))
+                } else {
+                    (bufPos - 2_000L).coerceAtLeast(curPos)
+                }
+
+                if (clampedReq > maxSafeForward) {
+                    showRarSeekBufferingNotice(if (maxIndexedMs > 0L) maxIndexedMs else -1L)
+                    lastBurstSeekElapsedMs = 0L
+                    if (maxIndexedMs > 0L && maxSafeForward > curPos + 2_000L) {
+                        exoPlayer.setSeekParameters(seekParams)
+                        exoPlayer.seekTo(maxSafeForward)
+                        currentPositionMs = maxSafeForward
+                        true
+                    } else {
+                        currentPositionMs = curPos
+                        false
+                    }
+                } else if (maxIndexedMs <= 0L && clampedReq < curPos) {
+                    // Belum ada cluster terindeks (detik pertama): hindari seek mundur melampaui back-buffer
+                    val backWindowMs = if (streamDataSaverEnabled) 8_000L else 25_000L
+                    val safeMinBackward = (curPos - backWindowMs).coerceAtLeast(0L)
+                    if (clampedReq < safeMinBackward) {
+                        showRarSeekBufferingNotice(-1L)
+                        lastBurstSeekElapsedMs = 0L
+                        currentPositionMs = curPos
+                        false
+                    } else {
+                        exoPlayer.setSeekParameters(seekParams)
+                        exoPlayer.seekTo(clampedReq)
+                        currentPositionMs = clampedReq
+                        true
+                    }
+                } else {
+                    exoPlayer.setSeekParameters(seekParams)
+                    exoPlayer.seekTo(clampedReq)
+                    currentPositionMs = clampedReq
+                    true
+                }
+            }
+        } else {
+            exoPlayer.setSeekParameters(seekParams)
+            exoPlayer.seekTo(clampedReq)
+            currentPositionMs = clampedReq
+            true
+        }
+    }
+
+    val seekByDelta: (Long) -> Boolean = { deltaMs ->
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
         val maxPos = if (durationMs > 0) durationMs else exoPlayer.duration
-        val rawTarget = exoPlayer.currentPosition + deltaMs
+        val basePos = if (nowElapsed - lastBurstSeekElapsedMs <= 900L) {
+            lastBurstSeekTargetMs
+        } else {
+            exoPlayer.currentPosition
+        }
+        val rawTarget = basePos + deltaMs
         val targetPos = if (deltaMs < 0L) {
             rawTarget.coerceAtLeast(0L)
         } else if (maxPos > 0L) {
@@ -952,23 +1291,40 @@ fun VideoPlayerSlide(
         } else {
             rawTarget.coerceAtLeast(0L)
         }
-        exoPlayer.setSeekParameters(SeekParameters.EXACT)
-        exoPlayer.seekTo(targetPos)
-        currentPositionMs = targetPos
+        lastBurstSeekElapsedMs = nowElapsed
+        lastBurstSeekTargetMs = targetPos
+        safeSeekTo(targetPos, SeekParameters.EXACT)
     }
 
     LaunchedEffect(exoPlayer, streamVolume) {
         exoPlayer.volume = streamVolume
     }
 
-    LaunchedEffect(isControlsVisible, isPlaying, isBuffering, isDraggingSlider, showAudioMixerSheet) {
-        if (isControlsVisible && isPlaying && !isBuffering && !isDraggingSlider && !isInPiP && !showAudioMixerSheet) {
-            delay(3500)
+    val hasOpenPlayerModal = showSpeedDialog ||
+        showDualBoostDialog ||
+        showEpisodeListSheet ||
+        showOverflowMenu ||
+        showSkipDurationDialog ||
+        showTracksSheet ||
+        showAudioMixerSheet
+
+    LaunchedEffect(
+        isControlsVisible,
+        controlsInteractionSeq,
+        isPlaying,
+        isBuffering,
+        isDraggingSlider,
+        isInPiP,
+        hasOpenPlayerModal,
+    ) {
+        if (isControlsVisible && isPlaying && !isBuffering && !isDraggingSlider && !isInPiP && !hasOpenPlayerModal) {
+            delay(3500L)
             isControlsVisible = false
         }
     }
 
     LaunchedEffect(currentSlide.mediaUri, isStreaming, resumeMode, initialPositionMs) {
+        exoPlayer.pauseAtEndOfMediaItems = false
         resumePromptPosMs = null
         autoResumedFromMs = null
         if (initialPositionMs > 0L || resumeMode == VideoResumeMode.OFF) return@LaunchedEffect
@@ -981,7 +1337,7 @@ fun VideoPlayerSlide(
             delay(6500L)
             resumePromptPosMs = null
         } else if (resumeMode == VideoResumeMode.AUTO_RESUME) {
-            if (currentSlideIndex != safeInitialIndex && exoPlayer.currentPosition < 4_000L) {
+            if (currentSlideIndex != safeInitialIndex && exoPlayer.currentPosition < 4_000L && exoPlayer.isCurrentMediaItemSeekable) {
                 exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 exoPlayer.seekTo(saved)
             }
@@ -1022,6 +1378,21 @@ fun VideoPlayerSlide(
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (!isInPiP) {
+                        val b = coords.boundsInWindow()
+                        val w = (b.right - b.left).roundToInt()
+                        val h = (b.bottom - b.top).roundToInt()
+                        if (w > 0 && h > 0) {
+                            videoSourceRect = Rect(
+                                b.left.roundToInt(),
+                                b.top.roundToInt(),
+                                b.right.roundToInt(),
+                                b.bottom.roundToInt(),
+                            )
+                        }
+                    }
+                }
                 .graphicsLayer(
                     scaleX = videoScale,
                     scaleY = videoScale,
@@ -1033,11 +1404,13 @@ fun VideoPlayerSlide(
                     useController = false
                     resizeMode = aspectRatioMode.resizeMode
                     player = exoPlayer
+                    applyPlayerSubtitleAppearance(this, subtitleStylePreset, subtitleSizePreset)
                 }
             },
             update = { pv ->
                 pv.player = exoPlayer
                 pv.resizeMode = aspectRatioMode.resizeMode
+                applyPlayerSubtitleAppearance(pv, subtitleStylePreset, subtitleSizePreset)
             },
         )
 
@@ -1085,6 +1458,9 @@ fun VideoPlayerSlide(
                     detectTapGestures(
                         onTap = {
                             isControlsVisible = !isControlsVisible
+                            if (isControlsVisible) {
+                                controlsInteractionSeq++
+                            }
                         },
                         onDoubleTap = { offset ->
                             if (videoScale > 1.05f) {
@@ -1092,12 +1468,22 @@ fun VideoPlayerSlide(
                                 videoOffset = Offset.Zero
                             } else {
                                 val isLeft = offset.x < size.width / 2
+                                val stepSec = (skipDurationMs / 1000L).toInt().coerceAtLeast(1)
                                 if (isLeft) {
-                                    seekByDelta(-skipDurationMs)
-                                    doubleTapSeekBackward = true
+                                    if (seekByDelta(-skipDurationMs)) {
+                                        doubleTapSeekForwardSec = 0
+                                        doubleTapSeekBackwardSec += stepSec
+                                        doubleTapSeekBackwardSeq++
+                                    }
                                 } else {
-                                    seekByDelta(skipDurationMs)
-                                    doubleTapSeekForward = true
+                                    if (seekByDelta(skipDurationMs)) {
+                                        doubleTapSeekBackwardSec = 0
+                                        doubleTapSeekForwardSec += stepSec
+                                        doubleTapSeekForwardSeq++
+                                    }
+                                }
+                                if (isControlsVisible) {
+                                    controlsInteractionSeq++
                                 }
                             }
                         }
@@ -1140,7 +1526,9 @@ fun VideoPlayerSlide(
                                     val newB = (currentB + delta).coerceIn(0.01f, 1.0f)
                                     lp.screenBrightness = newB
                                     window.attributes = lp
+                                    volumeOverlay = null
                                     brightnessOverlay = (newB * 100).toInt()
+                                    brightnessOverlaySeq++
                                 }
                             } else {
                                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -1162,7 +1550,9 @@ fun VideoPlayerSlide(
                                     if (updatedV != currentV) {
                                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, updatedV, 0)
                                     }
+                                    brightnessOverlay = null
                                     volumeOverlay = (updatedV * 100 / maxOf(maxV, 1))
+                                    volumeOverlaySeq++
                                 }
                             }
                         }
@@ -1225,7 +1615,7 @@ fun VideoPlayerSlide(
         }
 
         // Double Tap Feedback Left
-        if (doubleTapSeekBackward && !isInPiP) {
+        if (doubleTapSeekBackwardSec > 0 && !isInPiP) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.4f)
@@ -1244,13 +1634,13 @@ fun VideoPlayerSlide(
                         modifier = Modifier.size(36.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("-$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("-${doubleTapSeekBackwardSec}s", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         // Double Tap Feedback Right
-        if (doubleTapSeekForward && !isInPiP) {
+        if (doubleTapSeekForwardSec > 0 && !isInPiP) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.4f)
@@ -1261,7 +1651,7 @@ fun VideoPlayerSlide(
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("+$skipSeconds" + "s", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("+${doubleTapSeekForwardSec}s", color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.width(4.dp))
                     SkipSeekIcon(
                         seconds = skipSeconds,
@@ -1271,6 +1661,99 @@ fun VideoPlayerSlide(
                         modifier = Modifier.size(36.dp),
                     )
                 }
+            }
+        }
+
+        // Indikator progres background RAR (tetap terlihat saat menonton dengan kontrol tersembunyi,
+        // dan otomatis hilang begitu mencapai 100%!)
+        val liveRarProg = rollingProgress?.takeIf { p ->
+            isCurrentRarRolling &&
+                playbackErrorMessage == null &&
+                (currentRarToken == null || p.token == currentRarToken) &&
+                !p.isCompleted &&
+                !com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(currentRarToken)
+        }
+        val liveRarFraction = if (liveRarProg != null && liveRarProg.totalBytes > 0L) {
+            (liveRarProg.writtenBytes.toFloat() / liveRarProg.totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val liveRarPct = if (liveRarProg != null && liveRarProg.totalBytes > 0L) {
+            ((liveRarProg.writtenBytes * 100L) / liveRarProg.totalBytes).coerceIn(0L, 99L)
+        } else {
+            0L
+        }
+        val liveRarRelayTag = if (liveRarProg?.isPcRelay == true) " (PC)" else ""
+
+        if (liveRarProg != null && !isBuffering && !isInPiP && !controlsVisibleState.targetState) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.Black.copy(alpha = 0.58f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.End
+                        )
+                    )
+                    .padding(top = 14.dp, end = 14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (liveRarProg.totalBytes > 0L && liveRarProg.writtenBytes > 0L) {
+                        CircularProgressIndicator(
+                            progress = { liveRarFraction },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.White.copy(alpha = 0.22f),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    val compactLabel = when {
+                        liveRarProg.writtenBytes > 0L && liveRarProg.totalBytes > 0L ->
+                            "RAR$liveRarRelayTag $liveRarPct%"
+                        liveRarProg.downloadedBytes > 0L -> {
+                            val dlMb = String.format(Locale.US, "%.0f", liveRarProg.downloadedBytes / (1024f * 1024f))
+                            "RAR$liveRarRelayTag ${dlMb}MB"
+                        }
+                        else -> "RAR$liveRarRelayTag…"
+                    }
+                    Text(
+                        text = compactLabel,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        // Notifikasi singkat saat user mencoba skip melampaui buffer pada mode Instant-Start MKV
+        val noticeMsg = rarSeekNoticeMessage
+        if (!noticeMsg.isNullOrBlank() && !isInPiP) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Text(
+                    text = noticeMsg,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
             }
         }
 
@@ -1300,23 +1783,33 @@ fun VideoPlayerSlide(
                 if (isCurrentRarRolling) {
                     Spacer(modifier = Modifier.height(26.dp))
                     val prog = rollingProgress
+                    val relayTag = if (prog?.isPcRelay == true) {
+                        val hostLabel = prog.relayHostName?.takeIf { it.isNotBlank() }?.take(18)
+                        if (hostLabel != null) " (PC: $hostLabel)" else " (PC)"
+                    } else {
+                        ""
+                    }
                     val statusText = when {
                         prog == null || (prog.writtenBytes <= 0L && prog.downloadedBytes <= 0L) -> {
-                            "Menyiapkan streaming arsip RAR…"
+                            "Menyiapkan streaming arsip RAR$relayTag…"
                         }
                         prog.writtenBytes <= 0L && prog.downloadedBytes > 0L -> {
                             val dlMb = String.format(Locale.US, "%.1f", prog.downloadedBytes / (1024f * 1024f))
-                            "Mengunduh header RAR ($dlMb MB)…"
+                            "Mengunduh RAR$relayTag ($dlMb MB)…"
+                        }
+                        prog.isCompleted -> {
+                            val totalMb = String.format(Locale.US, "%.1f", maxOf(prog.writtenBytes, prog.totalBytes) / (1024f * 1024f))
+                            "Memuat stream RAR$relayTag… ($totalMb MB · 100%)"
                         }
                         prog.totalBytes > 0L -> {
                             val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
                             val totalMb = String.format(Locale.US, "%.1f", prog.totalBytes / (1024f * 1024f))
                             val pct = ((prog.writtenBytes * 100L) / prog.totalBytes).coerceIn(0L, 100L)
-                            "Buffering RAR… $writtenMb / $totalMb MB ($pct%)"
+                            "Buffering RAR$relayTag… $writtenMb / $totalMb MB ($pct%)"
                         }
                         else -> {
                             val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
-                            "Buffering RAR… $writtenMb MB"
+                            "Buffering RAR$relayTag… $writtenMb MB"
                         }
                     }
                     Surface(
@@ -1577,6 +2070,44 @@ fun VideoPlayerSlide(
                                     },
                                 )
 
+                                val isCurrentRarSaveReady = isCurrentRarRolling &&
+                                    currentRarToken != null &&
+                                    com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(currentRarToken)
+                                if (isCurrentRarSaveReady) {
+                                    val saveScope = androidx.compose.runtime.rememberCoroutineScope()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.player_save_rar_episode)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val tok = currentRarToken
+                                            val name = currentSlide.fileName
+                                            val isVid = currentSlide.isVideo
+                                            val savingMsg = context.getString(R.string.player_save_rar_episode_saving)
+                                            val savedFmt = context.getString(R.string.player_save_rar_episode_saved, name)
+                                            val failedMsg = context.getString(R.string.player_save_rar_episode_failed)
+                                            android.widget.Toast.makeText(context, savingMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                            saveScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                val savedUri = com.suzu.downloader.sniffer.LocalZipStreamServer
+                                                    .saveRollingEpisodeToStorage(context, tok, name, isVid)
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        if (savedUri != null) savedFmt else failedMsg,
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_file_info)) },
                                     leadingIcon = {
@@ -1655,6 +2186,7 @@ fun VideoPlayerSlide(
                         if (slides.size > 1) {
                             IconButton(
                                 onClick = {
+                                    controlsInteractionSeq++
                                     if (exoPlayer.hasPreviousMediaItem()) {
                                         exoPlayer.seekToPreviousMediaItem()
                                     }
@@ -1674,7 +2206,10 @@ fun VideoPlayerSlide(
                         }
 
                         IconButton(
-                            onClick = { seekByDelta(-skipDurationMs) },
+                            onClick = {
+                                controlsInteractionSeq++
+                                seekByDelta(-skipDurationMs)
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
@@ -1690,6 +2225,7 @@ fun VideoPlayerSlide(
 
                         IconButton(
                             onClick = {
+                                controlsInteractionSeq++
                                 if (exoPlayer.isPlaying) {
                                     exoPlayer.pause()
                                 } else {
@@ -1720,7 +2256,10 @@ fun VideoPlayerSlide(
                         }
 
                         IconButton(
-                            onClick = { seekByDelta(skipDurationMs) },
+                            onClick = {
+                                controlsInteractionSeq++
+                                seekByDelta(skipDurationMs)
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), CircleShape),
@@ -1737,6 +2276,7 @@ fun VideoPlayerSlide(
                         if (slides.size > 1) {
                             IconButton(
                                 onClick = {
+                                    controlsInteractionSeq++
                                     if (exoPlayer.hasNextMediaItem()) {
                                         exoPlayer.seekToNextMediaItem()
                                     }
@@ -1768,6 +2308,70 @@ fun VideoPlayerSlide(
                             )
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                     ) {
+                        if (liveRarProg != null) {
+                            val writtenMb = String.format(Locale.US, "%.1f", liveRarProg.writtenBytes / (1024f * 1024f))
+                            val totalMb = String.format(Locale.US, "%.1f", liveRarProg.totalBytes / (1024f * 1024f))
+                            val detailText = when {
+                                liveRarProg.writtenBytes > 0L && liveRarProg.totalBytes > 0L ->
+                                    "Buffering RAR$liveRarRelayTag… $writtenMb / $totalMb MB ($liveRarPct%)"
+                                liveRarProg.downloadedBytes > 0L -> {
+                                    val dlMb = String.format(Locale.US, "%.1f", liveRarProg.downloadedBytes / (1024f * 1024f))
+                                    "Mengunduh RAR$liveRarRelayTag ($dlMb MB)…"
+                                }
+                                else -> "Menyiapkan buffering RAR$liveRarRelayTag…"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = detailText,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                val maxSeekAvailMs = com.suzu.downloader.sniffer.LocalZipStreamServer.getMaxIndexedTimeMs(currentRarToken)
+                                val seekHintLabel = when {
+                                    exoPlayer.isCurrentMediaItemSeekable && maxSeekAvailMs > 0L ->
+                                        "Skip s/d ${DownloadFormatUtils.formatDuration(maxSeekAvailMs)}"
+                                    !exoPlayer.isCurrentMediaItemSeekable ->
+                                        "Seek penuh di 100%"
+                                    else -> null
+                                }
+                                if (seekHintLabel != null) {
+                                    Text(
+                                        text = seekHintLabel,
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            if (liveRarProg.totalBytes > 0L && liveRarProg.writtenBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { liveRarFraction },
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                    trackColor = Color.White.copy(alpha = 0.2f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                    trackColor = Color.White.copy(alpha = 0.2f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1791,6 +2395,32 @@ fun VideoPlayerSlide(
                                 )
 
                                 Spacer(modifier = Modifier.width(8.dp))
+
+                                if (durationMs >= 120_000L) {
+                                    Surface(
+                                        onClick = {
+                                            controlsInteractionSeq++
+                                            if (seekByDelta(85_000L)) {
+                                                doubleTapSeekBackwardSec = 0
+                                                doubleTapSeekForwardSec = 85
+                                                doubleTapSeekForwardSeq++
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.player_skip_intro_short),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
 
                                 IconButton(
                                     onClick = { showAudioMixerSheet = true },
@@ -1833,10 +2463,10 @@ fun VideoPlayerSlide(
                                 sliderPositionMs = newVal
                             },
                             onValueChangeFinished = {
-                                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                                exoPlayer.seekTo(sliderPositionMs.toLong())
-                                currentPositionMs = sliderPositionMs.toLong()
+                                lastBurstSeekElapsedMs = 0L
+                                safeSeekTo(sliderPositionMs.toLong(), SeekParameters.CLOSEST_SYNC)
                                 isDraggingSlider = false
+                                controlsInteractionSeq++
                             },
                             valueRange = 0f..maxOf(durationMs.toFloat(), 1f),
                             colors = SliderDefaults.colors(
@@ -1884,11 +2514,10 @@ fun VideoPlayerSlide(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable {
-                                    exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                                    exoPlayer.seekTo(activeResumeTarget)
-                                    currentPositionMs = activeResumeTarget
-                                    exoPlayer.play()
-                                    resumePromptPosMs = null
+                                    if (safeSeekTo(activeResumeTarget, SeekParameters.CLOSEST_SYNC)) {
+                                        exoPlayer.play()
+                                        resumePromptPosMs = null
+                                    }
                                 }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1960,6 +2589,93 @@ fun VideoPlayerSlide(
                                 contentDescription = stringResource(R.string.cancel),
                                 tint = Color.White.copy(alpha = 0.7f),
                                 modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pill Countdown Auto-Next Episode (5 detik terakhir video agar tidak memotong post-credits scene)
+        val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
+        val nextSlide = slides.getOrNull(currentSlideIndex + 1)
+        val showAutoNextCountdown = !isInPiP &&
+            playbackErrorMessage == null &&
+            !showResumeBanner &&
+            !autoNextCancelledForSlide &&
+            hasNext &&
+            nextSlide != null &&
+            isPlaying &&
+            durationMs >= 30_000L &&
+            remainingMs in 1L..5_500L
+        val autoNextSeconds = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 5)
+        AnimatedVisibility(
+            visible = showAutoNextCountdown,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = pillBottomOffset, start = 16.dp, end = 16.dp),
+        ) {
+            if (nextSlide != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xDE0E1018),
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.widthIn(max = 180.dp)) {
+                            Text(
+                                text = stringResource(R.string.player_auto_next_countdown, autoNextSeconds),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = nextSlide.fileName.substringBeforeLast('.'),
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            onClick = {
+                                exoPlayer.pauseAtEndOfMediaItems = false
+                                if (exoPlayer.hasNextMediaItem()) {
+                                    exoPlayer.seekToNextMediaItem()
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.player_auto_next_play_now),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = {
+                                autoNextCancelledForSlide = true
+                                exoPlayer.pauseAtEndOfMediaItems = true
+                            },
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = Color.White.copy(alpha = 0.75f),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -2044,6 +2760,9 @@ fun VideoPlayerSlide(
                             }
                             OutlinedButton(
                                 onClick = {
+                                    if (isCurrentRarRolling) {
+                                        com.suzu.downloader.sniffer.LocalZipStreamServer.resetRollingSessionIfFailed(currentRarToken)
+                                    }
                                     playbackErrorMessage = null
                                     exoPlayer.prepare()
                                     exoPlayer.play()
@@ -2091,16 +2810,23 @@ fun VideoPlayerSlide(
         if (showTracksSheet) {
             val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val tracksScrollState = rememberScrollState()
+            val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+            @OptIn(ExperimentalLayoutApi::class)
             ModalBottomSheet(
                 onDismissRequest = { showTracksSheet = false },
                 sheetState = tracksSheetState,
                 containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = { WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom) },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
                         .preventSheetBounceOnScroll { tracksScrollState.canScrollBackward }
-                        .verticalScroll(tracksScrollState)
+                        .verticalScroll(
+                            state = tracksScrollState,
+                            overscrollEffect = null,
+                        )
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 28.dp),
                 ) {
@@ -2255,9 +2981,61 @@ fun VideoPlayerSlide(
                     }
 
                     if (currentSlide.isVideo) {
-                        if (audioTracks.size > 1 || subtitleTracks.isNotEmpty()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        Text(
+                            text = stringResource(R.string.player_subtitle_appearance_section),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val styleOptions = listOf(
+                                SubtitleStylePreset.OUTLINE to R.string.player_subtitle_style_outline,
+                                SubtitleStylePreset.DROP_SHADOW to R.string.player_subtitle_style_shadow,
+                                SubtitleStylePreset.SEMI_TRANSPARENT to R.string.player_subtitle_style_semi,
+                                SubtitleStylePreset.BLACK_BOX to R.string.player_subtitle_style_box,
+                            )
+                            styleOptions.forEach { (preset, labelRes) ->
+                                FilterChip(
+                                    selected = subtitleStylePreset == preset,
+                                    onClick = {
+                                        subtitleStylePreset = preset
+                                        UserPreferencesRepository.saveSubtitleStylePresetSync(context, preset)
+                                    },
+                                    label = { Text(stringResource(labelRes), maxLines = 1) },
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val sizeOptions = listOf(
+                                SubtitleSizePreset.SMALL to R.string.player_subtitle_size_small,
+                                SubtitleSizePreset.MEDIUM to R.string.player_subtitle_size_medium,
+                                SubtitleSizePreset.LARGE to R.string.player_subtitle_size_large,
+                                SubtitleSizePreset.EXTRA_LARGE to R.string.player_subtitle_size_xl,
+                            )
+                            sizeOptions.forEach { (preset, labelRes) ->
+                                FilterChip(
+                                    selected = subtitleSizePreset == preset,
+                                    onClick = {
+                                        subtitleSizePreset = preset
+                                        UserPreferencesRepository.saveSubtitleSizePresetSync(context, preset)
+                                    },
+                                    label = { Text(stringResource(labelRes), maxLines = 1) },
+                                )
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                         OutlinedButton(
                             onClick = {
                                 subtitlePickerLauncher.launch(
@@ -2290,14 +3068,20 @@ fun VideoPlayerSlide(
         if (showEpisodeListSheet && slides.size > 1) {
             val episodeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentSlideIndex.coerceAtLeast(0))
+            val screenHeightDp = LocalConfiguration.current.screenHeightDp
+            val maxSheetHeight = (screenHeightDp * 0.85f).dp
+            val maxEpisodeListHeight = minOf(420.dp, (screenHeightDp * 0.62f).dp)
+            @OptIn(ExperimentalLayoutApi::class)
             ModalBottomSheet(
                 onDismissRequest = { showEpisodeListSheet = false },
                 sheetState = episodeSheetState,
                 containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = { WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom) },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 28.dp),
                 ) {
@@ -2330,7 +3114,7 @@ fun VideoPlayerSlide(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 420.dp)
+                            .heightIn(max = maxEpisodeListHeight)
                             .preventSheetBounceOnScroll { listState.canScrollBackward },
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
@@ -3332,9 +4116,38 @@ fun AudioPlayerSlide(
         }
 
         if (showLyricsSheet) {
+            var resolvedLyricsTitle by remember(slide.mediaUri, slide.fileName) { mutableStateOf(slide.fileName) }
+            var resolvedLyricsArtist by remember(slide.mediaUri, slide.fileName) { mutableStateOf("") }
+            LaunchedEffect(slide.mediaUri) {
+                val extracted = withContext(Dispatchers.IO) {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        val parsedUri = Uri.parse(slide.mediaUri)
+                        if (parsedUri.scheme == "content" || parsedUri.scheme == "file") {
+                            retriever.setDataSource(context, parsedUri)
+                        } else if (!slide.mediaUri.startsWith("http", ignoreCase = true)) {
+                            retriever.setDataSource(slide.mediaUri)
+                        } else {
+                            return@withContext null
+                        }
+                        val metaTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()
+                        val metaArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()
+                            ?: retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.trim()
+                        metaTitle to metaArtist
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }
+                if (extracted != null) {
+                    extracted.first?.takeIf { it.isNotBlank() }?.let { resolvedLyricsTitle = it }
+                    extracted.second?.takeIf { it.isNotBlank() }?.let { resolvedLyricsArtist = it }
+                }
+            }
             TrackLyricsBottomSheet(
-                trackTitle = slide.fileName,
-                trackArtist = "",
+                trackTitle = resolvedLyricsTitle,
+                trackArtist = resolvedLyricsArtist,
                 durationSec = durationMs.takeIf { it > 0L }?.let { (it / 1000L).toInt() },
                 isPlaying = isPlaying,
                 onDismiss = { showLyricsSheet = false },
@@ -3744,4 +4557,48 @@ private fun readSystemBrightnessNormalized(context: Context): Float {
     } catch (_: Exception) {
         0.5f
     }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun applyPlayerSubtitleAppearance(
+    playerView: PlayerView,
+    stylePreset: SubtitleStylePreset,
+    sizePreset: SubtitleSizePreset,
+) {
+    val subView = playerView.subtitleView ?: return
+    val (bgColor, edgeType, edgeColor) = when (stylePreset) {
+        SubtitleStylePreset.OUTLINE -> Triple(
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK,
+        )
+        SubtitleStylePreset.DROP_SHADOW -> Triple(
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            android.graphics.Color.BLACK,
+        )
+        SubtitleStylePreset.SEMI_TRANSPARENT -> Triple(
+            android.graphics.Color.argb(150, 0, 0, 0),
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            android.graphics.Color.BLACK,
+        )
+        SubtitleStylePreset.BLACK_BOX -> Triple(
+            android.graphics.Color.BLACK,
+            CaptionStyleCompat.EDGE_TYPE_NONE,
+            android.graphics.Color.TRANSPARENT,
+        )
+    }
+    subView.setStyle(
+        CaptionStyleCompat(
+            android.graphics.Color.WHITE,
+            bgColor,
+            android.graphics.Color.TRANSPARENT,
+            edgeType,
+            edgeColor,
+            android.graphics.Typeface.DEFAULT_BOLD,
+        )
+    )
+    subView.setApplyEmbeddedStyles(true)
+    subView.setApplyEmbeddedFontSizes(false)
+    subView.setFractionalTextSize(sizePreset.fractionalTextSize)
 }

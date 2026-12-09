@@ -29,6 +29,7 @@ object StreamUrlResolver {
             val directUrl: String,
             val title: String,
             val sizeBytes: Long? = null,
+            val headers: Map<String, String> = emptyMap(),
         ) : ResolveResult
         data class Error(val message: String) : ResolveResult
     }
@@ -51,7 +52,7 @@ object StreamUrlResolver {
 
         val hosterResolver = FileHosterResolver()
         val youTubeScraper = YouTubeScraper()
-        val expandedUrls = mutableListOf<Pair<String, String?>>()
+        val expandedUrls = mutableListOf<Triple<String, String?, Map<String, String>>>()
         for (url in extractedUrls) {
             if (FileHosterResolver.isFolderUrl(url)) {
                 try {
@@ -66,7 +67,7 @@ object StreamUrlResolver {
                             FileHosterResolver.isArchiveNameOrUrl(entry.url)) &&
                             !isStreamableArchiveTarget(entry.url, entry.title)
                         if (!isNonStreamableArchive) {
-                            expandedUrls.add(entry.url to entry.title)
+                            expandedUrls.add(Triple(entry.url, entry.title, entry.headers))
                         }
                     }
                 } catch (e: FileHosterResolver.PrivateOrQuotaException) {
@@ -93,10 +94,10 @@ object StreamUrlResolver {
                     )
                 }
                 entries.forEach { entry ->
-                    expandedUrls.add(entry.url to entry.title)
+                    expandedUrls.add(Triple(entry.url, entry.title, emptyMap()))
                 }
             } else {
-                expandedUrls.add(url to null)
+                expandedUrls.add(Triple(url, null, emptyMap()))
             }
         }
 
@@ -108,9 +109,9 @@ object StreamUrlResolver {
 
         val resolved = mutableListOf<SniffedMediaItem>()
         var lastErrorMessage: String? = null
-        for ((targetUrl, hintTitle) in expandedUrls) {
+        for ((targetUrl, hintTitle, entryHeaders) in expandedUrls) {
             if (isStreamableArchiveTarget(targetUrl, hintTitle)) {
-                when (val archiveResult = tryResolveRemoteArchiveItems(context, targetUrl)) {
+                when (val archiveResult = tryResolveRemoteArchiveItems(context, targetUrl, customHeaders = entryHeaders)) {
                     is ArchiveResolveResult.Success -> {
                         resolved.addAll(archiveResult.items)
                         continue
@@ -122,7 +123,7 @@ object StreamUrlResolver {
                     ArchiveResolveResult.NotApplicable -> Unit
                 }
             }
-            when (val single = resolveStreamItem(context, targetUrl, customTitle = hintTitle)) {
+            when (val single = resolveStreamItem(context, targetUrl, customTitle = hintTitle, extraHeaders = entryHeaders)) {
                 is ResolveResult.Success -> resolved.add(single.sniffedItem)
                 is ResolveResult.LiveNotSupported -> lastErrorMessage = single.message
                 is ResolveResult.ImageContent -> lastErrorMessage = single.message
@@ -134,6 +135,7 @@ object StreamUrlResolver {
                             preResolvedDirectUrl = single.directUrl,
                             preResolvedTitle = single.title,
                             preResolvedSize = single.sizeBytes,
+                            customHeaders = entryHeaders + single.headers,
                         )
                     ) {
                         is ArchiveResolveResult.Success -> {
@@ -191,39 +193,106 @@ object StreamUrlResolver {
             cleanUrl.endsWith(".rar") || cleanTitle.endsWith(".rar")
     }
 
+    suspend fun resolveSniffedArchiveItem(
+        context: Context,
+        archiveItem: SniffedMediaItem,
+    ): BatchResolveResult = withContext(Dispatchers.IO) {
+        val targetUrl = archiveItem.effectiveMediaUrl.trim()
+        if (targetUrl.isBlank()) {
+            return@withContext BatchResolveResult.Error(context.getString(R.string.error_invalid_url))
+        }
+        val preDirectUrl = if (FileHosterResolver.isSupportedFileHoster(targetUrl)) null else targetUrl
+        when (
+            val result = tryResolveRemoteArchiveItems(
+                context = context,
+                url = targetUrl,
+                preResolvedDirectUrl = preDirectUrl,
+                preResolvedTitle = archiveItem.title,
+                preResolvedSize = archiveItem.sizeBytes,
+                customHeaders = archiveItem.headers,
+                pageUrlOverride = archiveItem.pageUrl.ifBlank { targetUrl },
+            )
+        ) {
+            is ArchiveResolveResult.Success -> BatchResolveResult.Success(result.items)
+            is ArchiveResolveResult.Error -> BatchResolveResult.Error(result.message)
+            ArchiveResolveResult.NotApplicable -> BatchResolveResult.Error(
+                context.getString(R.string.error_archive_not_streamable)
+            )
+        }
+    }
+
     private suspend fun tryResolveRemoteArchiveItems(
         context: Context,
         url: String,
         preResolvedDirectUrl: String? = null,
         preResolvedTitle: String? = null,
         preResolvedSize: Long? = null,
+        customHeaders: Map<String, String> = emptyMap(),
+        pageUrlOverride: String? = null,
     ): ArchiveResolveResult {
         return try {
             val platform = PlatformDetector.detectPlatform(url)
             val directArchiveUrl: String
+            val archiveTitleForGroup: String
             val archiveNameHint: String
             val knownSize: Long
             if (!preResolvedDirectUrl.isNullOrBlank()) {
                 directArchiveUrl = preResolvedDirectUrl
+                archiveTitleForGroup = preResolvedTitle.orEmpty()
                 archiveNameHint = "${preResolvedTitle.orEmpty()} ${directArchiveUrl.substringBefore('?')}"
                 knownSize = preResolvedSize ?: -1L
             } else if (FileHosterResolver.isSupportedFileHoster(url)) {
                 val scraper = ScraperFactory.getScraper(platform)
-                val extracted = scraper.extract(url).getOrNull() ?: return ArchiveResolveResult.NotApplicable
+                val extractResult = scraper.extract(url)
+                if (extractResult.isFailure) {
+                    val ex = extractResult.exceptionOrNull()
+                    if (ex is FileHosterResolver.PrivateOrQuotaException) {
+                        return ArchiveResolveResult.Error(
+                            context.getString(R.string.error_gdrive_private_or_quota)
+                        )
+                    }
+                    return ArchiveResolveResult.NotApplicable
+                }
+                val extracted = extractResult.getOrNull() ?: return ArchiveResolveResult.NotApplicable
                 directArchiveUrl = extracted.downloadUrls.firstOrNull() ?: return ArchiveResolveResult.NotApplicable
-                archiveNameHint = "${extracted.title} ${directArchiveUrl.substringBefore('?')}"
-                knownSize = extracted.formatOptions.firstOrNull()?.fileSizeEstimate ?: -1L
+                archiveTitleForGroup = preResolvedTitle?.takeIf { it.isNotBlank() } ?: extracted.title
+                archiveNameHint = "$archiveTitleForGroup ${extracted.title} ${directArchiveUrl.substringBefore('?')}"
+                knownSize = preResolvedSize?.takeIf { it > 0L }
+                    ?: extracted.formatOptions.firstOrNull()?.fileSizeEstimate
+                    ?: -1L
+                if (extracted.customHeaders.isNotEmpty() && customHeaders.isEmpty()) {
+                    return tryResolveRemoteArchiveItems(
+                        context = context,
+                        url = url,
+                        preResolvedDirectUrl = directArchiveUrl,
+                        preResolvedTitle = archiveTitleForGroup,
+                        preResolvedSize = knownSize.takeIf { it > 0L },
+                        customHeaders = extracted.customHeaders,
+                        pageUrlOverride = pageUrlOverride,
+                    )
+                }
             } else {
                 directArchiveUrl = url
-                archiveNameHint = url.substringBefore('?')
-                knownSize = -1L
+                archiveTitleForGroup = preResolvedTitle.orEmpty()
+                archiveNameHint = "${preResolvedTitle.orEmpty()} ${url.substringBefore('?')}"
+                knownSize = preResolvedSize ?: -1L
             }
 
             val isZip = archiveNameHint.contains(".zip", ignoreCase = true)
             val isRar = archiveNameHint.contains(".rar", ignoreCase = true)
             if (!isZip && !isRar) return ArchiveResolveResult.NotApplicable
 
-            val headers = mapOf("User-Agent" to FileHosterResolver.DESKTOP_UA)
+            val headers = linkedMapOf<String, String>().apply {
+                put("User-Agent", FileHosterResolver.DESKTOP_UA)
+                customHeaders.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                }
+            }
+            val effectivePageUrl = pageUrlOverride?.takeIf { it.isNotBlank() } ?: url
+            val archiveGroupLabel = SnifferMediaGrouper.cleanArchiveGroupTitle(
+                rawArchiveTitle = archiveTitleForGroup,
+                fallbackUrl = directArchiveUrl,
+            )
 
             if (isZip) {
                 val entries = RemoteZipReader.listRemoteMediaEntries(
@@ -243,10 +312,11 @@ object StreamUrlResolver {
                     SniffedMediaItem(
                         url = localStreamUrl,
                         title = entry.displayName,
-                        pageUrl = url,
+                        pageUrl = effectivePageUrl,
                         isVideo = isVid,
                         sizeBytes = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
                         quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
+                        customGroup = archiveGroupLabel,
                     )
                 }
                 return ArchiveResolveResult.Success(items)
@@ -269,10 +339,11 @@ object StreamUrlResolver {
                 SniffedMediaItem(
                     url = localStreamUrl,
                     title = entry.displayName,
-                    pageUrl = url,
+                    pageUrl = effectivePageUrl,
                     isVideo = isVid,
                     sizeBytes = entry.unpackedSize.coerceAtLeast(entry.packedSize),
                     quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
+                    customGroup = archiveGroupLabel,
                 )
             }
             ArchiveResolveResult.Success(items)
@@ -300,6 +371,7 @@ object StreamUrlResolver {
         context: Context,
         rawUrl: String,
         customTitle: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): ResolveResult = withContext(Dispatchers.IO) {
         val trimmedUrl = rawUrl.trim()
         if (trimmedUrl.isBlank()) {
@@ -345,6 +417,7 @@ object StreamUrlResolver {
                 url = trimmedUrl,
                 title = fileName,
                 pageUrl = trimmedUrl,
+                headers = extraHeaders,
                 isHls = isHls,
                 isDash = isDash,
                 isVideo = !isAudio,
@@ -381,6 +454,7 @@ object StreamUrlResolver {
                         directUrl = directUrl,
                         title = mediaItem.title,
                         sizeBytes = mediaItem.formatOptions.firstOrNull()?.fileSizeEstimate,
+                        headers = extraHeaders + mediaItem.customHeaders,
                     )
                 }
                 return@withContext ResolveResult.Error(
@@ -409,6 +483,7 @@ object StreamUrlResolver {
                 url = videoUrl,
                 title = title,
                 pageUrl = mediaItem.sourceUrl ?: trimmedUrl,
+                headers = extraHeaders + mediaItem.customHeaders,
                 thumbnailUri = mediaItem.thumbnailUri,
                 sizeBytes = progressiveOption?.fileSizeEstimate,
                 quality = progressiveOption?.qualityLabel

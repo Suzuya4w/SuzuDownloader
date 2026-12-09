@@ -32,10 +32,12 @@ data class UpdateInfo(
  * mengunduh APK pembaruan, memverifikasi integritas SHA-256, dan memicu installer internal.
  */
 class UpdateChecker(
-    private val client: OkHttpClient = NetworkClientProvider.defaultClient,
+    private val client: OkHttpClient? = null,
     private val repoOwner: String = "Suzuya4w",
     private val repoName: String = "SuzuDownloader",
 ) {
+    private val activeClient: OkHttpClient
+        get() = client ?: NetworkClientProvider.defaultClient
     suspend fun checkForUpdates(): Result<UpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://api.github.com/repos/$repoOwner/$repoName/releases/latest"
@@ -45,7 +47,7 @@ class UpdateChecker(
                 .header("User-Agent", "SuzuDownloader/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            activeClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     if (response.code == 404) {
                         return@runCatching UpdateInfo(
@@ -115,7 +117,7 @@ class UpdateChecker(
             .url(shaUrl)
             .header("User-Agent", "SuzuDownloader/${BuildConfig.VERSION_NAME}")
             .build()
-        return client.newCall(req).execute().use { resp ->
+        return activeClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IOException("Failed to download SHA-256 checksum: HTTP ${resp.code}")
             }
@@ -156,7 +158,7 @@ class UpdateChecker(
                 .header("User-Agent", "SuzuDownloader/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            client.newCall(apkReq).execute().use { resp ->
+            activeClient.newCall(apkReq).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw IOException("HTTP ${resp.code}: ${resp.message}")
                 }

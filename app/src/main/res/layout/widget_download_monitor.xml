@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_monitor_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -49,7 +50,8 @@
                 android:layout_height="14dp"
                 android:contentDescription="@string/widget_action_paste"
                 android:src="@drawable/ic_quick_download_tile"
-                android:tint="@color/widget_btn_text" />
+                android:tint="@color/widget_btn_text"
+                tools:ignore="UseAppTint" />
 
             <TextView
                 android:layout_width="wrap_content"

@@ -143,8 +143,10 @@ import com.suzu.downloader.ui.components.BatchDownloadDialog
 import com.suzu.downloader.ui.components.DateGroupHeader
 import com.suzu.downloader.ui.components.DownloadHistoryCard
 import com.suzu.downloader.ui.components.DownloadHistoryListItem
+import com.suzu.downloader.ui.components.DynamicIslandMiniPlayer
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.RenameFileDialog
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
 import com.suzu.downloader.ui.components.ScheduleDownloadDialog
@@ -214,6 +216,7 @@ fun HomeScreen(
     onExportFromVault: (DownloadHistoryItem) -> Unit = {},
     onMoveToVault: (DownloadHistoryItem) -> Unit = {},
     onDeleteVaultItem: (DownloadHistoryItem) -> Unit = {},
+    onRenameItem: (DownloadHistoryItem, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -391,6 +394,7 @@ fun HomeScreen(
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var itemsForDoubleConfirmBulkDelete by remember { mutableStateOf<List<DownloadHistoryItem>>(emptyList()) }
     var selectedItemForInfo by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var itemPendingRename by remember { mutableStateOf<DownloadHistoryItem?>(null) }
 
     // Helper untuk mengekstrak list riwayat dari uiState
     val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
@@ -868,31 +872,30 @@ fun HomeScreen(
             }
         },
         bottomBar = {
-            if (audioPlaybackState.isActive && !isSelectionMode) {
-                AudioMiniPlayerBar(
-                    state = audioPlaybackState,
-                    onTogglePlayPause = { PlaybackService.togglePlayPause() },
-                    onSkipPrevious = { PlaybackService.skipToPrevious(context) },
-                    onSkipNext = { PlaybackService.skipToNext(context) },
-                    onStop = { PlaybackService.stopPlayback(context) },
-                    onOpenPlayer = {
-                        if (audioPlaybackState.isQueueMode) {
-                            onOpenMusicHub(1, null)
-                        } else {
-                            val matched = currentHistoryList.firstOrNull {
-                                !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
-                            }
-                            if (matched != null) {
-                                onHistoryItemClick(matched)
-                            } else if (audioPlaybackState.mediaUri.isNotBlank()) {
-                                runCatching {
-                                    MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
-                                }
+            DynamicIslandMiniPlayer(
+                visible = audioPlaybackState.isActive && !isSelectionMode,
+                state = audioPlaybackState,
+                onTogglePlayPause = { PlaybackService.togglePlayPause() },
+                onSkipPrevious = { PlaybackService.skipToPrevious(context) },
+                onSkipNext = { PlaybackService.skipToNext(context) },
+                onStop = { PlaybackService.stopPlayback(context) },
+                onOpenPlayer = {
+                    if (audioPlaybackState.isQueueMode) {
+                        onOpenMusicHub(1, null)
+                    } else {
+                        val matched = currentHistoryList.firstOrNull {
+                            !it.mediaUri.isNullOrBlank() && it.mediaUri == audioPlaybackState.mediaUri
+                        }
+                        if (matched != null) {
+                            onHistoryItemClick(matched)
+                        } else if (audioPlaybackState.mediaUri.isNotBlank()) {
+                            runCatching {
+                                MediaViewerActivity.startExternal(context, Uri.parse(audioPlaybackState.mediaUri))
                             }
                         }
-                    },
-                )
-            }
+                    }
+                },
+            )
         },
     ) { innerPadding ->
         Column(
@@ -1542,6 +1545,9 @@ fun HomeScreen(
                                             onInfoClick = {
                                                 selectedItemForInfo = item
                                             },
+                                            onRenameClick = {
+                                                itemPendingRename = item
+                                            },
                                         )
                                     } else {
                                         DownloadHistoryListItem(
@@ -1577,6 +1583,9 @@ fun HomeScreen(
                                             },
                                             onInfoClick = {
                                                 selectedItemForInfo = item
+                                            },
+                                            onRenameClick = {
+                                                itemPendingRename = item
                                             },
                                         )
                                     }
@@ -1664,6 +1673,9 @@ fun HomeScreen(
                                                 onInfoClick = {
                                                     selectedItemForInfo = item
                                                 },
+                                                onRenameClick = {
+                                                    itemPendingRename = item
+                                                },
                                             )
                                         } else {
                                             DownloadHistoryListItem(
@@ -1699,6 +1711,9 @@ fun HomeScreen(
                                                 },
                                                 onInfoClick = {
                                                     selectedItemForInfo = item
+                                                },
+                                                onRenameClick = {
+                                                    itemPendingRename = item
                                                 },
                                             )
                                         }
@@ -2139,12 +2154,30 @@ fun HomeScreen(
         )
     }
 
-    selectedItemForInfo?.let { item ->
+    selectedItemForInfo?.let { target ->
+        val historyList = (uiState as? HomeUiState.Success)?.history.orEmpty()
+        val liveItem = historyList.firstOrNull { it.id == target.id }
+            ?: vaultItems.firstOrNull { it.id == target.id }
+            ?: target
         FileInfoBottomSheet(
-            item = item,
+            item = liveItem,
             onDismiss = { selectedItemForInfo = null },
-            onExportToGallery = { onExportFromVault(item) },
-            onMoveToVault = { onMoveToVault(item) },
+            onExportToGallery = { onExportFromVault(liveItem) },
+            onMoveToVault = { onMoveToVault(liveItem) },
+            onRename = if (!liveItem.isMissingPhysicalFile && liveItem.status == "COMPLETED") {
+                { newName -> onRenameItem(liveItem, newName) }
+            } else null,
+        )
+    }
+
+    itemPendingRename?.let { item ->
+        RenameFileDialog(
+            currentFileName = item.fileName,
+            onDismiss = { itemPendingRename = null },
+            onConfirm = { newName ->
+                itemPendingRename = null
+                onRenameItem(item, newName)
+            },
         )
     }
 
@@ -2243,6 +2276,12 @@ fun HomeScreen(
                 selectedItemForInfo = item
                 spotlightHistoryItem = null
             },
+            onRename = if (!item.isMissingPhysicalFile && item.status == "COMPLETED") {
+                {
+                    itemPendingRename = item
+                    spotlightHistoryItem = null
+                }
+            } else null,
             onMultiSelect = {
                 isSelectionMode = true
                 selectedIds = setOf(item.id)
@@ -2315,164 +2354,6 @@ fun HomeScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun AudioMiniPlayerBar(
-    state: AudioPlaybackState,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
-    onStop: () -> Unit,
-    onOpenPlayer: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clickable(onClick = onOpenPlayer),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (!state.thumbnailUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = state.thumbnailUrl,
-                        contentDescription = state.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                if (state.isResolvingTrack) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = state.title.ifBlank { "Audio" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = when {
-                    state.isResolvingTrack -> stringResource(R.string.mini_player_resolving)
-                    state.isQueueMode -> {
-                        val pos = "${state.currentIndex + 1}/${state.queueSize}"
-                        if (state.artist.isNotBlank()) "${state.artist} • $pos" else pos
-                    }
-                    state.isPlaying -> stringResource(R.string.mini_player_playing)
-                    else -> stringResource(R.string.mini_player_paused)
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.isPlaying || state.isResolvingTrack) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (state.isQueueMode) {
-                IconButton(
-                    onClick = onSkipPrevious,
-                    enabled = state.hasPrevious,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = stringResource(R.string.mini_player_prev),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onTogglePlayPause,
-                enabled = !state.isResolvingTrack,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = stringResource(
-                        if (state.isPlaying) R.string.action_pause else R.string.watch_queue_play
-                    ),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            if (state.isQueueMode) {
-                IconButton(
-                    onClick = onSkipNext,
-                    enabled = state.hasNext,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = stringResource(R.string.mini_player_next),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onStop,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.mini_player_stop),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
     }
 }
 

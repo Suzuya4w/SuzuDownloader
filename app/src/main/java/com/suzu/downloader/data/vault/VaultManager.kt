@@ -202,6 +202,41 @@ object VaultManager {
     }
 
     /**
+     * Mengubah nama berkas fisik di dalam brankas rahasia (beserta thumbnail internalnya jika ada).
+     * Mengembalikan File baru jika berhasil, atau null jika gagal / bentrok nama.
+     */
+    fun renameVaultFile(context: Context, item: DownloadHistoryItem, newFullFileName: String): File? {
+        val sourceFile = resolveVaultFile(context, item) ?: return null
+        if (!sourceFile.exists()) return null
+
+        val vaultDir = getVaultDir(context)
+        val targetFile = resolveSafeVaultChild(vaultDir, newFullFileName) ?: return null
+        val srcCanonical = runCatching { sourceFile.canonicalPath }.getOrNull() ?: return null
+        val dstCanonical = runCatching { targetFile.canonicalPath }.getOrNull() ?: return null
+        if (srcCanonical == dstCanonical) return sourceFile
+        if (targetFile.exists()) return null
+
+        val renamed = sourceFile.renameTo(targetFile)
+        if (!renamed) return null
+
+        // Ikut pindahkan thumbnail internal brankas jika ada
+        try {
+            val oldSafe = sanitizeVaultFileName(item.fileName)
+            val newSafe = sanitizeVaultFileName(targetFile.name)
+            if (oldSafe != null && newSafe != null) {
+                val thumbsDir = getVaultThumbsDir(context)
+                val oldThumb = resolveSafeVaultChild(thumbsDir, "${oldSafe.substringBeforeLast('.')}_thumb.jpg")
+                val newThumb = resolveSafeVaultChild(thumbsDir, "${newSafe.substringBeforeLast('.')}_thumb.jpg")
+                if (oldThumb != null && newThumb != null && oldThumb.exists() && !newThumb.exists()) {
+                    oldThumb.renameTo(newThumb)
+                }
+            }
+        } catch (_: Exception) {}
+
+        return targetFile
+    }
+
+    /**
      * Menghapus berkas fisik brankas secara permanen.
      */
     fun deleteVaultFile(context: Context, item: DownloadHistoryItem): Boolean {

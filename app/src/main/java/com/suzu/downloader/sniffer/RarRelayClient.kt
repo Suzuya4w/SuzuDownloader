@@ -1,0 +1,1105 @@
+package com.suzu.downloader.sniffer
+
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * Klien auto-discovery (UDP broadcast) & HTTP LAN ringan untuk terhubung ke
+ * Suzu PC/Laptop RAR Relay (`suzu-rar-relay/relay.py`) di jaringan Wi-Fi lokal.
+ *
+ * Menggunakan raw TCP Socket khusus alamat jaringan privat (RFC-1918 / loopback / Tailscale)
+ * agar tidak perlu membuka izin cleartext HTTP global pada `network_security_config.xml`.
+ */
+object RarRelayClient {
+
+    const val DISCOVERY_UDP_PORT = 48765
+    const val DEFAULT_HTTP_PORT = 8765
+    const val DISCOVERY_MAGIC = "SUZU_RAR_RELAY_DISCOVER_V1"
+    private const val CACHE_TTL_MS = 60_000L
+
+    data class DiscoveredRelay(
+        val host: String,
+        val port: Int,
+        val hostName: String,
+        val extractor: String = "",
+        val freeMb: Long = -1L,
+        val discoveredAtMs: Long = System.currentTimeMillis(),
+    ) {
+        val addressLabel: String
+            get() = "$host:$port"
+    }
+
+    @Volatile
+    private var cachedRelay: DiscoveredRelay? = null
+
+    @Volatile
+    private var lastKnownRelay: DiscoveredRelay? = null
+
+    fun getCachedRelay(): DiscoveredRelay? {
+        val c = cachedRelay ?: return null
+        return if (System.currentTimeMillis() - c.discoveredAtMs <= CACHE_TTL_MS) c else null
+    }
+
+    fun invalidateCache() {
+        cachedRelay = null
+    }
+
+    private fun recordDiscoveredRelay(relay: DiscoveredRelay) {
+        cachedRelay = relay
+        lastKnownRelay = relay
+    }
+
+    fun parseHostAndPort(raw: String): Pair<String, Int>? {
+        val trimmed = raw.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore('/')
+            .trim()
+        if (trimmed.isBlank()) return null
+        val colonIdx = trimmed.lastIndexOf(':')
+        return if (colonIdx > 0 && colonIdx < trimmed.lastIndex) {
+            val host = trimmed.substring(0, colonIdx).trim()
+            val port = trimmed.substring(colonIdx + 1).trim().toIntOrNull() ?: return null
+            if (host.isBlank() || port !in 1..65535) null else host to port
+        } else {
+            trimmed to DEFAULT_HTTP_PORT
+        }
+    }
+
+    fun isPrivateLanHost(host: String): Boolean {
+        val clean = host.trim()
+        if (clean.isBlank()) return false
+        return try {
+            val addr = InetAddress.getByName(clean)
+            if (addr.isSiteLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress) {
+                return true
+            }
+            // Dukung juga IP Tailscale CGNAT (100.64.0.0/10)
+            val bytes = addr.address
+            if (bytes.size == 4) {
+                val b0 = bytes[0].toInt() and 0xFF
+                val b1 = bytes[1].toInt() and 0xFF
+                if (b0 == 100 && b1 in 64..127) return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun JSONObject.optNonNullString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    }
+
+    fun parseDiscoveryPayload(payload: String, senderIp: String): DiscoveredRelay? {
+        return try {
+            val obj = JSONObject(payload)
+            if (obj.optNonNullString("app") != "suzu-rar-relay") return null
+            val port = obj.optInt("port", DEFAULT_HTTP_PORT)
+            if (port !in 1..65535) return null
+            val hostName = obj.optNonNullString("host") ?: senderIp
+            val extractor = obj.optNonNullString("extractor").orEmpty()
+            val freeMb = obj.optLong("freeMb", -1L)
+            DiscoveredRelay(
+                host = senderIp,
+                port = port,
+                hostName = hostName,
+                extractor = extractor,
+                freeMb = freeMb,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Memindai SEMUA PC/Laptop Relay yang aktif di Wi-Fi lokal melalui UDP broadcast.
+     * Berguna saat ada lebih dari 1 PC di Wi-Fi yang sama agar pengguna bisa memilih PC tertentu.
+     */
+    fun discoverAllOnLan(timeoutMs: Int = 700): List<DiscoveredRelay> {
+        val targets = collectBroadcastAddresses()
+        val payloadBytes = DISCOVERY_MAGIC.toByteArray(StandardCharsets.UTF_8)
+        val foundByKey = linkedMapOf<String, DiscoveredRelay>()
+        var socket: DatagramSocket? = null
+        try {
+            socket = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = timeoutMs.coerceIn(200, 2500)
+            }
+            for (addr in targets) {
+                try {
+                    val pkt = DatagramPacket(payloadBytes, payloadBytes.size, addr, DISCOVERY_UDP_PORT)
+                    socket.send(pkt)
+                } catch (_: Exception) {}
+            }
+            val recvBuf = ByteArray(2048)
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(50)
+                socket.soTimeout = remaining
+                val recvPkt = DatagramPacket(recvBuf, recvBuf.size)
+                socket.receive(recvPkt)
+                val senderIp = recvPkt.address?.hostAddress?.takeIf { it.isNotBlank() } ?: continue
+                if (!isPrivateLanHost(senderIp)) continue
+                val text = String(recvPkt.data, 0, recvPkt.length, StandardCharsets.UTF_8)
+                val parsed = parseDiscoveryPayload(text, senderIp)
+                if (parsed != null) {
+                    foundByKey[parsed.addressLabel] = parsed
+                }
+            }
+        } catch (_: Exception) {
+            // Timeout normal saat selesai mengumpulkan semua balasan UDP
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
+        }
+        val list = foundByKey.values.sortedBy { it.hostName.lowercase() }
+        if (list.isNotEmpty() && cachedRelay == null) {
+            recordDiscoveredRelay(list.first())
+        }
+        return list
+    }
+
+    /**
+     * Memindai 1 PC/Laptop Relay tercepat di Wi-Fi lokal melalui UDP broadcast (2 burst).
+     * Langsung kembali dalam ~5–20 ms begitu PC membalas; burst ke-2 mencegah paket UDP hilang di Wi-Fi.
+     */
+    fun discoverOnLan(timeoutMs: Int = 850): DiscoveredRelay? {
+        val targets = collectBroadcastAddresses()
+        val payloadBytes = DISCOVERY_MAGIC.toByteArray(StandardCharsets.UTF_8)
+        var socket: DatagramSocket? = null
+        return try {
+            val effectiveTimeout = timeoutMs.coerceIn(200, 2500)
+            socket = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = effectiveTimeout
+            }
+            fun sendBurst() {
+                for (addr in targets) {
+                    try {
+                        val pkt = DatagramPacket(payloadBytes, payloadBytes.size, addr, DISCOVERY_UDP_PORT)
+                        socket.send(pkt)
+                    } catch (_: Exception) {}
+                }
+            }
+            sendBurst()
+            val recvBuf = ByteArray(2048)
+            val startMs = System.currentTimeMillis()
+            val deadline = startMs + effectiveTimeout
+            val retryBurstAt = startMs + minOf(300L, effectiveTimeout / 2L)
+            var sentSecondBurst = false
+
+            while (System.currentTimeMillis() < deadline) {
+                val now = System.currentTimeMillis()
+                if (!sentSecondBurst && now >= retryBurstAt) {
+                    sendBurst()
+                    sentSecondBurst = true
+                }
+                val sliceEnd = if (!sentSecondBurst) retryBurstAt else deadline
+                val remaining = (sliceEnd - now).toInt().coerceIn(40, effectiveTimeout)
+                socket.soTimeout = remaining
+                val recvPkt = DatagramPacket(recvBuf, recvBuf.size)
+                try {
+                    socket.receive(recvPkt)
+                } catch (_: java.net.SocketTimeoutException) {
+                    continue
+                }
+                val senderIp = recvPkt.address?.hostAddress?.takeIf { it.isNotBlank() } ?: continue
+                if (!isPrivateLanHost(senderIp)) continue
+                val text = String(recvPkt.data, 0, recvPkt.length, StandardCharsets.UTF_8)
+                val parsed = parseDiscoveryPayload(text, senderIp)
+                if (parsed != null) {
+                    recordDiscoveredRelay(parsed)
+                    return parsed
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun pingRelay(host: String, port: Int, timeoutMs: Int = 1200): DiscoveredRelay? {
+        if (!isPrivateLanHost(host)) return null
+        val resp = executeLanHttpRequest(
+            host = host,
+            port = port,
+            method = "GET",
+            path = "/health",
+            connectTimeoutMs = timeoutMs,
+            readTimeoutMs = timeoutMs,
+        ) ?: return null
+        if (resp.statusCode != 200) return null
+        return try {
+            val obj = JSONObject(resp.bodyText)
+            if (!obj.optBoolean("ok", false)) return null
+            val relay = DiscoveredRelay(
+                host = host,
+                port = port,
+                hostName = obj.optNonNullString("host") ?: host,
+                extractor = obj.optNonNullString("extractor").orEmpty(),
+                freeMb = obj.optLong("freeMb", -1L),
+            )
+            recordDiscoveredRelay(relay)
+            relay
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Menyelesaikan alamat PC Relay aktif:
+     * 1. Cache (bila masih sangat baru <= 15 dtk, atau diverifikasi cepat via `/health` bila 15–60 dtk)
+     * 2. Jika pengguna memilih/pin PC tertentu ([manualHostInput]), prioritaskan ping PC tersebut dulu
+     * 3. Auto-discovery UDP broadcast 2-burst di Wi-Fi lokal (langsung selesai begitu PC membalas)
+     * 4. Fallback TCP ping ke [lastKnownRelay] bila UDP broadcast sempat terblokir di Wi-Fi
+     */
+    fun resolveActiveRelay(
+        manualHostInput: String = "",
+        forceRefresh: Boolean = false,
+    ): DiscoveredRelay? {
+        val manual = parseHostAndPort(manualHostInput)
+        if (!forceRefresh) {
+            val cached = getCachedRelay()
+            if (cached != null) {
+                val matchesManual = manual == null || (cached.host == manual.first && cached.port == manual.second)
+                if (matchesManual) {
+                    val ageMs = System.currentTimeMillis() - cached.discoveredAtMs
+                    if (ageMs <= 15_000L) {
+                        return cached
+                    }
+                    // Cache agak lama (15–60 dtk): verifikasi ringan agar mode AUTO tidak gagal bila PC baru dimatikan
+                    val verified = pingRelay(cached.host, cached.port, timeoutMs = 400)
+                    if (verified != null) return verified
+                    invalidateCache()
+                }
+            }
+        }
+
+        if (manual != null) {
+            val pinged = pingRelay(manual.first, manual.second, timeoutMs = if (forceRefresh) 1200 else 650)
+            if (pinged != null) return pinged
+        }
+
+        val discovered = discoverOnLan(timeoutMs = if (forceRefresh) 950 else 850)
+        if (discovered != null) return discovered
+
+        val prev = lastKnownRelay
+        if (prev != null && (manual == null || prev.host != manual.first || prev.port != manual.second)) {
+            val pingedPrev = pingRelay(prev.host, prev.port, timeoutMs = 450)
+            if (pingedPrev != null) return pingedPrev
+        }
+
+        return null
+    }
+
+    private fun collectBroadcastAddresses(): List<InetAddress> {
+        val result = linkedSetOf<InetAddress>()
+        try {
+            result.add(InetAddress.getByName("255.255.255.255"))
+        } catch (_: Exception) {}
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                for (ifAddr in nif.interfaceAddresses) {
+                    val bcast = ifAddr.broadcast
+                    if (bcast is Inet4Address) {
+                        result.add(bcast)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return result.toList()
+    }
+
+    internal data class LanHttpResponse(
+        val statusCode: Int,
+        val headers: Map<String, String>,
+        val bodyText: String,
+    )
+
+    internal fun executeLanHttpRequest(
+        host: String,
+        port: Int,
+        method: String,
+        path: String,
+        jsonBody: String? = null,
+        connectTimeoutMs: Int = 2500,
+        readTimeoutMs: Int = 10_000,
+    ): LanHttpResponse? {
+        if (!isPrivateLanHost(host)) return null
+        var socket: Socket? = null
+        return try {
+            socket = Socket()
+            socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            socket.soTimeout = readTimeoutMs
+            val bodyBytes = jsonBody?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
+            val reqHead = buildString {
+                append("$method $path HTTP/1.1\r\n")
+                append("Host: $host:$port\r\n")
+                if (jsonBody != null) {
+                    append("Content-Type: application/json; charset=utf-8\r\n")
+                    append("Content-Length: ${bodyBytes.size}\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
+            val out = socket.getOutputStream()
+            out.write(reqHead.toByteArray(StandardCharsets.US_ASCII))
+            if (bodyBytes.isNotEmpty()) {
+                out.write(bodyBytes)
+            }
+            out.flush()
+
+            val input = BufferedInputStream(socket.getInputStream())
+            val statusLine = readAsciiLine(input) ?: return null
+            val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
+            val headers = linkedMapOf<String, String>()
+            while (true) {
+                val line = readAsciiLine(input) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                }
+            }
+            val contentLen = headers["content-length"]?.toIntOrNull()
+            val bodyOut = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var remaining = contentLen ?: Int.MAX_VALUE
+            while (remaining > 0) {
+                val toRead = minOf(buf.size, remaining)
+                val n = input.read(buf, 0, toRead)
+                if (n <= 0) break
+                bodyOut.write(buf, 0, n)
+                if (contentLen != null) remaining -= n
+            }
+            LanHttpResponse(
+                statusCode = statusCode,
+                headers = headers,
+                bodyText = bodyOut.toString("UTF-8"),
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    internal fun readAsciiLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        var b = input.read()
+        if (b == -1) return null
+        while (b != -1) {
+            if (b == '\n'.code) break
+            if (b != '\r'.code) sb.append(b.toChar())
+            b = input.read()
+        }
+        return sb.toString()
+    }
+}
+
+/**
+ * Sesi streaming RAR yang mengalihkan unduhan multi-thread & ekstraksi ke
+ * PC/Laptop Companion Relay di Wi-Fi lokal, lalu mengalirkan potongan video ke
+ * [LocalZipStreamServer] secara transparan untuk ExoPlayer.
+ */
+class PcRelayRollingSession(
+    override val token: String,
+    private val relay: RarRelayClient.DiscoveredRelay,
+    private val entryName: String,
+    override val expectedSize: Long,
+    private val remoteUrl: String,
+    private val headers: Map<String, String>,
+    private val headerOffset: Long,
+    private val dataOffset: Long,
+    private val compressedSize: Long,
+    private val isSolidArchive: Boolean,
+    private val producerExecutor: ExecutorService,
+    private val localMirrorCacheDir: File? = null,
+    private val onProgressUpdate: (writtenBytes: Long, totalBytes: Long, downloadedBytes: Long, error: String?) -> Unit,
+) : RarStreamSessionHandle {
+
+    private val lock = ReentrantLock()
+    private val readyCondition = lock.newCondition()
+    private val mirrorCondition = lock.newCondition()
+    private val started = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val clusterIndex = MkvProgressiveClusterIndex()
+
+    private val mirrorFile: File? = localMirrorCacheDir?.let { root ->
+        val dir = File(root, "rar_stream")
+        if (!dir.exists()) dir.mkdirs()
+        val safetyMargin = 96L * 1024L * 1024L
+        val hasSpace = expectedSize <= 0L || dir.usableSpace <= 0L || dir.usableSpace >= expectedSize + safetyMargin
+        if (hasSpace) File(dir, "pc_${token}.tmp") else null
+    }
+
+    @Volatile
+    private var localMirroredBytes: Long = 0L
+
+    @Volatile
+    private var localMirrorCompleted: Boolean = false
+
+    @Volatile
+    private var localMirrorFailed: Boolean = false
+
+    @Volatile
+    private var mirrorPullFuture: Future<*>? = null
+
+    @Volatile
+    private var remoteTotalBytes: Long = expectedSize
+
+    @Volatile
+    private var fetchedClusterCount: Int = 0
+
+    @Volatile
+    private var remoteSessionId: String? = null
+
+    @Volatile
+    private var completed: Boolean = false
+
+    @Volatile
+    private var errorMessage: String? = null
+
+    @Volatile
+    private var pollFuture: Future<*>? = null
+
+    fun isLocalMirrorCompleted(): Boolean = localMirrorCompleted
+
+    fun getLocalMirroredBytes(): Long = localMirroredBytes
+
+    override fun getCompletedLocalCacheFile(): File? {
+        val f = mirrorFile ?: return null
+        return if (localMirrorCompleted && !cancelled.get() && f.exists() && f.length() > 0L) f else null
+    }
+
+    private fun buildCreateSessionPayload(): String {
+        return JSONObject().apply {
+            put("token", token)
+            put("remoteUrl", remoteUrl)
+            put("entryName", entryName)
+            put("expectedSize", expectedSize)
+            put("headerOffset", headerOffset)
+            put("dataOffset", dataOffset)
+            put("compressedSize", compressedSize)
+            put("isSolid", isSolidArchive)
+            val hObj = JSONObject()
+            headers.forEach { (k, v) -> hObj.put(k, v) }
+            put("headers", hObj)
+        }.toString()
+    }
+
+    private fun ingestClusterUpdate(pObj: JSONObject) {
+        if (pObj.has("clusterIndexSupported")) {
+            clusterIndex.markRemoteSupported(pObj.optBoolean("clusterIndexSupported", false))
+        }
+        val arr = pObj.optJSONArray("clusters") ?: return
+        if (arr.length() <= 0) return
+        val pairs = ArrayList<Pair<Long, Long>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONArray(i) ?: continue
+            if (item.length() >= 2) {
+                val timeMs = item.optLong(0, -1L)
+                val offset = item.optLong(1, -1L)
+                if (timeMs >= 0L && offset >= 0L) {
+                    pairs.add(timeMs to offset)
+                }
+            }
+        }
+        if (pairs.isNotEmpty()) {
+            clusterIndex.appendClustersMs(pairs)
+            fetchedClusterCount += pairs.size
+        }
+    }
+
+    override fun ensureStarted() {
+        if (!started.compareAndSet(false, true)) return
+        if (cancelled.get()) return
+        onProgressUpdate(0L, expectedSize, 0L, null)
+        pollFuture = producerExecutor.submit { runRelayLifecycle() }
+    }
+
+    private fun runRelayLifecycle() {
+        try {
+            val payload = buildCreateSessionPayload()
+            val createResp = RarRelayClient.executeLanHttpRequest(
+                host = relay.host,
+                port = relay.port,
+                method = "POST",
+                path = "/api/session",
+                jsonBody = payload,
+                connectTimeoutMs = 3000,
+                readTimeoutMs = 15_000,
+            )
+            if (createResp == null || createResp.statusCode !in 200..299) {
+                RarRelayClient.invalidateCache()
+                val msg = "Gagal terhubung ke PC Relay (${relay.hostName})"
+                failSession(msg)
+                return
+            }
+
+            val obj = JSONObject(createResp.bodyText)
+            val sid = with(RarRelayClient) { obj.optNonNullString("sessionId") }
+            if (sid == null) {
+                val createErr = with(RarRelayClient) { obj.optNonNullString("error") }
+                failSession(createErr ?: "PC Relay mengembalikan sesi tidak valid")
+                return
+            }
+            ingestClusterUpdate(obj)
+
+            lock.withLock {
+                remoteSessionId = sid
+                readyCondition.signalAll()
+            }
+
+            if (mirrorFile != null && !cancelled.get()) {
+                mirrorPullFuture = producerExecutor.submit { runLocalMirrorPull(sid, mirrorFile) }
+            }
+
+            var consecutivePollFailures = 0
+            var reportedCompleted = false
+            while (!cancelled.get()) {
+                val activeSid = remoteSessionId ?: sid
+                val querySuffix = if (!reportedCompleted || clusterIndex.isSupported()) {
+                    "?fromCluster=$fetchedClusterCount"
+                } else {
+                    ""
+                }
+                val progResp = RarRelayClient.executeLanHttpRequest(
+                    host = relay.host,
+                    port = relay.port,
+                    method = "GET",
+                    path = "/api/progress/$activeSid$querySuffix",
+                    connectTimeoutMs = 2500,
+                    readTimeoutMs = 5000,
+                )
+                if (progResp == null || progResp.statusCode !in 200..299) {
+                    if (localMirrorCompleted) {
+                        // File 100% sudah tertarik ke cache lokal HP -> kebal putus Wi-Fi / PC mati!
+                        return
+                    }
+                    if (progResp?.statusCode == 404) {
+                        // Sesi di PC hilang (misal PC restart / relay di-restart): tandai gagal agar retry membuat sesi baru
+                        RarRelayClient.invalidateCache()
+                        failSession("Sesi di PC Relay (${relay.hostName}) berakhir, ketuk Coba Lagi")
+                        return
+                    }
+                    consecutivePollFailures++
+                    if (consecutivePollFailures >= 5) {
+                        RarRelayClient.invalidateCache()
+                        failSession("Koneksi ke PC Relay (${relay.hostName}) terputus")
+                        return
+                    }
+                    Thread.sleep(if (reportedCompleted) 5_000L else 500L)
+                    continue
+                }
+                consecutivePollFailures = 0
+
+                val pObj = JSONObject(progResp.bodyText)
+                ingestClusterUpdate(pObj)
+                val written = pObj.optLong("writtenBytes", 0L)
+                val total = pObj.optLong("totalBytes", expectedSize).coerceAtLeast(expectedSize)
+                remoteTotalBytes = maxOf(remoteTotalBytes, total)
+                val downloaded = pObj.optLong("downloadedBytes", 0L)
+                val isDone = pObj.optBoolean("completed", false)
+                val err = with(RarRelayClient) { pObj.optNonNullString("error") }
+
+                if (err != null) {
+                    failSession(err)
+                    return
+                }
+
+                if (isDone) {
+                    if (!reportedCompleted) {
+                        reportedCompleted = true
+                        val finalTotal = maxOf(total, written)
+                        remoteTotalBytes = finalTotal
+                        lock.withLock {
+                            completed = true
+                            readyCondition.signalAll()
+                            mirrorCondition.signalAll()
+                        }
+                        onProgressUpdate(written, finalTotal, downloaded, null)
+                    }
+                    if (localMirrorCompleted) {
+                        // PC sudah 100% dan cache lokal HP juga sudah 100% -> tidak perlu heartbeat LAN lagi!
+                        return
+                    }
+                    // Tetap kirim heartbeat ringan setiap 45 dtk setelah 100% agar PC Relay
+                    // (termasuk versi lama) tidak menghapus sesi saat pengguna menonton/jeda lama.
+                    Thread.sleep(45_000L)
+                    continue
+                }
+                onProgressUpdate(written, total, downloaded, null)
+                Thread.sleep(350L)
+            }
+        } catch (_: InterruptedException) {
+            // Dibatalkan
+        } catch (t: Throwable) {
+            if (!cancelled.get()) {
+                failSession(t.message ?: "Error pada PC Relay (${relay.hostName})")
+            }
+        }
+    }
+
+    private fun runLocalMirrorPull(initialSid: String, targetFile: File) {
+        var activeSid = initialSid
+        var pos = 0L
+        var retryAttempt = 0
+        val maxRetries = 10
+        val buf = ByteArray(128 * 1024)
+        var raf: RandomAccessFile? = null
+        try {
+            targetFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            raf = RandomAccessFile(targetFile, "rw")
+            raf.setLength(0L)
+
+            while (!cancelled.get()) {
+                val targetTotal = maxOf(remoteTotalBytes, expectedSize)
+                if (targetTotal > 0L && pos >= targetTotal && completed) {
+                    break
+                }
+                val endByte = if (targetTotal > 0L) targetTotal - 1L else Long.MAX_VALUE
+                if (pos > endByte) break
+
+                var sock: Socket? = null
+                var bytesThisRound = 0L
+                var statusCode = -1
+                try {
+                    sock = Socket().apply {
+                        keepAlive = true
+                        tcpNoDelay = true
+                    }
+                    activeSockets.add(sock)
+                    sock.connect(InetSocketAddress(relay.host, relay.port), 5000)
+                    sock.soTimeout = 15 * 60 * 1000
+
+                    val rangeHeaderVal = if (endByte < Long.MAX_VALUE) "bytes=$pos-$endByte" else "bytes=$pos-"
+                    val reqHead = buildString {
+                        append("GET /api/stream/$activeSid HTTP/1.1\r\n")
+                        append("Host: ${relay.host}:${relay.port}\r\n")
+                        append("Range: $rangeHeaderVal\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }
+                    val sockOut = sock.getOutputStream()
+                    sockOut.write(reqHead.toByteArray(StandardCharsets.US_ASCII))
+                    sockOut.flush()
+
+                    val input = BufferedInputStream(sock.getInputStream(), 256 * 1024)
+                    val statusLine = RarRelayClient.readAsciiLine(input)
+                    statusCode = statusLine?.split(' ')?.getOrNull(1)?.toIntOrNull() ?: -1
+                    var contentLength = if (endByte < Long.MAX_VALUE) endByte - pos + 1L else Long.MAX_VALUE
+                    if (statusLine != null) {
+                        while (true) {
+                            val line = RarRelayClient.readAsciiLine(input) ?: break
+                            if (line.isEmpty()) break
+                            val colon = line.indexOf(':')
+                            if (colon > 0 && line.substring(0, colon).trim().equals("Content-Length", ignoreCase = true)) {
+                                line.substring(colon + 1).trim().toLongOrNull()?.let { contentLength = it }
+                            }
+                        }
+                    }
+
+                    if (statusCode == 206 || statusCode == 200) {
+                        var remaining = contentLength
+                        raf.seek(pos)
+                        while (remaining > 0L && !cancelled.get()) {
+                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                            val n = input.read(buf, 0, toRead)
+                            if (n <= 0) break
+                            raf.write(buf, 0, n)
+                            pos += n
+                            remaining -= n
+                            bytesThisRound += n
+                            lock.withLock {
+                                localMirroredBytes = pos
+                                mirrorCondition.signalAll()
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Koneksi LAN terputus sesaat saat fast-pull -> lanjutkan dari pos
+                } finally {
+                    sock?.let {
+                        activeSockets.remove(it)
+                        try {
+                            it.close()
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                if (cancelled.get()) break
+                val latestTotal = maxOf(remoteTotalBytes, expectedSize)
+                if (completed && (latestTotal <= 0L || pos >= latestTotal)) {
+                    break
+                }
+                activeSid = remoteSessionId ?: activeSid
+                if (bytesThisRound > 0L) {
+                    retryAttempt = 0
+                } else {
+                    retryAttempt++
+                    if (retryAttempt > maxRetries) {
+                        localMirrorFailed = true
+                        break
+                    }
+                    Thread.sleep(minOf(2500L, 400L * retryAttempt))
+                }
+            }
+
+            if (!cancelled.get() && !localMirrorFailed && pos > 0L) {
+                lock.withLock {
+                    localMirroredBytes = pos
+                    localMirrorCompleted = true
+                    mirrorCondition.signalAll()
+                }
+                if (clusterIndex.clusterCount() == 0) {
+                    clusterIndex.scanFileUpTo(targetFile, pos)
+                }
+            } else {
+                lock.withLock {
+                    localMirrorFailed = true
+                    mirrorCondition.signalAll()
+                }
+            }
+        } catch (_: InterruptedException) {
+            // Dibatalkan
+        } catch (_: Throwable) {
+            lock.withLock {
+                localMirrorFailed = true
+                mirrorCondition.signalAll()
+            }
+        } finally {
+            try {
+                raf?.close()
+            } catch (_: Exception) {}
+            if (cancelled.get() || localMirrorFailed) {
+                try {
+                    if (targetFile.exists()) targetFile.delete()
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun failSession(message: String) {
+        lock.withLock {
+            errorMessage = message
+            readyCondition.signalAll()
+            mirrorCondition.signalAll()
+        }
+        if (!cancelled.get()) {
+            onProgressUpdate(0L, expectedSize, 0L, message)
+        }
+    }
+
+    private fun awaitSessionId(): String? {
+        lock.withLock {
+            while (!cancelled.get()) {
+                val sid = remoteSessionId
+                if (sid != null) return sid
+                if (errorMessage != null) return null
+                readyCondition.await(200, TimeUnit.MILLISECONDS)
+            }
+            return null
+        }
+    }
+
+    override fun streamSlice(start: Long, endInclusive: Long, output: OutputStream) {
+        ensureStarted()
+        if (cancelled.get() || start > endInclusive) return
+
+        // Mode PC Fast-Pull: jika data sudah tertarik ke cache lokal HP, layani langsung dari storage HP!
+        var currentPos = start
+        val localMirror = mirrorFile
+        if (localMirror != null && !localMirrorFailed) {
+            val bufLocal = ByteArray(64 * 1024)
+            var readerRaf: RandomAccessFile? = null
+            try {
+                while (currentPos <= endInclusive && !cancelled.get()) {
+                    val avail = lock.withLock {
+                        // Jika mirror lokal sudah selesai atau sedang menyusul dekat dengan currentPos (<= 4 MB), tunggu mirror lokal
+                        while (!cancelled.get() && !localMirrorFailed && !localMirrorCompleted &&
+                            localMirroredBytes <= currentPos &&
+                            (currentPos - localMirroredBytes) <= 4L * 1024L * 1024L
+                        ) {
+                            mirrorCondition.await(150, TimeUnit.MILLISECONDS)
+                        }
+                        if (localMirrorCompleted || localMirroredBytes > currentPos) {
+                            localMirroredBytes - 1L
+                        } else {
+                            -1L
+                        }
+                    }
+                    if (avail < currentPos) {
+                        // User seek jauh melampaui progres mirror lokal, atau mirror gagal -> lanjut via PC Relay LAN
+                        break
+                    }
+                    if (readerRaf == null) {
+                        if (!localMirror.exists()) break
+                        readerRaf = RandomAccessFile(localMirror, "r")
+                    }
+                    readerRaf.seek(currentPos)
+                    var rem = minOf(endInclusive, avail) - currentPos + 1L
+                    var writeErr = false
+                    while (rem > 0L && !cancelled.get()) {
+                        val toRead = minOf(bufLocal.size.toLong(), rem).toInt()
+                        val n = readerRaf.read(bufLocal, 0, toRead)
+                        if (n <= 0) break
+                        try {
+                            output.write(bufLocal, 0, n)
+                        } catch (_: Exception) {
+                            writeErr = true
+                            break
+                        }
+                        currentPos += n
+                        rem -= n
+                    }
+                    if (writeErr) return
+                    try {
+                        output.flush()
+                    } catch (_: Exception) {
+                        return
+                    }
+                    if (localMirrorCompleted && currentPos > avail) {
+                        return
+                    }
+                }
+            } finally {
+                try {
+                    readerRaf?.close()
+                } catch (_: Exception) {}
+            }
+            if (currentPos > endInclusive || cancelled.get()) return
+        }
+
+        var sid = awaitSessionId() ?: return
+        if (cancelled.get() || currentPos > endInclusive) return
+
+        var retryAttempt = 0
+        val maxRetries = 10
+        var recoveredFrom404 = false
+        var activeHost = relay.host
+        var activePort = relay.port
+        val buf = ByteArray(64 * 1024)
+
+        while (currentPos <= endInclusive && !cancelled.get()) {
+            var sock: Socket? = null
+            var bytesSentThisAttempt = 0L
+            var statusCode = -1
+            var downstreamClosed = false
+            var upstreamErr: Exception? = null
+
+            try {
+                sock = Socket().apply {
+                    keepAlive = true
+                    tcpNoDelay = true
+                }
+                activeSockets.add(sock)
+                sock.connect(InetSocketAddress(activeHost, activePort), 5000)
+                sock.soTimeout = 15 * 60 * 1000 // 15 menit mengikuti localProxyClient
+
+                val reqHead = buildString {
+                    append("GET /api/stream/$sid HTTP/1.1\r\n")
+                    append("Host: $activeHost:$activePort\r\n")
+                    append("Range: bytes=$currentPos-$endInclusive\r\n")
+                    append("Connection: close\r\n\r\n")
+                }
+                val sockOut = sock.getOutputStream()
+                sockOut.write(reqHead.toByteArray(StandardCharsets.US_ASCII))
+                sockOut.flush()
+
+                val input = BufferedInputStream(sock.getInputStream(), 128 * 1024)
+                val statusLine = RarRelayClient.readAsciiLine(input)
+                statusCode = statusLine?.split(' ')?.getOrNull(1)?.toIntOrNull() ?: -1
+                var contentLength = endInclusive - currentPos + 1L
+                if (statusLine != null) {
+                    while (true) {
+                        val line = RarRelayClient.readAsciiLine(input) ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0 && line.substring(0, colon).trim().equals("Content-Length", ignoreCase = true)) {
+                            line.substring(colon + 1).trim().toLongOrNull()?.let { contentLength = it }
+                        }
+                    }
+                }
+
+                if (statusCode == 206 || statusCode == 200) {
+                    var remaining = minOf(contentLength, endInclusive - currentPos + 1L)
+                    while (remaining > 0L && !cancelled.get()) {
+                        val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                        val n = input.read(buf, 0, toRead)
+                        if (n <= 0) break
+                        try {
+                            output.write(buf, 0, n)
+                        } catch (_: Exception) {
+                            downstreamClosed = true
+                            break
+                        }
+                        currentPos += n
+                        remaining -= n
+                        bytesSentThisAttempt += n
+                    }
+                    if (!downstreamClosed && bytesSentThisAttempt > 0L) {
+                        try {
+                            output.flush()
+                        } catch (_: Exception) {
+                            downstreamClosed = true
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                upstreamErr = e
+            } finally {
+                sock?.let {
+                    activeSockets.remove(it)
+                    try {
+                        it.close()
+                    } catch (_: Exception) {}
+                }
+            }
+
+            if (downstreamClosed || cancelled.get() || currentPos > endInclusive) {
+                break
+            }
+
+            if (statusCode == 404 && !recoveredFrom404) {
+                recoveredFrom404 = true
+                // Sesi di PC hilang (misal idle/restart): coba buat ulang sesi secara transparan
+                val recreate = RarRelayClient.executeLanHttpRequest(
+                    host = activeHost,
+                    port = activePort,
+                    method = "POST",
+                    path = "/api/session",
+                    jsonBody = buildCreateSessionPayload(),
+                    connectTimeoutMs = 3000,
+                    readTimeoutMs = 10_000,
+                )
+                val newSid = recreate?.takeIf { it.statusCode in 200..299 }?.let { resp ->
+                    try {
+                        val obj = JSONObject(resp.bodyText)
+                        with(RarRelayClient) { obj.optNonNullString("sessionId") }
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (newSid != null) {
+                    lock.withLock { remoteSessionId = newSid }
+                    sid = newSid
+                    retryAttempt = 0
+                    continue
+                } else {
+                    RarRelayClient.invalidateCache()
+                    failSession("Sesi PC Relay (${relay.hostName}) berakhir")
+                    break
+                }
+            }
+
+            if (bytesSentThisAttempt > 0L) {
+                retryAttempt = 0
+            } else {
+                retryAttempt++
+            }
+            if (retryAttempt == 2) {
+                // Jika koneksi gagal 2x berturut-turut, cek ulang UDP LAN barangkali IP PC berubah
+                RarRelayClient.discoverOnLan(timeoutMs = 600)?.let { fresh ->
+                    activeHost = fresh.host
+                    activePort = fresh.port
+                }
+            }
+            if (retryAttempt > maxRetries) {
+                try {
+                    android.util.Log.w(
+                        "RarRelay",
+                        "streamSlice exhausted retries at pos=$currentPos/$endInclusive status=$statusCode err=${upstreamErr?.message}",
+                    )
+                } catch (_: Throwable) {}
+                break
+            }
+            try {
+                val delayMs = minOf(3000L, 400L * (retryAttempt + 1))
+                Thread.sleep(delayMs)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+    }
+
+    override fun findClusterSeekPoints(
+        targetTimeUs: Long,
+    ): Pair<MkvProgressiveClusterIndex.ClusterPoint, MkvProgressiveClusterIndex.ClusterPoint>? {
+        return clusterIndex.findSeekPoints(targetTimeUs)
+    }
+
+    override fun getMaxIndexedTimeUs(): Long = clusterIndex.maxIndexedTimeUs()
+
+    override fun supportsProgressiveClusterSeek(): Boolean = clusterIndex.isSupported()
+
+    override fun cancel() {
+        if (!cancelled.compareAndSet(false, true)) return
+        val sid = remoteSessionId
+        lock.withLock {
+            errorMessage = "Dibatalkan"
+            readyCondition.signalAll()
+            mirrorCondition.signalAll()
+        }
+        pollFuture?.cancel(true)
+        mirrorPullFuture?.cancel(true)
+        activeSockets.toList().forEach { sock ->
+            try {
+                sock.close()
+            } catch (_: Exception) {}
+        }
+        activeSockets.clear()
+        mirrorFile?.let { f ->
+            try {
+                if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+        }
+        if (sid != null) {
+            producerExecutor.execute {
+                RarRelayClient.executeLanHttpRequest(
+                    host = relay.host,
+                    port = relay.port,
+                    method = "DELETE",
+                    path = "/api/session/$sid",
+                    connectTimeoutMs = 1500,
+                    readTimeoutMs = 2000,
+                )
+            }
+        }
+    }
+
+    override fun isCompleted(): Boolean = completed || localMirrorCompleted
+
+    override fun isCancelledOrFailed(): Boolean = cancelled.get() || (errorMessage != null && !localMirrorCompleted)
+}

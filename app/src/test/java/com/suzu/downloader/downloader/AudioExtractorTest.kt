@@ -1,5 +1,8 @@
 package com.suzu.downloader.downloader
 
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +47,26 @@ class AudioExtractorTest {
         assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/opus", "track.opus", sdkInt = 28))
         assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/vorbis", "track.ogg", sdkInt = 34))
         assertFalse(AudioExtractor.canRemuxOpusToOgg("audio/mp4a-latm", "track.opus", sdkInt = 34))
+    }
+
+    @Test
+    fun mapExtractorFlagsToBufferFlags_mapsSyncAndPartialFlagsSafely() {
+        assertEquals(0, AudioExtractor.mapExtractorFlagsToBufferFlags(0))
+        assertEquals(
+            MediaCodec.BUFFER_FLAG_KEY_FRAME,
+            AudioExtractor.mapExtractorFlagsToBufferFlags(MediaExtractor.SAMPLE_FLAG_SYNC),
+        )
+        assertEquals(
+            MediaCodec.BUFFER_FLAG_PARTIAL_FRAME,
+            AudioExtractor.mapExtractorFlagsToBufferFlags(MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME),
+        )
+        assertEquals(
+            MediaCodec.BUFFER_FLAG_KEY_FRAME or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME,
+            AudioExtractor.mapExtractorFlagsToBufferFlags(
+                MediaExtractor.SAMPLE_FLAG_SYNC or
+                    MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME or
+                    MediaExtractor.SAMPLE_FLAG_ENCRYPTED
+            ),
+        )
     }
 }

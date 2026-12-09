@@ -22,4 +22,31 @@ class LocalPlaylistStoreTest {
         val secondConsume = store.consumePendingPlaylist()
         assertTrue(secondConsume.isEmpty())
     }
+
+    @Test
+    fun setAndConsumePendingStreamPlaylist_returnsItemsOnceThenClears() {
+        val store = LocalPlaylistStore()
+        val items = listOf(
+            com.suzu.downloader.sniffer.SniffedMediaItem(
+                id = "s1",
+                url = "https://cdn.example.com/1.m3u8",
+                title = "Ep 1",
+                pageUrl = "https://example.com/1",
+                isHls = true,
+            ),
+            com.suzu.downloader.sniffer.SniffedMediaItem(
+                id = "s2",
+                url = "https://cdn.example.com/2.m3u8",
+                title = "Ep 2",
+                pageUrl = "https://example.com/2",
+                isHls = true,
+            ),
+        )
+
+        store.setPendingStreamPlaylist(items)
+        val consumed = store.consumePendingStreamPlaylist()
+        assertEquals(2, consumed.size)
+        assertEquals("Ep 1", consumed[0].title)
+        assertTrue(store.consumePendingStreamPlaylist().isEmpty())
+    }
 }

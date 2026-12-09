@@ -27,6 +27,7 @@ data class SniffedMediaItem(
     val hlsVariants: List<HlsVariantOption> = emptyList(),
     val selectedVariantUrl: String? = null,
     val httpStatusCode: Int? = null,
+    val customGroup: String? = null,
 ) {
     val effectiveMediaUrl: String
         get() = selectedVariantUrl?.takeIf { it.isNotBlank() } ?: url

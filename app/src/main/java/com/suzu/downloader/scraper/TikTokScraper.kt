@@ -25,9 +25,201 @@ class TikTokScraper(
     },
 ) : MediaScraper {
 
+    data class TikTokAudioMetadata(
+        val sourceUrl: String,
+        val audioStreamUrl: String?,
+        val title: String,
+        val artist: String,
+        val album: String = "",
+        val durationSec: Int? = null,
+        val thumbnailUrl: String? = null,
+        val isOriginalSound: Boolean = false,
+        val soundId: String? = null,
+        val fullTrackQuery: String? = null,
+    )
+
     companion object {
         private val VIDEO_ID_PATTERN = Pattern.compile("(?:video|photo|v)/([0-9]+)")
         private val MUSIC_ID_PATTERN = Pattern.compile("(?:music/[^/]+-|music/)([0-9]+)")
+        private val MUSIC_SLUG_PATTERN = Pattern.compile("/music/([^/?#]+?)(?:-[0-9]+)?(?:[/?#]|$)", Pattern.CASE_INSENSITIVE)
+        private val ORIGINAL_SOUND_PREFIX_REGEX = Regex(
+            "^(?:original\\s+sound|suara\\s+asli|son\\s+original|sonido\\s+original|som\\s+original|оригинальный\\s+звук)\\s*[-–—:|]*\\s*",
+            RegexOption.IGNORE_CASE,
+        )
+
+        internal fun buildFullTrackQuery(
+            musicTitle: String,
+            musicAuthor: String,
+            isOriginalSound: Boolean,
+        ): String? {
+            val cleanedTitle = musicTitle
+                .replace(ORIGINAL_SOUND_PREFIX_REGEX, "")
+                .replace(Regex("\\s+"), " ")
+                .trim(' ', '-', '–', '—')
+            if (cleanedTitle.length < 2) return null
+            val lowerTitle = cleanedTitle.lowercase()
+            if (isOriginalSound && (lowerTitle == musicAuthor.lowercase().trim() || cleanedTitle.split(" ").size <= 1)) {
+                return null
+            }
+            val cleanAuthor = musicAuthor.trim()
+            if (cleanAuthor.isBlank() ||
+                lowerTitle.contains(cleanAuthor.lowercase()) ||
+                isOriginalSound
+            ) {
+                return cleanedTitle
+            }
+            return "$cleanAuthor - $cleanedTitle"
+        }
+
+        private fun extractSlugTitleFromMusicUrl(url: String): String? {
+            val matcher = MUSIC_SLUG_PATTERN.matcher(url)
+            if (!matcher.find()) return null
+            val rawSlug = matcher.group(1)?.trim().orEmpty()
+            if (rawSlug.isBlank() || rawSlug.all { it.isDigit() }) return null
+            return rawSlug.replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+        }
+    }
+
+    /**
+     * Mengekstrak metadata audio & URL stream MP3 dari link video/musik TikTok untuk kebutuhan
+     * pemutar Music Hub (judul lagu asli `music_info`, artis, cover, durasi, serta query versi full).
+     */
+    suspend fun extractAudioMetadata(url: String): Result<TikTokAudioMetadata> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = url.trim()
+            if (trimmed.contains("/music/", ignoreCase = true)) {
+                val ssstikRes = extractViaSsstik(trimmed).getOrNull()
+                val streamUrl = ssstikRes?.audioUrl ?: ssstikRes?.downloadUrls?.firstOrNull()
+                if (!streamUrl.isNullOrBlank()) {
+                    val slugTitle = extractSlugTitleFromMusicUrl(trimmed)
+                    val soundId = extractMusicIdFromUrl(trimmed)
+                    val displayTitle = slugTitle?.takeIf { it.isNotBlank() } ?: "TikTok Audio ${soundId.orEmpty()}".trim()
+                    val isOrig = slugTitle?.contains("original sound", ignoreCase = true) == true ||
+                        slugTitle?.contains("suara asli", ignoreCase = true) == true
+                    return@runCatching TikTokAudioMetadata(
+                        sourceUrl = trimmed,
+                        audioStreamUrl = streamUrl,
+                        title = displayTitle,
+                        artist = "TikTok",
+                        album = "TikTok Audio",
+                        thumbnailUrl = ssstikRes?.thumbnailUri,
+                        isOriginalSound = isOrig,
+                        soundId = soundId,
+                        fullTrackQuery = buildFullTrackQuery(displayTitle, "", isOrig),
+                    )
+                }
+            }
+
+            // 1. Prioritas utama: TikWM JSON karena menyediakan `data.music_info` lengkap (judul, artis, durasi, cover)
+            val tikWmMeta = extractAudioMetadataViaTikWm(trimmed)
+            if (tikWmMeta.isSuccess) {
+                return@runCatching tikWmMeta.getOrThrow()
+            }
+
+            // 2. Fallback: SSSTik atau extractor standar TikTokScraper
+            val fallbackItem = extractViaSsstik(trimmed).getOrNull() ?: extract(trimmed).getOrThrow()
+            val audioStream = fallbackItem.audioUrl
+                ?: fallbackItem.formatOptions.firstOrNull { !it.isVideo }?.downloadUrl
+                ?: fallbackItem.downloadUrls.firstOrNull()
+            val soundId = extractMusicIdFromUrl(trimmed) ?: extractIdFromUrl(trimmed)
+            val slugTitle = extractSlugTitleFromMusicUrl(trimmed)
+            val fallbackTitle = slugTitle?.takeIf { it.isNotBlank() }
+                ?: fallbackItem.title.removeSuffix(".mp3").removeSuffix(".mp4").replace('_', ' ')
+            TikTokAudioMetadata(
+                sourceUrl = trimmed,
+                audioStreamUrl = audioStream,
+                title = fallbackTitle,
+                artist = "TikTok",
+                album = "TikTok Audio",
+                thumbnailUrl = fallbackItem.thumbnailUri,
+                soundId = soundId,
+                fullTrackQuery = buildFullTrackQuery(fallbackTitle, "", isOriginalSound = true),
+            )
+        }
+    }
+
+    private fun extractAudioMetadataViaTikWm(url: String): Result<TikTokAudioMetadata> {
+        return try {
+            val apiUrl = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(url, "UTF-8")}"
+            val apiRequest = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .build()
+            client.newCall(apiRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(IOException("HTTP ${response.code} saat mengakses TikWM"))
+                }
+                val body = response.body?.string().orEmpty()
+                parseTikWmAudioMetadata(body, url)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mem-parsing `data.music_info` dan field audio dari respons JSON TikWM.
+     * Terisolasi dari panggilan HTTP agar dapat diuji via Unit Test.
+     */
+    fun parseTikWmAudioMetadata(jsonString: String, originalUrl: String): Result<TikTokAudioMetadata> {
+        val json = JSONObject(jsonString)
+        if (json.optInt("code", -1) != 0) {
+            val msg = json.optString("msg", "API response error")
+            return Result.failure(IOException("Gagal mengambil metadata audio TikTok: $msg"))
+        }
+        val data = json.optJSONObject("data")
+            ?: return Result.failure(IOException("Data TikWM kosong"))
+        val musicInfo = data.optJSONObject("music_info")
+        val authorObj = data.optJSONObject("author")
+
+        val streamUrl = musicInfo?.optString("play")?.takeIf { it.isNotBlank() }
+            ?: data.optString("music").takeIf { it.isNotBlank() }
+            ?: data.optString("play").takeIf { it.isNotBlank() }
+            ?: return Result.failure(IOException("URL audio TikTok tidak ditemukan"))
+
+        val videoId = data.optString("id").takeIf { it.isNotBlank() } ?: extractIdFromUrl(originalUrl)
+        val soundId = musicInfo?.optString("id")?.takeIf { it.isNotBlank() }
+            ?: extractMusicIdFromUrl(originalUrl)
+            ?: videoId
+        val isOriginal = musicInfo?.optBoolean("original", false) ?: false
+        val rawMusicTitle = musicInfo?.optString("title")?.trim().orEmpty()
+        val rawMusicAuthor = musicInfo?.optString("author")?.trim().orEmpty()
+        val videoTitle = data.optString("title").trim()
+        val videoCreator = authorObj?.optString("nickname")?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: authorObj?.optString("unique_id")?.trim().orEmpty()
+
+        val cleanedMusicTitle = rawMusicTitle
+            .replace(ORIGINAL_SOUND_PREFIX_REGEX, "")
+            .trim(' ', '-', '–', '—')
+        val effectiveTitle = when {
+            cleanedMusicTitle.isNotBlank() && !cleanedMusicTitle.equals(rawMusicAuthor, ignoreCase = true) -> cleanedMusicTitle
+            rawMusicTitle.isNotBlank() -> rawMusicTitle
+            videoTitle.isNotBlank() -> videoTitle.take(80)
+            else -> "TikTok Audio ${soundId.orEmpty()}".trim()
+        }
+        val effectiveArtist = rawMusicAuthor.ifBlank { videoCreator.ifBlank { "TikTok" } }
+        val durationSec = musicInfo?.optInt("duration", 0)?.takeIf { it > 0 }
+            ?: data.optInt("duration", 0).takeIf { it > 0 }
+        val cover = musicInfo?.optString("cover")?.takeIf { it.isNotBlank() }
+            ?: data.optString("cover").takeIf { it.isNotBlank() }
+        val album = musicInfo?.optString("album")?.trim().orEmpty().ifBlank { "TikTok Audio" }
+
+        return Result.success(
+            TikTokAudioMetadata(
+                sourceUrl = originalUrl,
+                audioStreamUrl = streamUrl,
+                title = effectiveTitle,
+                artist = effectiveArtist,
+                album = album,
+                durationSec = durationSec,
+                thumbnailUrl = cover,
+                isOriginalSound = isOriginal,
+                soundId = soundId,
+                fullTrackQuery = buildFullTrackQuery(rawMusicTitle.ifBlank { effectiveTitle }, effectiveArtist, isOriginal),
+            )
+        )
     }
 
     override suspend fun extract(url: String): Result<MediaItem> = withContext(Dispatchers.IO) {

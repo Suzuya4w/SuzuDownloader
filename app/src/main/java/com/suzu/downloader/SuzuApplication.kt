@@ -82,20 +82,41 @@ class SuzuApplication : Application(), ImageLoaderFactory {
             }
             // Pre-inisialisasi mesin Adblock di background agar In-App WebView tidak menunggu saat dibuka
             try {
-                container.adblockManager
+                val adblock = container.adblockManager
+                // Jika belum pernah diperbarui sama sekali (fresh install) atau sudah kedaluwarsa > 3 hari,
+                // langsung perbarui di background saat aplikasi dibuka agar tidak tertahan antrean WorkManager OEM.
+                val lastUpdate = UserPreferencesRepository.getLastAdblockUpdateTimestampSync(this@SuzuApplication)
+                val staleThresholdMs = 3L * 24L * 60L * 60L * 1000L
+                if (lastUpdate <= 0L || (System.currentTimeMillis() - lastUpdate) > staleThresholdMs) {
+                    adblock.updateFilterLists(this@SuzuApplication)
+                }
+            } catch (_: Throwable) {
+            }
+            // Pre-warm auto-discovery PC/Laptop RAR Relay di background agar langsung siap saat memutar RAR
+            try {
+                val rarMode = UserPreferencesRepository.getRarBufferingModeSync(this@SuzuApplication)
+                if (rarMode != com.suzu.downloader.data.preferences.RarBufferingMode.DEVICE_ONLY) {
+                    val manualHost = UserPreferencesRepository.getRarRelayManualHostSync(this@SuzuApplication)
+                    com.suzu.downloader.sniffer.RarRelayClient.resolveActiveRelay(
+                        manualHostInput = manualHost,
+                        forceRefresh = false,
+                    )
+                }
             } catch (_: Throwable) {
             }
         }
 
-        // Inisialisasi StreamPlaylistRepository, MusicRadioRepository, SnifferCacheRepository & LocalZipStreamServer
+        // Inisialisasi StreamPlaylistRepository, MusicRadioRepository, SnifferCacheRepository, BrowserBookmarkRepository & LocalZipStreamServer
         com.suzu.downloader.data.repository.StreamPlaylistRepository.init(this)
         com.suzu.downloader.data.repository.MusicRadioRepository.init(this)
         com.suzu.downloader.data.repository.SnifferCacheRepository.init(this)
+        com.suzu.downloader.data.repository.BrowserBookmarkRepository.init(this)
+        com.suzu.downloader.service.AudioEffectsController.init(this)
         com.suzu.downloader.sniffer.LocalZipStreamServer.init(this)
 
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {
-            NewPipe.init(NewPipeDownloader(NetworkClientProvider.defaultClient))
+            NewPipe.init(NewPipeDownloader())
         } catch (_: Exception) {
         }
 

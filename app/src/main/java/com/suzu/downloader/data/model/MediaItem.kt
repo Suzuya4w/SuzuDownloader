@@ -40,4 +40,5 @@ data class MediaItem(
     val isCarousel: Boolean = false,
     val sourceUrl: String? = null,
     val author: String? = null,
+    val customHeaders: Map<String, String> = emptyMap(),
 )

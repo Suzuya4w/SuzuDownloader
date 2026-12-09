@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -520,6 +521,7 @@ fun SpotlightHistoryItemDialog(
     onDelete: () -> Unit,
     onOpenExternal: (() -> Unit)? = null,
     onStartSmartRadio: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -780,6 +782,17 @@ fun SpotlightHistoryItemDialog(
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                        if (onRename != null) {
+                            SpotlightMenuItem(
+                                icon = Icons.Outlined.DriveFileRenameOutline,
+                                label = stringResource(R.string.action_rename_file),
+                                onClick = {
+                                    dismissWithAnim { onRename() }
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
 
                         // 5. Salin Tautan & Buka di Browser jika tautan tersedia
                         val sourceUrl = item.sourceUrl?.takeIf { it.isNotBlank() }

@@ -109,7 +109,7 @@ class DownloadWorker(
         val preferredQuality = inputData.getString(KEY_PREFERRED_QUALITY)?.trim()
         val isVault = inputData.getBoolean(KEY_IS_VAULT, false)
         val headersJson = inputData.getString(KEY_HEADERS_JSON)?.trim()
-        val requestHeaders: Map<String, String>? = DownloadPostProcessor.parseRequestHeaders(headersJson)
+        var requestHeaders: Map<String, String>? = DownloadPostProcessor.parseRequestHeaders(headersJson)
         val activeNotificationId = DownloadNotificationManager.getActiveNotificationId(id.toString())
 
         if (targetUrl.isBlank() && directMediaUrl.isNullOrBlank()) {
@@ -245,6 +245,12 @@ class DownloadWorker(
             }
 
             extractionResult.getOrThrow()
+        }
+        if (rawMediaItem.customHeaders.isNotEmpty()) {
+            requestHeaders = buildMap {
+                putAll(rawMediaItem.customHeaders)
+                requestHeaders?.let { putAll(it) }
+            }
         }
         if (rawMediaItem.downloadUrls.isEmpty()) {
             showToast(localizedContext.getString(R.string.error_invalid_url))

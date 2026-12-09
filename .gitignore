@@ -24,4 +24,6 @@ suzu-adblock-jni/target/
 suzu-rar-jni/third_party/
 suzu-rar-jni/build/
 **/target/
+__pycache__/
+*.pyc
 

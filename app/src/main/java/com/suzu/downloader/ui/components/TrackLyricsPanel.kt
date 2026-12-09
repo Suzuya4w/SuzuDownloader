@@ -1,5 +1,6 @@
 package com.suzu.downloader.ui.components
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -8,7 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,15 +29,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -56,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,11 +77,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,7 +100,10 @@ import com.suzu.downloader.music.LyricsSyncWarning
 import com.suzu.downloader.music.TrackLyrics
 import com.suzu.downloader.service.PlaybackService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private sealed interface LyricsUiState {
     data object Loading : LyricsUiState
@@ -103,6 +117,7 @@ private sealed interface LyricsUiState {
  * baris aktif terkunci di tengah viewport dengan kontras tinggi, efek fade atas/bawah,
  * tap baris untuk seek, penyesuaian offset (-0.5s / +0.5s), serta deteksi otomatis versi remix.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackLyricsPanel(
     trackTitle: String,
@@ -115,6 +130,8 @@ fun TrackLyricsPanel(
     viewportMaxHeight: Dp = 360.dp,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val initialCleaned = remember(trackTitle, trackArtist) {
         LrcParser.cleanTrackQuery(rawTitle = trackTitle, rawArtist = trackArtist)
     }
@@ -124,22 +141,55 @@ fun TrackLyricsPanel(
     var draftTitle by remember(trackTitle, trackArtist) { mutableStateOf(initialCleaned.title) }
     var draftArtist by remember(trackTitle, trackArtist) { mutableStateOf(initialCleaned.artist) }
     var showQueryEditor by remember(trackTitle, trackArtist) { mutableStateOf(false) }
+    var showVersionPicker by remember(trackTitle, trackArtist) { mutableStateOf(false) }
+    var versionCandidates by remember(trackTitle, trackArtist) { mutableStateOf<List<TrackLyrics>>(emptyList()) }
+    var isLoadingVersions by remember(trackTitle, trackArtist) { mutableStateOf(false) }
     var reloadNonce by remember(trackTitle, trackArtist) { mutableIntStateOf(0) }
     var forceRefreshNext by remember { mutableStateOf(false) }
     var lyricsState by remember(trackTitle, trackArtist) { mutableStateOf<LyricsUiState>(LyricsUiState.Loading) }
-    var offsetMs by remember(trackTitle, trackArtist) { mutableLongStateOf(0L) }
+    var offsetMs by remember(trackTitle, trackArtist) {
+        mutableLongStateOf(
+            LyricsClient.getSavedOffsetMs(context, trackTitle, trackArtist, durationSec)
+        )
+    }
     var forceSyncOverride by remember(trackTitle, trackArtist) { mutableStateOf<Boolean?>(null) }
     var positionMs by remember {
-        mutableLongStateOf(PlaybackService.activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+        val rawPos = PlaybackService.activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val latency = PlaybackService.getCurrentOutputLatencyMs()
+        mutableLongStateOf((rawPos - latency).coerceAtLeast(0L))
     }
 
+    LaunchedEffect(trackTitle, trackArtist, durationSec) {
+        offsetMs = LyricsClient.getSavedOffsetMs(context, trackTitle, trackArtist, durationSec)
+    }
+
+    fun updateAndPersistOffset(nextMs: Long) {
+        val clamped = nextMs.coerceIn(LyricsClient.MIN_OFFSET_MS, LyricsClient.MAX_OFFSET_MS)
+        offsetMs = clamped
+        LyricsClient.saveOffsetMs(context, trackTitle, trackArtist, durationSec, clamped)
+    }
+
+    // Kompensasi otomatis latensi output audio (Bluetooth/TWS/Speaker) + polling halus 60ms saat diputar
     LaunchedEffect(isPlaying, trackTitle, trackArtist) {
         while (true) {
             PlaybackService.activePlayer?.let { player ->
-                positionMs = player.currentPosition.coerceAtLeast(0L)
+                val rawPos = player.currentPosition.coerceAtLeast(0L)
+                val latency = if (isPlaying) PlaybackService.getCurrentOutputLatencyMs() else 0L
+                positionMs = (rawPos - latency).coerceAtLeast(0L)
             }
-            if (!isPlaying) break
-            delay(110L)
+            delay(if (isPlaying) 60L else 250L)
+        }
+    }
+
+    LaunchedEffect(showVersionPicker, activeQueryTitle, activeQueryArtist, durationSec) {
+        if (showVersionPicker) {
+            isLoadingVersions = true
+            versionCandidates = LyricsClient.fetchAlternativeCandidates(
+                rawTitle = activeQueryTitle,
+                rawArtist = activeQueryArtist,
+                durationSec = durationSec,
+            )
+            isLoadingVersions = false
         }
     }
 
@@ -165,8 +215,38 @@ fun TrackLyricsPanel(
     val subColor = if (lightOnDark) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
     val accentColor = MaterialTheme.colorScheme.primary
 
+    if (showVersionPicker) {
+        val currentLoaded = (lyricsState as? LyricsUiState.Loaded)?.lyrics
+        LyricsVersionPickerDialog(
+            isLoading = isLoadingVersions,
+            candidates = versionCandidates,
+            currentLyrics = currentLoaded,
+            trackDurationSec = durationSec,
+            onSelectCandidate = { picked ->
+                showVersionPicker = false
+                coroutineScope.launch {
+                    val saved = LyricsClient.savePreferredLyrics(
+                        context = context,
+                        rawTitle = activeQueryTitle,
+                        rawArtist = activeQueryArtist,
+                        durationSec = durationSec,
+                        selectedLyrics = picked,
+                    )
+                    forceSyncOverride = null
+                    lyricsState = LyricsUiState.Loaded(saved)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.lyrics_versions_selected_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onDismiss = { showVersionPicker = false },
+        )
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
-        // Header info + edit query + refresh
+        // Header info + switch version + edit query + refresh
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -178,7 +258,11 @@ fun TrackLyricsPanel(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp),
+            ) {
                 val loaded = (lyricsState as? LyricsUiState.Loaded)?.lyrics
                 val syncWarning = loaded?.let {
                     it.syncWarning ?: LrcParser.evaluateSyncWarning(
@@ -220,6 +304,17 @@ fun TrackLyricsPanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            IconButton(
+                onClick = { showVersionPicker = true },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SwapHoriz,
+                    contentDescription = stringResource(R.string.lyrics_versions_action),
+                    tint = if (showVersionPicker) accentColor else subColor,
+                    modifier = Modifier.size(18.dp),
+                )
             }
             IconButton(
                 onClick = { showQueryEditor = !showQueryEditor },
@@ -600,12 +695,29 @@ fun TrackLyricsPanel(
                                     .clip(RoundedCornerShape(8.dp))
                                     .then(
                                         if (effectiveSynced) {
-                                            Modifier.clickable {
-                                                val seekMs = (line.timeMs - offsetMs).coerceAtLeast(0L)
-                                                PlaybackService.activePlayer?.seekTo(seekMs)
-                                                positionMs = seekMs
-                                                autoScrollPaused = false
-                                            }
+                                            Modifier.combinedClickable(
+                                                onClick = {
+                                                    val latency = PlaybackService.getCurrentOutputLatencyMs()
+                                                    val seekMs = (line.timeMs - offsetMs + latency).coerceAtLeast(0L)
+                                                    PlaybackService.activePlayer?.seekTo(seekMs)
+                                                    positionMs = (seekMs - latency).coerceAtLeast(0L)
+                                                    autoScrollPaused = false
+                                                },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    val rawDiff = line.timeMs - positionMs
+                                                    val rounded = ((rawDiff / 50.0).roundToLong() * 50L)
+                                                        .coerceIn(LyricsClient.MIN_OFFSET_MS, LyricsClient.MAX_OFFSET_MS)
+                                                    updateAndPersistOffset(rounded)
+                                                    autoScrollPaused = false
+                                                    val formatted = String.format(Locale.US, "%+.1fs", rounded / 1000.0)
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.lyrics_snapped_sync_toast, formatted),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                            )
                                         } else {
                                             Modifier
                                         }
@@ -656,43 +768,88 @@ fun TrackLyricsPanel(
                 }
 
                 if (effectiveSynced) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.lyrics_tap_line_hint),
+                            text = stringResource(R.string.lyrics_tap_longpress_hint),
                             style = MaterialTheme.typography.labelSmall,
                             color = subColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { offsetMs = (offsetMs - 500L).coerceAtLeast(-15_000L) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text("-0.5s", fontSize = 11.sp, color = textColor)
+                                TextButton(
+                                    onClick = { updateAndPersistOffset(offsetMs - 1_000L) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("-1s", fontSize = 11.sp, color = subColor)
+                                }
+                                TextButton(
+                                    onClick = { updateAndPersistOffset(offsetMs - 200L) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("-0.2s", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textColor)
+                                }
                             }
                             val offsetSec = offsetMs / 1000.0
-                            Text(
-                                text = String.format(Locale.US, "%+.1fs", offsetSec),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (offsetMs != 0L) accentColor else subColor,
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (offsetMs != 0L) {
+                                    accentColor.copy(alpha = 0.16f)
+                                } else if (lightOnDark) {
+                                    Color.White.copy(alpha = 0.08f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { offsetMs = 0L }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
-                            TextButton(
-                                onClick = { offsetMs = (offsetMs + 500L).coerceAtMost(15_000L) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        if (offsetMs != 0L) {
+                                            updateAndPersistOffset(0L)
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.lyrics_offset_reset_toast),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
                             ) {
-                                Text("+0.5s", fontSize = 11.sp, color = textColor)
+                                Text(
+                                    text = String.format(Locale.US, "%+.1fs", offsetSec),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (offsetMs != 0L) accentColor else subColor,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                TextButton(
+                                    onClick = { updateAndPersistOffset(offsetMs + 200L) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("+0.2s", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textColor)
+                                }
+                                TextButton(
+                                    onClick = { updateAndPersistOffset(offsetMs + 1_000L) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("+1s", fontSize = 11.sp, color = subColor)
+                                }
                             }
                         }
                     }
@@ -734,4 +891,184 @@ fun TrackLyricsBottomSheet(
                 .padding(bottom = 28.dp),
         )
     }
+}
+
+@Composable
+private fun LyricsVersionPickerDialog(
+    isLoading: Boolean,
+    candidates: List<TrackLyrics>,
+    currentLyrics: TrackLyrics?,
+    trackDurationSec: Int?,
+    onSelectCandidate: (TrackLyrics) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.lyrics_versions_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            )
+        },
+        text = {
+            when {
+                isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.lyrics_versions_loading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                candidates.isEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.lyrics_versions_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        candidates.forEach { cand ->
+                            val isSelected = currentLyrics != null && (
+                                (cand.candidateId.isNotBlank() && cand.candidateId == currentLyrics.candidateId) ||
+                                    (cand.matchedTitle == currentLyrics.matchedTitle &&
+                                        cand.matchedArtist == currentLyrics.matchedArtist &&
+                                        cand.matchedDurationSec == currentLyrics.matchedDurationSec &&
+                                        cand.isSynced == currentLyrics.isSynced)
+                                )
+                            val durText = cand.matchedDurationSec?.let { sec ->
+                                String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+                            }
+                            val deltaSec = if (trackDurationSec != null && trackDurationSec > 0 && cand.matchedDurationSec != null && cand.matchedDurationSec > 0) {
+                                abs(trackDurationSec - cand.matchedDurationSec)
+                            } else null
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (isSelected) {
+                                    BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectCandidate(cand) },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = cand.matchedTitle.ifBlank { "Untitled" },
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val subLine = listOf(cand.matchedArtist, cand.matchedAlbum)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · ")
+                                        if (subLine.isNotBlank()) {
+                                            Text(
+                                                text = subLine,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(top = 3.dp),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = if (cand.isSynced) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                },
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (cand.isSynced) R.string.lyrics_badge_synced else R.string.lyrics_badge_plain
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                    color = if (cand.isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            if (durText != null) {
+                                                Text(
+                                                    text = durText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (deltaSec != null) {
+                                                Text(
+                                                    text = if (deltaSec <= 2) {
+                                                        stringResource(R.string.lyrics_duration_delta_exact)
+                                                    } else {
+                                                        stringResource(R.string.lyrics_duration_delta_diff, deltaSec)
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = if (deltaSec <= 2) FontWeight.Bold else FontWeight.Normal,
+                                                    ),
+                                                    color = if (deltaSec <= 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
+            }
+        },
+    )
 }

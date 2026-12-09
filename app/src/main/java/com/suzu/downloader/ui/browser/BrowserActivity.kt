@@ -52,6 +52,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -115,6 +117,7 @@ import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.data.repository.SnifferCacheRepository
 import com.suzu.downloader.orchestrator.QueueOrchestrator
 import com.suzu.downloader.service.PlaybackService
@@ -213,8 +216,10 @@ fun BrowserScreen(
     val sessionStartMs = remember { System.currentTimeMillis() }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         SnifferCacheRepository.init(context.applicationContext)
+        BrowserBookmarkRepository.init(context.applicationContext)
     }
     val cachedSnifferItems by SnifferCacheRepository.cachedItems.collectAsState()
+    val browserBookmarks by BrowserBookmarkRepository.bookmarks.collectAsState()
     val adblockManager = remember {
         (context.applicationContext as? com.suzu.downloader.SuzuApplication)?.container?.adblockManager
             ?: BraveAdblockManager.getInstance(context)
@@ -224,6 +229,7 @@ fun BrowserScreen(
     // Multi-Tab State
     val tabs = remember { mutableStateListOf(BrowserTab(initialUrl = initialUrl)) }
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
+    var rendererRecoveryVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val activeTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() ?: BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL)
     val activeTabRef = remember { java.util.concurrent.atomic.AtomicReference(activeTab) }
     androidx.compose.runtime.SideEffect {
@@ -293,6 +299,7 @@ fun BrowserScreen(
     var showTabSwitcherSheet by remember { mutableStateOf(false) }
     var showShieldsDialog by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
     val streamVolume by remember {
         com.suzu.downloader.data.preferences.UserPreferencesRepository.observeStreamVolume(context)
     }.collectAsState()
@@ -301,8 +308,8 @@ fun BrowserScreen(
     }.collectAsState()
     val backgroundMusicState by PlaybackService.playbackState.collectAsState()
     var isUpdatingAdblock by remember { mutableStateOf(false) }
-    var lastAdblockUpdateTs by remember {
-    }
+    val lastAdblockUpdateTs by remember {
+        com.suzu.downloader.data.preferences.UserPreferencesRepository.observeLastAdblockUpdateTimestamp(context)
     }.collectAsState()
     var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
     var pendingLinkContext by remember { mutableStateOf<WebViewLinkContextTarget?>(null) }
@@ -644,6 +651,7 @@ fun BrowserScreen(
                 userAgentRef.set(userAgentString)
             }
 
+            @SuppressLint("RestrictedApi")
             if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
                 try {
                     WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
@@ -1244,12 +1252,28 @@ fun BrowserScreen(
                 }
 
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.browser_renderer_reloaded),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    view?.reload()
+                    val recoveryUrl = tab.activeUrlRef.get()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: tab.url.ifBlank { BrowserActivity.DEFAULT_HOME_URL }
+                    mainHandler.post {
+                        if (liveWebViews[tab.id] === view) {
+                            liveWebViews.remove(tab.id)
+                            liveTabLruList.remove(tab.id)
+                        }
+                        try {
+                            (view?.parent as? ViewGroup)?.removeView(view)
+                            view?.destroy()
+                        } catch (_: Exception) {}
+                        tab.savedState = null
+                        tab.url = recoveryUrl
+                        tab.activeUrlRef.set(recoveryUrl)
+                        rendererRecoveryVersion++
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.browser_renderer_reloaded),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     return true
                 }
             }
@@ -1309,7 +1333,9 @@ fun BrowserScreen(
     }
 
     BackHandler {
-        if (showAudioMixerSheet) {
+        if (showBookmarksSheet) {
+            showBookmarksSheet = false
+        } else if (showAudioMixerSheet) {
             showAudioMixerSheet = false
         } else if (showTabSwitcherSheet) {
             showTabSwitcherSheet = false
@@ -1430,7 +1456,7 @@ fun BrowserScreen(
 
                         // Brave Shields Indicator & Quick Filter Update
                         IconButton(onClick = {
-                            lastAdblockUpdateTs = com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context)
+                            com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context)
                             showShieldsDialog = true
                         }) {
                             BadgedBox(
@@ -1573,6 +1599,19 @@ fun BrowserScreen(
 
                     Spacer(modifier = Modifier.width(6.dp))
 
+                    val activeBookmarkUrl = activeTab.url.ifBlank { inputUrlText.trim() }
+                    val isActiveBookmarked = browserBookmarks.any {
+                        BrowserBookmarkRepository.normalizeUrlKey(it.url) ==
+                            BrowserBookmarkRepository.normalizeUrlKey(activeBookmarkUrl)
+                    }
+                    IconButton(onClick = { showBookmarksSheet = true }) {
+                        Icon(
+                            imageVector = if (isActiveBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = stringResource(R.string.browser_bookmarks_title),
+                            tint = if (isActiveBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
                     IconButton(onClick = { showAudioMixerSheet = true }) {
                         Icon(
                             imageVector = Icons.Default.Tune,
@@ -1587,11 +1626,22 @@ fun BrowserScreen(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    // Media Sniffer Pill / Trigger Button
+                    // Media Sniffer Pill / Trigger Button (Universal: Tab Ini + Tab Lain & Cache)
                     val currentTabUrls = activeTab.detectedMediaList.map { it.url }.toSet()
-                    val savedPreviousItems = cachedSnifferItems.filter {
-                        it.timestamp < sessionStartMs && it.url !in currentTabUrls
-                    }
+                    val otherTabsMedia = tabs
+                        .asSequence()
+                        .filter { it.id != activeTab.id }
+                        .flatMap { it.detectedMediaList.asSequence() }
+                        .toList()
+                    val savedPreviousItems = (otherTabsMedia + cachedSnifferItems)
+                        .asSequence()
+                        .filter { item ->
+                            item.url !in currentTabUrls &&
+                                activeTab.detectedMediaList.none { isSameMediaUrl(it.url, item.url) }
+                        }
+                        .distinctBy { it.url }
+                        .sortedByDescending { it.timestamp }
+                        .toList()
                     val hasCurrentMedia = activeTab.detectedMediaList.isNotEmpty()
                     val badgeCount = if (hasCurrentMedia) activeTab.detectedMediaList.size else savedPreviousItems.size
                     BadgedBox(
@@ -1634,10 +1684,13 @@ fun BrowserScreen(
                                 Text(
                                     text = when {
                                         hasCurrentMedia -> stringResource(R.string.sniffer_media_found, activeTab.detectedMediaList.size)
-                                        savedPreviousItems.isNotEmpty() -> stringResource(R.string.sniffer_filter_saved, savedPreviousItems.size)
+                                        savedPreviousItems.isNotEmpty() -> stringResource(R.string.sniffer_pill_saved)
                                         else -> stringResource(R.string.sniffer_sniff)
                                     },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         )
@@ -1663,23 +1716,69 @@ fun BrowserScreen(
                         }
                     },
                     update = { container ->
-                        val activeWv = getOrCreateLiveWebView(activeTab)
-                        if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
-                            (activeWv.parent as? ViewGroup)?.removeView(activeWv)
-                            container.removeAllViews()
-                            container.addView(
-                                activeWv,
-                                ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                        // Baca versi recovery agar AndroidView membuat ulang WebView bila renderer crash
+                        if (rendererRecoveryVersion >= 0) {
+                            val activeWv = getOrCreateLiveWebView(activeTab)
+                            if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
+                                (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                                container.removeAllViews()
+                                container.addView(
+                                    activeWv,
+                                    ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                    )
                                 )
-                            )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
+    }
+
+    if (showBookmarksSheet) {
+        val currentUrl = activeTab.url.ifBlank { inputUrlText.trim() }
+        val currentTitle = activeTab.title.ifBlank { activeTab.activeTitleRef.get().orEmpty() }
+        val isCurrentBookmarked = browserBookmarks.any {
+            BrowserBookmarkRepository.normalizeUrlKey(it.url) ==
+                BrowserBookmarkRepository.normalizeUrlKey(currentUrl)
+        }
+        BrowserBookmarksSheet(
+            bookmarks = browserBookmarks,
+            currentUrl = currentUrl,
+            currentTitle = currentTitle,
+            isCurrentBookmarked = isCurrentBookmarked,
+            onToggleCurrentBookmark = {
+                val pinned = BrowserBookmarkRepository.toggleBookmark(currentTitle, currentUrl)
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        if (pinned) R.string.browser_bookmark_added else R.string.browser_bookmark_removed
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onOpenBookmark = { bookmark ->
+                showBookmarksSheet = false
+                inputUrlText = bookmark.url
+                activeTab.url = bookmark.url
+                liveWebViews[activeTab.id]?.loadUrl(bookmark.url)
+            },
+            onRenameBookmark = { bookmark, newTitle ->
+                BrowserBookmarkRepository.renameBookmark(bookmark.id, newTitle)
+            },
+            onDeleteBookmark = { bookmark ->
+                BrowserBookmarkRepository.removeBookmark(bookmark.id)
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.browser_bookmark_removed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onDismiss = { showBookmarksSheet = false },
+        )
     }
 
     if (showAudioMixerSheet) {
@@ -1742,28 +1841,50 @@ fun BrowserScreen(
 
     if (showSnifferSheet) {
         val currentTabUrls = activeTab.detectedMediaList.map { it.url }.toSet()
-        val savedPreviousItems = cachedSnifferItems.filter {
-            it.timestamp < sessionStartMs && it.url !in currentTabUrls
+        val otherTabsMedia = tabs
+            .asSequence()
+            .filter { it.id != activeTab.id }
+            .flatMap { it.detectedMediaList.asSequence() }
+            .toList()
+        val savedPreviousItems = (otherTabsMedia + cachedSnifferItems)
+            .asSequence()
+            .filter { item ->
+                item.url !in currentTabUrls &&
+                    activeTab.detectedMediaList.none { isSameMediaUrl(it.url, item.url) }
+            }
+            .distinctBy { it.url }
+            .sortedByDescending { it.timestamp }
+            .toList()
+
+        fun removeFromAllTabsAndCache(target: SniffedMediaItem) {
+            tabs.forEach { tab ->
+                tab.detectedMediaList.removeAll { it.id == target.id || isSameMediaUrl(it.url, target.url) }
+            }
+            tabSniffers.values.forEach { it.removeItem(target) }
+            SnifferCacheRepository.removeItem(target.id, target.url)
         }
+
         SnifferBottomSheet(
             items = activeTab.detectedMediaList.toList(),
             savedItems = savedPreviousItems,
             onDismiss = { showSnifferSheet = false },
             onClearAll = {
-                activeTab.detectedMediaList.clear()
-                tabSniffers[activeTab.id]?.clear()
+                tabs.forEach { it.detectedMediaList.clear() }
+                tabSniffers.values.forEach { it.clear() }
                 SnifferCacheRepository.clearAll()
             },
             onClearSaved = {
-                SnifferCacheRepository.clearOlderThan(sessionStartMs)
+                tabs.filter { it.id != activeTab.id }.forEach { otherTab ->
+                    otherTab.detectedMediaList.clear()
+                    tabSniffers[otherTab.id]?.clear()
+                }
+                SnifferCacheRepository.clearExceptUrls(currentTabUrls)
             },
             onDeleteItem = { item ->
-                activeTab.detectedMediaList.removeAll { it.id == item.id || isSameMediaUrl(it.url, item.url) }
-                tabSniffers[activeTab.id]?.removeItem(item)
-                SnifferCacheRepository.removeItem(item.id, item.url)
+                removeFromAllTabsAndCache(item)
             },
             onDeleteSavedItem = { item ->
-                SnifferCacheRepository.removeItem(item.id, item.url)
+                removeFromAllTabsAndCache(item)
             },
             onRestoreItem = { index, item ->
                 if (activeTab.detectedMediaList.none { it.id == item.id || isSameMediaUrl(it.url, item.url) }) {
@@ -1783,17 +1904,37 @@ fun BrowserScreen(
                 }
             },
             onUpdateItem = { updated ->
-                val idx = activeTab.detectedMediaList.indexOfFirst { it.id == updated.id }
-                if (idx >= 0) {
-                    activeTab.detectedMediaList[idx] = updated
+                tabs.forEach { tab ->
+                    val idx = tab.detectedMediaList.indexOfFirst { it.id == updated.id }
+                    if (idx >= 0) {
+                        tab.detectedMediaList[idx] = updated
+                    }
                 }
                 SnifferCacheRepository.upsertItem(updated)
                 com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(updated)
             },
+            onUpdateItemsCustomGroup = { updatesById ->
+                val urlsById = mutableMapOf<String, String>()
+                tabs.forEach { tab ->
+                    for (i in tab.detectedMediaList.indices) {
+                        val cur = tab.detectedMediaList[i]
+                        if (updatesById.containsKey(cur.id)) {
+                            val nextGroup = updatesById[cur.id]?.trim()?.takeIf { it.isNotBlank() }
+                            urlsById[cur.id] = cur.url
+                            val updated = cur.copy(customGroup = nextGroup)
+                            tab.detectedMediaList[i] = updated
+                            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(updated)
+                        }
+                    }
+                }
+                SnifferCacheRepository.updateCustomGroups(updatesById, urlsById)
+            },
             onRefreshItemMetadata = { targetItem ->
-                val idx = activeTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                if (idx >= 0) {
-                    activeTab.detectedMediaList[idx] = targetItem.copy(isResolvingMetadata = true)
+                tabs.forEach { tab ->
+                    val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                    if (idx >= 0) {
+                        tab.detectedMediaList[idx] = targetItem.copy(isResolvingMetadata = true)
+                    }
                 }
                 coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val refreshed = try {
@@ -1803,9 +1944,11 @@ fun BrowserScreen(
                     }.copy(isResolvingMetadata = false)
 
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        val curIdx = activeTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                        if (curIdx >= 0) {
-                            activeTab.detectedMediaList[curIdx] = refreshed
+                        tabs.forEach { tab ->
+                            val curIdx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                            if (curIdx >= 0) {
+                                tab.detectedMediaList[curIdx] = refreshed
+                            }
                         }
                         SnifferCacheRepository.upsertItem(refreshed)
                         com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(refreshed)
@@ -1828,14 +1971,8 @@ fun BrowserScreen(
                 }
             },
             onDeleteBatch = { targets ->
-                val sniffer = tabSniffers[activeTab.id]
-                val targetIds = targets.map { it.id }.toSet()
-                activeTab.detectedMediaList.removeAll { candidate ->
-                    candidate.id in targetIds || targets.any { isSameMediaUrl(candidate.url, it.url) }
-                }
                 targets.forEach { target ->
-                    sniffer?.removeItem(target)
-                    SnifferCacheRepository.removeItem(target.id, target.url)
+                    removeFromAllTabsAndCache(target)
                 }
             },
             onDownload = { item, saveToVault ->
@@ -1991,7 +2128,6 @@ fun BrowserScreen(
                             val result = adblockManager.updateFilterLists(context)
                             if (result.isSuccess) {
                                 val count = result.getOrNull() ?: 0
-                                lastAdblockUpdateTs = com.suzu.downloader.data.preferences.UserPreferencesRepository.getLastAdblockUpdateTimestampSync(context)
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.adblock_update_success, count),
