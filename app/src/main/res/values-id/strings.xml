@@ -997,6 +997,7 @@
     <string name="audio_eq_bass_boost">Bass Boost</string>
     <string name="audio_eq_loudness_boost">Penguat Volume</string>
     <string name="audio_eq_reset">Reset EQ</string>
+    <string name="audio_eq_curve_hint">Geser titik pada kurva untuk menyetel</string>
 
     <!-- Player Quick +85s Skip Intro & Auto-Next Countdown -->
     <string name="player_skip_intro_short">+85dtk</string>
