@@ -381,7 +381,31 @@ class RarRelayClientTest {
         assertEquals(listOf("mpv", "vlc", "browser"), parsed.availablePlayers)
 
         val statusJson = """
-            {"active":true,"castId":"abc123","player":"mpv","availablePlayers":["mpv","vlc","browser"],"title":"Ep03.mkv","currentIndex":2,"totalItems":12,"positionSec":124.5,"durationSec":1420.0,"paused":false,"volume":85,"muted":false,"ended":false,"error":null}
+            {
+              "active":true,
+              "castId":"abc123",
+              "player":"mpv",
+              "availablePlayers":["mpv","vlc","browser"],
+              "title":"Ep03.mkv",
+              "currentIndex":2,
+              "totalItems":12,
+              "positionSec":124.5,
+              "durationSec":1420.0,
+              "paused":false,
+              "speed":1.25,
+              "volume":85,
+              "muted":false,
+              "ended":false,
+              "subTracks":[
+                {"id":"1","label":"Indonesia • IND","lang":"ind","selected":true},
+                {"id":"2","label":"English • ENG","lang":"eng","selected":false}
+              ],
+              "audioTracks":[
+                {"id":"1","label":"Japanese • JPN","lang":"jpn","selected":true},
+                {"id":"2","label":"English • ENG","lang":"eng","selected":false}
+              ],
+              "error":null
+            }
         """.trimIndent()
         val st = RarRelayClient.parseCastStatus(statusJson)
         assertNotNull(st)
@@ -392,7 +416,13 @@ class RarRelayClientTest {
         assertEquals(12, st.totalItems)
         assertEquals(124.5, st.positionSec, 0.01)
         assertEquals(1420.0, st.durationSec, 0.01)
+        assertEquals(1.25, st.speed, 0.01)
         assertEquals(85, st.volume)
+        assertEquals(2, st.subTracks.size)
+        assertTrue(st.subTracks[0].selected)
+        assertEquals("Indonesia • IND", st.subTracks[0].label)
+        assertEquals(2, st.audioTracks.size)
+        assertEquals("Japanese • JPN", st.audioTracks[0].label)
         assertNull(st.error)
     }
 

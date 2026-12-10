@@ -419,6 +419,20 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
+### 🟢 FASE 18: Sleep Timer, Kontrol Sub/Audio/Speed di PC Cast & Pelengkapan Backup v2 (SELESAI ✅)
+> **Tujuan:** Menutup celah harian penting tanpa menambah beban arsitektur: menghadirkan Sleep Timer terpadu untuk Musik, Video, dan PC Cast; kontrol ganti Subtitle, Audio Track, dan Kecepatan Putar langsung dari remote HP saat Cast ke PC; serta menyertakan posisi resume video ke Full Backup JSON v2.
+
+- [x] **18.1. Sleep Timer Terpadu (`SleepTimerBottomSheet`, `PlaybackService`, `MusicHubScreen`, `MediaViewerScreen`)**
+  - [x] Menambahkan `SleepTimerState` di `PlaybackService` (countdown persisten berbasis `SystemClock.elapsedRealtime()` dengan fade-out lembut sebelum pause, `+5 mnt`, & mode *"Setelah lagu ini selesai"*).
+  - [x] Menambahkan `SleepTimerBottomSheet` bersama dan mengintegrasikannya ke `MusicHubScreen`, `AudioPlayerSlide`, dan `VideoPlayerSlide` (termasuk penghentian otomatis untuk Cast PC & transisi episode ExoPlayer).
+- [x] **18.2. Kontrol Subtitle, Audio Track & Speed pada PC Cast (`relay.py`, `RarRelayClient`, `PcCastBottomSheet`, `MediaViewerScreen`)**
+  - [x] Memperluas `CastManager` (`relay.py`) dengan pembacaan `track-list` & `speed` di `mpv`, `rate`/`subtitle_track`/`audio_track` di `VLC`, `playbackRate` di Web Player `/cast`, serta perintah `speed`, `sub_track`, dan `audio_track`.
+  - [x] Memperbarui `RarRelayClient.CastStatus` (`CastTrackInfo`, `speed`, `subTracks`, `audioTracks`) dan menambahkan pill pemilih **Kecepatan**, **Subtitle**, dan **Audio** di `PcCastRemoteOverlay`, diverifikasi via `RarRelayClientTest`.
+- [x] **18.3. Pelengkapan Full Backup JSON v2 (`HistoryBackupManager`, `VideoPlaybackPositionRepository`, `HistoryBackupJsonTest`)**
+  - [x] Menambahkan `reloadFromDisk` pada `VideoPlaybackPositionRepository` dan menyertakan `video_resume_positions.json` (`videoResumePositions`) ke ekspor/impor `HistoryBackupManager`, diverifikasi via `HistoryBackupJsonTest`.
+
+---
+
 ## 📌 Aturan Pengerjaan Lanjutan
 1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
 2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.

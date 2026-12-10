@@ -74,6 +74,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.GraphicEq
@@ -215,7 +216,9 @@ import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
+import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
+import com.suzu.downloader.ui.components.formatSleepTimerCountdown
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -339,6 +342,8 @@ fun MusicHubScreen(
     var spotlightInitialLyrics by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showAudioEqSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
     val audioEqState by AudioEffectsController.state.collectAsState()
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
@@ -921,6 +926,33 @@ fun MusicHubScreen(
                             )
                             if (playbackState.isActive) {
                                 DropdownMenuItem(
+                                    text = {
+                                        val label = stringResource(R.string.sleep_timer_title)
+                                        Text(
+                                            text = when {
+                                                !sleepTimerState.isActive -> label
+                                                sleepTimerState.endOfTrack -> "$label (1)"
+                                                else -> "$label (${formatSleepTimerCountdown(sleepTimerState.remainingMs)})"
+                                            },
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Bedtime,
+                                            contentDescription = null,
+                                            tint = if (sleepTimerState.isActive) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                androidx.compose.material3.LocalContentColor.current
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        showStyleMenu = false
+                                        showSleepTimerSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.music_stats_for_nerds)) },
                                     leadingIcon = {
                                         Icon(imageVector = Icons.Default.Info, contentDescription = null)
@@ -944,6 +976,42 @@ fun MusicHubScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
+            if (sleepTimerState.isActive) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 6.dp)
+                        .clickable { showSleepTimerSheet = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bedtime,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (sleepTimerState.endOfTrack) {
+                                stringResource(R.string.sleep_timer_active_end_of_item)
+                            } else {
+                                stringResource(
+                                    R.string.sleep_timer_active_remaining,
+                                    formatSleepTimerCountdown(sleepTimerState.remainingMs),
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
             if (dynamicIslandEnabled || playbackState.isActive) {
                 NowPlayingCard(
                     state = playbackState,
@@ -2667,6 +2735,20 @@ fun MusicHubScreen(
 
     if (showAudioMixerSheet) {
         AudioMixerBottomSheet(onDismiss = { showAudioMixerSheet = false })
+    }
+
+    if (showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+            isActive = sleepTimerState.isActive,
+            remainingMs = sleepTimerState.remainingMs,
+            endOfCurrentItem = sleepTimerState.endOfTrack,
+            endOfItemLabel = stringResource(R.string.sleep_timer_end_of_track),
+            onSelectMinutes = { minutes -> PlaybackService.startSleepTimerMinutes(minutes) },
+            onExtend5Minutes = { PlaybackService.extendSleepTimerMinutes(5) },
+            onSelectEndOfItem = { PlaybackService.startSleepTimerEndOfTrack() },
+            onCancelTimer = { PlaybackService.cancelSleepTimer() },
+            onDismiss = { showSleepTimerSheet = false },
+        )
     }
 
     var lastSpotlightState by remember { mutableStateOf(playbackState) }

@@ -79,6 +79,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Cast
@@ -161,7 +162,9 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.MiniIslandEqualizer
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
+import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsBottomSheet
+import com.suzu.downloader.ui.components.formatSleepTimerCountdown
 import com.suzu.downloader.ui.components.preventSheetBounceOnScroll
 import com.suzu.downloader.ui.browser.BrowserActivity
 import androidx.lifecycle.Lifecycle
@@ -650,6 +653,10 @@ fun VideoPlayerSlide(
     var showTracksSheet by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var sleepTimerDeadlineElapsedMs by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sleepTimerRemainingMs by remember { mutableLongStateOf(0L) }
+    var sleepTimerEndOfEpisode by rememberSaveable { mutableStateOf(false) }
     var isCastBusy by remember { mutableStateOf(false) }
     var activeCastRelay by remember { mutableStateOf<RarRelayClient.DiscoveredRelay?>(null) }
     var activeCastPlayerPref by remember { mutableStateOf(UserPreferencesRepository.getPcCastPlayerSync(context)) }
@@ -1026,6 +1033,17 @@ fun VideoPlayerSlide(
                     isBuffering = false
                 } else if (state == Player.STATE_ENDED) {
                     isBuffering = false
+                    if (sleepTimerEndOfEpisode) {
+                        sleepTimerEndOfEpisode = false
+                        sleepTimerDeadlineElapsedMs = null
+                        sleepTimerRemainingMs = 0L
+                        exoPlayer.pause()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.sleep_timer_triggered),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
                 hasPrevious = exoPlayer.hasPreviousMediaItem()
                 hasNext = exoPlayer.hasNextMediaItem()
@@ -1107,6 +1125,17 @@ fun VideoPlayerSlide(
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && sleepTimerEndOfEpisode) {
+                    sleepTimerEndOfEpisode = false
+                    sleepTimerDeadlineElapsedMs = null
+                    sleepTimerRemainingMs = 0L
+                    exoPlayer.pause()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.sleep_timer_triggered),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
                 hasRenderedFirstFrame = false
                 val state = exoPlayer.playbackState
                 val playingNow = exoPlayer.isPlaying
@@ -1349,8 +1378,48 @@ fun VideoPlayerSlide(
         showSkipDurationDialog ||
         showTracksSheet ||
         showAudioMixerSheet ||
+        showSleepTimerSheet ||
         showCastSheet ||
         activeCastRelay != null
+
+    LaunchedEffect(sleepTimerDeadlineElapsedMs, activeCastRelay) {
+        val deadline = sleepTimerDeadlineElapsedMs ?: run {
+            sleepTimerRemainingMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val rem = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            sleepTimerRemainingMs = rem
+            if (rem <= 0L) {
+                sleepTimerDeadlineElapsedMs = null
+                sleepTimerEndOfEpisode = false
+                val relay = activeCastRelay
+                if (relay != null) {
+                    val updated = withContext(Dispatchers.IO) {
+                        RarRelayClient.sendPcCastCommand(relay, "pause")
+                    }
+                    if (updated != null) castStatus = updated
+                } else {
+                    val baseVol = streamVolume
+                    if (exoPlayer.isPlaying && baseVol > 0.05f) {
+                        for (step in 8 downTo 1) {
+                            exoPlayer.volume = baseVol * (step.toFloat() / 8f)
+                            delay(200L)
+                        }
+                    }
+                    exoPlayer.pause()
+                    exoPlayer.volume = baseVol
+                }
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.sleep_timer_triggered),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                break
+            }
+            delay(minOf(1000L, rem))
+        }
+    }
 
     fun startCastForSlide(
         relay: RarRelayClient.DiscoveredRelay,
@@ -1511,6 +1580,20 @@ fun VideoPlayerSlide(
                     val idxChanged = polled.totalItems == slides.size &&
                         polled.currentIndex in slides.indices &&
                         polled.currentIndex != currentSlideIndex
+                    if (sleepTimerEndOfEpisode && (polled.ended || (idxChanged && polled.currentIndex == currentSlideIndex + 1))) {
+                        sleepTimerEndOfEpisode = false
+                        sleepTimerDeadlineElapsedMs = null
+                        sleepTimerRemainingMs = 0L
+                        val pausedStatus = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(relay, "pause")
+                        }
+                        if (pausedStatus != null) castStatus = pausedStatus
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.sleep_timer_triggered),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                     val nowEl = android.os.SystemClock.elapsedRealtime()
                     if (idxChanged || nowEl - lastPersistCastMs >= 5000L) {
                         lastPersistCastMs = nowEl
@@ -2311,6 +2394,32 @@ fun VideoPlayerSlide(
                                     onClick = {
                                         showOverflowMenu = false
                                         showCastSheet = true
+                                    },
+                                )
+
+                                DropdownMenuItem(
+                                    text = {
+                                        val baseLabel = stringResource(R.string.sleep_timer_title)
+                                        Text(
+                                            text = when {
+                                                sleepTimerDeadlineElapsedMs != null ->
+                                                    "$baseLabel (${formatSleepTimerCountdown(sleepTimerRemainingMs)})"
+                                                sleepTimerEndOfEpisode -> "$baseLabel (1)"
+                                                else -> baseLabel
+                                            },
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        val isTimerArmed = sleepTimerDeadlineElapsedMs != null || sleepTimerEndOfEpisode
+                                        Icon(
+                                            imageVector = Icons.Default.Bedtime,
+                                            contentDescription = null,
+                                            tint = if (isTimerArmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showSleepTimerSheet = true
                                     },
                                 )
 
@@ -3134,6 +3243,30 @@ fun VideoPlayerSlide(
                         }
                     }
                 },
+                onSetSpeed = { spd ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "speed", spd)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onSelectSubTrack = { sid ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "sub_track", sid)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onSelectAudioTrack = { aid ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "audio_track", aid)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
                 onOpenCastPicker = { showCastSheet = true },
                 onDisconnect = { stopActiveCast(resumeOnPhone = true) },
             )
@@ -3663,6 +3796,41 @@ fun VideoPlayerSlide(
             )
         }
 
+        if (showSleepTimerSheet) {
+            val isTimerArmed = sleepTimerDeadlineElapsedMs != null || sleepTimerEndOfEpisode
+            SleepTimerBottomSheet(
+                isActive = isTimerArmed,
+                remainingMs = sleepTimerRemainingMs,
+                endOfCurrentItem = sleepTimerEndOfEpisode,
+                endOfItemLabel = stringResource(R.string.sleep_timer_end_of_episode),
+                onSelectMinutes = { minutes ->
+                    sleepTimerEndOfEpisode = false
+                    val durMs = minutes.coerceIn(1, 720) * 60_000L
+                    sleepTimerDeadlineElapsedMs = android.os.SystemClock.elapsedRealtime() + durMs
+                    sleepTimerRemainingMs = durMs
+                },
+                onExtend5Minutes = {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val base = maxOf(now, sleepTimerDeadlineElapsedMs ?: now)
+                    val nextDeadline = base + 5 * 60_000L
+                    sleepTimerEndOfEpisode = false
+                    sleepTimerDeadlineElapsedMs = nextDeadline
+                    sleepTimerRemainingMs = (nextDeadline - now).coerceAtLeast(0L)
+                },
+                onSelectEndOfItem = {
+                    sleepTimerDeadlineElapsedMs = null
+                    sleepTimerRemainingMs = 0L
+                    sleepTimerEndOfEpisode = true
+                },
+                onCancelTimer = {
+                    sleepTimerDeadlineElapsedMs = null
+                    sleepTimerRemainingMs = 0L
+                    sleepTimerEndOfEpisode = false
+                },
+                onDismiss = { showSleepTimerSheet = false },
+            )
+        }
+
         // Dialog Pemilihan Durasi Lewati (Skip Duration)
         if (showSkipDurationDialog) {
             PlayerSkipDurationDialog(
@@ -3933,7 +4101,9 @@ fun AudioPlayerSlide(
     }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
+    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
 
     val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
         val candidate = slide.thumbnailUri?.takeIf { uri ->
@@ -4085,6 +4255,15 @@ fun AudioPlayerSlide(
                     imageVector = Icons.Default.Lyrics,
                     contentDescription = stringResource(R.string.lyrics_tab_lyrics),
                     tint = Color.White,
+                )
+            }
+
+            // Sleep Timer Toggle
+            IconButton(onClick = { showSleepTimerSheet = true }) {
+                Icon(
+                    imageVector = Icons.Default.Bedtime,
+                    contentDescription = stringResource(R.string.sleep_timer_title),
+                    tint = if (sleepTimerState.isActive) MaterialTheme.colorScheme.primary else Color.White,
                 )
             }
 
@@ -4533,6 +4712,20 @@ fun AudioPlayerSlide(
                     PlaybackService.activePlayer?.setPlaybackSpeed(spd)
                 },
                 onDismissRequest = { showSpeedDialog = false },
+            )
+        }
+
+        if (showSleepTimerSheet) {
+            SleepTimerBottomSheet(
+                isActive = sleepTimerState.isActive,
+                remainingMs = sleepTimerState.remainingMs,
+                endOfCurrentItem = sleepTimerState.endOfTrack,
+                endOfItemLabel = stringResource(R.string.sleep_timer_end_of_track),
+                onSelectMinutes = { minutes -> PlaybackService.startSleepTimerMinutes(minutes) },
+                onExtend5Minutes = { PlaybackService.extendSleepTimerMinutes(5) },
+                onSelectEndOfItem = { PlaybackService.startSleepTimerEndOfTrack() },
+                onCancelTimer = { PlaybackService.cancelSleepTimer() },
+                onDismiss = { showSleepTimerSheet = false },
             )
         }
     }

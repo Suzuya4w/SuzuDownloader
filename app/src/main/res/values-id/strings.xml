@@ -1073,4 +1073,21 @@
     <string name="cast_pc_episode_counter">Episode %1$d / %2$d</string>
     <string name="cast_pc_start_failed">Gagal memulai Cast di PC</string>
     <string name="cast_pc_lan_ip_error">Tidak dapat membaca IP Wi-Fi HP untuk mengirim file lokal</string>
+    <string name="cast_pc_speed">Kecepatan</string>
+    <string name="cast_pc_speed_title">Kecepatan Putar di PC</string>
+    <string name="cast_pc_subtitles">Subtitle</string>
+    <string name="cast_pc_subtitles_title">Trek Subtitle di PC</string>
+    <string name="cast_pc_subtitles_off">Matikan Subtitle</string>
+    <string name="cast_pc_audio_tracks">Audio</string>
+    <string name="cast_pc_audio_tracks_title">Trek Audio di PC</string>
+    <string name="sleep_timer_title">Timer Tidur</string>
+    <string name="sleep_timer_desc">Pemutaran akan dijeda otomatis saat waktu habis.</string>
+    <string name="sleep_timer_minutes">%1$d mnt</string>
+    <string name="sleep_timer_end_of_track">Setelah lagu ini selesai</string>
+    <string name="sleep_timer_end_of_episode">Setelah episode ini selesai</string>
+    <string name="sleep_timer_active_remaining">Aktif: sisa %1$s</string>
+    <string name="sleep_timer_active_end_of_item">Aktif: berhenti setelah selesai</string>
+    <string name="sleep_timer_extend_5m">+5 mnt</string>
+    <string name="sleep_timer_cancel">Matikan Timer</string>
+    <string name="sleep_timer_triggered">Timer tidur selesai — pemutaran dijeda</string>
 </resources>

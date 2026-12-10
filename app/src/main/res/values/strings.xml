@@ -1075,4 +1075,21 @@
     <string name="cast_pc_episode_counter">Episode %1$d / %2$d</string>
     <string name="cast_pc_start_failed">Failed to start Cast on PC</string>
     <string name="cast_pc_lan_ip_error">Could not determine phone Wi-Fi IP for local file streaming</string>
+    <string name="cast_pc_speed">Speed</string>
+    <string name="cast_pc_speed_title">PC Playback Speed</string>
+    <string name="cast_pc_subtitles">Subtitles</string>
+    <string name="cast_pc_subtitles_title">PC Subtitle Track</string>
+    <string name="cast_pc_subtitles_off">Off (No Subtitle)</string>
+    <string name="cast_pc_audio_tracks">Audio</string>
+    <string name="cast_pc_audio_tracks_title">PC Audio Track</string>
+    <string name="sleep_timer_title">Sleep Timer</string>
+    <string name="sleep_timer_desc">Playback will pause automatically when the timer ends.</string>
+    <string name="sleep_timer_minutes">%1$d min</string>
+    <string name="sleep_timer_end_of_track">End of current track</string>
+    <string name="sleep_timer_end_of_episode">End of current episode</string>
+    <string name="sleep_timer_active_remaining">Active: %1$s remaining</string>
+    <string name="sleep_timer_active_end_of_item">Active: stops when current item finishes</string>
+    <string name="sleep_timer_extend_5m">+5 min</string>
+    <string name="sleep_timer_cancel">Turn Off Timer</string>
+    <string name="sleep_timer_triggered">Sleep timer finished — playback paused</string>
 </resources>

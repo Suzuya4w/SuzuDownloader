@@ -8,6 +8,7 @@ import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
+import com.suzu.downloader.data.repository.VideoPlaybackPositionRepository
 import com.suzu.downloader.data.vault.VaultManager
 import com.suzu.downloader.music.LyricsClient
 import com.suzu.downloader.service.AudioEffectsController
@@ -139,6 +140,7 @@ object HistoryBackupManager {
     private const val FILE_WATCH_QUEUE = "stream_watch_queue.json"
     private const val FILE_BROWSER_BOOKMARKS = "browser_bookmarks.json"
     private const val FILE_AUDIO_EFFECTS = "suzu_audio_effects.json"
+    private const val FILE_VIDEO_RESUME = "video_resume_positions.json"
 
     internal data class FullBackupExtras(
         val musicRadio: JSONObject? = null,
@@ -146,6 +148,7 @@ object HistoryBackupManager {
         val watchQueue: JSONArray? = null,
         val browserBookmarks: JSONArray? = null,
         val audioEffects: JSONObject? = null,
+        val videoResumePositions: JSONArray? = null,
     )
 
     internal fun buildFullBackupEnvelope(
@@ -163,6 +166,7 @@ object HistoryBackupManager {
             extras.watchQueue?.let { put("watchQueue", sanitizeWatchQueueArray(it)) }
             extras.browserBookmarks?.let { put("browserBookmarks", it) }
             extras.audioEffects?.let { put("audioEffects", it) }
+            extras.videoResumePositions?.let { put("videoResumePositions", it) }
         }
     }
 
@@ -191,6 +195,7 @@ object HistoryBackupManager {
             watchQueue = root.optJSONArray("watchQueue"),
             browserBookmarks = root.optJSONArray("browserBookmarks"),
             audioEffects = root.optJSONObject("audioEffects"),
+            videoResumePositions = root.optJSONArray("videoResumePositions"),
         )
         return historyArr to extras
     }
@@ -243,6 +248,7 @@ object HistoryBackupManager {
                 watchQueue = readJsonArrayFile(filesDir, FILE_WATCH_QUEUE),
                 browserBookmarks = readJsonArrayFile(filesDir, FILE_BROWSER_BOOKMARKS),
                 audioEffects = readJsonObjectFile(filesDir, FILE_AUDIO_EFFECTS),
+                videoResumePositions = readJsonArrayFile(filesDir, FILE_VIDEO_RESUME),
             )
             val envelope = buildFullBackupEnvelope(historyList, extras)
             val jsonString = envelope.toString(2)
@@ -327,6 +333,11 @@ object HistoryBackupManager {
             extras.audioEffects?.let { eqObj ->
                 writeFileAtomically(filesDir, FILE_AUDIO_EFFECTS, eqObj.toString(2))
                 AudioEffectsController.reloadFromDisk(appContext)
+            }
+
+            extras.videoResumePositions?.let { resumeArr ->
+                writeFileAtomically(filesDir, FILE_VIDEO_RESUME, resumeArr.toString())
+                VideoPlaybackPositionRepository.reloadFromDisk(appContext)
             }
 
             Result.success(entitiesToInsert.size + extraRestoredCount)

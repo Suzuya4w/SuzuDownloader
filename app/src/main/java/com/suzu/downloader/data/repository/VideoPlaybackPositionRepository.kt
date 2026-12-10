@@ -51,6 +51,16 @@ object VideoPlaybackPositionRepository {
     }
 
     @Synchronized
+    fun reloadFromDisk(context: Context? = null) {
+        if (context != null) {
+            appContext = context.applicationContext
+        }
+        loaded = true
+        entries.clear()
+        loadFromDisk()
+    }
+
+    @Synchronized
     fun getSavedPositionMs(
         context: Context,
         slide: MediaSlide,

@@ -11,7 +11,9 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -109,6 +111,12 @@ data class AudioPlaybackState(
     val durationHintMs: Long = 0L,
 )
 
+data class SleepTimerState(
+    val isActive: Boolean = false,
+    val remainingMs: Long = 0L,
+    val endOfTrack: Boolean = false,
+)
+
 data class QueueUndoSnapshot(
     val queue: List<AudioQueueItem>,
     val currentIndex: Int,
@@ -133,6 +141,7 @@ class PlaybackService : MediaSessionService() {
     private var resolveJob: Job? = null
     private var refillJob: Job? = null
     private var retryJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var currentTrackRetryKey: String? = null
     private var currentTrackRetryCount: Int = 0
     private val spectrumDelayQueue = SpectrumDelayQueue()
@@ -185,6 +194,12 @@ class PlaybackService : MediaSessionService() {
 
         private val _remainingRepeats = MutableStateFlow<Int?>(null)
         val remainingRepeats: StateFlow<Int?> = _remainingRepeats.asStateFlow()
+
+        private val _sleepTimerState = MutableStateFlow(SleepTimerState())
+        val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
+
+        @Volatile
+        private var sleepTimerDeadlineElapsedMs: Long = 0L
 
         data class RadioSessionContext(
             val anchorSeeds: List<String> = emptyList(),
@@ -865,6 +880,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun stopPlayback(context: Context) {
+            cancelSleepTimer()
             activeRadioSession = null
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
@@ -887,6 +903,56 @@ class PlaybackService : MediaSessionService() {
             } catch (_: Exception) {
                 activePlayer?.stop()
             }
+        }
+
+        fun startSleepTimerMinutes(minutes: Int) {
+            val inst = activeInstance ?: return
+            val clampedMinutes = minutes.coerceIn(1, 720)
+            val durationMs = clampedMinutes * 60_000L
+            sleepTimerDeadlineElapsedMs = SystemClock.elapsedRealtime() + durationMs
+            _sleepTimerState.value = SleepTimerState(
+                isActive = true,
+                remainingMs = durationMs,
+                endOfTrack = false,
+            )
+            inst.launchSleepTimerCountdown()
+        }
+
+        fun extendSleepTimerMinutes(extraMinutes: Int) {
+            val inst = activeInstance ?: return
+            val cur = _sleepTimerState.value
+            if (!cur.isActive || cur.endOfTrack) {
+                startSleepTimerMinutes(extraMinutes)
+                return
+            }
+            val addedMs = extraMinutes.coerceIn(1, 360) * 60_000L
+            val now = SystemClock.elapsedRealtime()
+            val baseDeadline = maxOf(now, sleepTimerDeadlineElapsedMs)
+            sleepTimerDeadlineElapsedMs = baseDeadline + addedMs
+            _sleepTimerState.value = SleepTimerState(
+                isActive = true,
+                remainingMs = (sleepTimerDeadlineElapsedMs - now).coerceAtLeast(0L),
+                endOfTrack = false,
+            )
+            inst.launchSleepTimerCountdown()
+        }
+
+        fun startSleepTimerEndOfTrack() {
+            activeInstance?.sleepTimerJob?.cancel()
+            activeInstance?.sleepTimerJob = null
+            sleepTimerDeadlineElapsedMs = 0L
+            _sleepTimerState.value = SleepTimerState(
+                isActive = true,
+                remainingMs = 0L,
+                endOfTrack = true,
+            )
+        }
+
+        fun cancelSleepTimer() {
+            activeInstance?.sleepTimerJob?.cancel()
+            activeInstance?.sleepTimerJob = null
+            sleepTimerDeadlineElapsedMs = 0L
+            _sleepTimerState.value = SleepTimerState()
         }
 
         private fun dispatchPlayQueueIndex(context: Context, index: Int) {
@@ -1060,6 +1126,18 @@ class PlaybackService : MediaSessionService() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     syncPlaybackState(player)
                     if (playbackState == Player.STATE_ENDED) {
+                        if (_sleepTimerState.value.isActive && _sleepTimerState.value.endOfTrack) {
+                            cancelSleepTimer()
+                            player.pause()
+                            player.seekTo(0L)
+                            syncPlaybackState(player)
+                            Toast.makeText(
+                                this@PlaybackService,
+                                getString(R.string.sleep_timer_triggered),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return
+                        }
                         if (isInQueueMode()) {
                             val finishedItem = _audioQueue.value.getOrNull(_currentQueueIndex.value)
                             val durMs = player.duration.takeIf { it > 0L }
@@ -1115,6 +1193,18 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        _sleepTimerState.value.isActive &&
+                        _sleepTimerState.value.endOfTrack
+                    ) {
+                        cancelSleepTimer()
+                        player.pause()
+                        Toast.makeText(
+                            this@PlaybackService,
+                            getString(R.string.sleep_timer_triggered),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                     syncPlaybackState(player)
                 }
 
@@ -1772,11 +1862,55 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun launchSleepTimerCountdown() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = serviceScope.launch {
+            while (isActive) {
+                val now = SystemClock.elapsedRealtime()
+                val remaining = (sleepTimerDeadlineElapsedMs - now).coerceAtLeast(0L)
+                if (remaining <= 0L) {
+                    sleepTimerDeadlineElapsedMs = 0L
+                    _sleepTimerState.value = SleepTimerState()
+                    val player = exoPlayer
+                    if (player != null) {
+                        val savedVol = UserPreferencesRepository.getMusicVolumeSync(this@PlaybackService)
+                        if (player.isPlaying && savedVol > 0.05f) {
+                            val steps = 8
+                            for (step in steps downTo 1) {
+                                player.volume = savedVol * (step.toFloat() / steps.toFloat())
+                                delay(220L)
+                            }
+                        }
+                        player.pause()
+                        player.volume = savedVol
+                        syncPlaybackState(player)
+                    }
+                    Toast.makeText(
+                        this@PlaybackService,
+                        getString(R.string.sleep_timer_triggered),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    break
+                }
+                _sleepTimerState.value = SleepTimerState(
+                    isActive = true,
+                    remainingMs = remaining,
+                    endOfTrack = false,
+                )
+                delay(minOf(1000L, remaining))
+            }
+        }
+    }
+
     private fun stopAndClearPlayback() {
+        cancelSleepTimer()
         activeRadioSession = null
         resolveJob?.cancel()
         refillJob?.cancel()
         retryJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerDeadlineElapsedMs = 0L
+        _sleepTimerState.value = SleepTimerState()
         currentTrackRetryKey = null
         currentTrackRetryCount = 0
         _audioQueue.value = emptyList()
@@ -1806,6 +1940,9 @@ class PlaybackService : MediaSessionService() {
         resolveJob?.cancel()
         refillJob?.cancel()
         retryJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerDeadlineElapsedMs = 0L
+        _sleepTimerState.value = SleepTimerState()
         spectrumEmitterJob?.cancel()
         spectrumEmitterJob = null
         audioDeviceCallback?.let { cb ->

@@ -1588,6 +1588,7 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
     if (act === 'toggle') { if (video.paused) tryPlay(0); else video.pause(); return; }
     if (act === 'seek' && typeof val === 'number') { try { video.currentTime = Math.max(0, val); } catch (e) {} return; }
     if (act === 'seek_delta' && typeof val === 'number') { try { video.currentTime = Math.max(0, (video.currentTime || 0) + val); } catch (e) {} return; }
+    if (act === 'speed' && typeof val === 'number') { try { video.playbackRate = Math.max(0.25, Math.min(4.0, val)); } catch (e) {} return; }
     if (act === 'volume' && typeof val === 'number') { video.volume = Math.max(0, Math.min(1, val / 100)); video.muted = false; return; }
     if (act === 'mute') { video.muted = (typeof val === 'boolean') ? val : !video.muted; return; }
     if (act === 'fullscreen') {
@@ -1642,6 +1643,7 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
           positionSec: Number.isFinite(video.currentTime) ? video.currentTime : 0,
           durationSec: Number.isFinite(video.duration) ? video.duration : 0,
           paused: video.paused,
+          speed: Number.isFinite(video.playbackRate) ? video.playbackRate : 1.0,
           volume: Math.round((video.volume || 1) * 100),
           muted: video.muted,
           ended: video.ended,
@@ -1686,10 +1688,13 @@ class CastManager:
         self.position_sec: float = 0.0
         self.duration_sec: float = 0.0
         self.paused: bool = False
+        self.speed: float = 1.0
         self.volume: int = 100
         self.muted: bool = False
         self.ended: bool = False
         self.error: str | None = None
+        self.sub_tracks: list[dict] = []
+        self.audio_tracks: list[dict] = []
 
         # Backend handles
         self._proc: subprocess.Popen | None = None
@@ -1880,8 +1885,11 @@ class CastManager:
             self.position_sec = position_sec
             self.duration_sec = 0.0
             self.paused = False
+            self.speed = 1.0
             self.ended = False
             self.error = None
+            self.sub_tracks = []
+            self.audio_tracks = []
             self._mpv_start_cleared = position_sec <= 1.0
 
         try:
@@ -2164,6 +2172,11 @@ class CastManager:
                     pass
             if "paused" in state:
                 self.paused = bool(state["paused"])
+            if "speed" in state:
+                try:
+                    self.speed = max(0.25, min(4.0, float(state["speed"])))
+                except Exception:
+                    pass
             if "volume" in state:
                 try:
                     self.volume = max(0, min(100, int(state["volume"])))
@@ -2289,11 +2302,16 @@ class CastManager:
                 mute_r = self._mpv_ipc_command(["get_property", "mute"])
                 eof_r = self._mpv_ipc_command(["get_property", "eof-reached"])
                 pl_pos_r = self._mpv_ipc_command(["get_property", "playlist-pos"])
+                speed_r = self._mpv_ipc_command(["get_property", "speed"])
+                tracks_r = self._mpv_ipc_command(["get_property", "track-list"])
                 # Begitu episode awal sudah mulai memutar, bersihkan properti global 'start'
                 # agar tombol Next (>|) / Auto-Next di mpv selalu mulai dari 00:00!
                 if not self._mpv_start_cleared and pos_r and isinstance(pos_r.get("data"), (int, float)):
                     self._mpv_ipc_command(["set_property", "start", "none"])
                     self._mpv_start_cleared = True
+                parsed_subs, parsed_audios = self._parse_mpv_track_list(
+                    tracks_r.get("data") if tracks_r else None
+                )
                 with self.lock:
                     if not self.active or self.player != "mpv":
                         continue
@@ -2308,6 +2326,11 @@ class CastManager:
                         self.duration_sec = max(0.0, float(dur_r["data"]))
                     if pause_r and isinstance(pause_r.get("data"), bool):
                         self.paused = pause_r["data"]
+                    if speed_r and isinstance(speed_r.get("data"), (int, float)):
+                        self.speed = max(0.25, min(4.0, float(speed_r["data"])))
+                    if tracks_r and isinstance(tracks_r.get("data"), list):
+                        self.sub_tracks = parsed_subs
+                        self.audio_tracks = parsed_audios
                     if vol_r and isinstance(vol_r.get("data"), (int, float)):
                         self.volume = max(0, min(100, int(round(vol_r["data"]))))
                     if mute_r and isinstance(mute_r.get("data"), bool):
@@ -2336,6 +2359,8 @@ class CastManager:
                         vlc_state = str(st.get("state") or "")
                         self.paused = vlc_state == "paused"
                         self.ended = vlc_state == "stopped" and self.position_sec > 0
+                        if isinstance(st.get("rate"), (int, float)):
+                            self.speed = max(0.25, min(4.0, float(st["rate"])))
                         if isinstance(st.get("volume"), (int, float)):
                             raw_vol = max(0.0, float(st["volume"]))
                             self.volume = max(0, min(100, int(round(raw_vol * 100.0 / 256.0))))
@@ -2421,6 +2446,30 @@ class CastManager:
                 if 0 <= idx < len(self.playlist_items):
                     self.current_index = idx
                     self.title = self.playlist_items[idx]["title"]
+            elif act == "speed" and value is not None:
+                spd = max(0.25, min(4.0, float(value)))
+                self._mpv_ipc_command(["set_property", "speed", spd])
+                self.speed = spd
+            elif act == "sub_track" and value is not None:
+                raw_sid = str(value).strip()
+                if raw_sid.lower() in ("no", "off", "none", "-1", "0"):
+                    self._mpv_ipc_command(["set_property", "sid", "no"])
+                    self.sub_tracks = [{**t, "selected": False} for t in self.sub_tracks]
+                else:
+                    try:
+                        sid_int = int(raw_sid)
+                        self._mpv_ipc_command(["set_property", "sid", sid_int])
+                        self.sub_tracks = [{**t, "selected": t["id"] == str(sid_int)} for t in self.sub_tracks]
+                    except ValueError:
+                        pass
+            elif act == "audio_track" and value is not None:
+                raw_aid = str(value).strip()
+                try:
+                    aid_int = int(raw_aid)
+                    self._mpv_ipc_command(["set_property", "aid", aid_int])
+                    self.audio_tracks = [{**t, "selected": t["id"] == str(aid_int)} for t in self.audio_tracks]
+                except ValueError:
+                    pass
         elif player == "vlc":
             if act == "play":
                 self._vlc_http_request("pl_forceresume")
@@ -2468,6 +2517,16 @@ class CastManager:
                 if self._vlc_jump_to_index(idx):
                     self.current_index = idx
                     self.title = self.playlist_items[idx]["title"]
+            elif act == "speed" and value is not None:
+                spd = max(0.25, min(4.0, float(value)))
+                self._vlc_http_request("rate", {"val": f"{spd:.2f}"})
+                self.speed = spd
+            elif act == "sub_track" and value is not None:
+                raw_sid = str(value).strip()
+                vlc_sid = -1 if raw_sid.lower() in ("no", "off", "none", "-1", "0") else int(raw_sid)
+                self._vlc_http_request("subtitle_track", {"val": str(vlc_sid)})
+            elif act == "audio_track" and value is not None:
+                self._vlc_http_request("audio_track", {"val": str(int(str(value).strip()))})
         else:
             self._enqueue_browser_command(act, value=value)
             if act == "play":
@@ -2498,6 +2557,8 @@ class CastManager:
                 self.current_index = idx
                 self.title = self.playlist_items[idx]["title"]
                 self.position_sec = 0.0
+            elif act == "speed" and value is not None:
+                self.speed = max(0.25, min(4.0, float(value)))
 
         return {"ok": True, **self.get_status()}
 
@@ -2539,6 +2600,9 @@ class CastManager:
             self.active = False
             self.ended = False
             self.paused = False
+            self.speed = 1.0
+            self.sub_tracks = []
+            self.audio_tracks = []
         return {
             "ok": True,
             "active": False,
@@ -2549,6 +2613,42 @@ class CastManager:
             "positionSec": round(final_pos, 2),
             "durationSec": round(final_dur, 2),
         }
+
+    @staticmethod
+    def _parse_mpv_track_list(track_list) -> tuple[list[dict], list[dict]]:
+        if not isinstance(track_list, list):
+            return [], []
+        subs: list[dict] = []
+        audios: list[dict] = []
+        for tr in track_list:
+            if not isinstance(tr, dict):
+                continue
+            ttype = tr.get("type")
+            tid = tr.get("id")
+            if tid is None or ttype not in ("sub", "audio"):
+                continue
+            lang = str(tr.get("lang") or "").strip()
+            t_title = str(tr.get("title") or "").strip()
+            codec = str(tr.get("codec") or "").strip()
+            parts = []
+            if t_title:
+                parts.append(t_title)
+            if lang and lang.lower() not in t_title.lower():
+                parts.append(lang.upper())
+            if not parts and codec:
+                parts.append(codec.upper())
+            label = " • ".join(parts) if parts else f"Track {tid}"
+            entry = {
+                "id": str(tid),
+                "label": label,
+                "lang": lang,
+                "selected": bool(tr.get("selected")),
+            }
+            if ttype == "sub":
+                subs.append(entry)
+            else:
+                audios.append(entry)
+        return subs, audios
 
     def get_status(self) -> dict:
         with self.lock:
@@ -2563,9 +2663,12 @@ class CastManager:
                 "positionSec": round(self.position_sec, 2),
                 "durationSec": round(self.duration_sec, 2),
                 "paused": self.paused,
+                "speed": round(self.speed, 2),
                 "volume": self.volume,
                 "muted": self.muted,
                 "ended": self.ended,
+                "subTracks": list(self.sub_tracks),
+                "audioTracks": list(self.audio_tracks),
                 "error": self.error,
             }
 

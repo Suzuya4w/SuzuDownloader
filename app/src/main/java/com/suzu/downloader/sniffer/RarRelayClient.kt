@@ -52,6 +52,13 @@ object RarRelayClient {
             get() = "$host:$port"
     }
 
+    data class CastTrackInfo(
+        val id: String,
+        val label: String,
+        val lang: String = "",
+        val selected: Boolean = false,
+    )
+
     data class CastStatus(
         val active: Boolean,
         val castId: String = "",
@@ -63,9 +70,12 @@ object RarRelayClient {
         val positionSec: Double = 0.0,
         val durationSec: Double = 0.0,
         val paused: Boolean = false,
+        val speed: Double = 1.0,
         val volume: Int = 100,
         val muted: Boolean = false,
         val ended: Boolean = false,
+        val subTracks: List<CastTrackInfo> = emptyList(),
+        val audioTracks: List<CastTrackInfo> = emptyList(),
         val error: String? = null,
     )
 
@@ -388,6 +398,20 @@ object RarRelayClient {
         return result.toList()
     }
 
+    internal fun parseTrackArray(arr: JSONArray?): List<CastTrackInfo> {
+        if (arr == null) return emptyList()
+        val result = mutableListOf<CastTrackInfo>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optNonNullString("id") ?: continue
+            val label = item.optNonNullString("label") ?: "Track $id"
+            val lang = item.optNonNullString("lang").orEmpty()
+            val selected = item.optBoolean("selected", false)
+            result.add(CastTrackInfo(id = id, label = label, lang = lang, selected = selected))
+        }
+        return result
+    }
+
     internal fun parseCastStatus(bodyText: String): CastStatus? {
         return try {
             val obj = JSONObject(bodyText)
@@ -402,9 +426,12 @@ object RarRelayClient {
                 positionSec = obj.optDouble("positionSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                 durationSec = obj.optDouble("durationSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                 paused = obj.optBoolean("paused", false),
+                speed = obj.optDouble("speed", 1.0).takeIf { it.isFinite() && it in 0.25..4.0 } ?: 1.0,
                 volume = obj.optInt("volume", 100).coerceIn(0, 100),
                 muted = obj.optBoolean("muted", false),
                 ended = obj.optBoolean("ended", false),
+                subTracks = parseTrackArray(obj.optJSONArray("subTracks")),
+                audioTracks = parseTrackArray(obj.optJSONArray("audioTracks")),
                 error = obj.optNonNullString("error"),
             )
         } catch (_: Exception) {

@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
@@ -45,6 +46,9 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -729,6 +734,7 @@ fun PcCastPickerBottomSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PcCastRemoteOverlay(
     relay: RarRelayClient.DiscoveredRelay,
@@ -744,6 +750,9 @@ fun PcCastRemoteOverlay(
     onVolumeChange: (Int) -> Unit,
     onToggleMute: () -> Unit,
     onTogglePcFullscreen: () -> Unit,
+    onSetSpeed: (Double) -> Unit,
+    onSelectSubTrack: (String) -> Unit,
+    onSelectAudioTrack: (String) -> Unit,
     onOpenCastPicker: () -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
@@ -751,6 +760,9 @@ fun PcCastRemoteOverlay(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValueSec by remember { mutableFloatStateOf(0f) }
     var volumeSlider by remember(status.volume) { mutableFloatStateOf(status.volume.toFloat()) }
+    var showSpeedPicker by remember { mutableStateOf(false) }
+    var showSubPicker by remember { mutableStateOf(false) }
+    var showAudioPicker by remember { mutableStateOf(false) }
 
     val durationSec = status.durationSec.coerceAtLeast(0.0)
     val displayPosSec = if (isScrubbing) scrubValueSec.toDouble() else status.positionSec
@@ -1019,7 +1031,115 @@ fun PcCastRemoteOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Speed, Subtitle & Audio Track quick controls
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val speedActive = kotlin.math.abs(status.speed - 1.0) > 0.02
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (speedActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (speedActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.2f),
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showSpeedPicker = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Speed,
+                                contentDescription = null,
+                                tint = if (speedActive) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${formatCastSpeed(status.speed)}x",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (status.subTracks.isNotEmpty()) {
+                        val activeSub = status.subTracks.firstOrNull { it.selected }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (activeSub != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeSub != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.2f),
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showSubPicker = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Subtitles,
+                                    contentDescription = null,
+                                    tint = if (activeSub != null) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = activeSub?.label?.take(18) ?: stringResource(R.string.cast_pc_subtitles),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (status.audioTracks.size > 1) {
+                        val activeAudio = status.audioTracks.firstOrNull { it.selected }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showAudioPicker = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Audiotrack,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = activeAudio?.label?.take(18) ?: stringResource(R.string.cast_pc_audio_tracks),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedButton(
                     onClick = onDisconnect,
@@ -1033,6 +1153,152 @@ fun PcCastRemoteOverlay(
                 }
             }
         }
+    }
+
+    if (showSpeedPicker) {
+        val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+        AlertDialog(
+            onDismissRequest = { showSpeedPicker = false },
+            title = { Text(stringResource(R.string.cast_pc_speed_title)) },
+            text = {
+                Column {
+                    speeds.forEach { spd ->
+                        val chosen = kotlin.math.abs(status.speed - spd) < 0.04
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSetSpeed(spd)
+                                    showSpeedPicker = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = chosen,
+                                onClick = {
+                                    onSetSpeed(spd)
+                                    showSpeedPicker = false
+                                },
+                            )
+                            Text("${formatCastSpeed(spd)}x", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showSpeedPicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showSubPicker) {
+        val anySelected = status.subTracks.any { it.selected }
+        AlertDialog(
+            onDismissRequest = { showSubPicker = false },
+            title = { Text(stringResource(R.string.cast_pc_subtitles_title)) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onSelectSubTrack("no")
+                                showSubPicker = false
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = !anySelected,
+                            onClick = {
+                                onSelectSubTrack("no")
+                                showSubPicker = false
+                            },
+                        )
+                        Text(stringResource(R.string.cast_pc_subtitles_off), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    status.subTracks.forEach { track ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSelectSubTrack(track.id)
+                                    showSubPicker = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = track.selected,
+                                onClick = {
+                                    onSelectSubTrack(track.id)
+                                    showSubPicker = false
+                                },
+                            )
+                            Text(track.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showSubPicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showAudioPicker) {
+        AlertDialog(
+            onDismissRequest = { showAudioPicker = false },
+            title = { Text(stringResource(R.string.cast_pc_audio_tracks_title)) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    status.audioTracks.forEach { track ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSelectAudioTrack(track.id)
+                                    showAudioPicker = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = track.selected,
+                                onClick = {
+                                    onSelectAudioTrack(track.id)
+                                    showAudioPicker = false
+                                },
+                            )
+                            Text(track.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showAudioPicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+private fun formatCastSpeed(speed: Double): String {
+    val rounded = (speed * 100.0).toInt()
+    return when {
+        rounded % 100 == 0 -> (rounded / 100).toString()
+        rounded % 10 == 0 -> String.format(Locale.US, "%.1f", speed)
+        else -> String.format(Locale.US, "%.2f", speed)
     }
 }
 

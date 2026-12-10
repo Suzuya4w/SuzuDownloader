@@ -164,6 +164,14 @@ class HistoryBackupJsonTest {
             watchQueue = rawWatchQueue,
             browserBookmarks = JSONArray().put(JSONObject().put("title", "Anime").put("url", "https://anime.test")),
             audioEffects = JSONObject().put("enabled", true).put("preset", "ROCK"),
+            videoResumePositions = JSONArray().put(
+                JSONObject().apply {
+                    put("key", "stream:https://anime.test/ep1|ep1.mkv")
+                    put("positionMs", 420_000L)
+                    put("durationMs", 1_420_000L)
+                    put("updatedAtMs", 1700000000000L)
+                }
+            ),
         )
 
         val envelope = HistoryBackupManager.buildFullBackupEnvelope(entities, extras, exportedAt = 12345L)
@@ -175,6 +183,7 @@ class HistoryBackupJsonTest {
         assertEquals(-400L, parsedExtras.lyricsOffsets?.getLong("artist|song|180"))
         assertEquals("https://anime.test", parsedExtras.browserBookmarks?.getJSONObject(0)?.getString("url"))
         assertEquals("ROCK", parsedExtras.audioEffects?.getString("preset"))
+        assertEquals(420_000L, parsedExtras.videoResumePositions?.getJSONObject(0)?.getLong("positionMs"))
 
         // Cookie pada Watch Queue juga harus disanitasi sebelum diekspor
         val sanitizedQueueHeaders = parsedExtras.watchQueue?.getJSONObject(0)?.getString("headersJson").orEmpty()
