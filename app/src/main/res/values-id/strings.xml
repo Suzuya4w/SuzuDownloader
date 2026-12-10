@@ -1344,4 +1344,12 @@
     <string name="music_auto_backup_found_title">Cadangan Playlist Ditemukan</string>
     <string name="music_auto_backup_found_desc">%1$d playlist (%2$d lagu) &amp; %3$d lagu disukai siap dipulihkan.</string>
     <string name="music_auto_backup_restore_now">Pulihkan Sekarang</string>
+    <string name="music_playlist_offline_count">%1$d/%2$d offline</string>
+    <string name="music_playlist_all_offline">Semua offline</string>
+    <string name="music_txt_import_title">Impor Daftar Lagu Teks</string>
+    <string name="music_txt_import_summary">Ditemukan %1$d lagu/tautan. Suzu akan mencocokkannya dengan koleksi lokal dan YouTube Music, lalu menyimpannya sebagai playlist.</string>
+    <string name="music_txt_import_action">Cocokkan &amp; Simpan</string>
+    <string name="music_txt_import_resolving">Mencocokkan %1$d lagu…</string>
+    <string name="music_txt_import_success">\"%1$s\" disimpan dengan %2$d lagu cocok</string>
+    <string name="music_txt_import_none_matched">Tidak ada lagu yang berhasil dicocokkan dari file teks ini</string>
 </resources>

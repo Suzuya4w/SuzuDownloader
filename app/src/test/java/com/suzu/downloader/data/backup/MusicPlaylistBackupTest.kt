@@ -399,4 +399,92 @@ class MusicPlaylistBackupTest {
         assertEquals(1700000099000L, selected.exportedAtMs)
         assertEquals("Newest Mix", selected.payload.savedPlaylists.first().name)
     }
+
+    @Test
+    fun syncLocalUrisWithHistory_linksNewlyDownloadedAndClearsDeletedLocalFiles() {
+        val onlineTrack = AudioQueueItem(
+            id = "on1",
+            title = "Yellow",
+            artist = "Coldplay",
+            sourceUrl = "https://music.youtube.com/watch?v=yKNxeF4KMsY",
+            localUri = null,
+        )
+        val deletedLocalTrack = AudioQueueItem(
+            id = "del1",
+            title = "Gone Local",
+            artist = "Artist X",
+            sourceUrl = "https://music.youtube.com/watch?v=xxxxxxxxxxx",
+            localUri = "content://media/external/audio/media/9999",
+        )
+        MusicRadioRepository.importMusicData(
+            incomingPlaylists = listOf(
+                SavedMusicPlaylist(id = "pl_sync", name = "Sync Test", items = listOf(onlineTrack, deletedLocalTrack))
+            ),
+            incomingLikedSongs = listOf(onlineTrack),
+            mergeExisting = false,
+        )
+
+        val history = listOf(
+            DownloadHistoryEntity(
+                id = 10L,
+                fileName = "Coldplay - Yellow.m4a",
+                platform = "YouTube",
+                mediaUri = "content://media/external/audio/media/501",
+                isVideo = false,
+                isAudioOnly = true,
+                status = "COMPLETED",
+                sourceUrl = "https://youtu.be/yKNxeF4KMsY",
+            )
+        )
+
+        val changed = MusicRadioRepository.syncLocalUrisWithHistory(
+            localHistory = history,
+            isUriReachable = { it == "content://media/external/audio/media/501" },
+        )
+
+        // 1 newly linked in playlist + 1 deleted cleared in playlist + 1 newly linked in likedSongs
+        assertEquals(3, changed)
+        val plItems = MusicRadioRepository.savedPlaylists.value.first().items
+        assertEquals("content://media/external/audio/media/501", plItems[0].localUri)
+        assertNull(plItems[1].localUri)
+        assertEquals("content://media/external/audio/media/501", MusicRadioRepository.likedSongs.value.first().localUri)
+
+        // Second sync with identical state should report 0 changes
+        val changedAgain = MusicRadioRepository.syncLocalUrisWithHistory(
+            localHistory = history,
+            isUriReachable = { it == "content://media/external/audio/media/501" },
+        )
+        assertEquals(0, changedAgain)
+    }
+
+    @Test
+    fun classifyAndParseImportText_detectsPlainTextAndShareTextCleanly() {
+        val plainTxt = """
+            1. Linkin Park - Numb
+            2. Coldplay - Yellow
+            3. The Weeknd - Blinding Lights
+        """.trimIndent()
+
+        val plainResult = MusicPlaylistBackupManager.classifyAndParseImportText(plainTxt, fileName = "My Gym List.txt")
+        assertTrue(plainResult is MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist)
+        val plain = plainResult as MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist
+        assertEquals("My Gym List", plain.suggestedPlaylistName)
+        assertEquals(3, plain.queryCount)
+
+        val sharedText = """
+            🎵 Road Trip (2)
+
+            1. Linkin Park - Numb
+               https://music.youtube.com/watch?v=kXYiU_JCYtU
+            2. Coldplay - Yellow
+               https://music.youtube.com/watch?v=yKNxeF4KMsY
+        """.trimIndent()
+
+        val sharedResult = MusicPlaylistBackupManager.classifyAndParseImportText(sharedText, fileName = "shared.txt")
+        assertTrue(sharedResult is MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist)
+        val shared = sharedResult as MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist
+        assertEquals("Road Trip", shared.suggestedPlaylistName)
+        // Title + URL pairs deduplicated to 2 URL queries (not 4!)
+        assertEquals(2, shared.queryCount)
+    }
 }

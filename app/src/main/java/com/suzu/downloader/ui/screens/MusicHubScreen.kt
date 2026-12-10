@@ -232,7 +232,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -346,6 +348,9 @@ fun MusicHubScreen(
     var pendingExportLikedOnly by remember { mutableStateOf(false) }
     var pendingM3u8Export by remember { mutableStateOf<Pair<String, List<AudioQueueItem>>?>(null) }
     var pendingImportPayload by remember { mutableStateOf<MusicPlaylistBackupManager.MusicBackupPayload?>(null) }
+    var pendingTextTracklist by remember { mutableStateOf<MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist?>(null) }
+    var textImportPlaylistName by remember { mutableStateOf("") }
+    var isResolvingTextImport by remember { mutableStateOf(false) }
     var autoBackupEnabled by remember {
         mutableStateOf(UserPreferencesRepository.isMusicPlaylistAutoBackupEnabledSync(context))
     }
@@ -356,6 +361,16 @@ fun MusicHubScreen(
         mutableStateOf<MusicPlaylistBackupManager.AutoBackupSnapshot?>(null)
     }
     var isAutoBackupBusy by remember { mutableStateOf(false) }
+
+    // Sinkronkan localUri playlist & lagu disukai otomatis saat riwayat unduhan berubah
+    LaunchedEffect(localEntities) {
+        withContext(Dispatchers.IO) {
+            MusicRadioRepository.syncLocalUrisWithHistory(
+                localHistory = localEntities,
+                isUriReachable = { uriStr -> MusicPlaylistBackupManager.isAndroidUriReachable(context, uriStr) },
+            )
+        }
+    }
 
     LaunchedEffect(selectedTab, savedPlaylists.size, likedSongs.size) {
         if (selectedTab == 2) {
@@ -419,9 +434,17 @@ fun MusicHubScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val parsed = MusicPlaylistBackupManager.readAndParseBackupUri(context, uri)
+            val parsed = MusicPlaylistBackupManager.readAndClassifyImportUri(context, uri)
             if (parsed.isSuccess) {
-                pendingImportPayload = parsed.getOrNull()
+                when (val classified = parsed.getOrNull()!!) {
+                    is MusicPlaylistBackupManager.ParsedImportFile.Structured -> {
+                        pendingImportPayload = classified.payload
+                    }
+                    is MusicPlaylistBackupManager.ParsedImportFile.PlainTextTracklist -> {
+                        textImportPlaylistName = classified.suggestedPlaylistName
+                        pendingTextTracklist = classified
+                    }
+                }
             } else {
                 val err = parsed.exceptionOrNull()?.localizedMessage ?: ""
                 Toast.makeText(context, context.getString(R.string.music_backup_import_failed, err), Toast.LENGTH_LONG).show()
@@ -2927,10 +2950,21 @@ fun MusicHubScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
+                                                    val plOfflineCount = pl.items.count { it.isLocalAvailable }
+                                                    val plSubLabel = when {
+                                                        pl.items.isEmpty() || plOfflineCount == 0 ->
+                                                            stringResource(R.string.music_tracks_count, pl.items.size)
+                                                        plOfflineCount == pl.items.size ->
+                                                            "${stringResource(R.string.music_tracks_count, pl.items.size)} • ${stringResource(R.string.music_playlist_all_offline)}"
+                                                        else ->
+                                                            "${stringResource(R.string.music_tracks_count, pl.items.size)} • ${stringResource(R.string.music_playlist_offline_count, plOfflineCount, pl.items.size)}"
+                                                    }
                                                     Text(
-                                                        stringResource(R.string.music_tracks_count, pl.items.size),
+                                                        text = plSubLabel,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color = if (plOfflineCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                                 IconButton(
@@ -3888,6 +3922,97 @@ fun MusicHubScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingImportPayload = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    pendingTextTracklist?.let { txtImport ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isResolvingTextImport) pendingTextTracklist = null
+            },
+            title = { Text(stringResource(R.string.music_txt_import_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.music_txt_import_summary, txtImport.queryCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = textImportPlaylistName,
+                        onValueChange = { textImportPlaylistName = it },
+                        enabled = !isResolvingTextImport,
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.music_playlist_name_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isResolvingTextImport) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = stringResource(R.string.music_txt_import_resolving, txtImport.queryCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isResolvingTextImport && textImportPlaylistName.isNotBlank(),
+                    onClick = {
+                        val finalName = textImportPlaylistName.trim()
+                        isResolvingTextImport = true
+                        scope.launch {
+                            try {
+                                val resolved = radioEngine.resolveBulkQueries(
+                                    rawBulkInput = txtImport.rawText,
+                                    localHistory = localEntities,
+                                    searchMode = searchMode,
+                                )
+                                isResolvingTextImport = false
+                                pendingTextTracklist = null
+                                if (resolved.isEmpty()) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.music_txt_import_none_matched),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                } else {
+                                    MusicRadioRepository.savePlaylist(finalName, resolved)
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.music_txt_import_success, finalName, resolved.size),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            } catch (e: Exception) {
+                                isResolvingTextImport = false
+                                val err = e.localizedMessage ?: ""
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.music_backup_import_failed, err),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.music_txt_import_action))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isResolvingTextImport,
+                    onClick = { pendingTextTracklist = null },
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             },

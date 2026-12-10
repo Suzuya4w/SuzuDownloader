@@ -659,6 +659,53 @@ object MusicRadioRepository {
         )
     }
 
+    /**
+     * Menyinkronkan `localUri` seluruh lagu di `savedPlaylists` dan `likedSongs` terhadap
+     * riwayat unduhan lokal di perangkat:
+     * - Lagu yang baru selesai diunduh otomatis tertaut ke `mediaUri` lokalnya (mode offline instan).
+     * - Lagu yang file fisiknya sudah dihapus dibersihkan `localUri`-nya agar kembali streaming.
+     *
+     * Mengembalikan jumlah lagu yang status `localUri`-nya diperbarui.
+     */
+    @Synchronized
+    fun syncLocalUrisWithHistory(
+        localHistory: List<com.suzu.downloader.data.local.entity.DownloadHistoryEntity>,
+        isUriReachable: (String) -> Boolean,
+    ): Int {
+        val currentPlaylists = _savedPlaylists.value
+        val currentLiked = _likedSongs.value
+        if (currentPlaylists.isEmpty() && currentLiked.isEmpty()) return 0
+
+        val currentPayload = MusicPlaylistBackupManager.MusicBackupPayload(
+            savedPlaylists = currentPlaylists,
+            likedSongs = currentLiked,
+        )
+        val (syncedPayload, _) = MusicPlaylistBackupManager.relinkPayloadLocalUris(
+            payload = currentPayload,
+            localHistory = localHistory,
+            isUriReachable = isUriReachable,
+        )
+
+        var changedTracks = 0
+        for (i in currentPlaylists.indices) {
+            val oldItems = currentPlaylists[i].items
+            val newItems = syncedPayload.savedPlaylists[i].items
+            for (j in oldItems.indices) {
+                if (oldItems[j].localUri != newItems[j].localUri) changedTracks++
+            }
+        }
+        for (i in currentLiked.indices) {
+            if (currentLiked[i].localUri != syncedPayload.likedSongs[i].localUri) changedTracks++
+        }
+
+        if (changedTracks > 0) {
+            _savedPlaylists.value = syncedPayload.savedPlaylists
+            _likedSongs.value = syncedPayload.likedSongs
+            saveToDisk()
+        }
+        return changedTracks
+    }
+
     private fun deduplicateTracks(items: List<AudioQueueItem>): List<AudioQueueItem> {
         val result = mutableListOf<AudioQueueItem>()
         for (item in items) {

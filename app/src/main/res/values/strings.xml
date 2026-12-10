@@ -1346,4 +1346,12 @@
     <string name="music_auto_backup_found_title">Playlist Backup Found</string>
     <string name="music_auto_backup_found_desc">%1$d playlist(s) (%2$d tracks) &amp; %3$d liked song(s) ready to restore.</string>
     <string name="music_auto_backup_restore_now">Restore Now</string>
+    <string name="music_playlist_offline_count">%1$d/%2$d offline</string>
+    <string name="music_playlist_all_offline">All offline</string>
+    <string name="music_txt_import_title">Import Text Tracklist</string>
+    <string name="music_txt_import_summary">Found %1$d song(s)/link(s). Suzu will match them against your local library and YouTube Music, then save as a playlist.</string>
+    <string name="music_txt_import_action">Resolve &amp; Save</string>
+    <string name="music_txt_import_resolving">Matching %1$d songs…</string>
+    <string name="music_txt_import_success">Saved \"%1$s\" with %2$d matched track(s)</string>
+    <string name="music_txt_import_none_matched">Could not match any songs from this text file</string>
 </resources>

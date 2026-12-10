@@ -1039,10 +1039,19 @@ internal fun SavedCollectionDetailSection(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val offlineCount = items.count { it.isLocalAvailable }
+                            val subtitleText = when {
+                                items.isEmpty() || offlineCount == 0 ->
+                                    stringResource(R.string.music_tracks_count, items.size)
+                                offlineCount == items.size ->
+                                    "${stringResource(R.string.music_tracks_count, items.size)} • ${stringResource(R.string.music_playlist_all_offline)}"
+                                else ->
+                                    "${stringResource(R.string.music_tracks_count, items.size)} • ${stringResource(R.string.music_playlist_offline_count, offlineCount, items.size)}"
+                            }
                             Text(
-                                text = stringResource(R.string.music_tracks_count, items.size),
+                                text = subtitleText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (offlineCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         val hasExportOptions = onExportJson != null || onExportM3u8 != null || onShareText != null || onCopyText != null

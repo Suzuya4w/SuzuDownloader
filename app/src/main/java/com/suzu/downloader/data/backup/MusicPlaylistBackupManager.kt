@@ -69,6 +69,15 @@ object MusicPlaylistBackupManager {
         val locationLabel: String,
     )
 
+    sealed class ParsedImportFile {
+        data class Structured(val payload: MusicBackupPayload) : ParsedImportFile()
+        data class PlainTextTracklist(
+            val suggestedPlaylistName: String,
+            val rawText: String,
+            val queryCount: Int,
+        ) : ParsedImportFile()
+    }
+
     data class MusicBackupPayload(
         val savedPlaylists: List<SavedMusicPlaylist> = emptyList(),
         val likedSongs: List<AudioQueueItem> = emptyList(),
@@ -591,6 +600,119 @@ object MusicPlaylistBackupManager {
             val content = buildM3u8Content(playlistName, items)
             writeJsonToUri(context, destinationUri, content)
             Result.success(items.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mendeteksi otomatis jenis berkas impor:
+     * 1. JSON (`{...}`) -> `ParsedImportFile.Structured`
+     * 2. Extended/Plain M3U (`.m3u`/`.m3u8` atau mengandung `#EXTM3U`/`#EXTINF`/`#PLAYLIST`) -> `ParsedImportFile.Structured`
+     * 3. Daftar teks lagu (`.txt`, mis. `1. Artis - Judul` atau campuran URL) -> `ParsedImportFile.PlainTextTracklist`
+     */
+    internal fun classifyAndParseImportText(
+        rawText: String,
+        fileName: String? = null,
+    ): ParsedImportFile {
+        val trimmed = rawText.removePrefix("\uFEFF").trim()
+        val fallbackName = fileName
+            ?.substringBeforeLast('.')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "Imported Playlist"
+
+        if (trimmed.startsWith("{")) {
+            val payload = parseBackupJson(trimmed)
+            if (payload.isEmpty) {
+                throw IllegalArgumentException(
+                    AppStrings.get(R.string.music_backup_empty_file, "No playlists or liked songs found in this backup file.")
+                )
+            }
+            return ParsedImportFile.Structured(payload)
+        }
+
+        val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val hasM3uDirectives = lines.any {
+            it.startsWith("#EXTM3U", ignoreCase = true) ||
+                it.startsWith("#EXTINF:", ignoreCase = true) ||
+                it.startsWith("#PLAYLIST:", ignoreCase = true)
+        }
+        val nonCommentLines = lines.filterNot { it.startsWith("#") }
+        val allLinesAreUris = nonCommentLines.isNotEmpty() && nonCommentLines.all { line ->
+            line.startsWith("http://", ignoreCase = true) ||
+                line.startsWith("https://", ignoreCase = true) ||
+                line.startsWith("content://", ignoreCase = true) ||
+                line.startsWith("file://", ignoreCase = true)
+        }
+
+        if (hasM3uDirectives || ((ext == "m3u" || ext == "m3u8") && allLinesAreUris)) {
+            val payload = parseM3u8Content(trimmed, fallbackPlaylistName = fallbackName)
+            if (payload.isEmpty) {
+                throw IllegalArgumentException(
+                    AppStrings.get(R.string.music_backup_empty_file, "No playlists or liked songs found in this backup file.")
+                )
+            }
+            return ParsedImportFile.Structured(payload)
+        }
+
+        // Bersihkan header dekoratif seperti "🎵 Nama Playlist (5)" jika berasal dari fitur Share Text
+        val firstLine = lines.firstOrNull().orEmpty()
+        val cleanedLines = if (firstLine.startsWith("🎵")) {
+            lines.drop(1)
+        } else {
+            lines
+        }
+        val extractedHeaderName = if (firstLine.startsWith("🎵")) {
+            firstLine.removePrefix("🎵").trim().replace(Regex("\\s*\\(\\d+\\)\\s*$"), "").trim()
+                .takeIf { it.isNotBlank() }
+        } else null
+        val effectiveName = extractedHeaderName ?: fallbackName
+
+        // Jika teks berasal dari Share Text (baris judul diikuti baris URL), ambil URL-nya saja agar tidak dobel
+        val deduplicatedText = buildString {
+            var i = 0
+            while (i < cleanedLines.size) {
+                val cur = cleanedLines[i]
+                val next = cleanedLines.getOrNull(i + 1)
+                val curIsUrl = cur.startsWith("http://", ignoreCase = true) || cur.startsWith("https://", ignoreCase = true)
+                val nextIsUrl = next != null && (next.startsWith("http://", ignoreCase = true) || next.startsWith("https://", ignoreCase = true))
+                if (!curIsUrl && nextIsUrl) {
+                    appendLine(next)
+                    i += 2
+                } else {
+                    appendLine(cur)
+                    i += 1
+                }
+            }
+        }.trim()
+
+        val queries = SmartRadioEngine.parseBulkInput(deduplicatedText)
+        if (queries.isEmpty()) {
+            throw IllegalArgumentException(
+                AppStrings.get(R.string.music_backup_empty_file, "No playlists or liked songs found in this backup file.")
+            )
+        }
+        return ParsedImportFile.PlainTextTracklist(
+            suggestedPlaylistName = effectiveName,
+            rawText = deduplicatedText,
+            queryCount = queries.size,
+        )
+    }
+
+    suspend fun readAndClassifyImportUri(
+        context: Context,
+        sourceUri: Uri,
+    ): Result<ParsedImportFile> = withContext(Dispatchers.IO) {
+        try {
+            val raw = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { it.readText() }
+            } ?: return@withContext Result.failure(
+                Exception(AppStrings.get(R.string.err_backup_open_input, "Failed to open InputStream from %s", sourceUri.toString()))
+            )
+            val fileName = resolveDisplayName(context, sourceUri)
+            Result.success(classifyAndParseImportText(raw, fileName))
         } catch (e: Exception) {
             Result.failure(e)
         }
