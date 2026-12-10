@@ -460,7 +460,7 @@ internal fun UpNextQueueRow(
     var showMenu by remember(item.id) { mutableStateOf(false) }
     val primaryColor = MaterialTheme.colorScheme.primary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
-    val borderSweepAngle = if (isCurrent && animatedBorderEnabled && isPlaying) {
+    val borderSweepAngleState = if (isCurrent && animatedBorderEnabled && isPlaying) {
         val transition = rememberInfiniteTransition(label = "active_track_border")
         transition.animateFloat(
             initialValue = 0f,
@@ -469,25 +469,31 @@ internal fun UpNextQueueRow(
                 animation = tween(durationMillis = 8000, easing = LinearEasing),
             ),
             label = "active_track_border_angle",
-        ).value
+        )
     } else {
-        45f
+        null
+    }
+    val borderGradientColors = remember(primaryColor, tertiaryColor) {
+        listOf(
+            primaryColor.copy(alpha = 0.14f),
+            primaryColor.copy(alpha = 0.85f),
+            tertiaryColor.copy(alpha = 0.85f),
+            primaryColor.copy(alpha = 0.14f),
+        )
     }
 
+    // Baca borderSweepAngleState.value hanya di dalam drawWithContent (fase Draw)
+    // agar QueueTrackRow & DropdownMenu tidak ter-recompose 60 FPS saat lagu diputar.
     val animatedBorderModifier = if (isCurrent && animatedBorderEnabled) {
         Modifier.drawWithContent {
             drawContent()
-            val rad = Math.toRadians(borderSweepAngle.toDouble())
+            val angle = borderSweepAngleState?.value ?: 45f
+            val rad = Math.toRadians(angle.toDouble())
             val center = Offset(size.width / 2f, size.height / 2f)
             val dx = (cos(rad) * size.width * 0.6f).toFloat()
             val dy = (sin(rad) * size.height * 0.6f).toFloat()
             val brush = Brush.linearGradient(
-                colors = listOf(
-                    primaryColor.copy(alpha = 0.14f),
-                    primaryColor.copy(alpha = 0.85f),
-                    tertiaryColor.copy(alpha = 0.85f),
-                    primaryColor.copy(alpha = 0.14f),
-                ),
+                colors = borderGradientColors,
                 start = Offset(center.x - dx, center.y - dy),
                 end = Offset(center.x + dx, center.y + dy),
             )

@@ -276,17 +276,15 @@ fun AudioPlayerSlide(
             null
         }
     }
+    val progressHolder = remember(slide.mediaUri) {
+        AudioSlideProgressHolder(
+            initialPositionMs = existingSameTrackPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+            initialDurationMs = existingSameTrackPlayer?.duration?.takeIf { it > 0L } ?: 0L,
+        )
+    }
     var isPlaying by remember(slide.mediaUri) {
         mutableStateOf(existingSameTrackPlayer?.isPlaying == true)
     }
-    var currentPositionMs by remember(slide.mediaUri) {
-        mutableLongStateOf(existingSameTrackPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
-    }
-    var durationMs by remember(slide.mediaUri) {
-        mutableLongStateOf(existingSameTrackPlayer?.duration?.takeIf { it > 0L } ?: 0L)
-    }
-    var isDraggingSlider by remember { mutableStateOf(false) }
-    var sliderPositionMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember(slide.mediaUri) {
         mutableFloatStateOf(existingSameTrackPlayer?.playbackParameters?.speed ?: 1.0f)
     }
@@ -295,7 +293,6 @@ fun AudioPlayerSlide(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
-    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
 
     val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
         val candidate = slide.thumbnailUri?.takeIf { uri ->
@@ -387,16 +384,19 @@ fun AudioPlayerSlide(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(slide.mediaUri) {
         while (true) {
             val player = PlaybackService.activePlayer
             if (player != null) {
-                isPlaying = player.isPlaying
-                if (!isDraggingSlider) {
-                    currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                val nowPlaying = player.isPlaying
+                if (isPlaying != nowPlaying) {
+                    isPlaying = nowPlaying
+                }
+                if (!progressHolder.isDraggingSlider) {
+                    progressHolder.currentPositionMs = player.currentPosition.coerceAtLeast(0L)
                 }
                 if (player.duration > 0) {
-                    durationMs = player.duration
+                    progressHolder.durationMs = player.duration
                 }
             }
             delay(250)
@@ -462,14 +462,8 @@ fun AudioPlayerSlide(
                 )
             }
 
-            // Sleep Timer Toggle
-            IconButton(onClick = { showSleepTimerSheet = true }) {
-                Icon(
-                    imageVector = Icons.Default.Bedtime,
-                    contentDescription = stringResource(R.string.sleep_timer_title),
-                    tint = if (sleepTimerState.isActive) MaterialTheme.colorScheme.primary else Color.White,
-                )
-            }
+            // Sleep Timer Toggle (terisolasi dalam leaf composable agar tick 1 detik tidak me-recompose AudioPlayerSlide)
+            AudioSlideSleepTimerButton(onClick = { showSleepTimerSheet = true })
 
             // Overflow Menu untuk opsi sekunder agar judul tidak terhimpit
             Box {
@@ -718,57 +712,11 @@ fun AudioPlayerSlide(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Seekbar & Durations
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-        ) {
-            val displayPos = if (isDraggingSlider) {
-                sliderPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
-            } else if (durationMs > 0L) {
-                currentPositionMs.coerceIn(0L, durationMs)
-            } else {
-                0L
-            }
-            SleekMusicSeekBar(
-                positionMs = displayPos,
-                durationMs = durationMs,
-                isPlaying = isPlaying,
-                isResolving = durationMs <= 0L,
-                lightOnDark = true,
-                onSeekPreview = { ms ->
-                    isDraggingSlider = true
-                    sliderPositionMs = ms
-                },
-                onSeekCommit = { ms ->
-                    PlaybackService.activePlayer?.seekTo(ms)
-                    currentPositionMs = ms
-                    isDraggingSlider = false
-                },
-                onSeekCancel = {
-                    isDraggingSlider = false
-                },
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = DownloadFormatUtils.formatDuration(displayPos),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = if (durationMs > 0L) DownloadFormatUtils.formatDuration(durationMs) else "--:--",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
-                )
-            }
-        }
+        // Seekbar & Durations (terisolasi agar polling 250ms hanya me-recompose blok seekbar)
+        AudioSlideSeekSection(
+            progress = progressHolder,
+            isPlaying = isPlaying,
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -792,7 +740,7 @@ fun AudioPlayerSlide(
                     PlaybackService.activePlayer?.let { player ->
                         val newPos = (player.currentPosition - audioSkipMs).coerceAtLeast(0L)
                         player.seekTo(newPos)
-                        currentPositionMs = newPos
+                        progressHolder.currentPositionMs = newPos
                     }
                 },
                 modifier = Modifier
@@ -853,11 +801,11 @@ fun AudioPlayerSlide(
             IconButton(
                 onClick = {
                     PlaybackService.activePlayer?.let { player ->
-                        val maxPos = if (durationMs > 0) durationMs else player.duration
+                        val maxPos = if (progressHolder.durationMs > 0) progressHolder.durationMs else player.duration
                         val rawTarget = player.currentPosition + audioSkipMs
                         val newPos = if (maxPos > 0L) rawTarget.coerceAtMost(maxPos) else rawTarget.coerceAtLeast(0L)
                         player.seekTo(newPos)
-                        currentPositionMs = newPos
+                        progressHolder.currentPositionMs = newPos
                     }
                 },
                 modifier = Modifier
@@ -940,7 +888,7 @@ fun AudioPlayerSlide(
             TrackLyricsBottomSheet(
                 trackTitle = resolvedLyricsTitle,
                 trackArtist = resolvedLyricsArtist,
-                durationSec = durationMs.takeIf { it > 0L }?.let { (it / 1000L).toInt() },
+                durationSec = progressHolder.durationMs.takeIf { it > 0L }?.let { (it / 1000L).toInt() },
                 isPlaying = isPlaying,
                 onDismiss = { showLyricsSheet = false },
             )
@@ -959,6 +907,7 @@ fun AudioPlayerSlide(
         }
 
         if (showSleepTimerSheet) {
+            val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
             SleepTimerBottomSheet(
                 isActive = sleepTimerState.isActive,
                 remainingMs = sleepTimerState.remainingMs,
@@ -969,6 +918,88 @@ fun AudioPlayerSlide(
                 onSelectEndOfItem = { PlaybackService.startSleepTimerEndOfTrack() },
                 onCancelTimer = { PlaybackService.cancelSleepTimer() },
                 onDismiss = { showSleepTimerSheet = false },
+            )
+        }
+    }
+}
+
+private class AudioSlideProgressHolder(
+    initialPositionMs: Long = 0L,
+    initialDurationMs: Long = 0L,
+) {
+    var currentPositionMs by mutableLongStateOf(initialPositionMs)
+    var durationMs by mutableLongStateOf(initialDurationMs)
+    var isDraggingSlider by mutableStateOf(false)
+    var sliderPositionMs by mutableLongStateOf(0L)
+}
+
+@Composable
+private fun AudioSlideSleepTimerButton(
+    onClick: () -> Unit,
+) {
+    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Default.Bedtime,
+            contentDescription = stringResource(R.string.sleep_timer_title),
+            tint = if (sleepTimerState.isActive) MaterialTheme.colorScheme.primary else Color.White,
+        )
+    }
+}
+
+@Composable
+private fun AudioSlideSeekSection(
+    progress: AudioSlideProgressHolder,
+    isPlaying: Boolean,
+) {
+    val durationMs = progress.durationMs
+    val displayPos = if (progress.isDraggingSlider) {
+        progress.sliderPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+    } else if (durationMs > 0L) {
+        progress.currentPositionMs.coerceIn(0L, durationMs)
+    } else {
+        0L
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+    ) {
+        SleekMusicSeekBar(
+            positionMs = displayPos,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            isResolving = durationMs <= 0L,
+            lightOnDark = true,
+            onSeekPreview = { ms ->
+                progress.isDraggingSlider = true
+                progress.sliderPositionMs = ms
+            },
+            onSeekCommit = { ms ->
+                PlaybackService.activePlayer?.seekTo(ms)
+                progress.currentPositionMs = ms
+                progress.isDraggingSlider = false
+            },
+            onSeekCancel = {
+                progress.isDraggingSlider = false
+            },
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = DownloadFormatUtils.formatDuration(displayPos),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 12.sp,
+            )
+            Text(
+                text = if (durationMs > 0L) DownloadFormatUtils.formatDuration(durationMs) else "--:--",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 12.sp,
             )
         }
     }

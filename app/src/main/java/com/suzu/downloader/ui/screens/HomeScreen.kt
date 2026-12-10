@@ -175,6 +175,7 @@ enum class HistoryGroupMode {
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
+    isForegroundScreen: Boolean = true,
     uiState: HomeUiState = HomeUiState.Empty,
     activeDownloads: List<ActiveDownloadTask> = emptyList(),
     viewMode: HistoryViewMode = HistoryViewMode.GRID,
@@ -873,7 +874,7 @@ fun HomeScreen(
         },
         bottomBar = {
             DynamicIslandMiniPlayer(
-                visible = audioPlaybackState.isActive && !isSelectionMode,
+                visible = isForegroundScreen && audioPlaybackState.isActive && !isSelectionMode,
                 state = audioPlaybackState,
                 onTogglePlayPause = { PlaybackService.togglePlayPause() },
                 onSkipPrevious = { PlaybackService.skipToPrevious(context) },

@@ -220,6 +220,7 @@ import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.formatSleepTimerCountdown
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
+import com.suzu.downloader.util.DevicePerformanceUtils
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -240,6 +241,7 @@ internal fun NowPlayingCard(
     dynamicIslandEnabled: Boolean,
     idleQueueCount: Int,
     isCollapsed: Boolean,
+    isActiveSurface: Boolean = true,
     onCollapsedChange: (Boolean) -> Unit,
     onIdleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -250,12 +252,8 @@ internal fun NowPlayingCard(
     onShuffleQueue: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
 ) {
-    val progress = rememberPlaybackProgressState(state)
-    val progressFraction = if (progress.durationMs > 0L) {
-        (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val progress = rememberPlaybackProgressState(state, active = isActiveSurface)
+    val effectiveSpectrum = showSpectrum && isActiveSurface
 
     val renderStyleCard: @Composable (MusicPlayerStyle, Boolean) -> Unit = { targetStyle, allowCollapse ->
         val collapseAction: (() -> Unit)? = if (allowCollapse) {
@@ -267,7 +265,7 @@ internal fun NowPlayingCard(
             MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
                 state = state,
                 progress = progress,
-                showSpectrum = showSpectrum,
+                showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
@@ -282,8 +280,9 @@ internal fun NowPlayingCard(
             MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
                 state = state,
                 progress = progress,
-                showSpectrum = showSpectrum,
+                showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
+                isActiveSurface = isActiveSurface,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
@@ -297,7 +296,7 @@ internal fun NowPlayingCard(
             MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
                 state = state,
                 progress = progress,
-                showSpectrum = showSpectrum,
+                showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
@@ -320,10 +319,14 @@ internal fun NowPlayingCard(
     DynamicIslandPlayerContainer(
         state = state,
         style = style,
-        showSpectrum = showSpectrum,
-        progressFraction = progressFraction,
+        showSpectrum = effectiveSpectrum,
+        progressFractionProvider = {
+            val dur = progress.durationMs
+            if (dur > 0L) (progress.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        },
         idleQueueCount = idleQueueCount,
         isCollapsedByUser = isCollapsed,
+        isActiveSurface = isActiveSurface,
         onCollapsedChange = onCollapsedChange,
         onIdleClick = onIdleClick,
         onTogglePlayPause = onTogglePlayPause,
@@ -341,17 +344,40 @@ internal fun AudioSpectrumStrip(
     topSpacing: Dp = 6.dp,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val minFrameIntervalNanos = remember(context) {
+        DevicePerformanceUtils.spectrumMinFrameIntervalNanos(context)
+    }
     val barCount = PlaybackService.SPECTRUM_BAND_COUNT
     val baseColor = MaterialTheme.colorScheme.primary
     val midColor = if (lightOnDark) Color(0xFFFFE0B5) else MaterialTheme.colorScheme.tertiary
     val peakAccent = if (lightOnDark) Color.White else MaterialTheme.colorScheme.tertiary
+    // Pre-alokasi Brush gradien per-bar sekali saja agar tidak memicu alokasi 24 Brush/List tiap frame
+    val barBrushes = remember(baseColor, midColor, peakAccent, barCount) {
+        val topTint = Color(
+            red = peakAccent.red * 0.65f + baseColor.red * 0.35f,
+            green = peakAccent.green * 0.65f + baseColor.green * 0.35f,
+            blue = peakAccent.blue * 0.65f + baseColor.blue * 0.35f,
+            alpha = 1f,
+        )
+        Array(barCount) { i ->
+            val t = i.toFloat() / (barCount - 1).coerceAtLeast(1)
+            val lowTint = Color(
+                red = baseColor.red * (1f - t * 0.45f) + midColor.red * (t * 0.45f),
+                green = baseColor.green * (1f - t * 0.45f) + midColor.green * (t * 0.45f),
+                blue = baseColor.blue * (1f - t * 0.45f) + midColor.blue * (t * 0.45f),
+                alpha = 0.85f,
+            )
+            Brush.verticalGradient(colors = listOf(topTint, lowTint))
+        }
+    }
     val targetLevels = remember(barCount) { FloatArray(barCount) }
     val displayLevels = remember(barCount) { FloatArray(barCount) }
     val peakLevels = remember(barCount) { FloatArray(barCount) }
     val peakHoldTimers = remember(barCount) { FloatArray(barCount) }
     var drawTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying, barCount) {
+    LaunchedEffect(isPlaying, barCount, minFrameIntervalNanos) {
         if (!isPlaying) {
             targetLevels.fill(0f)
             peakHoldTimers.fill(0f)
@@ -359,7 +385,11 @@ internal fun AudioSpectrumStrip(
             while (isActive) {
                 var anyActive = false
                 withFrameNanos { frameNanos ->
-                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                        anyActive = true
+                        return@withFrameNanos
+                    }
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
                     lastNanos = frameNanos
                     val decayFactor = 1f - exp(-22f * dt)
                     val peakDrop = 1.6f * dt
@@ -393,7 +423,10 @@ internal fun AudioSpectrumStrip(
             var lastNanos = 0L
             while (isActive) {
                 withFrameNanos { frameNanos ->
-                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                        return@withFrameNanos
+                    }
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
                     lastNanos = frameNanos
                     val attackFactor = 1f - exp(-110f * dt)
                     val decayFactor = 1f - exp(-16f * dt)
@@ -433,7 +466,7 @@ internal fun AudioSpectrumStrip(
             .fillMaxWidth()
             .height(barHeight),
     ) {
-        // Baca drawTick hanya di dalam fase Draw agar animasi 60/120fps tidak memicu recomposition.
+        // Baca drawTick hanya di dalam fase Draw agar animasi tidak memicu recomposition.
         @Suppress("UNUSED_VARIABLE")
         val tick = drawTick
         val gap = 2.dp.toPx()
@@ -441,6 +474,10 @@ internal fun AudioSpectrumStrip(
         val minBarHeight = 2.dp.toPx()
         val capHeight = 2.dp.toPx()
         val corner = (barWidth / 2f).coerceAtMost(2.5.dp.toPx())
+        val barCornerRadius = CornerRadius(corner, corner)
+        val glowCornerRadius = CornerRadius(corner + 1f, corner + 1f)
+        val glowPadX = 0.8.dp.toPx()
+        val glowPadY = 1.dp.toPx()
         val usableHeight = (size.height - capHeight - 1.5.dp.toPx()).coerceAtLeast(minBarHeight)
 
         for (i in 0 until barCount) {
@@ -449,53 +486,39 @@ internal fun AudioSpectrumStrip(
             val h = minBarHeight + (usableHeight - minBarHeight) * raw
             val x = i * (barWidth + gap)
             val y = size.height - h
-            val t = i.toFloat() / (barCount - 1).coerceAtLeast(1)
-
-            val lowTint = Color(
-                red = baseColor.red * (1f - t * 0.45f) + midColor.red * (t * 0.45f),
-                green = baseColor.green * (1f - t * 0.45f) + midColor.green * (t * 0.45f),
-                blue = baseColor.blue * (1f - t * 0.45f) + midColor.blue * (t * 0.45f),
-                alpha = if (isPlaying || active) (0.48f + 0.42f * raw) else 0.18f,
-            )
-            val topTint = Color(
-                red = peakAccent.red * 0.65f + baseColor.red * 0.35f,
-                green = peakAccent.green * 0.65f + baseColor.green * 0.35f,
-                blue = peakAccent.blue * 0.65f + baseColor.blue * 0.35f,
-                alpha = if (isPlaying || active) (0.65f + 0.35f * raw) else 0.22f,
-            )
 
             // Soft glow di belakang bar aktif yang tinggi
             if (raw > 0.16f) {
                 val glowAlpha = ((raw - 0.16f) * 0.30f).coerceAtMost(0.26f)
                 drawRoundRect(
-                    color = baseColor.copy(alpha = glowAlpha),
-                    topLeft = Offset(x - 0.8.dp.toPx(), (y - 1.dp.toPx()).coerceAtLeast(0f)),
-                    size = Size(barWidth + 1.6.dp.toPx(), h + 1.dp.toPx()),
-                    cornerRadius = CornerRadius(corner + 1f, corner + 1f),
+                    color = baseColor,
+                    alpha = glowAlpha,
+                    topLeft = Offset(x - glowPadX, (y - glowPadY).coerceAtLeast(0f)),
+                    size = Size(barWidth + glowPadX * 2f, h + glowPadY),
+                    cornerRadius = glowCornerRadius,
                 )
             }
 
+            val barAlpha = if (isPlaying || active) (0.58f + 0.42f * raw) else 0.20f
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(topTint, lowTint),
-                    startY = y,
-                    endY = size.height,
-                ),
+                brush = barBrushes[i],
+                alpha = barAlpha,
                 topLeft = Offset(x, y),
                 size = Size(barWidth, h),
-                cornerRadius = CornerRadius(corner, corner),
+                cornerRadius = barCornerRadius,
             )
 
             // Peak-hold cap di atas puncak bar
             val peak = peakLevels[i].coerceIn(0f, 1f)
             if (peak > 0.04f) {
                 val peakBarTop = size.height - (minBarHeight + (usableHeight - minBarHeight) * peak)
-                val capY = (peakBarTop - capHeight - 1.dp.toPx()).coerceAtLeast(0f)
+                val capY = (peakBarTop - capHeight - glowPadY).coerceAtLeast(0f)
                 drawRoundRect(
-                    color = peakAccent.copy(alpha = (0.45f + 0.55f * peak).coerceIn(0f, 1f)),
+                    color = peakAccent,
+                    alpha = (0.45f + 0.55f * peak).coerceIn(0f, 1f),
                     topLeft = Offset(x, capY),
                     size = Size(barWidth, capHeight),
-                    cornerRadius = CornerRadius(corner, corner),
+                    cornerRadius = barCornerRadius,
                 )
             }
         }
@@ -510,9 +533,13 @@ internal class PlaybackProgressHolder {
 }
 
 @Composable
-internal fun rememberPlaybackProgressState(state: AudioPlaybackState): PlaybackProgressHolder {
+internal fun rememberPlaybackProgressState(
+    state: AudioPlaybackState,
+    active: Boolean = true,
+): PlaybackProgressHolder {
     val holder = remember { PlaybackProgressHolder() }
-    LaunchedEffect(state.isActive, state.isPlaying, state.currentIndex, state.mediaUri, state.isResolvingTrack) {
+    LaunchedEffect(active, state.isActive, state.isPlaying, state.currentIndex, state.mediaUri, state.isResolvingTrack) {
+        if (!active) return@LaunchedEffect
         holder.durationMs = state.durationHintMs
         if (!holder.isSeeking && state.isResolvingTrack) {
             holder.positionMs = 0L
@@ -937,7 +964,9 @@ private fun SpotlightNowPlayingCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val context = LocalContext.current
-    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(16.dp) else Modifier
+    val blurMod = remember(context) {
+        if (DevicePerformanceUtils.shouldEnableRealtimeBlur(context)) Modifier.blur(16.dp) else Modifier
+    }
     val thumbSize = if (isModalFocus) 78.dp else 76.dp
 
     Surface(
@@ -1106,6 +1135,7 @@ private fun DiscCaseNowPlayingCard(
     progress: PlaybackProgressHolder,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
+    isActiveSurface: Boolean = true,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1118,6 +1148,7 @@ private fun DiscCaseNowPlayingCard(
     val discAngleState = rememberSynchronizedDiscAngle(
         isActive = state.isActive,
         isPlaying = state.isPlaying,
+        animate = isActiveSurface && state.isPlaying,
     )
 
     val shape = RoundedCornerShape(22.dp)
@@ -1654,7 +1685,10 @@ internal fun SpotlightFocusOverlay(
 
                 if (showLyricsTab) {
                     val shape = RoundedCornerShape(22.dp)
-                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(18.dp) else Modifier
+                    val lyricsContext = LocalContext.current
+                    val blurMod = remember(lyricsContext) {
+                        if (DevicePerformanceUtils.shouldEnableRealtimeBlur(lyricsContext)) Modifier.blur(18.dp) else Modifier
+                    }
                     Surface(
                         shape = shape,
                         shadowElevation = 16.dp,

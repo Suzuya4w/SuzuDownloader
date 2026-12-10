@@ -880,6 +880,7 @@ fun MainApp(
 
                 HomeScreen(
                     modifier = Modifier.fillMaxSize(),
+                    isForegroundScreen = currentScreen == Screen.HOME && viewerSession == null,
                     uiState = homeUiState,
                     activeDownloads = activeDownloads,
                     viewMode = homeViewMode,
@@ -965,6 +966,7 @@ fun MainApp(
                         val historyForMusic = (homeUiState as? HomeUiState.Success)?.history.orEmpty()
                         MusicHubScreen(
                             localHistory = historyForMusic,
+                            isForegroundScreen = currentScreen == Screen.MUSIC_HUB && viewerSession == null,
                             initialTab = musicHubInitialTab,
                             initialRadioSeed = musicHubInitialSeed,
                             onConsumeInitialSeed = { musicHubInitialSeed = null },

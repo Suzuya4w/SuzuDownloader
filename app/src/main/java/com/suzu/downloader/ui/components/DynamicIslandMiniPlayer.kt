@@ -162,23 +162,20 @@ fun DynamicIslandMiniPlayer(
             UserPreferencesRepository.isMusicSpectrumEnabledSync(context)
         }
 
-        var positionMs by remember { mutableLongStateOf(0L) }
-        var durationMs by remember { mutableLongStateOf(state.durationHintMs) }
-        var isSeeking by remember { mutableStateOf(false) }
-        var seekPreviewMs by remember { mutableLongStateOf(0L) }
+        val progressHolder = remember { MiniPlayerProgressHolder() }
 
         LaunchedEffect(state.isActive, state.isPlaying, state.currentIndex, state.mediaUri, state.isResolvingTrack, isExpanded) {
-            durationMs = state.durationHintMs
-            if (!isSeeking && state.isResolvingTrack) {
-                positionMs = 0L
+            progressHolder.durationMs = state.durationHintMs
+            if (!progressHolder.isSeeking && state.isResolvingTrack) {
+                progressHolder.positionMs = 0L
             }
             while (state.isActive) {
                 val player = PlaybackService.activePlayer
                 if (player != null) {
                     val dur = player.duration.takeIf { it > 0L } ?: state.durationHintMs
-                    durationMs = dur
-                    if (!isSeeking) {
-                        positionMs = if (state.isResolvingTrack) 0L else player.currentPosition.coerceAtLeast(0L)
+                    progressHolder.durationMs = dur
+                    if (!progressHolder.isSeeking) {
+                        progressHolder.positionMs = if (state.isResolvingTrack) 0L else player.currentPosition.coerceAtLeast(0L)
                     }
                 }
                 delay(if (isExpanded) 280L else 450L)
@@ -201,17 +198,6 @@ fun DynamicIslandMiniPlayer(
             isDarkStyle -> Color.White.copy(alpha = 0.16f)
             else -> accentColor.copy(alpha = 0.25f)
         }
-
-        val progressFraction = if (durationMs > 0L) {
-            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val animatedProgress by animateFloatAsState(
-            targetValue = progressFraction,
-            animationSpec = tween(durationMillis = 220),
-            label = "mini_island_progress",
-        )
 
         val subtitle = when {
             state.isResolvingTrack -> stringResource(R.string.mini_player_resolving)
@@ -376,19 +362,18 @@ fun DynamicIslandMiniPlayer(
                                     }
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(contentColor.copy(alpha = 0.08f)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(animatedProgress)
-                                            .height(2.dp)
-                                            .background(accentColor),
-                                    )
-                                }
+                                IslandThinProgressBar(
+                                    progressFractionProvider = {
+                                        val dur = progressHolder.durationMs
+                                        if (dur > 0L) {
+                                            (progressHolder.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                    },
+                                    trackColor = contentColor.copy(alpha = 0.08f),
+                                    accentColor = accentColor,
+                                )
                             }
                         }
                     }
@@ -491,52 +476,12 @@ fun DynamicIslandMiniPlayer(
                                     }
                                 }
 
-                                val safeDuration = durationMs.coerceAtLeast(0L)
-                                val displayPos = if (isSeeking) {
-                                    seekPreviewMs.coerceIn(0L, safeDuration.coerceAtLeast(0L))
-                                } else if (safeDuration > 0L) {
-                                    positionMs.coerceIn(0L, safeDuration)
-                                } else {
-                                    0L
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                SleekMusicSeekBar(
-                                    positionMs = displayPos,
-                                    durationMs = safeDuration,
-                                    isPlaying = state.isPlaying,
-                                    isResolving = state.isResolvingTrack,
-                                    lightOnDark = isDarkStyle,
-                                    touchHeight = 24.dp,
-                                    onSeekPreview = { ms ->
-                                        isSeeking = true
-                                        seekPreviewMs = ms
-                                    },
-                                    onSeekCommit = { ms ->
-                                        PlaybackService.activePlayer?.seekTo(ms)
-                                        positionMs = ms
-                                        isSeeking = false
-                                    },
-                                    onSeekCancel = {
-                                        isSeeking = false
-                                    },
+                                MiniIslandExpandedSeekSection(
+                                    state = state,
+                                    progress = progressHolder,
+                                    isDarkStyle = isDarkStyle,
+                                    subColor = subColor,
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = DownloadFormatUtils.formatDuration(displayPos),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        fontSize = 10.sp,
-                                        color = subColor,
-                                    )
-                                    Text(
-                                        text = if (safeDuration > 0L) DownloadFormatUtils.formatDuration(safeDuration) else "--:--",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        fontSize = 10.sp,
-                                        color = subColor,
-                                    )
-                                }
                                 Spacer(modifier = Modifier.height(4.dp))
 
                                 Row(
@@ -619,6 +564,68 @@ fun DynamicIslandMiniPlayer(
                 }
             }
         }
+    }
+}
+
+private class MiniPlayerProgressHolder {
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)
+    var isSeeking by mutableStateOf(false)
+    var seekPreviewMs by mutableLongStateOf(0L)
+}
+
+@Composable
+private fun MiniIslandExpandedSeekSection(
+    state: AudioPlaybackState,
+    progress: MiniPlayerProgressHolder,
+    isDarkStyle: Boolean,
+    subColor: Color,
+) {
+    val safeDuration = progress.durationMs.coerceAtLeast(0L)
+    val displayPos = if (progress.isSeeking) {
+        progress.seekPreviewMs.coerceIn(0L, safeDuration.coerceAtLeast(0L))
+    } else if (safeDuration > 0L) {
+        progress.positionMs.coerceIn(0L, safeDuration)
+    } else {
+        0L
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    SleekMusicSeekBar(
+        positionMs = displayPos,
+        durationMs = safeDuration,
+        isPlaying = state.isPlaying,
+        isResolving = state.isResolvingTrack,
+        lightOnDark = isDarkStyle,
+        touchHeight = 24.dp,
+        onSeekPreview = { ms ->
+            progress.isSeeking = true
+            progress.seekPreviewMs = ms
+        },
+        onSeekCommit = { ms ->
+            PlaybackService.activePlayer?.seekTo(ms)
+            progress.positionMs = ms
+            progress.isSeeking = false
+        },
+        onSeekCancel = {
+            progress.isSeeking = false
+        },
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = DownloadFormatUtils.formatDuration(displayPos),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontSize = 10.sp,
+            color = subColor,
+        )
+        Text(
+            text = if (safeDuration > 0L) DownloadFormatUtils.formatDuration(safeDuration) else "--:--",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontSize = 10.sp,
+            color = subColor,
+        )
     }
 }
 

@@ -2008,7 +2008,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun startSpectrumEmitterLoop() {
         spectrumEmitterJob?.cancel()
-        spectrumEmitterJob = serviceScope.launch {
+        spectrumEmitterJob = serviceScope.launch(Dispatchers.Default) {
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val polled = spectrumDelayQueue.pollDue(now)

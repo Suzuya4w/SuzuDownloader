@@ -83,6 +83,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.preferences.MusicPlayerStyle
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.util.DevicePerformanceUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -110,9 +111,10 @@ fun DynamicIslandPlayerContainer(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
     showSpectrum: Boolean,
-    progressFraction: Float,
+    progressFractionProvider: () -> Float,
     idleQueueCount: Int,
     isCollapsedByUser: Boolean,
+    isActiveSurface: Boolean = true,
     onCollapsedChange: (Boolean) -> Unit,
     onIdleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -208,6 +210,7 @@ fun DynamicIslandPlayerContainer(
                         IdleDynamicIslandPill(
                             style = style,
                             idleQueueCount = idleQueueCount,
+                            animate = isActiveSurface,
                             onClick = onIdleClick,
                         )
                     }
@@ -221,8 +224,9 @@ fun DynamicIslandPlayerContainer(
                         ActiveDynamicIslandPill(
                             state = state,
                             style = style,
-                            showSpectrum = showSpectrum,
-                            progressFraction = progressFraction,
+                            showSpectrum = showSpectrum && isActiveSurface,
+                            isActiveSurface = isActiveSurface,
+                            progressFractionProvider = progressFractionProvider,
                             onExpand = {
                                 autoEntrancePending = false
                                 onCollapsedChange(false)
@@ -263,6 +267,7 @@ fun DynamicIslandPlayerContainer(
 private fun IdleDynamicIslandPill(
     style: MusicPlayerStyle,
     idleQueueCount: Int,
+    animate: Boolean,
     onClick: () -> Unit,
 ) {
     val isDarkStyle = style != MusicPlayerStyle.COMPACT
@@ -276,16 +281,20 @@ private fun IdleDynamicIslandPill(
     val accentColor = MaterialTheme.colorScheme.primary
     val borderColor = if (isDarkStyle) Color.White.copy(alpha = 0.14f) else accentColor.copy(alpha = 0.22f)
 
-    val breathingTransition = rememberInfiniteTransition(label = "idle_pill_breath")
-    val dotAlpha by breathingTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "idle_dot_alpha",
-    )
+    val dotAlphaState = if (animate) {
+        val breathingTransition = rememberInfiniteTransition(label = "idle_pill_breath")
+        breathingTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "idle_dot_alpha",
+        )
+    } else {
+        null
+    }
 
     Surface(
         shape = RoundedCornerShape(26.dp),
@@ -333,8 +342,9 @@ private fun IdleDynamicIslandPill(
             Box(
                 modifier = Modifier
                     .size(6.dp)
+                    .graphicsLayer { alpha = dotAlphaState?.value ?: 0.72f }
                     .clip(CircleShape)
-                    .background(accentColor.copy(alpha = dotAlpha)),
+                    .background(accentColor),
             )
 
             Spacer(modifier = Modifier.width(7.dp))
@@ -370,7 +380,8 @@ private fun ActiveDynamicIslandPill(
     state: AudioPlaybackState,
     style: MusicPlayerStyle,
     showSpectrum: Boolean,
-    progressFraction: Float,
+    isActiveSurface: Boolean,
+    progressFractionProvider: () -> Float,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -394,14 +405,7 @@ private fun ActiveDynamicIslandPill(
     val miniDiscAngleState = rememberSynchronizedDiscAngle(
         isActive = state.isActive,
         isPlaying = state.isPlaying,
-        animate = state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
-    )
-
-    val clampedProgress = progressFraction.coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = clampedProgress,
-        animationSpec = tween(durationMillis = 220),
-        label = "pill_progress",
+        animate = isActiveSurface && state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
     )
 
     Surface(
@@ -603,21 +607,41 @@ private fun ActiveDynamicIslandPill(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(contentColor.copy(alpha = 0.08f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animatedProgress)
-                            .height(2.dp)
-                            .background(accentColor),
-                    )
-                }
+                IslandThinProgressBar(
+                    progressFractionProvider = progressFractionProvider,
+                    trackColor = contentColor.copy(alpha = 0.08f),
+                    accentColor = accentColor,
+                )
             }
         }
+    }
+}
+
+@Composable
+internal fun IslandThinProgressBar(
+    progressFractionProvider: () -> Float,
+    trackColor: Color,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clampedProgress = progressFractionProvider().coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clampedProgress,
+        animationSpec = tween(durationMillis = 220),
+        label = "island_thin_progress",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(trackColor),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(animatedProgress)
+                .height(2.dp)
+                .background(accentColor),
+        )
     }
 }
 
@@ -628,20 +652,31 @@ fun MiniIslandEqualizer(
     isPlaying: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val minFrameIntervalNanos = remember(context) {
+        DevicePerformanceUtils.spectrumMinFrameIntervalNanos(context)
+    }
+    val barBrush = remember(peakColor, barColor) {
+        Brush.verticalGradient(colors = listOf(peakColor.copy(alpha = 0.9f), barColor))
+    }
     val sampleIndices = remember { intArrayOf(1, 5, 11, 18) }
     val barCount = sampleIndices.size
     val targetLevels = remember { FloatArray(barCount) }
     val displayLevels = remember { FloatArray(barCount) }
     var drawTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, minFrameIntervalNanos) {
         if (!isPlaying) {
             targetLevels.fill(0f)
             var lastNanos = 0L
             while (isActive) {
                 var anyActive = false
                 withFrameNanos { frameNanos ->
-                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                        anyActive = true
+                        return@withFrameNanos
+                    }
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
                     lastNanos = frameNanos
                     val decayFactor = 1f - exp(-20f * dt)
                     for (i in 0 until barCount) {
@@ -671,7 +706,10 @@ fun MiniIslandEqualizer(
             var lastNanos = 0L
             while (isActive) {
                 withFrameNanos { frameNanos ->
-                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                        return@withFrameNanos
+                    }
+                    val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
                     lastNanos = frameNanos
                     val attackFactor = 1f - exp(-110f * dt)
                     val decayFactor = 1f - exp(-18f * dt)
@@ -701,6 +739,7 @@ fun MiniIslandEqualizer(
         val gap = 2.dp.toPx()
         val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
         val minH = 3.dp.toPx()
+        val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
 
         for (i in 0 until barCount) {
             val raw = displayLevels[i].coerceIn(0f, 1f)
@@ -708,14 +747,10 @@ fun MiniIslandEqualizer(
             val x = i * (barWidth + gap)
             val y = size.height - h
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(peakColor.copy(alpha = 0.9f), barColor),
-                    startY = y,
-                    endY = size.height,
-                ),
+                brush = barBrush,
                 topLeft = Offset(x, y),
                 size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+                cornerRadius = cornerRadius,
             )
         }
     }

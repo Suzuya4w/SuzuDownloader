@@ -266,6 +266,7 @@ private data class PendingBulkQueueReplace(
 @Composable
 fun MusicHubScreen(
     localHistory: List<DownloadHistoryItem>,
+    isForegroundScreen: Boolean = true,
     initialTab: Int = 0,
     initialRadioSeed: String? = null,
     onConsumeInitialSeed: () -> Unit = {},
@@ -469,7 +470,6 @@ fun MusicHubScreen(
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showAudioEqSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
-    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
     val audioEqState by AudioEffectsController.state.collectAsState()
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
@@ -1051,28 +1051,7 @@ fun MusicHubScreen(
                                 },
                             )
                             if (playbackState.isActive) {
-                                DropdownMenuItem(
-                                    text = {
-                                        val label = stringResource(R.string.sleep_timer_title)
-                                        Text(
-                                            text = when {
-                                                !sleepTimerState.isActive -> label
-                                                sleepTimerState.endOfTrack -> "$label (1)"
-                                                else -> "$label (${formatSleepTimerCountdown(sleepTimerState.remainingMs)})"
-                                            },
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Bedtime,
-                                            contentDescription = null,
-                                            tint = if (sleepTimerState.isActive) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                androidx.compose.material3.LocalContentColor.current
-                                            },
-                                        )
-                                    },
+                                MusicSleepTimerMenuItem(
                                     onClick = {
                                         showStyleMenu = false
                                         showSleepTimerSheet = true
@@ -1102,43 +1081,12 @@ fun MusicHubScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
-            if (sleepTimerState.isActive) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 6.dp)
-                        .clickable { showSleepTimerSheet = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Bedtime,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (sleepTimerState.endOfTrack) {
-                                stringResource(R.string.sleep_timer_active_end_of_item)
-                            } else {
-                                stringResource(
-                                    R.string.sleep_timer_active_remaining,
-                                    formatSleepTimerCountdown(sleepTimerState.remainingMs),
-                                )
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
+            MusicSleepTimerStatusPill(
+                onClick = { showSleepTimerSheet = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
             if (dynamicIslandEnabled || playbackState.isActive) {
+                val isNowPlayingSurfaceActive = isForegroundScreen && !(showSpotlightFocus && playbackState.isActive)
                 NowPlayingCard(
                     state = playbackState,
                     style = playerStyle,
@@ -1146,6 +1094,7 @@ fun MusicHubScreen(
                     dynamicIslandEnabled = dynamicIslandEnabled,
                     idleQueueCount = audioQueue.size,
                     isCollapsed = isIslandCollapsed,
+                    isActiveSurface = isNowPlayingSurfaceActive,
                     onCollapsedChange = { isIslandCollapsed = it },
                     onIdleClick = {
                         if (audioQueue.isNotEmpty()) {
@@ -2334,7 +2283,7 @@ fun MusicHubScreen(
                                         isBeingDragged = isDragging,
                                         isRepeatMarked = playbackState.repeatMode == AudioRepeatMode.SELECTED &&
                                             item.id in playbackState.repeatTargetIds,
-                                        animatedBorderEnabled = animatedBorderEnabled,
+                                        animatedBorderEnabled = animatedBorderEnabled && isForegroundScreen && !(showSpotlightFocus && playbackState.isActive),
                                         shadowElevation = dragElevation,
                                         showDragHandle = canReorder,
                                         dragHandleModifier = dragHandleModifier,
@@ -3223,6 +3172,7 @@ fun MusicHubScreen(
     }
 
     if (showSleepTimerSheet) {
+        val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
         SleepTimerBottomSheet(
             isActive = sleepTimerState.isActive,
             remainingMs = sleepTimerState.remainingMs,
@@ -4017,6 +3967,79 @@ fun MusicHubScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun MusicSleepTimerMenuItem(
+    onClick: () -> Unit,
+) {
+    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
+    DropdownMenuItem(
+        text = {
+            val label = stringResource(R.string.sleep_timer_title)
+            Text(
+                text = when {
+                    !sleepTimerState.isActive -> label
+                    sleepTimerState.endOfTrack -> "$label (1)"
+                    else -> "$label (${formatSleepTimerCountdown(sleepTimerState.remainingMs)})"
+                },
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Bedtime,
+                contentDescription = null,
+                tint = if (sleepTimerState.isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    androidx.compose.material3.LocalContentColor.current
+                },
+            )
+        },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun MusicSleepTimerStatusPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
+    if (!sleepTimerState.isActive) return
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+        modifier = modifier
+            .padding(bottom = 6.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Bedtime,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (sleepTimerState.endOfTrack) {
+                    stringResource(R.string.sleep_timer_active_end_of_item)
+                } else {
+                    stringResource(
+                        R.string.sleep_timer_active_remaining,
+                        formatSleepTimerCountdown(sleepTimerState.remainingMs),
+                    )
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 

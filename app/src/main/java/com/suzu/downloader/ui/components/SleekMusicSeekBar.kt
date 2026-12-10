@@ -91,8 +91,9 @@ fun SleekMusicSeekBar(
     }
     val thumbColor = if (lightOnDark) Color.White else primaryColor
 
-    // Shimmer ringan saat resolving / menunggu durasi stream
-    val shimmerProgress = if (isResolving || durationMs <= 0L) {
+    // Shimmer ringan saat resolving / menunggu durasi stream.
+    // Simpan State<Float> tanpa membaca .value di fase komposisi agar tidak recompose 60 FPS.
+    val shimmerProgressState = if (isResolving || durationMs <= 0L) {
         val transition = rememberInfiniteTransition(label = "seekbar_resolving_shimmer")
         transition.animateFloat(
             initialValue = -0.35f,
@@ -102,9 +103,20 @@ fun SleekMusicSeekBar(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "seekbar_shimmer_x",
-        ).value
+        )
     } else {
-        0f
+        null
+    }
+    val shimmerColors = remember(primaryColor, accentTipColor) {
+        listOf(
+            primaryColor.copy(alpha = 0f),
+            primaryColor.copy(alpha = 0.72f),
+            accentTipColor.copy(alpha = 0.85f),
+            primaryColor.copy(alpha = 0f),
+        )
+    }
+    val activeTrackColors = remember(primaryColor, accentTipColor) {
+        listOf(primaryColor, accentTipColor)
     }
 
     Box(
@@ -178,6 +190,7 @@ fun SleekMusicSeekBar(
             )
 
             if (isResolving || durationMs <= 0L) {
+                val shimmerProgress = shimmerProgressState?.value ?: 0f
                 val bandWidth = usableWidth * 0.34f
                 val bandStart = (horizontalInset + usableWidth * shimmerProgress - bandWidth / 2f)
                     .coerceIn(horizontalInset, horizontalInset + usableWidth)
@@ -187,12 +200,7 @@ fun SleekMusicSeekBar(
                 if (visibleBandW > 1f) {
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                primaryColor.copy(alpha = 0f),
-                                primaryColor.copy(alpha = 0.72f),
-                                accentTipColor.copy(alpha = 0.85f),
-                                primaryColor.copy(alpha = 0f),
-                            ),
+                            colors = shimmerColors,
                             startX = bandStart,
                             endX = bandEnd,
                         ),
@@ -222,7 +230,7 @@ fun SleekMusicSeekBar(
             if (activeWidth > 0.5f) {
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(primaryColor, accentTipColor),
+                        colors = activeTrackColors,
                         startX = horizontalInset,
                         endX = (horizontalInset + activeWidth).coerceAtLeast(horizontalInset + 1f),
                     ),
