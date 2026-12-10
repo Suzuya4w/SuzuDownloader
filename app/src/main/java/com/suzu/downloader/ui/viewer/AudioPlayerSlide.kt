@@ -293,6 +293,7 @@ fun AudioPlayerSlide(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
     val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
 
@@ -413,13 +414,20 @@ fun AudioPlayerSlide(
                     )
                 )
             )
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
             .safeDrawingPadding(),
     ) {
         // Top App Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBackPressed) {
@@ -433,11 +441,16 @@ fun AudioPlayerSlide(
             Text(
                 text = stringResource(R.string.audio_player_title),
                 color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
             )
 
             // Lyrics Sheet Toggle
@@ -458,38 +471,77 @@ fun AudioPlayerSlide(
                 )
             }
 
-            // Playback Speed Toggle
-            IconButton(onClick = { showSpeedDialog = true }) {
-                Text(
-                    text = "${playbackSpeed}x",
-                    color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                )
-            }
+            // Overflow Menu untuk opsi sekunder agar judul tidak terhimpit
+            Box {
+                IconButton(onClick = { showOverflowMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.more_options),
+                        tint = Color.White,
+                    )
+                }
 
-            IconButton(onClick = onShare) {
-                Icon(
-                    imageVector = Icons.Default.Share,
-                    contentDescription = stringResource(R.string.action_share),
-                    tint = Color.White,
-                )
-            }
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Speed,
+                                contentDescription = null,
+                                tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showSpeedDialog = true
+                        },
+                    )
 
-            IconButton(onClick = onInfoRequested) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = stringResource(R.string.action_file_info),
-                    tint = Color.White,
-                )
-            }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_file_info)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            onInfoRequested()
+                        },
+                    )
 
-            IconButton(onClick = onOpenExternal) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = stringResource(R.string.action_open_external),
-                    tint = Color.White,
-                )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_share)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            onShare()
+                        },
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_open_external)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenExternal()
+                        },
+                    )
+                }
             }
         }
 
