@@ -1306,4 +1306,25 @@
     <string name="err_rar_chunk_download_failed">Gagal mengunduh potongan RAR</string>
     <string name="err_status_cancelled">Dibatalkan</string>
     <string name="err_checksum_unreadable">Berkas tidak dapat diakses untuk menghitung hash.</string>
+
+    <!-- Cadangan & Pulihkan Playlist Musik -->
+    <string name="music_backup_export">Ekspor</string>
+    <string name="music_backup_import">Impor</string>
+    <string name="music_backup_export_playlist">Ekspor Playlist</string>
+    <string name="music_backup_export_all">Ekspor Semua Playlist</string>
+    <string name="music_backup_export_empty">Belum ada playlist atau lagu disukai untuk diekspor</string>
+    <string name="music_backup_export_success">Playlist berhasil diekspor</string>
+    <string name="music_backup_export_playlist_success">\"%1$s\" berhasil diekspor (%2$d lagu)</string>
+    <string name="music_backup_export_failed">Gagal mengekspor playlist: %1$s</string>
+    <string name="music_backup_invalid_format">Format berkas cadangan playlist tidak valid.</string>
+    <string name="music_backup_empty_file">Tidak ditemukan playlist atau lagu disukai dalam berkas cadangan ini.</string>
+    <string name="music_backup_import_dialog_title">Impor Playlist Musik</string>
+    <string name="music_backup_import_dialog_summary">Ditemukan %1$d playlist (%2$d lagu) dan %3$d lagu disukai.</string>
+    <string name="music_backup_import_dialog_hint">Gabungkan akan mempertahankan playlist lama dan menambahkan lagu baru tanpa duplikat. Tautan file lokal otomatis dicocokkan ulang atau dialihkan ke streaming.</string>
+    <string name="music_backup_import_merge">Gabungkan</string>
+    <string name="music_backup_import_replace">Timpa</string>
+    <string name="music_backup_import_success">Berhasil mengimpor %1$d playlist, %2$d lagu, %3$d lagu disukai</string>
+    <string name="music_backup_import_success_relinked">Diimpor %1$d playlist, %2$d lagu, %3$d disukai (%4$d file lokal terhubung ulang)</string>
+    <string name="music_backup_import_no_changes">Semua playlist dan lagu di cadangan ini sudah ada</string>
+    <string name="music_backup_import_failed">Gagal mengimpor playlist: %1$s</string>
 </resources>

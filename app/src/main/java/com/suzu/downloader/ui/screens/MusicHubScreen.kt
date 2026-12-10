@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -87,6 +89,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
@@ -195,6 +199,7 @@ import com.suzu.downloader.data.model.MusicArtistProfile
 import com.suzu.downloader.data.model.MusicArtistResult
 import com.suzu.downloader.data.model.MusicSearchResult
 import com.suzu.downloader.data.model.RadioMood
+import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
 import com.suzu.downloader.data.model.SavedMusicPlaylist
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
@@ -335,6 +340,52 @@ fun MusicHubScreen(
     var playlistPendingDelete by remember { mutableStateOf<SavedMusicPlaylist?>(null) }
     var pendingBatchDownload by remember { mutableStateOf<PendingBatchDownload?>(null) }
     var pendingBulkQueueReplace by remember { mutableStateOf<PendingBulkQueueReplace?>(null) }
+    var pendingExportPlaylist by remember { mutableStateOf<SavedMusicPlaylist?>(null) }
+    var pendingExportLikedOnly by remember { mutableStateOf(false) }
+    var pendingImportPayload by remember { mutableStateOf<MusicPlaylistBackupManager.MusicBackupPayload?>(null) }
+
+    val exportMusicBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val singlePl = pendingExportPlaylist
+        val likedOnly = pendingExportLikedOnly
+        pendingExportPlaylist = null
+        pendingExportLikedOnly = false
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = when {
+                singlePl != null -> MusicPlaylistBackupManager.exportSinglePlaylistToJson(context, uri, singlePl)
+                likedOnly -> MusicPlaylistBackupManager.exportLikedSongsToJson(context, uri, likedSongs)
+                else -> MusicPlaylistBackupManager.exportAllMusicToJson(context, uri)
+            }
+            if (result.isSuccess) {
+                val msg = when {
+                    singlePl != null -> context.getString(R.string.music_backup_export_playlist_success, singlePl.name, singlePl.items.size)
+                    likedOnly -> context.getString(R.string.music_backup_export_playlist_success, context.getString(R.string.music_liked_songs), likedSongs.size)
+                    else -> context.getString(R.string.music_backup_export_success)
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } else {
+                val err = result.exceptionOrNull()?.localizedMessage ?: ""
+                Toast.makeText(context, context.getString(R.string.music_backup_export_failed, err), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importMusicBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val parsed = MusicPlaylistBackupManager.readAndParseBackupUri(context, uri)
+            if (parsed.isSuccess) {
+                pendingImportPayload = parsed.getOrNull()
+            } else {
+                val err = parsed.exceptionOrNull()?.localizedMessage ?: ""
+                Toast.makeText(context, context.getString(R.string.music_backup_import_failed, err), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     var playerStyle by remember {
         mutableStateOf(UserPreferencesRepository.getMusicPlayerStyleSync(context))
     }
@@ -2338,6 +2389,21 @@ fun MusicHubScreen(
                                     renamePlaylistText = pl.name
                                 }
                             },
+                            onExport = {
+                                if (isLikedView) {
+                                    pendingExportPlaylist = null
+                                    pendingExportLikedOnly = true
+                                    exportMusicBackupLauncher.launch(
+                                        MusicPlaylistBackupManager.buildSuggestedFileName(isLikedOnly = true)
+                                    )
+                                } else if (openedCustomPlaylist != null) {
+                                    pendingExportPlaylist = openedCustomPlaylist
+                                    pendingExportLikedOnly = false
+                                    exportMusicBackupLauncher.launch(
+                                        MusicPlaylistBackupManager.buildSuggestedFileName(singlePlaylistName = openedCustomPlaylist.name)
+                                    )
+                                }
+                            },
                             onPlayAll = {
                                 if (detailItems.isNotEmpty()) {
                                     PlaybackService.playQueue(context, detailItems, 0)
@@ -2522,11 +2588,72 @@ fun MusicHubScreen(
 
                             item(key = "saved_playlists_header") {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.music_saved_playlists),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.music_saved_playlists),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            importMusicBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.height(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FileOpen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.music_backup_import),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            if (savedPlaylists.isEmpty() && likedSongs.isEmpty()) {
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.music_backup_export_empty),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                pendingExportPlaylist = null
+                                                pendingExportLikedOnly = false
+                                                exportMusicBackupLauncher.launch(
+                                                    MusicPlaylistBackupManager.buildSuggestedFileName()
+                                                )
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.height(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.UploadFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.music_backup_export),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                             if (savedPlaylists.isEmpty()) {
                                 item(key = "saved_playlists_empty") {
@@ -3370,6 +3497,83 @@ fun MusicHubScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRepeatPickerDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    pendingImportPayload?.let { payload ->
+        val runImport: (Boolean) -> Unit = { merge ->
+            pendingImportPayload = null
+            scope.launch {
+                val res = MusicPlaylistBackupManager.applyImportedPayload(
+                    context = context,
+                    payload = payload,
+                    mergeExisting = merge,
+                )
+                if (res.isSuccess) {
+                    val summary = res.getOrNull()!!
+                    val msg = when {
+                        summary.playlistsImported == 0 && summary.tracksAdded == 0 && summary.likedSongsAdded == 0 ->
+                            context.getString(R.string.music_backup_import_no_changes)
+                        summary.relinkedLocalTracks > 0 ->
+                            context.getString(
+                                R.string.music_backup_import_success_relinked,
+                                summary.playlistsImported,
+                                summary.tracksAdded,
+                                summary.likedSongsAdded,
+                                summary.relinkedLocalTracks,
+                            )
+                        else ->
+                            context.getString(
+                                R.string.music_backup_import_success,
+                                summary.playlistsImported,
+                                summary.tracksAdded,
+                                summary.likedSongsAdded,
+                            )
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                } else {
+                    val err = res.exceptionOrNull()?.localizedMessage ?: ""
+                    Toast.makeText(context, context.getString(R.string.music_backup_import_failed, err), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingImportPayload = null },
+            title = { Text(stringResource(R.string.music_backup_import_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.music_backup_import_dialog_summary,
+                            payload.savedPlaylists.size,
+                            payload.totalPlaylistTracks,
+                            payload.likedSongs.size,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.music_backup_import_dialog_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { runImport(false) }) {
+                        Text(stringResource(R.string.music_backup_import_replace))
+                    }
+                    Button(onClick = { runImport(true) }) {
+                        Text(stringResource(R.string.music_backup_import_merge))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportPayload = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

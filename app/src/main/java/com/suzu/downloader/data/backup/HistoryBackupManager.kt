@@ -311,9 +311,20 @@ object HistoryBackupManager {
             val filesDir = appContext.filesDir
 
             extras.musicRadio?.let { musicObj ->
-                writeFileAtomically(filesDir, FILE_MUSIC_RADIO, musicObj.toString(2))
-                MusicRadioRepository.reloadFromDisk(appContext)
-                extraRestoredCount += musicObj.optJSONArray("savedPlaylists")?.length() ?: 0
+                val parsedMusic = MusicPlaylistBackupManager.parsePayloadFromJsonObject(musicObj)
+                val allLocalHistory = try {
+                    dao.getAllHistoryList()
+                } catch (_: Exception) {
+                    entitiesToInsert
+                }
+                val summary = MusicPlaylistBackupManager.applyImportedPayload(
+                    context = appContext,
+                    payload = parsedMusic,
+                    mergeExisting = true,
+                    localHistoryOverride = allLocalHistory,
+                ).getOrNull()
+                extraRestoredCount += summary?.playlistsImported
+                    ?: (musicObj.optJSONArray("savedPlaylists")?.length() ?: 0)
             }
 
             extras.lyricsOffsets?.let { offsetsObj ->

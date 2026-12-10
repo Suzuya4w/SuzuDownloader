@@ -1308,4 +1308,25 @@
     <string name="err_rar_chunk_download_failed">Failed to download RAR chunk</string>
     <string name="err_status_cancelled">Cancelled</string>
     <string name="err_checksum_unreadable">File cannot be accessed to compute hash.</string>
+
+    <!-- Music Playlist Backup & Restore -->
+    <string name="music_backup_export">Export</string>
+    <string name="music_backup_import">Import</string>
+    <string name="music_backup_export_playlist">Export Playlist</string>
+    <string name="music_backup_export_all">Export All Playlists</string>
+    <string name="music_backup_export_empty">No playlists or liked songs to export</string>
+    <string name="music_backup_export_success">Playlists exported successfully</string>
+    <string name="music_backup_export_playlist_success">Exported \"%1$s\" (%2$d tracks)</string>
+    <string name="music_backup_export_failed">Failed to export playlists: %1$s</string>
+    <string name="music_backup_invalid_format">Invalid playlist backup file format.</string>
+    <string name="music_backup_empty_file">No playlists or liked songs found in this backup file.</string>
+    <string name="music_backup_import_dialog_title">Import Music Playlists</string>
+    <string name="music_backup_import_dialog_summary">Found %1$d playlist(s) (%2$d tracks) and %3$d liked song(s).</string>
+    <string name="music_backup_import_dialog_hint">Merge keeps your existing playlists and adds new tracks without duplicates. Local file links are automatically re-linked or switched to streaming.</string>
+    <string name="music_backup_import_merge">Merge</string>
+    <string name="music_backup_import_replace">Replace</string>
+    <string name="music_backup_import_success">Imported %1$d playlist(s), %2$d track(s), %3$d liked song(s)</string>
+    <string name="music_backup_import_success_relinked">Imported %1$d playlist(s), %2$d track(s), %3$d liked (%4$d local re-linked)</string>
+    <string name="music_backup_import_no_changes">All playlists and tracks in this backup already exist</string>
+    <string name="music_backup_import_failed">Failed to import playlists: %1$s</string>
 </resources>

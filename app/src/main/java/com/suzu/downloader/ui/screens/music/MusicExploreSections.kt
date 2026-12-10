@@ -87,6 +87,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
@@ -970,6 +971,7 @@ internal fun SavedCollectionDetailSection(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onRename: (() -> Unit)?,
+    onExport: (() -> Unit)? = null,
     onPlayAll: () -> Unit,
     onEnqueueAll: () -> Unit,
     onStartRadio: () -> Unit,
@@ -1037,6 +1039,15 @@ internal fun SavedCollectionDetailSection(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        if (onExport != null && items.isNotEmpty()) {
+                            IconButton(onClick = onExport, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.UploadFile,
+                                    contentDescription = stringResource(R.string.music_backup_export_playlist),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                         if (onRename != null) {
                             IconButton(onClick = onRename, modifier = Modifier.size(34.dp)) {

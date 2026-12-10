@@ -126,7 +126,7 @@ object MusicRadioRepository {
         }
     }
 
-    private fun parseAudioQueueItems(itemsArr: JSONArray?): List<AudioQueueItem> {
+    internal fun parseAudioQueueItems(itemsArr: JSONArray?): List<AudioQueueItem> {
         if (itemsArr == null) return emptyList()
         val items = mutableListOf<AudioQueueItem>()
         for (j in 0 until itemsArr.length()) {
@@ -164,7 +164,7 @@ object MusicRadioRepository {
         return items
     }
 
-    private fun serializeAudioQueueItems(items: List<AudioQueueItem>): JSONArray {
+    internal fun serializeAudioQueueItems(items: List<AudioQueueItem>): JSONArray {
         return JSONArray().apply {
             items.forEach { item ->
                 put(
@@ -322,7 +322,7 @@ object MusicRadioRepository {
         return (fromSeeds + fromLikedSongs).toSet()
     }
 
-    private fun isSameTrack(a: AudioQueueItem, sourceUrl: String, artist: String, title: String): Boolean {
+    internal fun isSameTrack(a: AudioQueueItem, sourceUrl: String, artist: String, title: String): Boolean {
         if (sourceUrl.isNotBlank() && a.sourceUrl.equals(sourceUrl, ignoreCase = true)) return true
         val vidA = YouTubeScraper.extractVideoId(a.sourceUrl)
         val vidB = YouTubeScraper.extractVideoId(sourceUrl)
@@ -504,5 +504,172 @@ object MusicRadioRepository {
     @Synchronized
     fun persistChanges() {
         saveToDisk()
+    }
+
+    data class ImportStats(
+        val playlistsImported: Int,
+        val tracksAdded: Int,
+        val likedSongsAdded: Int,
+    )
+
+    /**
+     * Mengimpor koleksi playlist / lagu disukai / preferensi radio ke penyimpanan lokal.
+     *
+     * - [mergeExisting] = `true`: menggabungkan playlist & lagu baru tanpa menghapus yang sudah ada
+     *   (deduplikasi berdasarkan ID / nama playlist dan URL / videoId / artis+judul lagu).
+     * - [mergeExisting] = `false`: mengganti daftar playlist/lagu disukai sesuai isi backup.
+     */
+    @Synchronized
+    fun importMusicData(
+        incomingPlaylists: List<SavedMusicPlaylist>,
+        incomingLikedSongs: List<AudioQueueItem>,
+        incomingLikedSeeds: List<String> = emptyList(),
+        incomingDislikedArtists: Set<String> = emptySet(),
+        incomingRadioMood: RadioMood? = null,
+        mergeExisting: Boolean = true,
+        replaceLikedSongsWhenNotMerging: Boolean = true,
+    ): ImportStats {
+        if (!mergeExisting) {
+            val cleanedPlaylists = incomingPlaylists.map { pl ->
+                pl.copy(
+                    id = pl.id.ifBlank { java.util.UUID.randomUUID().toString() },
+                    items = deduplicateTracks(pl.items),
+                )
+            }
+            if (cleanedPlaylists.isNotEmpty() || !replaceLikedSongsWhenNotMerging) {
+                _savedPlaylists.value = cleanedPlaylists
+            }
+            if (replaceLikedSongsWhenNotMerging) {
+                _likedSongs.value = deduplicateTracks(incomingLikedSongs)
+            }
+            if (incomingLikedSeeds.isNotEmpty()) {
+                _likedSeeds.value = incomingLikedSeeds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(30)
+            }
+            if (incomingDislikedArtists.isNotEmpty()) {
+                _dislikedArtists.value = incomingDislikedArtists.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            }
+            if (incomingRadioMood != null) {
+                _radioMood.value = incomingRadioMood
+            }
+            saveToDisk()
+            return ImportStats(
+                playlistsImported = cleanedPlaylists.size,
+                tracksAdded = cleanedPlaylists.sumOf { it.items.size },
+                likedSongsAdded = if (replaceLikedSongsWhenNotMerging) _likedSongs.value.size else 0,
+            )
+        }
+
+        // Mode Merge: pertahankan semua data lama dan tambahkan playlist / lagu baru tanpa duplikat
+        val mergedPlaylists = _savedPlaylists.value.toMutableList()
+        var playlistsImported = 0
+        var tracksAdded = 0
+
+        for (incoming in incomingPlaylists) {
+            val cleanName = incoming.name.trim()
+            if (cleanName.isBlank()) continue
+            val existingIdx = mergedPlaylists.indexOfFirst { existing ->
+                existing.id == incoming.id || existing.name.equals(cleanName, ignoreCase = true)
+            }
+            if (existingIdx >= 0) {
+                val existing = mergedPlaylists[existingIdx]
+                val mergedItems = existing.items.toMutableList()
+                var addedHere = 0
+                for (track in incoming.items) {
+                    val dupIdx = mergedItems.indexOfFirst {
+                        isSameTrack(it, track.sourceUrl, track.artist, track.title)
+                    }
+                    if (dupIdx < 0) {
+                        mergedItems.add(track.copy(id = track.id.ifBlank { java.util.UUID.randomUUID().toString() }))
+                        addedHere++
+                    } else if (mergedItems[dupIdx].localUri.isNullOrBlank() && !track.localUri.isNullOrBlank()) {
+                        mergedItems[dupIdx] = mergedItems[dupIdx].copy(localUri = track.localUri)
+                    }
+                }
+                mergedPlaylists[existingIdx] = existing.copy(items = mergedItems)
+                if (addedHere > 0) {
+                    playlistsImported++
+                    tracksAdded += addedHere
+                }
+            } else {
+                val uniqueItems = deduplicateTracks(incoming.items)
+                if (uniqueItems.isNotEmpty()) {
+                    mergedPlaylists.add(
+                        SavedMusicPlaylist(
+                            id = incoming.id.ifBlank { java.util.UUID.randomUUID().toString() },
+                            name = cleanName,
+                            createdAt = incoming.createdAt,
+                            items = uniqueItems,
+                        )
+                    )
+                    playlistsImported++
+                    tracksAdded += uniqueItems.size
+                }
+            }
+        }
+
+        val mergedLiked = _likedSongs.value.toMutableList()
+        var likedAdded = 0
+        for (track in incomingLikedSongs) {
+            val dupIdx = mergedLiked.indexOfFirst {
+                isSameTrack(it, track.sourceUrl, track.artist, track.title)
+            }
+            if (dupIdx < 0) {
+                mergedLiked.add(track.copy(id = track.id.ifBlank { java.util.UUID.randomUUID().toString() }))
+                likedAdded++
+            } else if (mergedLiked[dupIdx].localUri.isNullOrBlank() && !track.localUri.isNullOrBlank()) {
+                mergedLiked[dupIdx] = mergedLiked[dupIdx].copy(localUri = track.localUri)
+            }
+        }
+
+        if (incomingLikedSeeds.isNotEmpty()) {
+            val existingSeeds = _likedSeeds.value.toMutableList()
+            for (seed in incomingLikedSeeds) {
+                val clean = seed.trim()
+                if (clean.isNotBlank() && existingSeeds.none { it.equals(clean, ignoreCase = true) }) {
+                    existingSeeds.add(clean)
+                }
+            }
+            _likedSeeds.value = existingSeeds.take(30)
+        }
+
+        if (incomingDislikedArtists.isNotEmpty()) {
+            val existingBlocked = _dislikedArtists.value.toMutableSet()
+            for (artist in incomingDislikedArtists) {
+                val clean = artist.trim()
+                if (clean.isNotBlank() && existingBlocked.none { it.equals(clean, ignoreCase = true) }) {
+                    existingBlocked.add(clean)
+                }
+            }
+            _dislikedArtists.value = existingBlocked
+        }
+
+        _savedPlaylists.value = mergedPlaylists
+        _likedSongs.value = mergedLiked
+        saveToDisk()
+
+        return ImportStats(
+            playlistsImported = playlistsImported,
+            tracksAdded = tracksAdded,
+            likedSongsAdded = likedAdded,
+        )
+    }
+
+    private fun deduplicateTracks(items: List<AudioQueueItem>): List<AudioQueueItem> {
+        val result = mutableListOf<AudioQueueItem>()
+        for (item in items) {
+            if (result.none { isSameTrack(it, item.sourceUrl, item.artist, item.title) }) {
+                result.add(item.copy(id = item.id.ifBlank { java.util.UUID.randomUUID().toString() }))
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    internal fun resetForTesting() {
+        _dislikedArtists.value = emptySet()
+        _likedSeeds.value = emptyList()
+        _savedPlaylists.value = emptyList()
+        _likedSongs.value = emptyList()
+        _radioMood.value = RadioMood.NORMAL
     }
 }
