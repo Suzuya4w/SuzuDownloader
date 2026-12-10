@@ -76,6 +76,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -90,6 +91,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -344,6 +346,23 @@ fun MusicHubScreen(
     var pendingExportLikedOnly by remember { mutableStateOf(false) }
     var pendingM3u8Export by remember { mutableStateOf<Pair<String, List<AudioQueueItem>>?>(null) }
     var pendingImportPayload by remember { mutableStateOf<MusicPlaylistBackupManager.MusicBackupPayload?>(null) }
+    var autoBackupEnabled by remember {
+        mutableStateOf(UserPreferencesRepository.isMusicPlaylistAutoBackupEnabledSync(context))
+    }
+    var lastAutoBackupTs by remember {
+        mutableLongStateOf(UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(context))
+    }
+    var detectedAutoBackupSnapshot by remember {
+        mutableStateOf<MusicPlaylistBackupManager.AutoBackupSnapshot?>(null)
+    }
+    var isAutoBackupBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab, savedPlaylists.size, likedSongs.size) {
+        if (selectedTab == 2) {
+            lastAutoBackupTs = UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(context)
+            detectedAutoBackupSnapshot = MusicPlaylistBackupManager.findLatestAutoBackupSnapshot(context)
+        }
+    }
 
     val exportM3u8Launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
@@ -2562,10 +2581,11 @@ fun MusicHubScreen(
                             },
                         )
                     } else {
+                        val hasAutoRestoreBanner = savedPlaylists.isEmpty() && likedSongs.isEmpty() && detectedAutoBackupSnapshot != null
                         val canReorderPlaylists = savedPlaylists.size > 1
                         val playlistDragState = rememberSectionDragReorderState(
                             listState = savedListState,
-                            sectionStartIndex = 2,
+                            sectionStartIndex = if (hasAutoRestoreBanner) 3 else 2,
                             itemCount = savedPlaylists.size,
                             onMove = { fromIndex, toIndex ->
                                 MusicRadioRepository.moveSavedPlaylist(fromIndex, toIndex, persist = false)
@@ -2581,6 +2601,100 @@ fun MusicHubScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                         ) {
+                            if (hasAutoRestoreBanner) {
+                                val snap = detectedAutoBackupSnapshot!!
+                                item(key = "auto_backup_restore_banner") {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Restore,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_found_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                )
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.music_auto_backup_found_desc,
+                                                        snap.payload.savedPlaylists.size,
+                                                        snap.payload.totalPlaylistTracks,
+                                                        snap.payload.likedSongs.size,
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                                )
+                                            }
+                                            Button(
+                                                enabled = !isAutoBackupBusy,
+                                                onClick = {
+                                                    isAutoBackupBusy = true
+                                                    scope.launch {
+                                                        val res = MusicPlaylistBackupManager.applyImportedPayload(
+                                                            context = context,
+                                                            payload = snap.payload,
+                                                            mergeExisting = true,
+                                                        )
+                                                        isAutoBackupBusy = false
+                                                        if (res.isSuccess) {
+                                                            val summary = res.getOrNull()!!
+                                                            val msg = if (summary.relinkedLocalTracks > 0) {
+                                                                context.getString(
+                                                                    R.string.music_backup_import_success_relinked,
+                                                                    summary.playlistsImported,
+                                                                    summary.tracksAdded,
+                                                                    summary.likedSongsAdded,
+                                                                    summary.relinkedLocalTracks,
+                                                                )
+                                                            } else {
+                                                                context.getString(
+                                                                    R.string.music_backup_import_success,
+                                                                    summary.playlistsImported,
+                                                                    summary.tracksAdded,
+                                                                    summary.likedSongsAdded,
+                                                                )
+                                                            }
+                                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                        } else {
+                                                            val err = res.exceptionOrNull()?.localizedMessage ?: ""
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.music_backup_import_failed, err),
+                                                                Toast.LENGTH_LONG,
+                                                            ).show()
+                                                        }
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_restore_now),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             // Kartu khusus Lagu Disukai (Liked Songs)
                             item(key = "liked_songs_card") {
                                 Surface(
@@ -2923,6 +3037,138 @@ fun MusicHubScreen(
                                         Text(artist, style = MaterialTheme.typography.bodyMedium)
                                         TextButton(onClick = { MusicRadioRepository.unblockArtist(artist) }) {
                                             Text(stringResource(R.string.music_unblock))
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "music_auto_backup_card") {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider()
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Backup,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_desc),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Switch(
+                                                checked = autoBackupEnabled,
+                                                onCheckedChange = { enabled ->
+                                                    autoBackupEnabled = enabled
+                                                    UserPreferencesRepository.saveMusicPlaylistAutoBackupEnabledSync(context, enabled)
+                                                    if (enabled && (savedPlaylists.isNotEmpty() || likedSongs.isNotEmpty())) {
+                                                        MusicPlaylistBackupManager.scheduleAutoBackup(context)
+                                                    }
+                                                },
+                                            )
+                                        }
+
+                                        val effectiveTs = maxOf(lastAutoBackupTs, detectedAutoBackupSnapshot?.exportedAtMs ?: 0L)
+                                        val statusLabel = if (effectiveTs > 0L) {
+                                            val fmt = remember { java.text.SimpleDateFormat("dd MMM, HH:mm", java.util.Locale.getDefault()) }
+                                            stringResource(R.string.music_auto_backup_last, fmt.format(java.util.Date(effectiveTs)))
+                                        } else {
+                                            stringResource(R.string.music_auto_backup_not_yet)
+                                        }
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            FilledTonalButton(
+                                                enabled = !isAutoBackupBusy && (savedPlaylists.isNotEmpty() || likedSongs.isNotEmpty()),
+                                                onClick = {
+                                                    isAutoBackupBusy = true
+                                                    scope.launch {
+                                                        val res = MusicPlaylistBackupManager.writeAutoBackupSnapshotNow(context)
+                                                        isAutoBackupBusy = false
+                                                        if (res.isSuccess) {
+                                                            val snap = res.getOrNull()!!
+                                                            detectedAutoBackupSnapshot = snap
+                                                            lastAutoBackupTs = snap.exportedAtMs
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.music_auto_backup_saved_toast),
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } else {
+                                                            val err = res.exceptionOrNull()?.localizedMessage ?: ""
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.music_backup_export_failed, err),
+                                                                Toast.LENGTH_LONG,
+                                                            ).show()
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            ) {
+                                                Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_now),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+
+                                            OutlinedButton(
+                                                enabled = !isAutoBackupBusy && detectedAutoBackupSnapshot != null,
+                                                onClick = {
+                                                    detectedAutoBackupSnapshot?.let { snap ->
+                                                        pendingImportPayload = snap.payload
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            ) {
+                                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_backup_restore),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                     }
                                 }

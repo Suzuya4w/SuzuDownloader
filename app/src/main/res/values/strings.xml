@@ -1335,4 +1335,15 @@
     <string name="music_backup_copy_text_option">Copy Tracklist (Bulk-Ready)</string>
     <string name="music_backup_copied_toast">Tracklist copied to clipboard</string>
     <string name="music_backup_export_m3u8_success">Exported \"%1$s\" as .m3u8 (%2$d tracks)</string>
+    <string name="music_auto_backup_title">Auto-Backup Playlists</string>
+    <string name="music_auto_backup_desc">Automatically saves a snapshot to Download/SuzuDownloader (and SAF folder if set) whenever playlists change.</string>
+    <string name="music_auto_backup_last">Last snapshot: %1$s</string>
+    <string name="music_auto_backup_not_yet">No snapshot saved yet</string>
+    <string name="music_auto_backup_now">Backup Now</string>
+    <string name="music_auto_backup_restore">Restore Snapshot</string>
+    <string name="music_auto_backup_saved_toast">Auto-backup snapshot updated</string>
+    <string name="music_auto_backup_write_failed">Failed to write auto-backup snapshot</string>
+    <string name="music_auto_backup_found_title">Playlist Backup Found</string>
+    <string name="music_auto_backup_found_desc">%1$d playlist(s) (%2$d tracks) &amp; %3$d liked song(s) ready to restore.</string>
+    <string name="music_auto_backup_restore_now">Restore Now</string>
 </resources>

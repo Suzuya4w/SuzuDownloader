@@ -354,4 +354,49 @@ class MusicPlaylistBackupTest {
         val bulkQueries = com.suzu.downloader.music.SmartRadioEngine.parseBulkInput(copyText)
         assertEquals(listOf("Linkin Park - Numb", "Indie Band - Offline Demo"), bulkQueries)
     }
+
+    @Test
+    fun selectLatestAutoBackupCandidate_picksNewestValidNonEmptySnapshot() {
+        val olderJson = MusicPlaylistBackupManager.buildBackupJson(
+            playlists = listOf(
+                SavedMusicPlaylist(
+                    id = "old",
+                    name = "Older Mix",
+                    items = listOf(AudioQueueItem(title = "Old", artist = "A", sourceUrl = "https://youtu.be/11111111111")),
+                )
+            ),
+            exportedAt = 1700000001000L,
+        ).toString()
+
+        val newerJson = MusicPlaylistBackupManager.buildBackupJson(
+            playlists = listOf(
+                SavedMusicPlaylist(
+                    id = "new",
+                    name = "Newest Mix",
+                    items = listOf(AudioQueueItem(title = "New", artist = "B", sourceUrl = "https://youtu.be/22222222222")),
+                )
+            ),
+            exportedAt = 1700000099000L,
+        ).toString()
+
+        val emptyFutureJson = MusicPlaylistBackupManager.buildBackupJson(
+            playlists = emptyList(),
+            likedSongs = emptyList(),
+            exportedAt = 1800000000000L,
+        ).toString()
+
+        val selected = MusicPlaylistBackupManager.selectLatestAutoBackupCandidate(
+            listOf(
+                "corrupt.json" to "{not valid json",
+                "Download/old.json" to olderJson,
+                "SAF/newest.json" to newerJson,
+                "Download/empty.json" to emptyFutureJson,
+            )
+        )
+
+        assertTrue(selected != null)
+        assertEquals("SAF/newest.json", selected!!.locationLabel)
+        assertEquals(1700000099000L, selected.exportedAtMs)
+        assertEquals("Newest Mix", selected.payload.savedPlaylists.first().name)
+    }
 }

@@ -2,6 +2,7 @@ package com.suzu.downloader.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicArtistLink
 import com.suzu.downloader.data.model.RadioMood
@@ -236,6 +237,10 @@ object MusicRadioRepository {
             if (tmpFile.exists()) {
                 if (file.exists()) file.delete()
                 tmpFile.renameTo(file)
+            }
+            val ctx = appContext
+            if (ctx != null && (_savedPlaylists.value.isNotEmpty() || _likedSongs.value.isNotEmpty())) {
+                MusicPlaylistBackupManager.scheduleAutoBackup(ctx)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Gagal menyimpan data Smart Radio: ${e.message}")

@@ -1,19 +1,32 @@
 package com.suzu.downloader.data.backup
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.RadioMood
 import com.suzu.downloader.data.model.SavedMusicPlaylist
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.ui.util.AppStrings
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +53,21 @@ object MusicPlaylistBackupManager {
 
     const val BACKUP_FORMAT_ID = "suzu_music_playlists_backup"
     const val BACKUP_VERSION = 1
+    const val AUTO_BACKUP_FILE_NAME = "suzu_music_playlists_auto.json"
+    private const val AUTO_BACKUP_RELATIVE_SUBDIR = "Download/SuzuDownloader"
+    private const val TAG = "MusicPlaylistBackup"
+
+    private val autoBackupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var pendingAutoBackupJob: Job? = null
+    @Volatile
+    private var ownedAutoBackupMediaUri: Uri? = null
+
+    data class AutoBackupSnapshot(
+        val payload: MusicBackupPayload,
+        val exportedAtMs: Long,
+        val locationLabel: String,
+    )
 
     data class MusicBackupPayload(
         val savedPlaylists: List<SavedMusicPlaylist> = emptyList(),
@@ -669,5 +697,388 @@ object MusicPlaylistBackupManager {
         } ?: throw Exception(
             AppStrings.get(R.string.err_backup_open_output, "Failed to open OutputStream for %s", destinationUri.toString())
         )
+    }
+
+    /**
+     * Memilih snapshot auto-backup terbaru & valid dari daftar pasangan `(locationLabel, rawJson)`.
+     * Mengabaikan file korup atau backup kosong.
+     */
+    internal fun selectLatestAutoBackupCandidate(
+        candidates: List<Pair<String, String>>,
+    ): AutoBackupSnapshot? {
+        var best: AutoBackupSnapshot? = null
+        for ((location, raw) in candidates) {
+            val trimmed = raw.removePrefix("\uFEFF").trim()
+            if (!trimmed.startsWith("{")) continue
+            try {
+                val root = JSONObject(trimmed)
+                val payload = parseBackupJson(trimmed)
+                if (payload.savedPlaylists.isEmpty() && payload.likedSongs.isEmpty()) continue
+                val exportedAt = root.optLong("exportedAt", 0L)
+                if (best == null || exportedAt >= best.exportedAtMs) {
+                    best = AutoBackupSnapshot(
+                        payload = payload,
+                        exportedAtMs = exportedAt,
+                        locationLabel = location,
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return best
+    }
+
+    /**
+     * Menjadwalkan pembaruan snapshot auto-backup dengan debounce 800ms di background
+     * agar drag-reorder atau perubahan beruntun hanya menulis 1 kali ke penyimpanan publik.
+     */
+    fun scheduleAutoBackup(context: Context) {
+        val appContext = context.applicationContext ?: return
+        if (!UserPreferencesRepository.isMusicPlaylistAutoBackupEnabledSync(appContext)) return
+        pendingAutoBackupJob?.cancel()
+        pendingAutoBackupJob = autoBackupScope.launch {
+            delay(800L)
+            writeAutoBackupSnapshotNow(appContext)
+        }
+    }
+
+    /**
+     * Menulis snapshot auto-backup playlist & lagu disukai ke penyimpanan publik
+     * (`Download/SuzuDownloader/suzu_music_playlists_auto.json`) dan folder SAF kustom jika aktif.
+     * Tidak pernah menimpa snapshot jika koleksi musik kosong.
+     */
+    suspend fun writeAutoBackupSnapshotNow(context: Context): Result<AutoBackupSnapshot> = withContext(Dispatchers.IO) {
+        try {
+            val appContext = context.applicationContext
+            MusicRadioRepository.init(appContext)
+            val playlists = MusicRadioRepository.savedPlaylists.value
+            val liked = MusicRadioRepository.likedSongs.value
+            if (playlists.isEmpty() && liked.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        AppStrings.get(R.string.music_backup_export_empty, "No playlists or liked songs to export")
+                    )
+                )
+            }
+
+            val exportedAt = System.currentTimeMillis()
+            val jsonObj = buildBackupJson(
+                playlists = playlists,
+                likedSongs = liked,
+                likedSeeds = MusicRadioRepository.likedSeeds.value,
+                dislikedArtists = MusicRadioRepository.dislikedArtists.value,
+                radioMood = MusicRadioRepository.radioMood.value,
+                isSinglePlaylistExport = false,
+                includesLikedSongs = true,
+                exportedAt = exportedAt,
+            )
+            val jsonText = jsonObj.toString(2)
+
+            var writtenLocation: String? = null
+
+            // 1. Jika folder kustom SAF aktif, tulis juga snapshot ke sana
+            val customSafTree = UserPreferencesRepository.getCustomDownloadFolderUriSync(appContext)
+            if (!customSafTree.isNullOrBlank()) {
+                if (writeAutoBackupToSaf(appContext, customSafTree, jsonText)) {
+                    writtenLocation = "SAF/$AUTO_BACKUP_FILE_NAME"
+                }
+            }
+
+            // 2. Tulis ke penyimpanan publik Download/SuzuDownloader (aman Scoped Storage Android 10+)
+            val publicWritten = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                writeAutoBackupToMediaStoreDownloads(appContext, jsonText)
+            } else {
+                writeAutoBackupToLegacyPublic(jsonText)
+            }
+            if (publicWritten && writtenLocation == null) {
+                writtenLocation = "$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME"
+            }
+
+            val finalLocation = writtenLocation
+                ?: return@withContext Result.failure(
+                    Exception(AppStrings.get(R.string.music_auto_backup_write_failed, "Failed to write auto-backup snapshot"))
+                )
+
+            UserPreferencesRepository.saveMusicPlaylistAutoBackupTsSync(appContext, exportedAt)
+            val payload = parsePayloadFromJsonObject(jsonObj)
+            Result.success(AutoBackupSnapshot(payload = payload, exportedAtMs = exportedAt, locationLabel = finalLocation))
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal menulis auto-backup playlist: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Memindai penyimpanan publik (`Download/SuzuDownloader`) dan folder SAF kustom untuk menemukan
+     * snapshot auto-backup playlist musik terbaru yang masih tersimpan (aman pasca uninstall-reinstall).
+     */
+    suspend fun findLatestAutoBackupSnapshot(context: Context): AutoBackupSnapshot? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val candidates = mutableListOf<Pair<String, String>>()
+
+        // 1. Folder SAF kustom pengguna (jika dikonfigurasi)
+        val customSafTree = UserPreferencesRepository.getCustomDownloadFolderUriSync(appContext)
+        if (!customSafTree.isNullOrBlank()) {
+            readAutoBackupFromSaf(appContext, customSafTree)?.let { raw ->
+                candidates.add("SAF/$AUTO_BACKUP_FILE_NAME" to raw)
+            }
+        }
+
+        // 2. MediaStore.Downloads (Android 10+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            readAutoBackupsFromMediaStoreDownloads(appContext).forEach { raw ->
+                candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME" to raw)
+            }
+        }
+
+        // 3. Legacy public Downloads (Android 8–9 atau akses file langsung)
+        readAutoBackupFromLegacyPublic()?.let { raw ->
+            candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME" to raw)
+        }
+
+        selectLatestAutoBackupCandidate(candidates)
+    }
+
+    private fun writeAutoBackupToSaf(context: Context, treeUriString: String, jsonText: String): Boolean {
+        return try {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+
+            var existingFileUri: Uri? = null
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idCol != -1 && nameCol != -1) {
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameCol).equals(AUTO_BACKUP_FILE_NAME, ignoreCase = true)) {
+                            existingFileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
+                            break
+                        }
+                    }
+                }
+            }
+
+            val targetUri = existingFileUri ?: run {
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                DocumentsContract.createDocument(resolver, parentDocUri, "application/json", AUTO_BACKUP_FILE_NAME)
+            } ?: return false
+
+            resolver.openOutputStream(targetUri, "wt")?.use { out ->
+                OutputStreamWriter(out, Charsets.UTF_8).use { writer ->
+                    writer.write(jsonText)
+                    writer.flush()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal menulis auto-backup playlist ke SAF: ${e.message}")
+            false
+        }
+    }
+
+    private fun readAutoBackupFromSaf(context: Context, treeUriString: String): String? {
+        return try {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+
+            var targetUri: Uri? = null
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idCol != -1 && nameCol != -1) {
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameCol).equals(AUTO_BACKUP_FILE_NAME, ignoreCase = true)) {
+                            targetUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
+                            break
+                        }
+                    }
+                }
+            }
+
+            targetUri?.let { uri ->
+                resolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeAutoBackupToMediaStoreDownloads(context: Context, jsonText: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+            var targetUri = ownedAutoBackupMediaUri
+            if (targetUri == null) {
+                val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+                val args = arrayOf("%$AUTO_BACKUP_RELATIVE_SUBDIR%", "suzu_music_playlists_auto%.json")
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    selection,
+                    args,
+                    "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                        if (idCol != -1) {
+                            targetUri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                        }
+                    }
+                }
+            }
+
+            if (targetUri != null) {
+                try {
+                    resolver.openOutputStream(targetUri!!, "wt")?.use { out ->
+                        OutputStreamWriter(out, Charsets.UTF_8).use { writer ->
+                            writer.write(jsonText)
+                            writer.flush()
+                        }
+                    }
+                    ownedAutoBackupMediaUri = targetUri
+                    return true
+                } catch (_: Exception) {
+                    // File lama dimiliki UID instalasi sebelumnya -> buat entri baru milik app sekarang
+                    ownedAutoBackupMediaUri = null
+                }
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, AUTO_BACKUP_FILE_NAME)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, AUTO_BACKUP_RELATIVE_SUBDIR)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val insertedUri = resolver.insert(collection, values) ?: return false
+            try {
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    OutputStreamWriter(out, Charsets.UTF_8).use { writer ->
+                        writer.write(jsonText)
+                        writer.flush()
+                    }
+                }
+                resolver.update(
+                    insertedUri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null,
+                    null,
+                )
+                ownedAutoBackupMediaUri = insertedUri
+                true
+            } catch (_: Exception) {
+                try {
+                    resolver.delete(insertedUri, null, null)
+                } catch (_: Exception) {
+                }
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal menulis auto-backup playlist ke MediaStore.Downloads: ${e.message}")
+            false
+        }
+    }
+
+    private fun readAutoBackupsFromMediaStoreDownloads(context: Context): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val results = mutableListOf<String>()
+        try {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%$AUTO_BACKUP_RELATIVE_SUBDIR%", "suzu_music_playlists_auto%.json")
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                selection,
+                args,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                while (cursor.moveToNext()) {
+                    if (idCol == -1) continue
+                    val uri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                    try {
+                        resolver.openInputStream(uri)?.use { input ->
+                            val text = input.bufferedReader(Charsets.UTF_8).readText()
+                            if (text.isNotBlank()) {
+                                results.add(text)
+                                if (ownedAutoBackupMediaUri == null) {
+                                    ownedAutoBackupMediaUri = uri
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return results
+    }
+
+    @Suppress("DEPRECATION")
+    private fun writeAutoBackupToLegacyPublic(jsonText: String): Boolean {
+        return try {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "SuzuDownloader",
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, AUTO_BACKUP_FILE_NAME)
+            val tmp = File(dir, "$AUTO_BACKUP_FILE_NAME.tmp")
+            tmp.writeText(jsonText, Charsets.UTF_8)
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readAutoBackupFromLegacyPublic(): String? {
+        return try {
+            val file = File(
+                File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "SuzuDownloader",
+                ),
+                AUTO_BACKUP_FILE_NAME,
+            )
+            if (file.exists() && file.canRead() && file.length() > 0L) {
+                file.readText(Charsets.UTF_8)
+            } else null
+        } catch (_: Exception) {
+            null
+        }
     }
 }

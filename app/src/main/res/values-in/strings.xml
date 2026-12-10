@@ -1333,4 +1333,15 @@
     <string name="music_backup_copy_text_option">Salin Daftar Lagu (Siap Impor)</string>
     <string name="music_backup_copied_toast">Daftar lagu disalin ke papan klip</string>
     <string name="music_backup_export_m3u8_success">\"%1$s\" berhasil diekspor ke .m3u8 (%2$d lagu)</string>
+    <string name="music_auto_backup_title">Auto-Cadangan Playlist</string>
+    <string name="music_auto_backup_desc">Otomatis menyimpan snapshot ke Download/SuzuDownloader (dan folder SAF jika aktif) setiap playlist berubah.</string>
+    <string name="music_auto_backup_last">Snapshot terakhir: %1$s</string>
+    <string name="music_auto_backup_not_yet">Belum ada snapshot tersimpan</string>
+    <string name="music_auto_backup_now">Cadangkan</string>
+    <string name="music_auto_backup_restore">Pulihkan Snapshot</string>
+    <string name="music_auto_backup_saved_toast">Snapshot auto-cadangan diperbarui</string>
+    <string name="music_auto_backup_write_failed">Gagal menyimpan snapshot auto-cadangan</string>
+    <string name="music_auto_backup_found_title">Cadangan Playlist Ditemukan</string>
+    <string name="music_auto_backup_found_desc">%1$d playlist (%2$d lagu) &amp; %3$d lagu disukai siap dipulihkan.</string>
+    <string name="music_auto_backup_restore_now">Pulihkan Sekarang</string>
 </resources>
