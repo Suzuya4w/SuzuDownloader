@@ -1327,4 +1327,10 @@
     <string name="music_backup_import_success_relinked">Diimpor %1$d playlist, %2$d lagu, %3$d disukai (%4$d file lokal terhubung ulang)</string>
     <string name="music_backup_import_no_changes">Semua playlist dan lagu di cadangan ini sudah ada</string>
     <string name="music_backup_import_failed">Gagal mengimpor playlist: %1$s</string>
+    <string name="music_backup_export_json_option">Ekspor JSON (Cadangan Lengkap)</string>
+    <string name="music_backup_export_m3u8_option">Ekspor .m3u8 (VLC / Pemutar Lain)</string>
+    <string name="music_backup_share_text_option">Bagikan Daftar Lagu (Teks)</string>
+    <string name="music_backup_copy_text_option">Salin Daftar Lagu (Siap Impor)</string>
+    <string name="music_backup_copied_toast">Daftar lagu disalin ke papan klip</string>
+    <string name="music_backup_export_m3u8_success">\"%1$s\" berhasil diekspor ke .m3u8 (%2$d lagu)</string>
 </resources>

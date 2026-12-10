@@ -2,6 +2,7 @@ package com.suzu.downloader.data.backup
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
@@ -63,7 +64,11 @@ object MusicPlaylistBackupManager {
         val relinkedLocalTracks: Int,
     )
 
-    fun buildSuggestedFileName(singlePlaylistName: String? = null, isLikedOnly: Boolean = false): String {
+    fun buildSuggestedFileName(
+        singlePlaylistName: String? = null,
+        isLikedOnly: Boolean = false,
+        extension: String = "json",
+    ): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         val prefix = when {
             !singlePlaylistName.isNullOrBlank() -> {
@@ -78,7 +83,160 @@ object MusicPlaylistBackupManager {
             isLikedOnly -> "suzu_liked_songs"
             else -> "suzu_music_playlists"
         }
-        return "${prefix}_${stamp}.json"
+        return "${prefix}_${stamp}.${extension.trimStart('.')}"
+    }
+
+    /**
+     * Menghasilkan teks standar Extended M3U (`.m3u8`) yang kompatibel dengan
+     * VLC, Poweramp, Symfonium, serta fitur impor Suzu.
+     */
+    fun buildM3u8Content(
+        playlistName: String,
+        items: List<AudioQueueItem>,
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("#EXTM3U")
+        val cleanHeaderName = playlistName.replace(Regex("[\\r\\n]+"), " ").trim()
+        if (cleanHeaderName.isNotBlank()) {
+            sb.appendLine("#PLAYLIST:$cleanHeaderName")
+        }
+        for (item in items) {
+            val target = item.sourceUrl.trim().ifBlank { item.localUri?.trim().orEmpty() }
+            if (target.isBlank()) continue
+            val duration = item.durationSec?.takeIf { it > 0 } ?: -1
+            val label = formatTrackLineLabel(item).replace(Regex("[\\r\\n]+"), " ")
+            sb.appendLine("#EXTINF:$duration,$label")
+            sb.appendLine(target)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Mengurai isi berkas `.m3u` / `.m3u8` menjadi [MusicBackupPayload] (1 playlist).
+     */
+    internal fun parseM3u8Content(
+        rawText: String,
+        fallbackPlaylistName: String = "Imported Playlist",
+    ): MusicBackupPayload {
+        val lines = rawText.removePrefix("\uFEFF").lines()
+        var playlistName = fallbackPlaylistName.trim().ifBlank { "Imported Playlist" }
+        var pendingDuration: Int? = null
+        var pendingTitle: String? = null
+        val parsedItems = mutableListOf<AudioQueueItem>()
+
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.isBlank()) continue
+
+            if (line.startsWith("#PLAYLIST:", ignoreCase = true)) {
+                val extracted = line.substringAfter(':').trim()
+                if (extracted.isNotBlank()) playlistName = extracted
+                continue
+            }
+
+            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                val body = line.substringAfter(':')
+                val commaIdx = body.indexOf(',')
+                if (commaIdx >= 0) {
+                    val durPart = body.substring(0, commaIdx).trim().substringBefore(' ')
+                    pendingDuration = durPart.toIntOrNull()?.takeIf { it > 0 }
+                    pendingTitle = body.substring(commaIdx + 1).trim().takeIf { it.isNotBlank() }
+                } else {
+                    pendingDuration = body.trim().toIntOrNull()?.takeIf { it > 0 }
+                    pendingTitle = null
+                }
+                continue
+            }
+
+            if (line.startsWith("#")) continue
+
+            val rawLabel = pendingTitle ?: deriveTitleFromLocation(line)
+            val seed = SmartRadioEngine.parseSeedText(rawLabel)
+            val cleanArtist = seed.artist.trim()
+            val cleanTitle = seed.title.trim().ifBlank { rawLabel }
+            val isLocalScheme = line.startsWith("content://", ignoreCase = true) ||
+                line.startsWith("file://", ignoreCase = true)
+
+            parsedItems.add(
+                AudioQueueItem(
+                    title = cleanTitle,
+                    artist = cleanArtist,
+                    sourceUrl = line,
+                    localUri = if (isLocalScheme) line else null,
+                    durationSec = pendingDuration,
+                )
+            )
+            pendingDuration = null
+            pendingTitle = null
+        }
+
+        if (parsedItems.isEmpty()) {
+            return MusicBackupPayload(isSinglePlaylistExport = true, includesLikedSongs = false)
+        }
+
+        return MusicBackupPayload(
+            savedPlaylists = listOf(
+                SavedMusicPlaylist(
+                    name = playlistName,
+                    items = parsedItems,
+                )
+            ),
+            isSinglePlaylistExport = true,
+            includesLikedSongs = false,
+        )
+    }
+
+    /**
+     * Format teks rapi untuk dibagikan via Android Share Sheet (WhatsApp, Telegram, Catatan).
+     */
+    fun buildShareText(
+        playlistName: String,
+        items: List<AudioQueueItem>,
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("🎵 $playlistName (${items.size})")
+        sb.appendLine()
+        items.forEachIndexed { idx, item ->
+            val label = formatTrackLineLabel(item)
+            sb.appendLine("${idx + 1}. $label")
+            val url = item.sourceUrl.trim()
+            if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+                sb.appendLine("   $url")
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    /**
+     * Format teks ringkas 1 baris per lagu (`1. Artis - Judul`), langsung kompatibel dengan
+     * fitur Bulk Import Smart Radio dan mudah dibaca di catatan/chat.
+     */
+    fun buildCopyTracklistText(items: List<AudioQueueItem>): String {
+        return items.mapIndexed { idx, item ->
+            "${idx + 1}. ${formatTrackLineLabel(item)}"
+        }.joinToString("\n")
+    }
+
+    private fun formatTrackLineLabel(item: AudioQueueItem): String {
+        val artist = item.artist.trim()
+        val title = item.title.trim()
+        return when {
+            artist.isBlank() -> title
+            title.isBlank() -> artist
+            title.startsWith(artist, ignoreCase = true) -> title
+            else -> "$artist - $title"
+        }
+    }
+
+    private fun deriveTitleFromLocation(location: String): String {
+        val withoutQuery = location.substringBefore('?').substringBefore('#')
+        val lastSeg = withoutQuery.substringAfterLast('/').substringAfterLast('\\')
+        val decoded = try {
+            Uri.decode(lastSeg)
+        } catch (_: Exception) {
+            lastSeg
+        }
+        return decoded.substringBeforeLast('.').ifBlank { location }
     }
 
     internal fun buildBackupJson(
@@ -395,6 +553,21 @@ object MusicPlaylistBackupManager {
         }
     }
 
+    suspend fun exportPlaylistToM3u8(
+        context: Context,
+        destinationUri: Uri,
+        playlistName: String,
+        items: List<AudioQueueItem>,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val content = buildM3u8Content(playlistName, items)
+            writeJsonToUri(context, destinationUri, content)
+            Result.success(items.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun readAndParseBackupUri(
         context: Context,
         sourceUri: Uri,
@@ -405,7 +578,18 @@ object MusicPlaylistBackupManager {
             } ?: return@withContext Result.failure(
                 Exception(AppStrings.get(R.string.err_backup_open_input, "Failed to open InputStream from %s", sourceUri.toString()))
             )
-            val payload = parseBackupJson(raw)
+            val trimmed = raw.removePrefix("\uFEFF").trim()
+            val payload = if (trimmed.startsWith("{")) {
+                parseBackupJson(trimmed)
+            } else {
+                val fileName = resolveDisplayName(context, sourceUri)
+                val fallbackName = fileName
+                    ?.substringBeforeLast('.')
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Imported Playlist"
+                parseM3u8Content(trimmed, fallbackPlaylistName = fallbackName)
+            }
             if (payload.isEmpty) {
                 return@withContext Result.failure(
                     IllegalArgumentException(
@@ -417,6 +601,19 @@ object MusicPlaylistBackupManager {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String? {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: uri.lastPathSegment?.substringAfterLast('/')
     }
 
     suspend fun applyImportedPayload(

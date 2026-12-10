@@ -72,6 +72,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
@@ -86,6 +87,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Favorite
@@ -971,7 +973,10 @@ internal fun SavedCollectionDetailSection(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onRename: (() -> Unit)?,
-    onExport: (() -> Unit)? = null,
+    onExportJson: (() -> Unit)? = null,
+    onExportM3u8: (() -> Unit)? = null,
+    onShareText: (() -> Unit)? = null,
+    onCopyText: (() -> Unit)? = null,
     onPlayAll: () -> Unit,
     onEnqueueAll: () -> Unit,
     onStartRadio: () -> Unit,
@@ -1040,13 +1045,70 @@ internal fun SavedCollectionDetailSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (onExport != null && items.isNotEmpty()) {
-                            IconButton(onClick = onExport, modifier = Modifier.size(34.dp)) {
-                                Icon(
-                                    imageVector = Icons.Default.UploadFile,
-                                    contentDescription = stringResource(R.string.music_backup_export_playlist),
-                                    modifier = Modifier.size(18.dp),
-                                )
+                        val hasExportOptions = onExportJson != null || onExportM3u8 != null || onShareText != null || onCopyText != null
+                        if (hasExportOptions && items.isNotEmpty()) {
+                            var showExportMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { showExportMenu = true }, modifier = Modifier.size(34.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Default.UploadFile,
+                                        contentDescription = stringResource(R.string.music_backup_export_playlist),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showExportMenu,
+                                    onDismissRequest = { showExportMenu = false },
+                                ) {
+                                    if (onExportJson != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.music_backup_export_json_option)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showExportMenu = false
+                                                onExportJson()
+                                            },
+                                        )
+                                    }
+                                    if (onExportM3u8 != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.music_backup_export_m3u8_option)) },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showExportMenu = false
+                                                onExportM3u8()
+                                            },
+                                        )
+                                    }
+                                    if (onShareText != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.music_backup_share_text_option)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showExportMenu = false
+                                                onShareText()
+                                            },
+                                        )
+                                    }
+                                    if (onCopyText != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.music_backup_copy_text_option)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showExportMenu = false
+                                                onCopyText()
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (onRename != null) {

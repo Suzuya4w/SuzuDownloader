@@ -1329,4 +1329,10 @@
     <string name="music_backup_import_success_relinked">Imported %1$d playlist(s), %2$d track(s), %3$d liked (%4$d local re-linked)</string>
     <string name="music_backup_import_no_changes">All playlists and tracks in this backup already exist</string>
     <string name="music_backup_import_failed">Failed to import playlists: %1$s</string>
+    <string name="music_backup_export_json_option">Export JSON (Full Backup)</string>
+    <string name="music_backup_export_m3u8_option">Export .m3u8 (VLC / Other Players)</string>
+    <string name="music_backup_share_text_option">Share Tracklist (Text)</string>
+    <string name="music_backup_copy_text_option">Copy Tracklist (Bulk-Ready)</string>
+    <string name="music_backup_copied_toast">Tracklist copied to clipboard</string>
+    <string name="music_backup_export_m3u8_success">Exported \"%1$s\" as .m3u8 (%2$d tracks)</string>
 </resources>

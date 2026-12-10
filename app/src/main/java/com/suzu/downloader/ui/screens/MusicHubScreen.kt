@@ -342,7 +342,30 @@ fun MusicHubScreen(
     var pendingBulkQueueReplace by remember { mutableStateOf<PendingBulkQueueReplace?>(null) }
     var pendingExportPlaylist by remember { mutableStateOf<SavedMusicPlaylist?>(null) }
     var pendingExportLikedOnly by remember { mutableStateOf(false) }
+    var pendingM3u8Export by remember { mutableStateOf<Pair<String, List<AudioQueueItem>>?>(null) }
     var pendingImportPayload by remember { mutableStateOf<MusicPlaylistBackupManager.MusicBackupPayload?>(null) }
+
+    val exportM3u8Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
+    ) { uri ->
+        val exportTarget = pendingM3u8Export
+        pendingM3u8Export = null
+        if (uri == null || exportTarget == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val (plName, tracks) = exportTarget
+            val result = MusicPlaylistBackupManager.exportPlaylistToM3u8(context, uri, plName, tracks)
+            if (result.isSuccess) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.music_backup_export_m3u8_success, plName, tracks.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                val err = result.exceptionOrNull()?.localizedMessage ?: ""
+                Toast.makeText(context, context.getString(R.string.music_backup_export_failed, err), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val exportMusicBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -2389,7 +2412,7 @@ fun MusicHubScreen(
                                     renamePlaylistText = pl.name
                                 }
                             },
-                            onExport = {
+                            onExportJson = {
                                 if (isLikedView) {
                                     pendingExportPlaylist = null
                                     pendingExportLikedOnly = true
@@ -2402,6 +2425,43 @@ fun MusicHubScreen(
                                     exportMusicBackupLauncher.launch(
                                         MusicPlaylistBackupManager.buildSuggestedFileName(singlePlaylistName = openedCustomPlaylist.name)
                                     )
+                                }
+                            },
+                            onExportM3u8 = {
+                                if (detailItems.isNotEmpty()) {
+                                    pendingM3u8Export = detailTitle to detailItems
+                                    exportM3u8Launcher.launch(
+                                        MusicPlaylistBackupManager.buildSuggestedFileName(
+                                            singlePlaylistName = if (isLikedView) null else openedCustomPlaylist?.name,
+                                            isLikedOnly = isLikedView,
+                                            extension = "m3u8",
+                                        )
+                                    )
+                                }
+                            },
+                            onShareText = {
+                                if (detailItems.isNotEmpty()) {
+                                    val shareBody = MusicPlaylistBackupManager.buildShareText(detailTitle, detailItems)
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, detailTitle)
+                                        putExtra(Intent.EXTRA_TEXT, shareBody)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(intent, context.getString(R.string.music_backup_share_text_option))
+                                    )
+                                }
+                            },
+                            onCopyText = {
+                                if (detailItems.isNotEmpty()) {
+                                    val copied = MusicPlaylistBackupManager.buildCopyTracklistText(detailItems)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText(detailTitle, copied))
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.music_backup_copied_toast),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             },
                             onPlayAll = {
@@ -2603,7 +2663,15 @@ fun MusicHubScreen(
                                     )
                                     FilledTonalButton(
                                         onClick = {
-                                            importMusicBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                            importMusicBackupLauncher.launch(
+                                                arrayOf(
+                                                    "application/json",
+                                                    "audio/x-mpegurl",
+                                                    "application/vnd.apple.mpegurl",
+                                                    "text/plain",
+                                                    "*/*",
+                                                )
+                                            )
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         shape = RoundedCornerShape(10.dp),

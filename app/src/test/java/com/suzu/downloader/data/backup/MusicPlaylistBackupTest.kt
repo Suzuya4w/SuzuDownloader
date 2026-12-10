@@ -285,4 +285,73 @@ class MusicPlaylistBackupTest {
         // Liked songs preserved when backup didn't include likedSongs
         assertEquals(1, MusicRadioRepository.likedSongs.value.size)
     }
+
+    @Test
+    fun m3u8ExportAndImport_roundTripsPlaylistMetadataAndDurations() {
+        val tracks = listOf(
+            AudioQueueItem(
+                id = "m1",
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                sourceUrl = "https://music.youtube.com/watch?v=4NRXx6U8ABQ",
+                durationSec = 200,
+            ),
+            AudioQueueItem(
+                id = "m2",
+                title = "Local Beat",
+                artist = "DJ Local",
+                sourceUrl = "content://media/external/audio/media/555",
+                localUri = "content://media/external/audio/media/555",
+                durationSec = null,
+            ),
+        )
+
+        val m3u8 = MusicPlaylistBackupManager.buildM3u8Content("Night Cruiser", tracks)
+        assertTrue(m3u8.startsWith("#EXTM3U"))
+        assertTrue(m3u8.contains("#PLAYLIST:Night Cruiser"))
+        assertTrue(m3u8.contains("#EXTINF:200,The Weeknd - Blinding Lights"))
+        assertTrue(m3u8.contains("#EXTINF:-1,DJ Local - Local Beat"))
+
+        val parsed = MusicPlaylistBackupManager.parseM3u8Content(m3u8, fallbackPlaylistName = "Fallback")
+        assertEquals(1, parsed.savedPlaylists.size)
+        val pl = parsed.savedPlaylists[0]
+        assertEquals("Night Cruiser", pl.name)
+        assertEquals(2, pl.items.size)
+        assertEquals("The Weeknd", pl.items[0].artist)
+        assertEquals("Blinding Lights", pl.items[0].title)
+        assertEquals(200, pl.items[0].durationSec)
+        assertEquals("https://music.youtube.com/watch?v=4NRXx6U8ABQ", pl.items[0].sourceUrl)
+        assertNull(pl.items[0].localUri)
+        assertEquals("content://media/external/audio/media/555", pl.items[1].localUri)
+    }
+
+    @Test
+    fun shareAndCopyTracklistText_formatsCleanlyAndWorksWithBulkImport() {
+        val tracks = listOf(
+            AudioQueueItem(
+                id = "s1",
+                title = "Numb",
+                artist = "Linkin Park",
+                sourceUrl = "https://music.youtube.com/watch?v=kXYiU_JCYtU",
+            ),
+            AudioQueueItem(
+                id = "s2",
+                title = "Offline Demo",
+                artist = "Indie Band",
+                sourceUrl = "content://media/external/audio/media/77",
+            ),
+        )
+
+        val shareText = MusicPlaylistBackupManager.buildShareText("Road Trip", tracks)
+        assertTrue(shareText.contains("Road Trip (2)"))
+        assertTrue(shareText.contains("1. Linkin Park - Numb"))
+        assertTrue(shareText.contains("https://music.youtube.com/watch?v=kXYiU_JCYtU"))
+        assertTrue(shareText.contains("2. Indie Band - Offline Demo"))
+        assertFalse(shareText.contains("content://media"))
+
+        val copyText = MusicPlaylistBackupManager.buildCopyTracklistText(tracks)
+        assertEquals("1. Linkin Park - Numb\n2. Indie Band - Offline Demo", copyText)
+        val bulkQueries = com.suzu.downloader.music.SmartRadioEngine.parseBulkInput(copyText)
+        assertEquals(listOf("Linkin Park - Numb", "Indie Band - Offline Demo"), bulkQueries)
+    }
 }
