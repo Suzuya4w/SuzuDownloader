@@ -1,5 +1,6 @@
 package com.suzu.downloader.sniffer
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -43,11 +44,42 @@ object RarRelayClient {
         val hostName: String,
         val extractor: String = "",
         val freeMb: Long = -1L,
+        val castSupported: Boolean = false,
+        val availablePlayers: List<String> = emptyList(),
         val discoveredAtMs: Long = System.currentTimeMillis(),
     ) {
         val addressLabel: String
             get() = "$host:$port"
     }
+
+    data class CastStatus(
+        val active: Boolean,
+        val castId: String = "",
+        val player: String = "",
+        val availablePlayers: List<String> = emptyList(),
+        val title: String = "",
+        val currentIndex: Int = 0,
+        val totalItems: Int = 0,
+        val positionSec: Double = 0.0,
+        val durationSec: Double = 0.0,
+        val paused: Boolean = false,
+        val volume: Int = 100,
+        val muted: Boolean = false,
+        val ended: Boolean = false,
+        val error: String? = null,
+    )
+
+    data class CastPlaylistItem(
+        val title: String,
+        val url: String = "",
+        val headers: Map<String, String> = emptyMap(),
+        val isHls: Boolean = false,
+        val mimeType: String = "video/mp4",
+        val relaySessionId: String? = null,
+        val sliceOffset: Long = 0L,
+        val sliceLength: Long = 0L,
+        val rarMeta: JSONObject? = null,
+    )
 
     @Volatile
     private var cachedRelay: DiscoveredRelay? = null
@@ -112,6 +144,16 @@ object RarRelayClient {
         return optString(key).takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     }
 
+    internal fun parsePlayersArray(obj: JSONObject): List<String> {
+        val arr = obj.optJSONArray("availablePlayers") ?: return emptyList()
+        val result = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optString(i).trim().lowercase()
+            if (p.isNotBlank() && p !in result) result.add(p)
+        }
+        return result
+    }
+
     fun parseDiscoveryPayload(payload: String, senderIp: String): DiscoveredRelay? {
         return try {
             val obj = JSONObject(payload)
@@ -121,12 +163,16 @@ object RarRelayClient {
             val hostName = obj.optNonNullString("host") ?: senderIp
             val extractor = obj.optNonNullString("extractor").orEmpty()
             val freeMb = obj.optLong("freeMb", -1L)
+            val castSupported = obj.optBoolean("castSupported", false)
+            val availablePlayers = parsePlayersArray(obj)
             DiscoveredRelay(
                 host = senderIp,
                 port = port,
                 hostName = hostName,
                 extractor = extractor,
                 freeMb = freeMb,
+                castSupported = castSupported,
+                availablePlayers = availablePlayers,
             )
         } catch (_: Exception) {
             null
@@ -265,6 +311,8 @@ object RarRelayClient {
                 hostName = obj.optNonNullString("host") ?: host,
                 extractor = obj.optNonNullString("extractor").orEmpty(),
                 freeMb = obj.optLong("freeMb", -1L),
+                castSupported = obj.optBoolean("castSupported", false),
+                availablePlayers = parsePlayersArray(obj),
             )
             recordDiscoveredRelay(relay)
             relay
@@ -338,6 +386,194 @@ object RarRelayClient {
             }
         } catch (_: Exception) {}
         return result.toList()
+    }
+
+    internal fun parseCastStatus(bodyText: String): CastStatus? {
+        return try {
+            val obj = JSONObject(bodyText)
+            CastStatus(
+                active = obj.optBoolean("active", false),
+                castId = obj.optNonNullString("castId").orEmpty(),
+                player = obj.optNonNullString("player").orEmpty(),
+                availablePlayers = parsePlayersArray(obj),
+                title = obj.optNonNullString("title").orEmpty(),
+                currentIndex = obj.optInt("currentIndex", 0).coerceAtLeast(0),
+                totalItems = obj.optInt("totalItems", 0).coerceAtLeast(0),
+                positionSec = obj.optDouble("positionSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                durationSec = obj.optDouble("durationSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                paused = obj.optBoolean("paused", false),
+                volume = obj.optInt("volume", 100).coerceIn(0, 100),
+                muted = obj.optBoolean("muted", false),
+                ended = obj.optBoolean("ended", false),
+                error = obj.optNonNullString("error"),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun ensureRemoteRarSessionOnRelay(
+        relay: DiscoveredRelay,
+        token: String,
+        entryName: String,
+        remoteUrl: String,
+        headers: Map<String, String>,
+        headerOffset: Long,
+        dataOffset: Long,
+        compressedSize: Long,
+        expectedSize: Long,
+        isSolid: Boolean,
+    ): String? {
+        val payload = JSONObject().apply {
+            put("token", token)
+            put("entryName", entryName)
+            put("remoteUrl", remoteUrl)
+            put("headerOffset", headerOffset)
+            put("dataOffset", dataOffset)
+            put("compressedSize", compressedSize)
+            put("expectedSize", expectedSize)
+            put("isSolid", isSolid)
+            if (headers.isNotEmpty()) {
+                val hObj = JSONObject()
+                headers.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
+            }
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/session",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 2500,
+            readTimeoutMs = 10_000,
+        ) ?: return null
+        if (resp.statusCode != 200) return null
+        return try {
+            JSONObject(resp.bodyText).optNonNullString("sessionId")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun startPcCast(
+        relay: DiscoveredRelay,
+        url: String,
+        title: String,
+        headers: Map<String, String> = emptyMap(),
+        positionSec: Double = 0.0,
+        player: String = "auto",
+        relaySessionId: String? = null,
+        isHls: Boolean = false,
+        mimeType: String = "video/mp4",
+        fullscreen: Boolean = false,
+        sliceOffset: Long = 0L,
+        sliceLength: Long = 0L,
+        items: List<CastPlaylistItem> = emptyList(),
+        initialIndex: Int = 0,
+    ): CastStatus? {
+        val payload = JSONObject().apply {
+            put("url", url)
+            put("title", title)
+            put("positionSec", positionSec.coerceAtLeast(0.0))
+            put("player", player)
+            if (!relaySessionId.isNullOrBlank()) put("relaySessionId", relaySessionId)
+            put("isHls", isHls)
+            put("mimeType", mimeType)
+            put("fullscreen", fullscreen)
+            if (sliceLength > 0L) {
+                put("sliceOffset", sliceOffset.coerceAtLeast(0L))
+                put("sliceLength", sliceLength)
+            }
+            if (headers.isNotEmpty()) {
+                val hObj = JSONObject()
+                headers.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
+            }
+            if (items.isNotEmpty()) {
+                val arr = JSONArray()
+                items.forEach { itItem ->
+                    val itemObj = JSONObject().apply {
+                        put("title", itItem.title)
+                        if (itItem.url.isNotBlank()) put("url", itItem.url)
+                        put("isHls", itItem.isHls)
+                        put("mimeType", itItem.mimeType)
+                        if (!itItem.relaySessionId.isNullOrBlank()) put("relaySessionId", itItem.relaySessionId)
+                        if (itItem.sliceLength > 0L) {
+                            put("sliceOffset", itItem.sliceOffset.coerceAtLeast(0L))
+                            put("sliceLength", itItem.sliceLength)
+                        }
+                        if (itItem.headers.isNotEmpty()) {
+                            val ih = JSONObject()
+                            itItem.headers.forEach { (k, v) -> ih.put(k, v) }
+                            put("headers", ih)
+                        }
+                        if (itItem.rarMeta != null) {
+                            put("rarMeta", itItem.rarMeta)
+                        }
+                    }
+                    arr.put(itemObj)
+                }
+                put("items", arr)
+                put("initialIndex", initialIndex.coerceIn(0, items.lastIndex))
+            }
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/cast/start",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 2500,
+            readTimeoutMs = 8000,
+        ) ?: return null
+        return parseCastStatus(resp.bodyText)
+    }
+
+    fun getPcCastStatus(relay: DiscoveredRelay): CastStatus? {
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "GET",
+            path = "/api/cast/status",
+            connectTimeoutMs = 1500,
+            readTimeoutMs = 2500,
+        ) ?: return null
+        if (resp.statusCode != 200) return null
+        return parseCastStatus(resp.bodyText)
+    }
+
+    fun sendPcCastCommand(
+        relay: DiscoveredRelay,
+        action: String,
+        value: Any? = null,
+    ): CastStatus? {
+        val payload = JSONObject().apply {
+            put("action", action)
+            if (value != null) put("value", value)
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/cast/command",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 1500,
+            readTimeoutMs = 4000,
+        ) ?: return null
+        return parseCastStatus(resp.bodyText)
+    }
+
+    fun stopPcCast(relay: DiscoveredRelay): CastStatus? {
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "DELETE",
+            path = "/api/cast",
+            connectTimeoutMs = 1500,
+            readTimeoutMs = 3500,
+        ) ?: return null
+        return parseCastStatus(resp.bodyText)
     }
 
     internal data class LanHttpResponse(
@@ -820,6 +1056,11 @@ class PcRelayRollingSession(
         if (!cancelled.get()) {
             onProgressUpdate(0L, expectedSize, 0L, message)
         }
+    }
+
+    fun getActiveRemoteSessionInfo(): Pair<RarRelayClient.DiscoveredRelay, String>? {
+        val sid = lock.withLock { remoteSessionId } ?: return null
+        return relay to sid
     }
 
     private fun awaitSessionId(): String? {

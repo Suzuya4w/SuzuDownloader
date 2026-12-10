@@ -309,6 +309,17 @@ object LocalZipStreamServer {
         return rollingSessions[token]?.isCompleted() == true
     }
 
+    fun getActivePcRelaySessionInfo(token: String?): Pair<RarRelayClient.DiscoveredRelay, String>? {
+        if (token.isNullOrBlank()) return null
+        val pcSession = rollingSessions[token] as? PcRelayRollingSession ?: return null
+        return pcSession.getActiveRemoteSessionInfo()
+    }
+
+    fun getRegisteredArchiveEntry(token: String?): RegisteredArchiveEntry? {
+        if (token.isNullOrBlank()) return null
+        return entries[token]
+    }
+
     fun supportsProgressiveClusterSeek(token: String?): Boolean {
         if (token.isNullOrBlank()) return false
         return rollingSessions[token]?.supportsProgressiveClusterSeek() == true

@@ -399,6 +399,26 @@ Dokumen ini berisi analisis kesenjangan (*gap analysis*) terhadap [architecture.
 
 ---
 
+### 🟢 FASE 17: Cast ke PC Companion (mpv / VLC / Browser), Playlist Native & Sinkronisasi Wake-from-Sleep (SELESAI ✅)
+> **Tujuan:** Memungkinkan pemutaran video lokal, stream online (MP4/MKV/HLS), maupun playlist arsip ZIP/RAR langsung di layar PC via `suzu-rar-relay` v3 dengan deteksi otomatis `mpv`/`VLC`/Browser, tombol Prev/Next & Auto-Next langsung di pemutar PC, ketahanan penuh terhadap HP sleep/putus upstream, serta sinkronisasi episode dua arah saat HP bangun kembali.
+
+- [x] **17.1. PC Companion Cast Engine v3 (`suzu-rar-relay/relay.py`)**
+  - [x] Menambahkan `CastManager` dengan deteksi otomatis `mpv` (termasuk pencarian build portabel Windows via `_find_portable_exe_in_roots` & Windows Registry `_find_windows_registry_exe`, plus argumen `--mpv-path`/`--vlc-path`), `VLC`, dan fallback Built-in Web Player (`/cast` dengan HTML5 + `hls.js`).
+  - [x] Menambahkan endpoint Cast (`/api/cast/start`, `/api/cast/status`, `/api/cast/command`, `DELETE /api/cast`), kontrol IPC `mpv` (`--input-ipc-server`), HTTP remote `VLC`, serta proxy stream `proxy_cast_stream` dengan penerusan header/cookie, rewrite manifest HLS, direct byte-slice ZIP/RAR Store (`sliceOffset`/`sliceLength`), dan auto-resume HTTP `Range` hingga 8×.
+  - [x] Menambahkan flag stabilitas `mpv` (`--cache=yes`, `--demuxer-max-bytes=384MiB`, `--network-timeout=90`, `--stream-lavf-o=reconnect=1,...`, `--ytdl=no`), reset properti global `start="none"` setelah episode awal berjalan (serta `:start-time=` per-item pada VLC), mode progressive Cast (`Accept-Ranges: none` saat RAR masih mengekstrak agar tidak tertahan membaca Cues MKV), dan penyaringan noise `WinError 10054`/`ConnectionResetError` pada `ThreadingHttpServer.handle_error`.
+
+- [x] **17.2. Native Playlist Cast, Lazy RAR On-Demand & Multi-File LAN Server (`relay.py`, `LocalLanMediaServer`, `RarRelayClient`, `PcCastBottomSheet`)**
+  - [x] Menambahkan endpoint `/api/cast/playlist/<id>.m3u` dan `/api/cast/item/<id>/<idx>/<encodedName>` (dengan *percent-encoding* `safe=".-_"` kompatibel `libcurl`) agar tombol **`|<` / `>|`** & **Auto-Next** aktif langsung di `mpv`, `VLC`, dan Web Player `/cast`.
+  - [x] Menambahkan `LocalLanMediaServer` (server HTTP LAN ber-token 24 karakter dengan `exposePlaylistForLan`, `PARTIAL_WAKE_LOCK` + `WifiLock`, dan tanpa read-timeout pasca-header) khusus untuk file lokal HP/Vault.
+  - [x] Menambahkan `CastPlaylistItem`, `launchPlaylistCastToPc`, `PcCastPickerBottomSheet`, `PcCastRemoteOverlay`, dan preferensi `PcCastPlayerPreference` (`AUTO`/`MPV`/`VLC`/`BROWSER`) di `UserPreferencesRepository`, dengan jalur **Direct PC-to-Internet** (tanpa hop lewat HP untuk arsip remote ZIP/RAR & URL publik) serta pengiriman `rarMeta` untuk ekstraksi RAR lazy on-demand dan pemulihan otomatis pasca-restart `relay.py`.
+
+- [x] **17.3. Sinkronisasi Dua Arah HP ↔ PC & Pemulihan Wake-from-Sleep (`MediaViewerScreen`, `RarRelayClientTest`)**
+  - [x] Menghubungkan kontrol Cast pada `MediaViewerScreen` (tombol Cast di top bar & menu `⋮`, perintah ringan `prev`/`next`, dan sinkronisasi `currentIndex`/`totalItems` dua arah).
+  - [x] Menambahkan sinkronisasi instan saat HP bangun dari sleep (`ON_RESUME` dengan 3× retry tunggu Wi-Fi), persistensi `savedCastHostPort`/`savedCastId` via `rememberSaveable` (tahan Activity recreation MIUI), pelestarian `currentIndex`/`totalItems` pada `DELETE /api/cast` & `stopActiveCast()`, serta pencatatan progres Cast ke `onPlaybackSnapshot` & `VideoPlaybackPositionRepository`.
+  - [x] Melengkapi lokalisasi `values`/`values-id`/`values-in` dan unit test parsing Cast/playlist & Byte-Range di `RarRelayClientTest` (lolos `compileDebugKotlin testDebugUnitTest` & `StringsLocalizationParityTest`).
+
+---
+
 ## 📌 Aturan Pengerjaan Lanjutan
 1. Jalankan fase secara berurutan (**Fase 1 ➔ Fase 2 ➔ dst**).
 2. Setelah satu butir pekerjaan selesai diuji dan lolos kompilasi, ubah `[ ]` menjadi `[x]`.

@@ -81,6 +81,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
@@ -176,6 +178,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.DefaultDataSource
@@ -218,7 +222,12 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.sniffer.LocalLanMediaServer
+import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
+import com.suzu.downloader.ui.components.PcCastRemoteOverlay
+import com.suzu.downloader.ui.components.launchPlaylistCastToPc
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -345,6 +354,7 @@ fun MediaViewerScreen(
                 forcePause = forcePauseVideo,
                 onPlayRequested = { forcePauseVideo = false },
                 isStreaming = isStreaming,
+                headersMap = headersMap,
                 dataSourceFactory = if (isStreaming) dataSourceFactory else null,
                 bufferedDurationMs = bufferedDurationMs,
                 isDualBoostActive = isStreaming && boundNetworks != null,
@@ -437,6 +447,7 @@ fun MediaViewerScreen(
                 },
                 onInfoRequested = { showFileInfo = true },
                 onOpenSourceUrl = onOpenSourceUrl,
+                headersMap = headersMap,
                 forcePause = forcePauseVideo,
                 onPlayRequested = { forcePauseVideo = false },
                 initialPositionMs = initialPositionMs,
@@ -519,6 +530,7 @@ fun VideoPlayerSlide(
     onShare: () -> Unit,
     onInfoRequested: () -> Unit = {},
     onOpenSourceUrl: ((String) -> Unit)? = null,
+    headersMap: Map<String, Map<String, String>> = emptyMap(),
     forcePause: Boolean = false,
     onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -541,6 +553,7 @@ fun VideoPlayerSlide(
         onPlayRequested = onPlayRequested,
         modifier = modifier,
         isStreaming = false,
+        headersMap = headersMap,
         dataSourceFactory = null,
         initialPositionMs = initialPositionMs,
         initialPlayWhenReady = initialPlayWhenReady,
@@ -564,6 +577,7 @@ fun VideoPlayerSlide(
     onPlayRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
     isStreaming: Boolean = false,
+    headersMap: Map<String, Map<String, String>> = emptyMap(),
     dataSourceFactory: DualNetworkDataSourceFactory? = null,
     bufferedDurationMs: AtomicLong = remember { AtomicLong(0L) },
     isDualBoostActive: Boolean = false,
@@ -635,6 +649,15 @@ fun VideoPlayerSlide(
     var showSkipDurationDialog by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
+    var isCastBusy by remember { mutableStateOf(false) }
+    var activeCastRelay by remember { mutableStateOf<RarRelayClient.DiscoveredRelay?>(null) }
+    var activeCastPlayerPref by remember { mutableStateOf(UserPreferencesRepository.getPcCastPlayerSync(context)) }
+    var castStatus by remember { mutableStateOf<RarRelayClient.CastStatus?>(null) }
+    var savedCastHostPort by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedCastId by rememberSaveable { mutableStateOf<String?>(null) }
+    var castResumeSyncSeq by remember { mutableIntStateOf(0) }
+    val castScope = rememberCoroutineScope()
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val backgroundMusicState by PlaybackService.playbackState.collectAsState()
@@ -1113,9 +1136,28 @@ fun VideoPlayerSlide(
 
         val observer = LifecycleEventObserver { _, event ->
             val isActivityInPiP = activity?.isInPictureInPictureMode == true || isInPiP
-            val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val curDur = exoPlayer.duration.coerceAtLeast(0L)
-            val activeIdx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Segera sinkronkan status Cast dari PC begitu layar HP dibuka kembali dari sleep
+                if (activeCastRelay != null || !savedCastHostPort.isNullOrBlank()) {
+                    castResumeSyncSeq += 1
+                }
+            }
+            val isCastingNow = activeCastRelay != null
+            val curPos = if (isCastingNow) {
+                ((castStatus?.positionSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            } else {
+                exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
+            val curDur = if (isCastingNow) {
+                ((castStatus?.durationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            } else {
+                exoPlayer.duration.coerceAtLeast(0L)
+            }
+            val activeIdx = if (isCastingNow) {
+                currentSlideIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            } else {
+                exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            }
             onPlaybackSnapshot(activeIdx, curPos)
             if ((event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) &&
                 resumeMode != VideoResumeMode.OFF && curDur > 0L
@@ -1306,7 +1348,199 @@ fun VideoPlayerSlide(
         showOverflowMenu ||
         showSkipDurationDialog ||
         showTracksSheet ||
-        showAudioMixerSheet
+        showAudioMixerSheet ||
+        showCastSheet ||
+        activeCastRelay != null
+
+    fun startCastForSlide(
+        relay: RarRelayClient.DiscoveredRelay,
+        pref: com.suzu.downloader.data.preferences.PcCastPlayerPreference,
+        targetIndex: Int,
+        startPosMs: Long,
+    ) {
+        exoPlayer.pause()
+        isCastBusy = true
+        castScope.launch {
+            val outcome = launchPlaylistCastToPc(
+                context = context,
+                relay = relay,
+                slides = slides,
+                initialIndex = targetIndex,
+                headersMap = headersMap,
+                positionMs = startPosMs,
+                playerPref = pref,
+            )
+            isCastBusy = false
+            if (outcome.status != null && outcome.status.active && outcome.errorMessage == null) {
+                activeCastRelay = outcome.relay
+                activeCastPlayerPref = pref
+                castStatus = outcome.status
+                savedCastHostPort = outcome.relay.addressLabel
+                savedCastId = outcome.status.castId.takeIf { it.isNotBlank() }
+            } else {
+                Toast.makeText(
+                    context,
+                    outcome.errorMessage ?: context.getString(R.string.cast_pc_start_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    fun persistCastProgressToPhone(polled: RarRelayClient.CastStatus) {
+        val targetIdx = if (polled.totalItems == slides.size && polled.currentIndex in slides.indices) {
+            polled.currentIndex
+        } else {
+            currentSlideIndex.coerceIn(0, slides.lastIndex)
+        }
+        val posMs = (polled.positionSec * 1000.0).toLong().coerceAtLeast(0L)
+        val durMs = (polled.durationSec * 1000.0).toLong().coerceAtLeast(0L)
+        if (targetIdx != currentSlideIndex) {
+            currentSlideIndex = targetIdx
+        }
+        onPlaybackSnapshot(targetIdx, posMs)
+        if (resumeMode != VideoResumeMode.OFF && durMs > 0L) {
+            slides.getOrNull(targetIdx)?.let { slide ->
+                VideoPlaybackPositionRepository.recordPosition(context, slide, isStreaming, posMs, durMs)
+            }
+        }
+    }
+
+    fun applyCastEndedOnPhone(polled: RarRelayClient.CastStatus) {
+        val resumeMs = (polled.positionSec * 1000.0).toLong().coerceAtLeast(0L)
+        val targetIdx = if (polled.totalItems == slides.size && polled.currentIndex in slides.indices) {
+            polled.currentIndex
+        } else {
+            currentSlideIndex.coerceIn(0, slides.lastIndex)
+        }
+        persistCastProgressToPhone(polled)
+        activeCastRelay = null
+        castStatus = null
+        savedCastHostPort = null
+        savedCastId = null
+        currentSlideIndex = targetIdx
+        if (exoPlayer.currentMediaItemIndex != targetIdx) {
+            exoPlayer.seekTo(targetIdx, resumeMs)
+        } else if (resumeMs > 0L) {
+            safeSeekTo(resumeMs, SeekParameters.EXACT)
+        }
+    }
+
+    fun stopActiveCast(resumeOnPhone: Boolean) {
+        val relay = activeCastRelay
+        val fallbackPosSec = castStatus?.positionSec ?: (currentPositionMs / 1000.0)
+        val fallbackIdx = castStatus?.let { st ->
+            if (st.totalItems == slides.size && st.currentIndex in slides.indices) st.currentIndex else currentSlideIndex
+        } ?: currentSlideIndex
+        activeCastRelay = null
+        castStatus = null
+        savedCastHostPort = null
+        savedCastId = null
+        castScope.launch {
+            val finalStatus = withContext(Dispatchers.IO) {
+                val res = relay?.let { RarRelayClient.stopPcCast(it) }
+                LocalLanMediaServer.stop()
+                res
+            }
+            if (finalStatus != null) {
+                persistCastProgressToPhone(finalStatus)
+            }
+            if (resumeOnPhone) {
+                val resumeSec = finalStatus?.positionSec?.takeIf { it > 0.5 } ?: fallbackPosSec
+                val targetMs = (resumeSec * 1000.0).toLong().coerceAtLeast(0L)
+                val targetIdx = if (finalStatus != null &&
+                    finalStatus.totalItems == slides.size &&
+                    finalStatus.currentIndex in slides.indices
+                ) {
+                    finalStatus.currentIndex
+                } else {
+                    fallbackIdx.coerceIn(0, slides.lastIndex)
+                }
+                currentSlideIndex = targetIdx
+                if (exoPlayer.currentMediaItemIndex != targetIdx) {
+                    exoPlayer.seekTo(targetIdx, targetMs)
+                } else if (targetMs > 0L) {
+                    safeSeekTo(targetMs, SeekParameters.EXACT)
+                }
+                exoPlayer.play()
+            }
+        }
+    }
+
+    // Sinkronisasi instan begitu HP bangun dari sleep (ON_RESUME) atau jika Activity dibuat ulang oleh OS
+    LaunchedEffect(castResumeSyncSeq) {
+        val knownHostPort = activeCastRelay?.addressLabel ?: savedCastHostPort ?: return@LaunchedEffect
+        val parsed = RarRelayClient.parseHostAndPort(knownHostPort) ?: return@LaunchedEffect
+        val retryDelays = longArrayOf(0L, 800L, 1800L)
+        for (waitMs in retryDelays) {
+            if (waitMs > 0L) delay(waitMs)
+            val relay = activeCastRelay ?: withContext(Dispatchers.IO) {
+                RarRelayClient.pingRelay(parsed.first, parsed.second, timeoutMs = 1500)
+            } ?: continue
+            val polled = withContext(Dispatchers.IO) { RarRelayClient.getPcCastStatus(relay) } ?: continue
+            val matchesThisPlaylist = polled.totalItems == slides.size &&
+                polled.currentIndex in slides.indices &&
+                (savedCastId.isNullOrBlank() || polled.castId == savedCastId || slides[polled.currentIndex].fileName == polled.title)
+            if (polled.active && (activeCastRelay != null || matchesThisPlaylist)) {
+                activeCastRelay = relay
+                castStatus = polled
+                if (polled.castId.isNotBlank()) savedCastId = polled.castId
+                persistCastProgressToPhone(polled)
+                break
+            } else if (!polled.active && (activeCastRelay != null || matchesThisPlaylist)) {
+                withContext(Dispatchers.IO) { LocalLanMediaServer.stop() }
+                applyCastEndedOnPhone(polled)
+                break
+            }
+            break
+        }
+    }
+
+    LaunchedEffect(activeCastRelay) {
+        val relay = activeCastRelay ?: return@LaunchedEffect
+        var observedActiveOnce = castStatus?.active == true
+        var lastPersistCastMs = 0L
+        while (activeCastRelay == relay) {
+            delay(1000L)
+            val polled = withContext(Dispatchers.IO) { RarRelayClient.getPcCastStatus(relay) }
+            if (polled != null) {
+                if (polled.active) {
+                    observedActiveOnce = true
+                    castStatus = polled
+                    if (polled.castId.isNotBlank()) savedCastId = polled.castId
+                    val idxChanged = polled.totalItems == slides.size &&
+                        polled.currentIndex in slides.indices &&
+                        polled.currentIndex != currentSlideIndex
+                    val nowEl = android.os.SystemClock.elapsedRealtime()
+                    if (idxChanged || nowEl - lastPersistCastMs >= 5000L) {
+                        lastPersistCastMs = nowEl
+                        persistCastProgressToPhone(polled)
+                    }
+                } else if (observedActiveOnce) {
+                    // Pemutar di PC ditutup oleh pengguna: kembali ke pemutar HP di episode & posisi terakhir
+                    withContext(Dispatchers.IO) { LocalLanMediaServer.stop() }
+                    applyCastEndedOnPhone(polled)
+                    break
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            // Jangan hentikan Cast di PC apabila Activity hanya sedang dibuat ulang sementara oleh sistem
+            if (activity?.isChangingConfigurations == true) return@onDispose
+            val relay = activeCastRelay
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                if (relay != null) {
+                    try {
+                        RarRelayClient.stopPcCast(relay)
+                    } catch (_: Exception) {}
+                }
+                LocalLanMediaServer.stop()
+            }
+        }
+    }
 
     LaunchedEffect(
         isControlsVisible,
@@ -1948,6 +2182,15 @@ fun VideoPlayerSlide(
                             }
                         }
 
+                        // Cast ke PC Companion (mpv / VLC / Browser)
+                        IconButton(onClick = { showCastSheet = true }) {
+                            Icon(
+                                imageVector = if (activeCastRelay != null) Icons.Default.CastConnected else Icons.Default.Cast,
+                                contentDescription = stringResource(R.string.cast_pc_title),
+                                tint = if (activeCastRelay != null) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
+
                         // Aspect Ratio Toggle
                         IconButton(onClick = {
                             aspectRatioMode = when (aspectRatioMode) {
@@ -2053,6 +2296,21 @@ fun VideoPlayerSlide(
                                     onClick = {
                                         showOverflowMenu = false
                                         showSkipDurationDialog = true
+                                    },
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.cast_pc_title)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (activeCastRelay != null) Icons.Default.CastConnected else Icons.Default.Cast,
+                                            contentDescription = null,
+                                            tint = if (activeCastRelay != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showCastSheet = true
                                     },
                                 )
 
@@ -2785,6 +3043,118 @@ fun VideoPlayerSlide(
                     }
                 }
             }
+        }
+
+        // Cast Remote Control Overlay saat sedang memutar di PC
+        val currentRelayForUi = activeCastRelay
+        val currentCastStatusForUi = castStatus
+        if (currentRelayForUi != null && currentCastStatusForUi != null && !isInPiP) {
+            PcCastRemoteOverlay(
+                relay = currentRelayForUi,
+                status = currentCastStatusForUi,
+                slideTitle = currentSlide.fileName,
+                episodeIndex = currentSlideIndex,
+                totalEpisodes = slides.size,
+                onTogglePlayPause = {
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "toggle")
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onSeekToSec = { targetSec ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "seek", targetSec)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onSeekDeltaSec = { deltaSec ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "seek_delta", deltaSec)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onPreviousEpisode = if (currentSlideIndex > 0) {
+                    {
+                        val prevIdx = currentSlideIndex - 1
+                        currentSlideIndex = prevIdx
+                        if (currentCastStatusForUi.totalItems > 1) {
+                            castScope.launch {
+                                val updated = withContext(Dispatchers.IO) {
+                                    RarRelayClient.sendPcCastCommand(currentRelayForUi, "prev")
+                                }
+                                if (updated != null) castStatus = updated
+                            }
+                        } else {
+                            startCastForSlide(currentRelayForUi, activeCastPlayerPref, prevIdx, 0L)
+                        }
+                    }
+                } else null,
+                onNextEpisode = if (currentSlideIndex < slides.lastIndex) {
+                    {
+                        val nextIdx = currentSlideIndex + 1
+                        currentSlideIndex = nextIdx
+                        if (currentCastStatusForUi.totalItems > 1) {
+                            castScope.launch {
+                                val updated = withContext(Dispatchers.IO) {
+                                    RarRelayClient.sendPcCastCommand(currentRelayForUi, "next")
+                                }
+                                if (updated != null) castStatus = updated
+                            }
+                        } else {
+                            startCastForSlide(currentRelayForUi, activeCastPlayerPref, nextIdx, 0L)
+                        }
+                    }
+                } else null,
+                onVolumeChange = { vol ->
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "volume", vol)
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onToggleMute = {
+                    castScope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "mute")
+                        }
+                        if (updated != null) castStatus = updated
+                    }
+                },
+                onTogglePcFullscreen = {
+                    castScope.launch {
+                        withContext(Dispatchers.IO) {
+                            RarRelayClient.sendPcCastCommand(currentRelayForUi, "fullscreen")
+                        }
+                    }
+                },
+                onOpenCastPicker = { showCastSheet = true },
+                onDisconnect = { stopActiveCast(resumeOnPhone = true) },
+            )
+        }
+
+        if (showCastSheet) {
+            PcCastPickerBottomSheet(
+                activeRelay = activeCastRelay,
+                activePlayer = castStatus?.player,
+                isBusy = isCastBusy,
+                onDismiss = { showCastSheet = false },
+                onStartCast = { relay, pref ->
+                    val resumeFromMs = if (activeCastRelay != null && castStatus != null) {
+                        ((castStatus?.positionSec ?: 0.0) * 1000.0).toLong()
+                    } else {
+                        exoPlayer.currentPosition.coerceAtLeast(0L)
+                    }
+                    startCastForSlide(relay, pref, currentSlideIndex, resumeFromMs)
+                },
+                onStopCast = { stopActiveCast(resumeOnPhone = true) },
+            )
         }
 
         // Speed Selection Dialog

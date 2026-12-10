@@ -78,6 +78,13 @@ enum class RarStreamStrategy {
     PC_FAST_PULL,
 }
 
+enum class PcCastPlayerPreference(val apiValue: String) {
+    AUTO("auto"),
+    MPV("mpv"),
+    VLC("vlc"),
+    BROWSER("browser"),
+}
+
 class UserPreferencesRepository(
     private val dataStore: DataStore<Preferences>,
     private val context: Context? = null,
@@ -133,6 +140,7 @@ class UserPreferencesRepository(
         private const val KEY_RAR_RELAY_MANUAL_HOST = "rar_relay_manual_host"
         private const val KEY_RAR_INSTANT_START_MKV = "rar_instant_start_mkv"
         private const val KEY_RAR_STREAM_STRATEGY = "rar_stream_strategy"
+        private const val KEY_PC_CAST_PLAYER = "pc_cast_player_preference"
         const val DEFAULT_SPLIT_VOLUME = 1.0f
         private val _spectrumLatencyOffsetMsFlow = MutableStateFlow(DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
         @Volatile
@@ -577,6 +585,23 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_RAR_STREAM_STRATEGY, strategy.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getPcCastPlayerSync(context: Context): PcCastPlayerPreference {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_PC_CAST_PLAYER, PcCastPlayerPreference.AUTO.name)
+                PcCastPlayerPreference.entries.firstOrNull { it.name == raw } ?: PcCastPlayerPreference.AUTO
+            } catch (_: Exception) {
+                PcCastPlayerPreference.AUTO
+            }
+        }
+
+        fun savePcCastPlayerSync(context: Context, pref: PcCastPlayerPreference) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_PC_CAST_PLAYER, pref.name).apply()
             } catch (_: Exception) {}
         }
 

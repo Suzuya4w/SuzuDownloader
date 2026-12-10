@@ -370,6 +370,41 @@ class RarRelayClientTest {
         }
     }
 
+    @Test
+    fun castDiscoveryAndStatusParsing_extractsPlayersAndState() {
+        val discoveryJson = """
+            {"app":"suzu-rar-relay","version":3,"host":"DESKTOP-SUZU","port":8765,"extractor":"libarchive","freeMb":51200,"castSupported":true,"availablePlayers":["mpv","vlc","browser"]}
+        """.trimIndent()
+        val parsed = RarRelayClient.parseDiscoveryPayload(discoveryJson, "192.168.1.25")
+        assertNotNull(parsed)
+        assertTrue(parsed!!.castSupported)
+        assertEquals(listOf("mpv", "vlc", "browser"), parsed.availablePlayers)
+
+        val statusJson = """
+            {"active":true,"castId":"abc123","player":"mpv","availablePlayers":["mpv","vlc","browser"],"title":"Ep03.mkv","currentIndex":2,"totalItems":12,"positionSec":124.5,"durationSec":1420.0,"paused":false,"volume":85,"muted":false,"ended":false,"error":null}
+        """.trimIndent()
+        val st = RarRelayClient.parseCastStatus(statusJson)
+        assertNotNull(st)
+        assertTrue(st!!.active)
+        assertEquals("mpv", st.player)
+        assertEquals("Ep03.mkv", st.title)
+        assertEquals(2, st.currentIndex)
+        assertEquals(12, st.totalItems)
+        assertEquals(124.5, st.positionSec, 0.01)
+        assertEquals(1420.0, st.durationSec, 0.01)
+        assertEquals(85, st.volume)
+        assertNull(st.error)
+    }
+
+    @Test
+    fun localLanMediaServer_parsesValidAndSuffixByteRanges() {
+        assertEquals(0L to 99L, LocalLanMediaServer.parseByteRange("bytes=0-99", 1000L))
+        assertEquals(500L to 999L, LocalLanMediaServer.parseByteRange("bytes=500-", 1000L))
+        assertEquals(900L to 999L, LocalLanMediaServer.parseByteRange("bytes=-100", 1000L))
+        assertNull(LocalLanMediaServer.parseByteRange("bytes=1200-1500", 1000L))
+        assertNull(LocalLanMediaServer.parseByteRange("invalid", 1000L))
+    }
+
     private fun writeJson(out: java.io.OutputStream, body: String) {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
