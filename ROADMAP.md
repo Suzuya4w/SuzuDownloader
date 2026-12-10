@@ -166,6 +166,18 @@ This document tracks the architecture gap analysis against [architecture.md](arc
 
 ---
 
+### 🟢 PHASE 20: R8 VerifyError Hardening, Full EN/ID Localization, Audio Player Polish & Playlist Backup Suite (COMPLETED ✅)
+- [x] **20.1. R8 Register-Allocator Hardening (`VideoPlayerOverlays`, `MediaViewerScreen`, `DownloadWorker`, `proguard-rules.pro`):** Extracted `VideoPlayerSlide` overlays/sheets into `VideoPlayerOverlays.kt` with `VideoPlayerControlsState`/`Callbacks` + `-keep,allowobfuscation` rule preventing R8 single-caller inlining and ART `Long (Low Half) -> if-nez` `VerifyError`; split `DownloadWorker.doWork` into 5 focused `suspend` helpers (`resolveInitialMediaItem`, `runSingleEngineDownload`, `postProcessAudioOnlyFile`, `downloadAndMuxSeparateAudio`, `notifyDownloadCompleted`).
+- [x] **20.2. Full EN/ID Localization Parity (`AppStrings`, `strings.xml`):** Added unit-test-safe `AppStrings` accessor, synchronized `values-id` and `values-in` to 100% parity (1,284 keys), and localized hardcoded UI, player RAR/zoom, ViewModel, scraper, download engine, and streaming error/format strings.
+- [x] **20.3. Audio Player Top Bar & Touch Isolation (`AudioPlayerSlide`, `MediaViewerScreen`, `MainActivity`):** Moved secondary audio player actions into an overflow `DropdownMenu` so `"Audio Player"` / `"Pemutar Audio"` never wraps vertically, and added pointer-event consumption on full-screen viewer overlays to eliminate background click-through to `HomeScreen`.
+- [x] **20.4. Standalone Music Playlist Backup, `.m3u8`/`.txt` Import, Auto-Backup Snapshot & Offline Sync (`MusicPlaylistBackupManager`, `MusicRadioRepository`, `HistoryBackupManager`, `MusicHubScreen`, `MusicExploreSections`):**
+  - Export/import JSON playlists (all playlists + Liked Songs, single playlist, Liked Songs, or Full Backup v2) with **Merge vs Replace** and **Smart `localUri` Re-link** (also upgraded in `HistoryBackupManager` full restore).
+  - Export Extended **`.m3u8`**, **Share Tracklist (Text)**, **Copy Tracklist (Bulk-Ready)**, and auto-detected `.json`/`.m3u`/`.m3u8`/`.txt` import (resolving plain-text tracklists directly into a saved playlist via `SmartRadioEngine.resolveBulkQueries`).
+  - Debounced **Auto-Backup Snapshot** (`suzu_music_playlists_auto.json`) to `Download/SuzuDownloader` (Scoped Storage `MediaStore.Downloads` / legacy) + custom SAF folder with empty-library overwrite protection, 1-tap **Restore Now** banner on empty library, and manual **Backup Now / Restore Snapshot** controls.
+  - Automatic **offline `localUri` sync** (`syncLocalUrisWithHistory`) after 1-click playlist batch downloads + live offline counters (`X/Y offline` / `All offline`), verified via `MusicPlaylistBackupTest`.
+
+---
+
 ## 📌 Maintenance Guidelines
 1. Keep UI composables and relay modules focused and well-separated by responsibility.
 2. Ensure every new/modified user-facing string preserves 100% key parity across `values`, `values-id`, and `values-in` (`StringsLocalizationParityTest`).
