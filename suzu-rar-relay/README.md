@@ -1,31 +1,39 @@
 # SuzuDownloader PC/Laptop RAR Relay & Cast Companion (`suzu-rar-relay`)
 
-Server pendamping ultra-ringan (Python 3 standar, tanpa `pip install`) agar buffering & dekompresi RAR5/RAR4 maupun **Cast video ke PC** dari **SuzuDownloader Android** berjalan otomatis dan mulus saat HP dan PC berada di Wi-Fi yang sama.
+Ultra-lightweight companion server (Python 3 standard library only, zero `pip install` dependencies) for fast RAR5/RAR4 streaming/decompression and **PC video casting** from **SuzuDownloader Android** on the same local Wi-Fi network.
 
-## Fitur Utama (v3)
+## Key Features (v3)
 
-### 1. RAR Companion Relay
-- **True On-the-Fly Streaming:** Dekompresi langsung via native `libarchive` (`archiveint.dll` di Windows 11 / `libarchive.so` di Linux) sejak 512 KB pertama dengan 4 worker paralel *HTTP Keep-Alive* & *Virtual Mini-RAR Slicing* (hanya mengunduh potongan byte episode yang ditonton untuk arsip non-solid). Fallback otomatis ke `UnRAR.exe` / `7z.exe` / `bsdtar` jika `libarchive` tidak tersedia.
-- **Auto-Discovery UDP (Port `48765`):** HP otomatis menemukan PC saat mulai memutar RAR atau membuka pemilih Cast (plus *pre-warm* saat aplikasi dibuka) tanpa perlu mengetik IP.
-- **Progressive MKV Cluster Indexing (`MkvClusterScanner`):** Memindai header EBML `Cluster` + `Timecode` secara inkremental (melewati *Attachments*/font) dan mengirimnya ke HP lewat `/api/progress/<sid>?fromCluster=N` agar kamu bisa langsung skip maju/mundur pada bagian yang sudah ter-buffer sebelum 100%.
-- **Anti-Putus & Proteksi Sesi Aktif:** Pelacakan `active_streams` memastikan *auto-cleanup* (TTL idle 30 menit) tidak pernah menghapus sesi yang sedang ditonton, dilengkapi `TCP_NODELAY`, `SO_KEEPALIVE`, serta dukungan penuh untuk mode **Maraton Pintar** dan **PC Fast-Pull ke Cache HP** di SuzuDownloader Android.
+### 1. RAR Companion Relay (`rar_engine.py`)
+- **True On-the-Fly Streaming:** Decompresses directly via native `libarchive` (`archiveint.dll` on Windows 11 / `libarchive.so` on Linux) from the first 512 KB using 4 parallel *HTTP Keep-Alive* workers and *Virtual Mini-RAR Slicing* (fetching only the target episode's byte range for non-solid archives). Automatically falls back to `UnRAR.exe` / `7z.exe` / `bsdtar` if `libarchive` is unavailable.
+- **UDP Auto-Discovery (Port `48765`):** Your phone automatically finds the PC when opening RAR streams or the Cast picker (plus startup pre-warming) without typing IP addresses manually.
+- **Progressive MKV Cluster Indexing (`MkvClusterScanner`):** Incrementally scans EBML `Cluster` + `Timecode` headers (skipping `Attachments`/fonts) and sends them to the phone via `/api/progress/<sid>?fromCluster=N` so you can seek forward/backward within the buffered range before 100% completion.
+- **Drop-Proof Active Session Protection:** `active_streams` tracking ensures the idle auto-cleanup loop (30-minute idle TTL) never evicts an actively streaming session, backed by `TCP_NODELAY`, `SO_KEEPALIVE`, **Smart Marathon**, and **PC Fast-Pull to Phone Cache** support.
 
-### 2. Cast ke PC (`mpv` / `VLC` / Built-in Web Player)
-- **Deteksi Otomatis Pemutar PC:** Otomatis mendeteksi **`mpv`** (termasuk build portabel Windows di `Downloads`/`Desktop`/`scoop`/Registry), **`VLC`**, dan fallback **Browser PC** (`/cast` dengan HTML5 + `hls.js`) tanpa konfigurasi manual. Path kustom juga dapat ditentukan lewat `--mpv-path` atau `--vlc-path`.
-- **Native Playlist, Prev/Next & Auto-Next di PC:** Seluruh daftar episode dikirim sekaligus sebagai playlist (`/api/cast/playlist/<id>.m3u` & `/api/cast/item/<id>/<idx>/<nama>`), sehingga tombol **`|<` / `>|`**, daftar playlist, dan **Auto-Next** bekerja langsung di `mpv`, `VLC`, maupun Browser PC — lengkap dengan sinkronisasi episode dua arah ke HP (termasuk pemulihan status otomatis setelah HP *sleep*).
-- **Direct PC-to-Internet & Lazy RAR On-Demand:** Untuk stream online (MP4/MKV/HLS ber-header/cookie), arsip remote ZIP/RAR Store (`-m0` via byte-slice langsung), maupun RAR remote terkompresi (`rarMeta` on-demand saat pindah episode), PC mengunduh langsung dari sumber tanpa lewat HP sehingga tetap lancar meski layar HP mati.
-- **Tahan Putus & Start Instan:** Dilengkapi flag reconnect & cache `mpv` (`384 MiB`), auto-resume HTTP `Range` hingga 8× pada proxy stream, serta mode progressive Cast (`Accept-Ranges: none` selama ekstraksi RAR masih berjalan) agar `mpv` langsung memutar tanpa tertahan membaca Cues MKV di akhir file.
+### 2. Cast to PC (`cast_manager.py` — `mpv` / `VLC` / Built-in Web Player)
+- **Automatic PC Player Detection:** Automatically locates **`mpv`** (including Windows portable builds in `Downloads`/`Desktop`/`scoop`/Registry), **`VLC`**, and falls back to the built-in **PC Browser Web Player** (`/cast` using HTML5 + `hls.js`) without manual configuration. Custom paths can be set via `--mpv-path` or `--vlc-path`.
+- **Native Playlist, Prev/Next & Auto-Next on PC:** Sends the entire episode list as a native playlist (`/api/cast/playlist/<id>.m3u` & `/api/cast/item/<id>/<idx>/<name>`), enabling **`|<` / `>|`** buttons and **Auto-Next** directly inside `mpv`, `VLC`, and the Web Player — complete with two-way episode sync and automatic wake-from-sleep state recovery on Android.
+- **Remote Speed, Subtitle & Audio Track Controls:** Change PC playback speed (`0.5x`–`2.0x`), switch subtitle tracks (`sid` / off), and switch audio tracks (`aid`) straight from the phone Cast remote overlay (`mpv` & `VLC` + speed in Browser).
+- **Direct PC-to-Internet & Lazy RAR On-Demand:** For online streams (MP4/MKV/HLS with headers/cookies), remote ZIP/RAR Store (`-m0` direct byte-slice), and compressed remote RARs (`rarMeta` lazy extraction on episode switch), the PC fetches directly from the upstream source without hopping through the phone, keeping playback smooth even when the phone screen is off.
+- **Resilient & Instant Start:** Configures `mpv` reconnect/cache flags (`384 MiB`), up to 8× HTTP `Range` auto-resume in `proxy_cast_stream`, and progressive Cast headers (`Accept-Ranges: none` while RAR extraction is still running) so `mpv` begins playback immediately instead of blocking on MKV Cues at EOF.
 
-## Cara Pakai (Sekali Klik)
+## Module Structure
 
-1. **Mode Otomatis Permanen (Direkomendasikan):**
-   - Klik kanan `install-autostart.bat` → **Run as administrator** (supaya sekaligus membuka Windows Firewall untuk Wi-Fi rumah, TCP `8765` & UDP `48765`).
-   - Relay langsung berjalan diam-diam di background dan otomatis nyala setiap Windows dinyalakan.
-   - Untuk mematikan & mencabut auto-start, jalankan `uninstall-autostart.bat`.
-2. **Mode Coba / Lihat Log Langsung:**
-   - Double-click `start-relay.bat` (atau jalankan `python relay.py` — opsional tambahkan `--mpv-path "C:\path\mpv.exe"` atau `--vlc-path "C:\path\vlc.exe"`).
-3. **Di HP (SuzuDownloader):**
-   - Pastikan HP & PC terhubung ke **Wi-Fi yang sama**.
-   - **Streaming RAR:** Secara default, **Pengaturan → Mode Buffering RAR** sudah di **Otomatis (PC jika aktif ➔ HP)** — tidak perlu mengetik IP sama sekali.
-   - **Cast ke PC:** Saat memutar video lokal, stream online, atau arsip ZIP/RAR di Player, ketuk ikon **Cast** di pojok atas, pilih PC & pemutar (`Otomatis`, `mpv`, `VLC`, atau `Browser PC`), lalu kendalikan langsung dari PC atau lewat Remote di HP.
-   - Jika suatu saat PC mati atau kamu sedang di luar rumah, SuzuDownloader otomatis kembali memakai buffering di HP (Multi-Thread).
+All three Python files must remain together in the `suzu-rar-relay/` folder:
+- `relay.py` — CLI entrypoint (`main`), `RelayManager`, HTTP server (`make_handler`, `ThreadingHttpServer`), and UDP discovery responder.
+- `rar_engine.py` — `NativeLibArchive`, `KeepAliveRangeClient`, `SlidingWindowVirtualSource`, `MkvClusterScanner`, `RelaySession`, and byte-range utilities.
+- `cast_manager.py` — Desktop player discovery, `CAST_WEB_PLAYER_HTML`, `CastManager`, HLS manifest rewriting, and `proxy_cast_stream`.
+
+## Quick Start
+
+1. **Permanent Auto-Start Mode (Recommended on Windows):**
+   - Right-click `install-autostart.bat` → **Run as administrator** (also opens Windows Firewall rules for local Wi-Fi on TCP `8765` & UDP `48765`).
+   - Runs silently in the background and starts automatically with Windows.
+   - Run `uninstall-autostart.bat` to stop and remove auto-start.
+2. **Manual / Live Log Mode:**
+   - Double-click `start-relay.bat` (or run `python relay.py`; optionally pass `--mpv-path "C:\path\mpv.exe"` or `--vlc-path "C:\path\vlc.exe"`).
+3. **On Android (Suzu Downloader):**
+   - Ensure both phone and PC are on the **same Wi-Fi network**.
+   - **RAR Streaming:** By default, **Settings → RAR Buffering Mode** is set to **Auto (PC if active ➔ Phone)** — zero IP entry required.
+   - **Cast to PC:** While watching a local video, online stream, or ZIP/RAR archive in the player, tap the **Cast** icon in the top bar, choose your PC & player (`Auto`, `mpv`, `VLC`, or `Browser`), and control playback either on your PC or from the phone remote.
+   - If the PC is turned off or you are away from home, Suzu Downloader seamlessly falls back to on-device multi-thread buffering.

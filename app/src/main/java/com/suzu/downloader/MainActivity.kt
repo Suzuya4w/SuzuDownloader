@@ -604,6 +604,7 @@ fun MainApp(
 
     var pendingRenameItemId by remember { mutableStateOf<Long?>(null) }
     var pendingRenameFileName by remember { mutableStateOf<String?>(null) }
+    var pendingUpdateApkPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val deletePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -654,6 +655,18 @@ fun MainApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 homeViewModel.onStoragePermissionStateChanged(forceRestoreIfGranted = false)
+                val queuedApkPath = pendingUpdateApkPath
+                if (!queuedApkPath.isNullOrBlank()) {
+                    val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        context.packageManager.canRequestPackageInstalls()
+                    if (canInstall) {
+                        pendingUpdateApkPath = null
+                        val apkFile = File(queuedApkPath)
+                        if (apkFile.exists()) {
+                            com.suzu.downloader.data.network.UpdateChecker.installApk(context, apkFile)
+                        }
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -729,12 +742,15 @@ fun MainApp(
                         File(event.apkPath),
                     )
                     if (!installed) {
+                        pendingUpdateApkPath = event.apkPath
                         val locContext = LocaleHelper.getLocalizedContext(context)
                         Toast.makeText(
                             context,
                             locContext.getString(R.string.update_install_permission_required),
                             Toast.LENGTH_LONG,
                         ).show()
+                    } else {
+                        pendingUpdateApkPath = null
                     }
                 }
                 is SettingsUiEvent.OpenExternalUrl -> {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -201,6 +202,7 @@ fun SettingsScreen(
     var showSkipDurationDialog by remember { mutableStateOf(false) }
     var showVideoResumeModeDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
+    var showAboutSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -1703,23 +1705,69 @@ fun SettingsScreen(
                     },
                 )
             }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.about_app_item))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.about_app_item_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable { showAboutSheet = true },
+                )
+            }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
+    }
+
+    if (showAboutSheet) {
+        AboutAppBottomSheet(
+            onDismiss = { showAboutSheet = false },
+            onCheckForUpdates = onCheckForUpdates,
+        )
     }
 
     // Dialog Pembaruan Tersedia (Update Dialog)
     if (updateInfo != null) {
         val hasDirectApk = com.suzu.downloader.data.network.UpdateChecker.isDirectApkUrl(updateInfo.downloadUrl) ||
             !updateInfo.apkFileName.isNullOrBlank()
+        val formattedSize = if (updateInfo.apkSizeBytes > 0L) {
+            android.text.format.Formatter.formatShortFileSize(LocalContext.current, updateInfo.apkSizeBytes)
+        } else null
         AlertDialog(
             onDismissRequest = { if (!isDownloadingUpdate) onDismissUpdateDialog() },
             title = {
                 Text("${stringResource(R.string.update_available_title)} (${updateInfo.latestVersion})")
             },
             text = {
-                Column {
-                    Text(updateInfo.releaseNotes)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (formattedSize != null) {
+                        Text(
+                            text = stringResource(R.string.update_apk_size, formattedSize),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = updateInfo.releaseNotes,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     if (isDownloadingUpdate) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(

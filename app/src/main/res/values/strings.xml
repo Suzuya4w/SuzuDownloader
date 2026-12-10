@@ -1092,4 +1092,17 @@
     <string name="sleep_timer_extend_5m">+5 min</string>
     <string name="sleep_timer_cancel">Turn Off Timer</string>
     <string name="sleep_timer_triggered">Sleep timer finished — playback paused</string>
+    <string name="about_app_item">About Suzu Downloader</string>
+    <string name="about_app_item_desc">App info, source repository, license &amp; credits</string>
+    <string name="about_tagline">The Invisible Android Downloader</string>
+    <string name="about_developer_label">Developer</string>
+    <string name="about_license_label">License</string>
+    <string name="about_license_value">GNU General Public License v3.0 (GPLv3)</string>
+    <string name="about_privacy_title">Privacy-First &amp; Zero Tracking</string>
+    <string name="about_privacy_desc">No ads, no third-party analytics or telemetry. Login sessions run in an isolated process (:auth) and sensitive cookies are encrypted with Android Keystore AES-GCM.</string>
+    <string name="about_github_repo">GitHub Repository</string>
+    <string name="about_github_releases">Releases &amp; Changelog</string>
+    <string name="about_tech_stack_title">Open-Source Engine &amp; Attributions</string>
+    <string name="about_abi_label">Device ABI</string>
+    <string name="update_apk_size">Package size: %1$s</string>
 </resources>

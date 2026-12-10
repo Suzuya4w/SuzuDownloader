@@ -1090,4 +1090,17 @@
     <string name="sleep_timer_extend_5m">+5 mnt</string>
     <string name="sleep_timer_cancel">Matikan Timer</string>
     <string name="sleep_timer_triggered">Timer tidur selesai — pemutaran dijeda</string>
+    <string name="about_app_item">Tentang Suzu Downloader</string>
+    <string name="about_app_item_desc">Info aplikasi, repositori sumber, lisensi &amp; kredit</string>
+    <string name="about_tagline">The Invisible Android Downloader</string>
+    <string name="about_developer_label">Pengembang</string>
+    <string name="about_license_label">Lisensi</string>
+    <string name="about_license_value">GNU General Public License v3.0 (GPLv3)</string>
+    <string name="about_privacy_title">Privasi Utama &amp; Tanpa Pelacakan</string>
+    <string name="about_privacy_desc">Bebas iklan, bebas analitik atau telemetri pihak ketiga. Sesi login berjalan di proses terisolasi (:auth) dan cookie sensitif dienkripsi dengan Android Keystore AES-GCM.</string>
+    <string name="about_github_repo">Repositori GitHub</string>
+    <string name="about_github_releases">Rilis &amp; Catatan Perubahan</string>
+    <string name="about_tech_stack_title">Mesin &amp; Kredit Open-Source</string>
+    <string name="about_abi_label">ABI Perangkat</string>
+    <string name="update_apk_size">Ukuran paket: %1$s</string>
 </resources>

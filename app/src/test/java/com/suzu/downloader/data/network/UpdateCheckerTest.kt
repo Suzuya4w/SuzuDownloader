@@ -27,15 +27,60 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.isNewerVersion("2.0.0", "1.9.9"))
         assertTrue(UpdateChecker.isNewerVersion("1.0.1", "1.0.0"))
         assertTrue(UpdateChecker.isNewerVersion("1.0.0.1", "1.0.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.2.1-beta1", "1.2.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.2.0", "1.2.0-beta1"))
     }
 
     @Test
     fun isNewerVersion_returnsFalseForOlderOrSame() {
         assertFalse(UpdateChecker.isNewerVersion("1.0.0", "1.0.0"))
+        assertFalse(UpdateChecker.isNewerVersion("1.0.0", "1.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.0", "1.0"))
         assertFalse(UpdateChecker.isNewerVersion("0.9.9", "1.0.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.0.0", "1.1.0"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.0-beta1", "1.2.0"))
         assertFalse(UpdateChecker.isNewerVersion("", "1.0.0"))
+    }
+
+    @Test
+    fun parseReleaseResponse_prefersSignedReleaseApkAndMatchingSha() {
+        val json = """
+            {
+              "tag_name": "v1.2.0",
+              "body": "Release notes here",
+              "html_url": "https://github.com/Suzuya4w/SuzuDownloader/releases/tag/v1.2.0",
+              "assets": [
+                {
+                  "name": "app-release-unsigned.apk",
+                  "size": 30000000,
+                  "browser_download_url": "https://github.com/Suzuya4w/SuzuDownloader/releases/download/v1.2.0/app-release-unsigned.apk"
+                },
+                {
+                  "name": "app-release.apk",
+                  "size": 31000000,
+                  "browser_download_url": "https://github.com/Suzuya4w/SuzuDownloader/releases/download/v1.2.0/app-release.apk"
+                },
+                {
+                  "name": "app-release.apk.sha256",
+                  "size": 90,
+                  "browser_download_url": "https://github.com/Suzuya4w/SuzuDownloader/releases/download/v1.2.0/app-release.apk.sha256"
+                },
+                {
+                  "name": "checksums.txt",
+                  "size": 180,
+                  "browser_download_url": "https://github.com/Suzuya4w/SuzuDownloader/releases/download/v1.2.0/checksums.txt"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val info = UpdateChecker.parseReleaseResponse(json, currentVersion = "1.0")
+        assertTrue(info.hasUpdate)
+        assertEquals("v1.2.0", info.latestVersion)
+        assertEquals("app-release.apk", info.apkFileName)
+        assertEquals(31000000L, info.apkSizeBytes)
+        assertTrue(info.downloadUrl.endsWith("/app-release.apk"))
+        assertTrue(info.checksumUrl?.endsWith("/app-release.apk.sha256") == true)
     }
 
     @Test

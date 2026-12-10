@@ -61,49 +61,11 @@ class UpdateChecker(
                 }
 
                 val body = response.body?.string().orEmpty()
-                val json = JSONObject(body)
-
-                val tagName = json.optString("tag_name", "").trim()
-                val cleanLatest = tagName.removePrefix("v").trim()
-                val currentVersion = BuildConfig.VERSION_NAME.removePrefix("v").trim()
-
-                val releaseNotes = json.optString("body", "Pembaruan versi terbaru telah tersedia di GitHub Releases.")
-                val htmlUrl = json.optString("html_url", "https://github.com/$repoOwner/$repoName/releases")
-
-                var apkUrl = htmlUrl
-                var apkFileName: String? = null
-                var apkSizeBytes = 0L
-                var specificShaUrl: String? = null
-                var checksumsTxtUrl: String? = null
-
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "")
-                        val dlUrl = asset.optString("browser_download_url", "")
-                        if (apkFileName == null && name.endsWith(".apk", ignoreCase = true) && dlUrl.isNotBlank()) {
-                            apkUrl = dlUrl
-                            apkFileName = name
-                            apkSizeBytes = asset.optLong("size", 0L)
-                        } else if (name.equals("checksums.txt", ignoreCase = true) && dlUrl.isNotBlank()) {
-                            checksumsTxtUrl = dlUrl
-                        } else if (name.endsWith(".apk.sha256", ignoreCase = true) && dlUrl.isNotBlank()) {
-                            specificShaUrl = dlUrl
-                        }
-                    }
-                }
-
-                val hasUpdate = isNewerVersion(cleanLatest, currentVersion)
-
-                UpdateInfo(
-                    hasUpdate = hasUpdate,
-                    latestVersion = tagName.ifBlank { "v$cleanLatest" },
-                    releaseNotes = releaseNotes,
-                    downloadUrl = apkUrl,
-                    checksumUrl = specificShaUrl ?: checksumsTxtUrl,
-                    apkFileName = apkFileName,
-                    apkSizeBytes = apkSizeBytes,
+                parseReleaseResponse(
+                    body = body,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    repoOwner = repoOwner,
+                    repoName = repoName,
                 )
             }
         }
@@ -207,10 +169,99 @@ class UpdateChecker(
     companion object {
         private val SHA256_LINE_REGEX = Regex("^([a-fA-F0-9]{64})(?:\\s+\\*?(.+))?$")
 
+        internal fun parseReleaseResponse(
+            body: String,
+            currentVersion: String,
+            repoOwner: String = "Suzuya4w",
+            repoName: String = "SuzuDownloader",
+        ): UpdateInfo {
+            val json = JSONObject(body)
+            val tagName = json.optString("tag_name", "").trim()
+            val cleanLatest = tagName.removePrefix("v").removePrefix("V").trim()
+            val cleanCurrent = currentVersion.removePrefix("v").removePrefix("V").trim()
+
+            val releaseNotes = json.optString("body", "").ifBlank {
+                "Pembaruan versi terbaru telah tersedia di GitHub Releases."
+            }
+            val htmlUrl = json.optString("html_url", "https://github.com/$repoOwner/$repoName/releases")
+
+            data class ApkCandidate(val name: String, val url: String, val size: Long, val score: Int)
+
+            val apkCandidates = mutableListOf<ApkCandidate>()
+            val shaByName = mutableMapOf<String, String>()
+            var fallbackShaUrl: String? = null
+            var checksumsTxtUrl: String? = null
+
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "").trim()
+                    val dlUrl = asset.optString("browser_download_url", "").trim()
+                    if (name.isEmpty() || dlUrl.isEmpty()) continue
+
+                    when {
+                        name.endsWith(".apk", ignoreCase = true) -> {
+                            val lower = name.lowercase()
+                            var score = 0
+                            if (!lower.contains("unsigned")) score += 100
+                            if (lower.contains("release")) score += 20
+                            if (!lower.contains("debug")) score += 10
+                            apkCandidates.add(
+                                ApkCandidate(
+                                    name = name,
+                                    url = dlUrl,
+                                    size = asset.optLong("size", 0L),
+                                    score = score,
+                                )
+                            )
+                        }
+                        name.equals("checksums.txt", ignoreCase = true) -> {
+                            checksumsTxtUrl = dlUrl
+                        }
+                        name.endsWith(".apk.sha256", ignoreCase = true) -> {
+                            shaByName[name.lowercase()] = dlUrl
+                            if (fallbackShaUrl == null) fallbackShaUrl = dlUrl
+                        }
+                    }
+                }
+            }
+
+            val bestApk = apkCandidates.maxByOrNull { it.score }
+            val matchedSha = bestApk?.let { shaByName["${it.name.lowercase()}.sha256"] }
+                ?: fallbackShaUrl
+                ?: checksumsTxtUrl
+
+            return UpdateInfo(
+                hasUpdate = isNewerVersion(cleanLatest, cleanCurrent),
+                latestVersion = tagName.ifBlank { "v$cleanLatest" },
+                releaseNotes = releaseNotes,
+                downloadUrl = bestApk?.url ?: htmlUrl,
+                checksumUrl = matchedSha,
+                apkFileName = bestApk?.name,
+                apkSizeBytes = bestApk?.size ?: 0L,
+            )
+        }
+
+        private fun parseVersionCoreAndPreRelease(raw: String): Pair<List<Int>, String?> {
+            val withoutBuild = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+').trim()
+            if (withoutBuild.isBlank()) return emptyList<Int>() to null
+            val coreStr = withoutBuild.substringBefore('-')
+            val preRelease = if ('-' in withoutBuild) {
+                withoutBuild.substringAfter('-').trim().ifBlank { null }
+            } else null
+            val parts = coreStr.split(".")
+                .mapNotNull { seg ->
+                    val digits = seg.takeWhile { it.isDigit() }
+                    digits.toIntOrNull()
+                }
+            return parts to preRelease
+        }
+
         fun isNewerVersion(latest: String, current: String): Boolean {
-            if (latest.isBlank() || current.isBlank()) return false
-            val latestParts = latest.split(".").mapNotNull { it.toIntOrNull() }
-            val currentParts = current.split(".").mapNotNull { it.toIntOrNull() }
+            val (latestParts, latestPre) = parseVersionCoreAndPreRelease(latest)
+            val (currentParts, currentPre) = parseVersionCoreAndPreRelease(current)
+            if (latestParts.isEmpty() || currentParts.isEmpty()) return false
             val maxLen = maxOf(latestParts.size, currentParts.size)
 
             for (i in 0 until maxLen) {
@@ -218,6 +269,12 @@ class UpdateChecker(
                 val c = currentParts.getOrElse(i) { 0 }
                 if (l > c) return true
                 if (l < c) return false
+            }
+            // Core numerik sama: versi stabil (tanpa pre-release) lebih baru daripada pre-release
+            if (latestPre == null && currentPre != null) return true
+            if (latestPre != null && currentPre == null) return false
+            if (latestPre != null && currentPre != null) {
+                return latestPre.compareTo(currentPre, ignoreCase = true) > 0
             }
             return false
         }
