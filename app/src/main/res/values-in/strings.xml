@@ -1105,4 +1105,7 @@
     <string name="about_tech_stack_title">Mesin &amp; Kredit Open-Source</string>
     <string name="about_abi_label">ABI Perangkat</string>
     <string name="update_apk_size">Ukuran paket: %1$s</string>
+    <string name="rar_pc_slow_detected">Internet PC lambat (%1$s)</string>
+    <string name="rar_switch_to_phone">Pakai HP</string>
+    <string name="rar_switched_to_phone">Buffering RAR dialihkan ke HP</string>
 </resources>

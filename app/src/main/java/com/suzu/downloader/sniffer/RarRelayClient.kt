@@ -692,6 +692,55 @@ object RarRelayClient {
 }
 
 /**
+ * Memantau kecepatan unduh upstream PC Relay dan mendeteksi bila internet PC terlalu lambat
+ * setelah masa warmup awal, sehingga UI dapat menawarkan peralihan cepat ke buffering HP.
+ */
+internal class SlowRelaySpeedMonitor(
+    private val warmupMs: Long = 6_000L,
+    private val windowMs: Long = 8_000L,
+    private val slowThresholdBytesPerSec: Long = 150L * 1024L,
+    private val recoveryThresholdBytesPerSec: Long = 300L * 1024L,
+    startNowMs: Long = System.currentTimeMillis(),
+) {
+    data class SpeedSample(val speedBytesPerSec: Long, val isSlow: Boolean)
+
+    private val createdAtMs: Long = startNowMs
+    private var windowStartMs: Long = startNowMs
+    private var windowStartBytes: Long = 0L
+    private var lastSpeedBytesPerSec: Long = 0L
+    private var isSlow: Boolean = false
+
+    @Synchronized
+    fun record(totalBytesProgress: Long, isCompleted: Boolean, nowMs: Long = System.currentTimeMillis()): SpeedSample {
+        if (isCompleted) {
+            isSlow = false
+            return SpeedSample(speedBytesPerSec = lastSpeedBytesPerSec, isSlow = false)
+        }
+        val elapsedSinceStart = nowMs - createdAtMs
+        if (elapsedSinceStart < warmupMs) {
+            windowStartMs = nowMs
+            windowStartBytes = totalBytesProgress
+            return SpeedSample(speedBytesPerSec = 0L, isSlow = false)
+        }
+        val dt = nowMs - windowStartMs
+        if (dt >= 1_500L) {
+            val deltaBytes = (totalBytesProgress - windowStartBytes).coerceAtLeast(0L)
+            lastSpeedBytesPerSec = (deltaBytes * 1000L) / dt
+            if (dt >= windowMs) {
+                isSlow = when {
+                    lastSpeedBytesPerSec < slowThresholdBytesPerSec -> true
+                    lastSpeedBytesPerSec >= recoveryThresholdBytesPerSec -> false
+                    else -> isSlow
+                }
+                windowStartMs = nowMs
+                windowStartBytes = totalBytesProgress
+            }
+        }
+        return SpeedSample(speedBytesPerSec = lastSpeedBytesPerSec, isSlow = isSlow)
+    }
+}
+
+/**
  * Sesi streaming RAR yang mengalihkan unduhan multi-thread & ekstraksi ke
  * PC/Laptop Companion Relay di Wi-Fi lokal, lalu mengalirkan potongan video ke
  * [LocalZipStreamServer] secara transparan untuk ExoPlayer.
@@ -710,6 +759,7 @@ class PcRelayRollingSession(
     private val producerExecutor: ExecutorService,
     private val localMirrorCacheDir: File? = null,
     private val onProgressUpdate: (writtenBytes: Long, totalBytes: Long, downloadedBytes: Long, error: String?) -> Unit,
+    private val onSpeedUpdate: ((speedBytesPerSec: Long, isSlowPc: Boolean) -> Unit)? = null,
 ) : RarStreamSessionHandle {
 
     private val lock = ReentrantLock()
@@ -719,6 +769,7 @@ class PcRelayRollingSession(
     private val cancelled = AtomicBoolean(false)
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val clusterIndex = MkvProgressiveClusterIndex()
+    private val speedMonitor = SlowRelaySpeedMonitor()
 
     private val mirrorFile: File? = localMirrorCacheDir?.let { root ->
         val dir = File(root, "rar_stream")
@@ -913,6 +964,8 @@ class PcRelayRollingSession(
                             readyCondition.signalAll()
                             mirrorCondition.signalAll()
                         }
+                        val sample = speedMonitor.record(maxOf(downloaded, written), isCompleted = true)
+                        onSpeedUpdate?.invoke(sample.speedBytesPerSec, false)
                         onProgressUpdate(written, finalTotal, downloaded, null)
                     }
                     if (localMirrorCompleted) {
@@ -924,6 +977,8 @@ class PcRelayRollingSession(
                     Thread.sleep(45_000L)
                     continue
                 }
+                val sample = speedMonitor.record(maxOf(downloaded, written), isCompleted = false)
+                onSpeedUpdate?.invoke(sample.speedBytesPerSec, sample.isSlow)
                 onProgressUpdate(written, total, downloaded, null)
                 Thread.sleep(350L)
             }

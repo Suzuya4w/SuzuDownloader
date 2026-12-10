@@ -162,6 +162,7 @@ This document tracks the architecture gap analysis against [architecture.md](arc
 ### 🟢 PHASE 19: Codebase Modularization, About Sheet & Update Checker Hardening (COMPLETED ✅)
 - [x] **19.1. Large-File Modularization:** Split `MusicHubScreen.kt` (`ui/screens/music/MusicNowPlayingCards.kt`, `MusicExploreSections.kt`, `MusicTrackRows.kt`), `MediaViewerScreen.kt` (`ImageCarouselSlide.kt`, `AudioPlayerSlide.kt`, `ViewerDialogs.kt`), and `suzu-rar-relay/relay.py` (`rar_engine.py`, `cast_manager.py`).
 - [x] **19.2. About Sheet & In-App Update Hardening (`SettingsDialogs`, `SettingsScreen`, `UpdateChecker`, `MainActivity`):** Added `AboutAppBottomSheet` (version, ABI, GPLv3, privacy card, GitHub links, OSS attributions), pre-release semver parsing, signed-release APK selection priority, scrollable release notes with package size display, and automatic install resumption on `ON_RESUME` after granting *Install unknown apps*.
+- [x] **19.3. Slow PC Relay Detection & 1-Tap Phone Buffering Switch (`RarRelayClient`, `LocalZipStreamServer`, `MediaViewerScreen`):** Added `SlowRelaySpeedMonitor` (6s warmup, 8s window `< 150 KB/s` threshold with `>= 300 KB/s` recovery), real-time speed display in the buffering HUD, and `switchRollingSessionToDevice()` wired to a 1-tap *Use Phone* chip, verified via `RarRelayClientTest`.
 
 ---
 

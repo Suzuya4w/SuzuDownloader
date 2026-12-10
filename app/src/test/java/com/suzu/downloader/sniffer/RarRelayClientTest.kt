@@ -427,6 +427,37 @@ class RarRelayClientTest {
     }
 
     @Test
+    fun slowRelaySpeedMonitor_detectsSustainedSlownessAndRecovers() {
+        val monitor = SlowRelaySpeedMonitor(
+            warmupMs = 6_000L,
+            windowMs = 8_000L,
+            slowThresholdBytesPerSec = 150L * 1024L,
+            recoveryThresholdBytesPerSec = 300L * 1024L,
+            startNowMs = 0L,
+        )
+
+        // During 6s warmup: never triggers slow detection
+        assertFalse(monitor.record(0L, isCompleted = false, nowMs = 3_000L).isSlow)
+        assertFalse(monitor.record(50L * 1024L, isCompleted = false, nowMs = 5_900L).isSlow)
+
+        // Warmup ends at 6s; window starts at 6s with 50 KB
+        assertFalse(monitor.record(50L * 1024L, isCompleted = false, nowMs = 6_000L).isSlow)
+
+        // Over next 8s (t=14s), only +400 KB arrives (~50 KB/s < 150 KB/s) -> slow detected!
+        val slowSample = monitor.record(450L * 1024L, isCompleted = false, nowMs = 14_000L)
+        assertTrue(slowSample.isSlow)
+        assertTrue(slowSample.speedBytesPerSec < 150L * 1024L)
+
+        // Next 8s (t=22s), speed rises to +3.2 MB (~400 KB/s >= 300 KB/s) -> recovers!
+        val recoveredSample = monitor.record(450L * 1024L + 3200L * 1024L, isCompleted = false, nowMs = 22_000L)
+        assertFalse(recoveredSample.isSlow)
+        assertTrue(recoveredSample.speedBytesPerSec >= 300L * 1024L)
+
+        // Completion clears slow flag immediately
+        assertFalse(monitor.record(5_000_000L, isCompleted = true, nowMs = 23_000L).isSlow)
+    }
+
+    @Test
     fun localLanMediaServer_parsesValidAndSuffixByteRanges() {
         assertEquals(0L to 99L, LocalLanMediaServer.parseByteRange("bytes=0-99", 1000L))
         assertEquals(500L to 999L, LocalLanMediaServer.parseByteRange("bytes=500-", 1000L))

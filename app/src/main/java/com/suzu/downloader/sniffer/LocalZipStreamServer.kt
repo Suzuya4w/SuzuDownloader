@@ -79,6 +79,8 @@ object LocalZipStreamServer {
         val isCompleted: Boolean = false,
         val isPcRelay: Boolean = false,
         val relayHostName: String? = null,
+        val speedBytesPerSec: Long = 0L,
+        val isSlowPcDetected: Boolean = false,
     )
 
     data class RegisteredMegaEntry(
@@ -723,6 +725,8 @@ object LocalZipStreamServer {
                     } else {
                         null
                     }
+                    var latestPcSpeedBps = 0L
+                    var latestPcSlow = false
                     val pcSession = PcRelayRollingSession(
                         token = reg.token,
                         relay = relay,
@@ -749,8 +753,14 @@ object LocalZipStreamServer {
                                     isCompleted = done,
                                     isPcRelay = true,
                                     relayHostName = relay.hostName,
+                                    speedBytesPerSec = if (done) 0L else latestPcSpeedBps,
+                                    isSlowPcDetected = if (done) false else latestPcSlow,
                                 ),
                             )
+                        },
+                        onSpeedUpdate = { speedBps, isSlow ->
+                            latestPcSpeedBps = speedBps
+                            latestPcSlow = isSlow
                         },
                     )
                     rollingSessions[reg.token] = pcSession
@@ -781,49 +791,97 @@ object LocalZipStreamServer {
                 }
             }
 
-            val dataEndOffset = if (!reg.entry.isSolid && reg.entry.dataOffset > 0L && reg.entry.compressedSize > 0L) {
-                reg.entry.dataOffset + reg.entry.compressedSize
-            } else {
-                -1L
-            }
-
-            val session = RarRollingStreamSession(
-                token = reg.token,
-                entryName = reg.entry.fileName,
-                expectedSize = expectedSize,
-                remoteUrl = reg.remoteUrl,
-                localFile = reg.localFile,
-                headers = reg.headers,
-                cacheRootDir = resolveCacheRootDir(),
-                getWifiClient = { NetworkClientProvider.downloadClient },
-                getCellularClient = { dualCellularClient },
-                getBufferedDurationMs = { dualBufferedDurationMs?.get() ?: Long.MAX_VALUE },
-                isBoostDisabled = isDualBoostDisabled,
-                producerExecutor = rollingProducerExecutor,
-                targetHeaderOffset = reg.entry.headerOffset,
-                targetDataEndOffset = dataEndOffset,
-                isSolidArchive = reg.entry.isSolid,
-                onProgressUpdate = { written, total, downloaded, err ->
-                    val sessionDone = rollingSessions[reg.token]?.isCompleted() == true
-                    val done = err == null && (sessionDone || (total > 0L && written >= total))
-                    publishRollingProgress(
-                        RollingProgress(
-                            token = reg.token,
-                            writtenBytes = written,
-                            totalBytes = total,
-                            downloadedBytes = downloaded,
-                            errorMessage = err,
-                            isCompleted = done,
-                            isPcRelay = false,
-                            relayHostName = null,
-                        ),
-                    )
-                },
-            )
+            val session = createDeviceRollingSession(reg, expectedSize)
             rollingSessions[reg.token] = session
             session.ensureStarted()
             session
         }
+    }
+
+    /**
+     * Mengalihkan sesi buffering RAR yang sedang berjalan di PC Relay ke buffering langsung di HP
+     * (misalnya saat internet PC terdeteksi jauh lebih lambat dari koneksi HP).
+     */
+    fun switchRollingSessionToDevice(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        val reg = entries[token] ?: return false
+        if (!reg.entry.requiresNativeDecompression) return false
+        val expectedSize = if (reg.entry.uncompressedSize > 0L) {
+            reg.entry.uncompressedSize
+        } else {
+            reg.entry.compressedSize
+        }
+        synchronized(sessionCreateLock) {
+            val existing = rollingSessions[token]
+            if (existing != null && existing !is PcRelayRollingSession) {
+                return false
+            }
+            if (existing != null) {
+                rollingSessions.remove(token, existing)
+                try {
+                    existing.cancel()
+                } catch (_: Exception) {}
+            }
+            lastProgressByToken.remove(token)
+            val deviceSession = createDeviceRollingSession(reg, expectedSize)
+            rollingSessions[token] = deviceSession
+            sessionLastTouchMs[token] = System.currentTimeMillis()
+            publishRollingProgress(
+                RollingProgress(
+                    token = token,
+                    writtenBytes = 0L,
+                    totalBytes = expectedSize,
+                    downloadedBytes = 0L,
+                    isPcRelay = false,
+                ),
+            )
+            deviceSession.ensureStarted()
+            return true
+        }
+    }
+
+    private fun createDeviceRollingSession(
+        reg: RegisteredArchiveEntry,
+        expectedSize: Long,
+    ): RarRollingStreamSession {
+        val dataEndOffset = if (!reg.entry.isSolid && reg.entry.dataOffset > 0L && reg.entry.compressedSize > 0L) {
+            reg.entry.dataOffset + reg.entry.compressedSize
+        } else {
+            -1L
+        }
+        return RarRollingStreamSession(
+            token = reg.token,
+            entryName = reg.entry.fileName,
+            expectedSize = expectedSize,
+            remoteUrl = reg.remoteUrl,
+            localFile = reg.localFile,
+            headers = reg.headers,
+            cacheRootDir = resolveCacheRootDir(),
+            getWifiClient = { NetworkClientProvider.downloadClient },
+            getCellularClient = { dualCellularClient },
+            getBufferedDurationMs = { dualBufferedDurationMs?.get() ?: Long.MAX_VALUE },
+            isBoostDisabled = isDualBoostDisabled,
+            producerExecutor = rollingProducerExecutor,
+            targetHeaderOffset = reg.entry.headerOffset,
+            targetDataEndOffset = dataEndOffset,
+            isSolidArchive = reg.entry.isSolid,
+            onProgressUpdate = { written, total, downloaded, err ->
+                val sessionDone = rollingSessions[reg.token]?.isCompleted() == true
+                val done = err == null && (sessionDone || (total > 0L && written >= total))
+                publishRollingProgress(
+                    RollingProgress(
+                        token = reg.token,
+                        writtenBytes = written,
+                        totalBytes = total,
+                        downloadedBytes = downloaded,
+                        errorMessage = err,
+                        isCompleted = done,
+                        isPcRelay = false,
+                        relayHostName = null,
+                    ),
+                )
+            },
+        )
     }
 
     private fun serveMegaEntry(

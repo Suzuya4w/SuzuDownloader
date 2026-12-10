@@ -1983,6 +1983,35 @@ fun VideoPlayerSlide(
 
         // Indikator progres background RAR (tetap terlihat saat menonton dengan kontrol tersembunyi,
         // dan otomatis hilang begitu mencapai 100%!)
+        var isSwitchingRarToDevice by remember { mutableStateOf(false) }
+
+        val switchActiveRarToPhone: () -> Unit = {
+            val tok = currentRarToken
+            if (!isSwitchingRarToDevice && !tok.isNullOrBlank()) {
+                isSwitchingRarToDevice = true
+                val resumePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val slideIdx = currentSlideIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                castScope.launch {
+                    val switched = withContext(Dispatchers.IO) {
+                        com.suzu.downloader.sniffer.LocalZipStreamServer.switchRollingSessionToDevice(tok)
+                    }
+                    if (switched) {
+                        playbackErrorMessage = null
+                        isBuffering = true
+                        exoPlayer.seekTo(slideIdx, resumePosMs)
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.rar_switched_to_phone),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    isSwitchingRarToDevice = false
+                }
+            }
+        }
+
         val liveRarProg = rollingProgress?.takeIf { p ->
             isCurrentRarRolling &&
                 playbackErrorMessage == null &&
@@ -2003,9 +2032,11 @@ fun VideoPlayerSlide(
         val liveRarRelayTag = if (liveRarProg?.isPcRelay == true) " (PC)" else ""
 
         if (liveRarProg != null && !isBuffering && !isInPiP && !controlsVisibleState.targetState) {
+            val isSlowTopChip = liveRarProg.isPcRelay && liveRarProg.isSlowPcDetected
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.58f),
+                color = if (isSlowTopChip) Color(0xCC5A3000) else Color.Black.copy(alpha = 0.58f),
+                border = if (isSlowTopChip) BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.65f)) else null,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .windowInsetsPadding(
@@ -2013,7 +2044,16 @@ fun VideoPlayerSlide(
                             WindowInsetsSides.Top + WindowInsetsSides.End
                         )
                     )
-                    .padding(top = 14.dp, end = 14.dp),
+                    .padding(top = 14.dp, end = 14.dp)
+                    .then(
+                        if (isSlowTopChip) {
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isSwitchingRarToDevice) { switchActiveRarToPhone() }
+                        } else {
+                            Modifier
+                        }
+                    ),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2023,19 +2063,23 @@ fun VideoPlayerSlide(
                     if (liveRarProg.totalBytes > 0L && liveRarProg.writtenBytes > 0L) {
                         CircularProgressIndicator(
                             progress = { liveRarFraction },
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isSlowTopChip) Color(0xFFFFB74D) else MaterialTheme.colorScheme.primary,
                             trackColor = Color.White.copy(alpha = 0.22f),
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(13.dp),
                         )
                     } else {
                         CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isSlowTopChip) Color(0xFFFFB74D) else MaterialTheme.colorScheme.primary,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(13.dp),
                         )
                     }
                     val compactLabel = when {
+                        isSlowTopChip -> {
+                            val spdLabel = DownloadFormatUtils.formatSpeed(liveRarProg.speedBytesPerSec)
+                            "PC $spdLabel • ${stringResource(R.string.rar_switch_to_phone)}"
+                        }
                         liveRarProg.writtenBytes > 0L && liveRarProg.totalBytes > 0L ->
                             "RAR$liveRarRelayTag $liveRarPct%"
                         liveRarProg.downloadedBytes > 0L -> {
@@ -2129,17 +2173,61 @@ fun VideoPlayerSlide(
                             "Buffering RAR$relayTag… $writtenMb MB"
                         }
                     }
+                    val speedSuffix = if (prog != null && !prog.isCompleted && prog.speedBytesPerSec > 0L) {
+                        " · ${DownloadFormatUtils.formatSpeed(prog.speedBytesPerSec)}"
+                    } else {
+                        ""
+                    }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.Black.copy(alpha = 0.72f),
                     ) {
                         Text(
-                            text = statusText,
+                            text = statusText + speedSuffix,
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
+                    }
+                    if (prog != null && prog.isPcRelay && !prog.isCompleted && prog.isSlowPcDetected) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val spdLabel = DownloadFormatUtils.formatSpeed(prog.speedBytesPerSec)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xE64B2800),
+                            border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.75f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.rar_pc_slow_detected, spdLabel),
+                                    color = Color(0xFFFFE0B2),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFFFFB74D),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(enabled = !isSwitchingRarToDevice) {
+                                            switchActiveRarToPhone()
+                                        },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.rar_switch_to_phone),
+                                        color = Color(0xFF1A1200),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

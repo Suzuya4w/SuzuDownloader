@@ -1105,4 +1105,7 @@
     <string name="about_tech_stack_title">Open-Source Engine &amp; Attributions</string>
     <string name="about_abi_label">Device ABI</string>
     <string name="update_apk_size">Package size: %1$s</string>
+    <string name="rar_pc_slow_detected">PC internet looks slow (%1$s)</string>
+    <string name="rar_switch_to_phone">Use Phone</string>
+    <string name="rar_switched_to_phone">Switched RAR buffering to phone</string>
 </resources>
