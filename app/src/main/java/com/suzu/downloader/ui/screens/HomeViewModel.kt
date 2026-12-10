@@ -42,6 +42,7 @@ import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.sniffer.LocalZipStreamServer
+import com.suzu.downloader.ui.util.AppStrings
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.util.UrlExtractor
 import com.suzu.downloader.orchestrator.QueueOrchestrator
@@ -930,7 +931,11 @@ class HomeViewModel(
                                 opts.add(
                                     MediaFormatOption(
                                         id = "default_media",
-                                        label = if (isVid) "Video (Kualitas Asli)" else "Berkas Unduhan",
+                                        label = if (isVid) {
+                                            AppStrings.get(R.string.format_video_original_label, "Video (Original Quality)")
+                                        } else {
+                                            AppStrings.get(R.string.format_download_file, "Download File")
+                                        },
                                         downloadUrl = directUrl,
                                         isVideo = isVid,
                                         ext = ext,
@@ -988,8 +993,8 @@ class HomeViewModel(
                         } else {
                             val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
                             val fallbackOptions = listOf(
-                                MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
-                                MediaFormatOption(id = "default_audio", label = "Audio Saja (M4A)", downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
+                                MediaFormatOption(id = "default_video", label = AppStrings.get(R.string.format_video_best, "Video (Best Quality)"), downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
+                                MediaFormatOption(id = "default_audio", label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"), downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
                             )
                             val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
                             listOf(
@@ -1009,8 +1014,8 @@ class HomeViewModel(
                     } catch (e: Exception) {
                         val fallbackTitle = targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download"
                         val fallbackOptions = listOf(
-                            MediaFormatOption(id = "default_video", label = "Video (Kualitas Terbaik)", downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
-                            MediaFormatOption(id = "default_audio", label = "Audio Saja (M4A)", downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
+                            MediaFormatOption(id = "default_video", label = AppStrings.get(R.string.format_video_best, "Video (Best Quality)"), downloadUrl = targetUrl, isVideo = true, ext = "mp4"),
+                            MediaFormatOption(id = "default_audio", label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"), downloadUrl = targetUrl, isVideo = false, ext = "m4a"),
                         )
                         val sel = if (isAudioOnly) fallbackOptions[1] else fallbackOptions[0]
                         listOf(
@@ -1049,10 +1054,10 @@ class HomeViewModel(
         val deferredOptions = listOf(
             MediaFormatOption(
                 id = "deferred_auto",
-                label = "Video Kualitas Terbaik (MP4)",
+                label = AppStrings.get(R.string.format_video_best_mp4, "Best Quality Video (MP4)"),
                 downloadUrl = "",
                 isVideo = true,
-                qualityLabel = "Terbaik",
+                qualityLabel = AppStrings.get(R.string.format_quality_best, "Best"),
                 ext = "mp4",
             ),
             MediaFormatOption(
@@ -1081,7 +1086,7 @@ class HomeViewModel(
             ),
             MediaFormatOption(
                 id = "deferred_audio",
-                label = "Audio Saja (M4A)",
+                label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                 downloadUrl = "",
                 isVideo = false,
                 qualityLabel = "Audio",

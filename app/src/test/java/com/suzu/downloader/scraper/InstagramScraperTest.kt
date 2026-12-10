@@ -313,6 +313,6 @@ class InstagramScraperTest {
         assertTrue(result.isFailure)
         val exception = result.exceptionOrNull()
         assertNotNull(exception)
-        assertTrue(exception!!.message!!.contains("Pengaturan > Akun & Cookies"))
+        assertTrue(exception!!.message!!.contains("Settings > Accounts & Cookies"))
     }
 }

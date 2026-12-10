@@ -1,5 +1,8 @@
 package com.suzu.downloader.data.backup
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import android.net.Uri
 import com.suzu.downloader.data.local.dao.DownloadHistoryDao
@@ -257,7 +260,7 @@ object HistoryBackupManager {
                     writer.write(jsonString)
                     writer.flush()
                 }
-            } ?: return@withContext Result.failure(Exception("Gagal membuka OutputStream untuk $destinationUri"))
+            } ?: return@withContext Result.failure(Exception(AppStrings.get(R.string.err_backup_open_output, "Failed to open OutputStream for %s", destinationUri.toString())))
 
             val totalExported = historyList.size +
                 (extras.watchQueue?.length() ?: 0) +
@@ -287,7 +290,7 @@ object HistoryBackupManager {
                 BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { reader ->
                     reader.readText()
                 }
-            } ?: return@withContext Result.failure(Exception("Gagal membuka InputStream dari $sourceUri"))
+            } ?: return@withContext Result.failure(Exception(AppStrings.get(R.string.err_backup_open_input, "Failed to open InputStream from %s", sourceUri.toString())))
 
             val (rootArray, extras) = parseBackupEnvelope(jsonString)
             val vaultDir = VaultManager.getVaultDir(appContext)

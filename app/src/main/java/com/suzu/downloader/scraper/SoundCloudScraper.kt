@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -40,19 +43,19 @@ class SoundCloudScraper(
             }
 
             val trackData = parseHydration(html)
-                ?: throw IOException("Gagal menemukan metadata lagu SoundCloud pada halaman ini.")
+                ?: throw IOException(AppStrings.get(R.string.err_soundcloud_no_metadata, "Could not find SoundCloud track metadata on this page."))
 
             // 2. Dapatkan dynamic client_id (dari cache atau parsing bundle JS)
             var clientId = cachedClientId ?: fetchClientIdFromHtml(html)
             if (clientId.isNullOrBlank()) {
-                throw IOException("Gagal mengekstrak SoundCloud client_id dari asset bundle.")
+                throw IOException(AppStrings.get(R.string.err_soundcloud_no_client_id, "Failed to extract SoundCloud client_id from asset bundle."))
             }
 
             // 3. Prioritaskan format progressive (MP3 direct stream), fallback ke HLS (AAC/M4A)
             val progressiveTranscoding = trackData.transcodings.firstOrNull { it.protocol == "progressive" }
             val hlsTranscoding = trackData.transcodings.firstOrNull { it.protocol == "hls" }
             val chosenTranscoding = progressiveTranscoding ?: hlsTranscoding
-                ?: throw IOException("Tidak ditemukan media stream transcoding yang valid untuk trek SoundCloud ini.")
+                ?: throw IOException(AppStrings.get(R.string.err_soundcloud_no_stream, "No valid transcoding audio stream found for this SoundCloud track."))
 
             // 4. Panggil endpoint transcoding API untuk mendapatkan direct CDN stream URL
             var directMediaUrl = resolveTranscodingUrl(chosenTranscoding.url, clientId)
@@ -67,7 +70,7 @@ class SoundCloudScraper(
             }
 
             if (directMediaUrl.isNullOrBlank()) {
-                throw IOException("Gagal mengotorisasi stream audio SoundCloud via endpoint transcoding.")
+                throw IOException(AppStrings.get(R.string.err_soundcloud_auth_failed, "Failed to authorize SoundCloud audio stream via transcoding endpoint."))
             }
 
             val isProgressive = chosenTranscoding.protocol == "progressive"

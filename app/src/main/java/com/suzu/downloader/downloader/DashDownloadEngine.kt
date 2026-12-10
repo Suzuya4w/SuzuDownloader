@@ -1,5 +1,8 @@
 package com.suzu.downloader.downloader
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -198,7 +201,7 @@ class DashDownloadEngine(
                     val selectedAudio = selectBestRepresentation(manifest.audioRepresentations)
 
                     if (selectedVideo == null && selectedAudio == null) {
-                        throw IOException("Tidak ditemukan representasi video atau audio yang valid dalam manifest DASH.")
+                        throw IOException(AppStrings.get(R.string.err_dash_no_valid_rep, "No valid video or audio representation found in the DASH manifest."))
                     }
 
                     // 2. Unduh Video jika diperlukan
@@ -249,7 +252,7 @@ class DashDownloadEngine(
                                 return@withContext Result.success(destinationFile)
                             } else {
                                 throw IOException(
-                                    "Gagal menggabungkan trek video dan audio DASH.",
+                                    AppStrings.get(R.string.err_dash_mux_failed, "Failed to merge DASH video and audio tracks."),
                                     muxResult.exceptionOrNull(),
                                 )
                             }
@@ -259,7 +262,7 @@ class DashDownloadEngine(
                             return@withContext Result.success(destinationFile)
                         }
                         else -> {
-                            throw IOException("Gagal menyusun media dari stream DASH.")
+                            throw IOException(AppStrings.get(R.string.err_dash_assemble_failed, "Failed to assemble media from DASH stream."))
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -299,7 +302,7 @@ class DashDownloadEngine(
     fun parseMpd(mpdXml: String, mpdUrl: String): DashManifest {
         val doc = Jsoup.parse(mpdXml, mpdUrl, Parser.xmlParser())
         val mpdElement = doc.selectFirst("MPD")
-            ?: throw IOException("Format MPD tidak valid: elemen root <MPD> tidak ditemukan.")
+            ?: throw IOException(AppStrings.get(R.string.err_dash_invalid_mpd, "Invalid MPD format: root <MPD> element not found."))
 
         val durationSec = parseIsoDuration(mpdElement.attr("mediaPresentationDuration"))
         val rootBaseUrl = resolveUrl(mpdUrl, mpdElement.selectFirst("> BaseURL")?.text().orEmpty())
@@ -578,10 +581,10 @@ class DashDownloadEngine(
             .build()
         client.newCall(req).execute().use { resp ->
             if (resp.code == 403 || resp.code == 410) {
-                throw ExpiredUrlException(resp.code, "Tautan manifest DASH kadaluwarsa (HTTP ${resp.code})", url)
+                throw ExpiredUrlException(resp.code, AppStrings.get(R.string.err_dash_manifest_expired, "DASH manifest link expired (HTTP %d)", resp.code), url)
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gagal mengunduh teks manifest DASH (HTTP ${resp.code}): $url")
+                throw IOException(AppStrings.get(R.string.err_dash_manifest_download_failed, "Failed to download DASH manifest (HTTP %d): %s", resp.code, url))
             }
             return resp.body?.string().orEmpty()
         }
@@ -598,12 +601,12 @@ class DashDownloadEngine(
 
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (resp.code == 403 || resp.code == 410) {
-                throw ExpiredUrlException(resp.code, "Tautan segmen DASH kadaluwarsa (HTTP ${resp.code})", url)
+                throw ExpiredUrlException(resp.code, AppStrings.get(R.string.err_dash_segment_expired, "DASH segment link expired (HTTP %d)", resp.code), url)
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gagal mengunduh data segmen DASH (HTTP ${resp.code}): $url")
+                throw IOException(AppStrings.get(R.string.err_dash_segment_download_failed, "Failed to download DASH segment (HTTP %d): %s", resp.code, url))
             }
-            val body = resp.body ?: throw IOException("Segmen DASH kosong: $url")
+            val body = resp.body ?: throw IOException(AppStrings.get(R.string.err_dash_segment_empty, "Empty DASH segment: %s", url))
             val output = java.io.ByteArrayOutputStream(length?.toInt()?.coerceAtLeast(1024) ?: 65536)
             body.byteStream().use { input ->
                 val buffer = ByteArray(16384)

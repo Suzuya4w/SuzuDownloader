@@ -1,5 +1,8 @@
 package com.suzu.downloader.downloader
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -175,7 +178,7 @@ class HlsDownloadEngine(
                     val (mediaPlaylistUrl, separateAudioUrl) = if (isMaster) {
                         val master = parseMasterPlaylist(playlistText, currentPlaylistUrl)
                         val bestVariant = selectBestVariant(master)
-                            ?: throw IOException("Tidak ditemukan varian stream video dalam Master Playlist HLS.")
+                            ?: throw IOException(AppStrings.get(R.string.err_hls_no_variant, "No video stream variant found in HLS Master Playlist."))
                         val audioUrl = if (!bestVariant.audioGroupId.isNullOrBlank()) {
                             master.audioPlaylists[bestVariant.audioGroupId]
                         } else null
@@ -189,7 +192,7 @@ class HlsDownloadEngine(
                     val videoMediaPlaylist = parseMediaPlaylist(videoMediaPlaylistText, mediaPlaylistUrl)
 
                     if (videoMediaPlaylist.segments.isEmpty()) {
-                        throw IOException("Media playlist HLS tidak memuat segmen video.")
+                        throw IOException(AppStrings.get(R.string.err_hls_no_segments, "HLS media playlist contains no video segments."))
                     }
 
                     // 3. Unduh segmen video ke folder staging
@@ -232,7 +235,7 @@ class HlsDownloadEngine(
                                 return@withContext Result.success(destinationFile)
                             } else {
                                 throw IOException(
-                                    "Gagal menggabungkan trek video dan audio HLS.",
+                                    AppStrings.get(R.string.err_hls_mux_failed, "Failed to merge HLS video and audio tracks."),
                                     muxResult.exceptionOrNull(),
                                 )
                             }
@@ -252,7 +255,7 @@ class HlsDownloadEngine(
                         rawVideoCombined.copyTo(destinationFile, overwrite = true)
                         return@withContext Result.success(destinationFile)
                     } else {
-                        return@withContext Result.failure(IOException("Gagal menyusun berkas media dari stream HLS."))
+                        return@withContext Result.failure(IOException(AppStrings.get(R.string.err_hls_assemble_failed, "Failed to assemble media file from HLS stream.")))
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     shouldPreserveStaging = true
@@ -523,7 +526,7 @@ class HlsDownloadEngine(
 
                     val finalBytes = if (seg.keyUrl != null) {
                         val key = keyCache[seg.keyUrl]
-                            ?: throw IOException("Kunci AES-128 tidak tersedia untuk segmen $index.")
+                            ?: throw IOException(AppStrings.get(R.string.err_hls_aes_key_missing, "AES-128 key unavailable for segment %d.", index))
                         val iv = seg.keyIv ?: computeDefaultIv(seg.sequenceNumber)
                         decryptAes128(rawBytes, key, iv)
                     } else {
@@ -601,7 +604,7 @@ class HlsDownloadEngine(
             }
 
             if (videoTrackIdx == -1 && audioTrackIdx == -1) {
-                return Result.failure(IOException("Tidak ditemukan track video atau audio dalam stream TS."))
+                return Result.failure(IOException(AppStrings.get(R.string.err_hls_no_ts_tracks, "No video or audio track found in TS stream.")))
             }
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -705,7 +708,7 @@ class HlsDownloadEngine(
                 throw ExpiredUrlException(resp.code, "Teks playlist HLS kadaluwarsa (HTTP ${resp.code})", url)
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gagal mengunduh teks playlist HLS (HTTP ${resp.code}): $url")
+                throw IOException(AppStrings.get(R.string.err_hls_playlist_download_failed, "Failed to download HLS playlist (HTTP %d): %s", resp.code, url))
             }
             return resp.body?.string().orEmpty()
         }
@@ -726,9 +729,9 @@ class HlsDownloadEngine(
                 throw ExpiredUrlException(resp.code, "Biner HLS kadaluwarsa (HTTP ${resp.code})", url)
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gagal mengunduh biner HLS (HTTP ${resp.code}): $url")
+                throw IOException(AppStrings.get(R.string.err_hls_binary_download_failed, "Failed to download HLS binary data (HTTP %d): %s", resp.code, url))
             }
-            val body = resp.body ?: throw IOException("Biner HLS kosong: $url")
+            val body = resp.body ?: throw IOException(AppStrings.get(R.string.err_hls_binary_empty, "Empty HLS binary data: %s", url))
             val output = java.io.ByteArrayOutputStream(65536)
             body.byteStream().use { input ->
                 val buffer = ByteArray(16384)
@@ -767,9 +770,9 @@ class HlsDownloadEngine(
                 throw ExpiredUrlException(resp.code, "Segmen HLS kadaluwarsa (HTTP ${resp.code})", url)
             }
             if (!resp.isSuccessful) {
-                throw IOException("Gagal mengunduh data segmen HLS (HTTP ${resp.code}): $url")
+                throw IOException(AppStrings.get(R.string.err_hls_segment_download_failed, "Failed to download HLS segment (HTTP %d): %s", resp.code, url))
             }
-            val body = resp.body ?: throw IOException("Segmen HLS kosong: $url")
+            val body = resp.body ?: throw IOException(AppStrings.get(R.string.err_hls_segment_empty, "Empty HLS segment: %s", url))
             val output = java.io.ByteArrayOutputStream(length?.toInt()?.coerceAtLeast(1024) ?: 65536)
             body.byteStream().use { input ->
                 val buffer = ByteArray(16384)

@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -36,7 +39,7 @@ class BandcampScraper(
             }
 
             parseHtml(html)
-                ?: throw IOException("Gagal mengekstrak audio dari Bandcamp. Trek atau album ini mungkin tidak menyediakan streaming gratis.")
+                ?: throw IOException(AppStrings.get(R.string.err_bandcamp_extract_failed, "Failed to extract audio from Bandcamp. This track or album may not offer free streaming."))
         }
     }
 
@@ -163,7 +166,7 @@ class BandcampScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "bc_album_all",
-                    label = "Unduh Semua Trek Album (${streamableTracks.size} Lagu)",
+                    label = AppStrings.get(R.string.format_download_all_album_tracks, "Download All Album Tracks (%d Songs)", streamableTracks.size),
                     downloadUrl = allUrls.first(),
                     isVideo = false,
                     qualityLabel = "${streamableTracks.size} Lagu",
@@ -176,7 +179,7 @@ class BandcampScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "bc_first_track",
-                    label = "Lagu Pertama: ${firstTrack.title} (MP3)",
+                    label = AppStrings.get(R.string.format_first_track_mp3, "First Track: %s (MP3)", firstTrack.title),
                     downloadUrl = firstTrack.mp3Url,
                     isVideo = false,
                     qualityLabel = "MP3",

@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -41,7 +44,7 @@ class VimeoScraper(
             }
 
             parseConfigResponse(jsonResponse, videoId)
-                ?: throw IOException("Gagal mengekstrak media dari Vimeo config. Video mungkin bersifat privat atau dibatasi kata sandi.")
+                ?: throw IOException(AppStrings.get(R.string.err_vimeo_extract_failed, "Failed to extract media from Vimeo config. The video may be private or password-protected."))
         }
     }
 
@@ -91,7 +94,7 @@ class VimeoScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "vimeo_mp4_${item.quality}",
-                            label = if (idx == 0) "Kualitas Terbaik (${item.quality} MP4)" else "Resolusi ${item.quality} (MP4)",
+                            label = if (idx == 0) AppStrings.get(R.string.format_video_best_variant_mp4, "Best Quality (%s MP4)", item.quality) else "Resolusi ${item.quality} (MP4)",
                             downloadUrl = item.url,
                             isVideo = true,
                             qualityLabel = item.quality,
@@ -118,7 +121,7 @@ class VimeoScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "vimeo_hls",
-                            label = "Video Streaming Kualitas Asli (HLS / MP4)",
+                            label = AppStrings.get(R.string.format_video_stream_original, "Original Quality Stream Video (HLS / MP4)"),
                             downloadUrl = hlsUrl,
                             isVideo = true,
                             qualityLabel = "HLS",
@@ -144,7 +147,7 @@ class VimeoScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "vimeo_dash",
-                            label = "Video Streaming DASH (.mpd)",
+                            label = AppStrings.get(R.string.format_video_stream_dash, "DASH Stream Video (.mpd)"),
                             downloadUrl = dashUrl,
                             isVideo = true,
                             qualityLabel = "DASH",
@@ -163,7 +166,7 @@ class VimeoScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "vimeo_audio",
-                    label = "Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                     downloadUrl = primaryUrl,
                     isVideo = false,
                     qualityLabel = "Audio",

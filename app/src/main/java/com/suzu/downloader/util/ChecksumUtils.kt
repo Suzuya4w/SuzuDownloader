@@ -1,5 +1,8 @@
 package com.suzu.downloader.util
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +62,7 @@ object ChecksumUtils {
                     }
                 }
 
-                val stream = inputStream ?: throw IllegalArgumentException("Berkas tidak dapat diakses untuk menghitung hash.")
+                val stream = inputStream ?: throw IllegalArgumentException(AppStrings.get(R.string.err_checksum_unreadable, "File cannot be accessed to compute hash."))
 
                 val md5Digest = MessageDigest.getInstance("MD5")
                 val sha256Digest = MessageDigest.getInstance("SHA-256")

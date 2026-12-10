@@ -1,5 +1,8 @@
 package com.suzu.downloader.data.network
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -181,7 +184,7 @@ class UpdateChecker(
             val cleanCurrent = currentVersion.removePrefix("v").removePrefix("V").trim()
 
             val releaseNotes = json.optString("body", "").ifBlank {
-                "Pembaruan versi terbaru telah tersedia di GitHub Releases."
+                AppStrings.get(R.string.update_default_release_notes, "A newer version is available on GitHub Releases.")
             }
             val htmlUrl = json.optString("html_url", "https://github.com/$repoOwner/$repoName/releases")
 

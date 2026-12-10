@@ -70,3 +70,11 @@
 -dontwarn org.mozilla.javascript.tools.**
 -dontwarn org.mozilla.javascript.**
 
+# Prevent R8 single-caller inlining from merging extracted Compose overlays back
+# into VideoPlayerSlide (which can exceed 256 DEX registers and trigger an R8
+# register-allocator VerifyError on ART).
+-keep,allowobfuscation class com.suzu.downloader.ui.viewer.VideoPlayerOverlaysKt {
+    public static *** *(...);
+}
+
+

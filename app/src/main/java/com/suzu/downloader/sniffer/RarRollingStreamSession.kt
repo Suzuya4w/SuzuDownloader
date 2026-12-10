@@ -1,5 +1,8 @@
 package com.suzu.downloader.sniffer
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import androidx.annotation.Keep
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.scraper.FileHosterResolver
@@ -108,7 +111,7 @@ class RarRollingStreamSession(
         if (expectedSize > 0L && checkDir.usableSpace > 0L && checkDir.usableSpace < expectedSize + safetyMarginBytes) {
             val needMb = String.format(Locale.US, "%.0f", (expectedSize + safetyMarginBytes) / (1024f * 1024f))
             val availMb = String.format(Locale.US, "%.0f", checkDir.usableSpace / (1024f * 1024f))
-            val msg = "Ruang penyimpanan cache tidak mencukupi (butuh ~${needMb} MB, tersisa ${availMb} MB)"
+            val msg = AppStrings.get(R.string.err_rar_cache_insufficient, "Insufficient cache storage space (need ~%d MB, available %d MB)", needMb, availMb)
             lock.withLock {
                 errorMessage = msg
                 dataAvailable.signalAll()
@@ -130,7 +133,7 @@ class RarRollingStreamSession(
                 raf = RandomAccessFile(localFile, "r")
                 LocalFileCallback(raf)
             } else {
-                val url = remoteUrl ?: throw IllegalStateException("URL RAR kosong")
+                val url = remoteUrl ?: throw IllegalStateException(AppStrings.get(R.string.err_rar_url_empty, "RAR URL is empty"))
                 val source = StreamingSeekableHttpSource(url)
                 currentSource = source
                 RemoteCallback(source)
@@ -153,20 +156,20 @@ class RarRollingStreamSession(
                     }
                     RarArchiveBridge.StreamResult.CANCELLED -> {
                         errorMessage = if (cancelled.get()) {
-                            "Dibatalkan"
+                            AppStrings.get(R.string.err_status_cancelled, "Cancelled")
                         } else {
-                            currentSource?.lastUpstreamError ?: "Koneksi streaming RAR terputus"
+                            currentSource?.lastUpstreamError ?: AppStrings.get(R.string.err_rar_stream_disconnected, "RAR streaming connection lost")
                         }
                     }
                     RarArchiveBridge.StreamResult.ENCRYPTED -> {
-                        errorMessage = "Arsip RAR terenkripsi"
+                        errorMessage = AppStrings.get(R.string.err_rar_encrypted_short, "Encrypted RAR archive")
                     }
                     RarArchiveBridge.StreamResult.NOT_FOUND -> {
-                        errorMessage = "Berkas video tidak ditemukan di dalam RAR"
+                        errorMessage = AppStrings.get(R.string.err_rar_no_video_entry, "No video file found inside RAR archive")
                     }
                     else -> {
                         errorMessage = currentSource?.lastUpstreamError
-                            ?: "Gagal mendekode arsip RAR (${res.name})"
+                            ?: AppStrings.get(R.string.err_rar_decode_failed, "Failed to decode RAR archive (%s)", res.name)
                     }
                 }
                 if (errorMessage != null && !cancelled.get()) {
@@ -255,7 +258,7 @@ class RarRollingStreamSession(
         cancelActiveCalls()
         currentSource?.close()
         lock.withLock {
-            errorMessage = "Dibatalkan"
+            errorMessage = AppStrings.get(R.string.err_status_cancelled, "Cancelled")
             dataAvailable.signalAll()
         }
         producerFuture?.cancel(true)
@@ -419,13 +422,13 @@ class RarRollingStreamSession(
                 val urlStr = finalUrl.orEmpty()
                 return when {
                     FileHosterResolver.isGoogleDriveQuotaHtml(snippet) ->
-                        "Kuota unduhan Google Drive habis (Quota exceeded). Coba gunakan mirror lain atau tunggu hingga 24 jam."
+                        AppStrings.get(R.string.err_rar_gdrive_quota, "Google Drive download quota exceeded. Try another mirror or wait up to 24 hours.")
                     FileHosterResolver.isGoogleDrivePrivateOrLoginHtml(snippet, urlStr) ->
-                        "Berkas Google Drive bersifat privat atau memerlukan login."
+                        AppStrings.get(R.string.err_rar_gdrive_private, "Google Drive file is private or requires login.")
                     FileHosterResolver.isGoogleDriveRateLimitHtml(snippet, urlStr) ->
-                        "Server Google Drive membatasi permintaan sementara (rate limit). Coba lagi beberapa saat."
+                        AppStrings.get(R.string.err_rar_gdrive_rate_limit, "Google Drive temporarily rate-limited the request. Try again shortly.")
                     else ->
-                        "Tautan RAR kedaluwarsa atau server mengembalikan halaman HTML"
+                        AppStrings.get(R.string.err_rar_link_expired_html, "RAR link expired or server returned an HTML page")
                 }
             }
             if (requestedStart > 0L) {
@@ -433,7 +436,7 @@ class RarRollingStreamSession(
                     return "Server mengabaikan HTTP Range saat melompat ke episode ini (HTTP 200)"
                 }
                 if (code != 206) {
-                    return "Gagal membaca potongan RAR (HTTP $code)"
+                    return AppStrings.get(R.string.err_rar_chunk_http_failed, "Failed to read RAR chunk (HTTP %d)", code)
                 }
                 if (!contentRangeHeader.isNullOrBlank()) {
                     val rangeStart = Regex("bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
@@ -441,11 +444,11 @@ class RarRollingStreamSession(
                         ?.groupValues?.getOrNull(1)
                         ?.toLongOrNull()
                     if (rangeStart != null && rangeStart != requestedStart) {
-                        return "Offset HTTP Range tidak cocok ($rangeStart != $requestedStart)"
+                        return AppStrings.get(R.string.err_rar_range_mismatch, "HTTP Range offset mismatch (%d != %d)", rangeStart, requestedStart)
                     }
                 }
             } else if (code != 200 && code != 206) {
-                return "Gagal membuka arsip RAR (HTTP $code)"
+                return AppStrings.get(R.string.err_rar_open_http_failed, "Failed to open RAR archive (HTTP %d)", code)
             }
             return null
         }
@@ -785,11 +788,11 @@ class RarRollingStreamSession(
                     try {
                         Thread.sleep(350L * attempt)
                     } catch (_: InterruptedException) {
-                        return PrefetchChunkResult(error = "Dibatalkan")
+                        return PrefetchChunkResult(error = AppStrings.get(R.string.err_status_cancelled, "Cancelled"))
                     }
                 }
             }
-            return PrefetchChunkResult(error = lastUpstreamError ?: "Gagal mengunduh potongan RAR")
+            return PrefetchChunkResult(error = lastUpstreamError ?: AppStrings.get(R.string.err_rar_chunk_download_failed, "Failed to download RAR chunk"))
         }
 
         private fun readFromPrefetcher(pos: Long, out: ByteArray): Int {

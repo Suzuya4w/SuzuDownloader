@@ -1,5 +1,7 @@
 package com.suzu.downloader.music
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSeed
@@ -887,7 +889,7 @@ class SmartRadioEngine(
                     localUri = localMatch.mediaUri,
                     durationSec = track.durationSec,
                     thumbnailUrl = localMatch.thumbnailUri ?: track.thumbnailUrl,
-                    reasonLabel = "Lokal • ${track.source}",
+                    reasonLabel = AppStrings.get(R.string.music_source_local_origin, "Local • %s", track.source),
                 )
             } else if (!track.watchUrl.isNullOrBlank()) {
                 AudioQueueItem(
@@ -998,7 +1000,7 @@ class SmartRadioEngine(
                             localUri = localByUrl?.mediaUri,
                             durationSec = meta?.durationSec,
                             thumbnailUrl = meta?.thumbnailUrl ?: localByUrl?.thumbnailUri,
-                            reasonLabel = if (localByUrl != null) "Lokal" else "TikTok Audio",
+                            reasonLabel = if (localByUrl != null) AppStrings.get(R.string.music_source_local, "Local") else "TikTok Audio",
                         )
                     )
                 }
@@ -1030,7 +1032,7 @@ class SmartRadioEngine(
                                     localUri = localHit?.mediaUri,
                                     durationSec = entry.durationSeconds.takeIf { it > 0L }?.toInt(),
                                     thumbnailUrl = entry.thumbnailUrl ?: localHit?.thumbnailUri,
-                                    reasonLabel = if (localHit != null) "Lokal" else "YouTube Playlist",
+                                    reasonLabel = if (localHit != null) AppStrings.get(R.string.music_source_local, "Local") else "YouTube Playlist",
                                 )
                             )
                         }
@@ -1058,7 +1060,7 @@ class SmartRadioEngine(
                         sourceUrl = meta?.watchUrl ?: query,
                         localUri = localHit?.mediaUri,
                         thumbnailUrl = meta?.thumbnailUrl ?: localHit?.thumbnailUri,
-                        reasonLabel = if (localHit != null) "Lokal" else "YouTube URL",
+                        reasonLabel = if (localHit != null) AppStrings.get(R.string.music_source_local, "Local") else "YouTube URL",
                     )
                 )
                 continue
@@ -1077,7 +1079,7 @@ class SmartRadioEngine(
                         sourceUrl = localHit.sourceUrl ?: localHit.mediaUri,
                         localUri = localHit.mediaUri,
                         thumbnailUrl = localHit.thumbnailUri,
-                        reasonLabel = "Lokal",
+                        reasonLabel = AppStrings.get(R.string.music_source_local, "Local"),
                     )
                 )
                 continue
@@ -1095,7 +1097,7 @@ class SmartRadioEngine(
                     durationSec = ytHit.durationSec,
                     thumbnailUrl = ytHit.thumbnailUrl,
                     reasonLabel = when {
-                        localAfterYtm != null -> "Lokal"
+                        localAfterYtm != null -> AppStrings.get(R.string.music_source_local, "Local")
                         searchMode == MusicSearchMode.YOUTUBE_GENERAL -> "YouTube"
                         else -> "YouTube Music"
                     },

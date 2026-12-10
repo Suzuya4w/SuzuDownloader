@@ -1,5 +1,8 @@
 package com.suzu.downloader.sniffer
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -878,7 +881,7 @@ class PcRelayRollingSession(
             )
             if (createResp == null || createResp.statusCode !in 200..299) {
                 RarRelayClient.invalidateCache()
-                val msg = "Gagal terhubung ke PC Relay (${relay.hostName})"
+                val msg = AppStrings.get(R.string.err_rar_relay_connect_failed, "Failed to connect to PC Relay (%s)", relay.hostName)
                 failSession(msg)
                 return
             }
@@ -887,7 +890,7 @@ class PcRelayRollingSession(
             val sid = with(RarRelayClient) { obj.optNonNullString("sessionId") }
             if (sid == null) {
                 val createErr = with(RarRelayClient) { obj.optNonNullString("error") }
-                failSession(createErr ?: "PC Relay mengembalikan sesi tidak valid")
+                failSession(createErr ?: AppStrings.get(R.string.err_rar_relay_invalid_session, "PC Relay returned an invalid session"))
                 return
             }
             ingestClusterUpdate(obj)
@@ -926,13 +929,13 @@ class PcRelayRollingSession(
                     if (progResp?.statusCode == 404) {
                         // Sesi di PC hilang (misal PC restart / relay di-restart): tandai gagal agar retry membuat sesi baru
                         RarRelayClient.invalidateCache()
-                        failSession("Sesi di PC Relay (${relay.hostName}) berakhir, ketuk Coba Lagi")
+                        failSession(AppStrings.get(R.string.err_rar_relay_session_expired, "Session on PC Relay (%s) ended, tap Retry", relay.hostName))
                         return
                     }
                     consecutivePollFailures++
                     if (consecutivePollFailures >= 5) {
                         RarRelayClient.invalidateCache()
-                        failSession("Koneksi ke PC Relay (${relay.hostName}) terputus")
+                        failSession(AppStrings.get(R.string.err_rar_relay_disconnected, "Connection to PC Relay (%s) was lost", relay.hostName))
                         return
                     }
                     Thread.sleep(if (reportedCompleted) 5_000L else 500L)
@@ -1391,7 +1394,7 @@ class PcRelayRollingSession(
         if (!cancelled.compareAndSet(false, true)) return
         val sid = remoteSessionId
         lock.withLock {
-            errorMessage = "Dibatalkan"
+            errorMessage = AppStrings.get(R.string.err_status_cancelled, "Cancelled")
             readyCondition.signalAll()
             mirrorCondition.signalAll()
         }

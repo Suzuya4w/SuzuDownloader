@@ -1,5 +1,8 @@
 package com.suzu.downloader.sniffer
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -767,7 +770,7 @@ object LocalZipStreamServer {
                     pcSession.ensureStarted()
                     return@synchronized pcSession
                 } else if (bufferingMode == RarBufferingMode.PC_RELAY) {
-                    val errMsg = "PC/Laptop Relay tidak ditemukan di Wi-Fi lokal. Jalankan suzu-rar-relay di PC atau ubah mode ke Otomatis."
+                    val errMsg = AppStrings.get(R.string.err_rar_relay_not_found, "PC/Laptop Relay not found on local Wi-Fi. Run suzu-rar-relay on your PC or switch mode to Automatic.")
                     publishRollingProgress(
                         RollingProgress(
                             token = reg.token,

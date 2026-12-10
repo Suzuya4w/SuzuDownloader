@@ -1,5 +1,8 @@
 package com.suzu.downloader.music
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
@@ -388,7 +391,7 @@ object LyricsClient {
                 LyricsLookupResult.NotFound
             }
         } catch (e: Exception) {
-            LyricsLookupResult.Error(e.localizedMessage ?: "Gagal memuat lirik")
+            LyricsLookupResult.Error(e.localizedMessage ?: AppStrings.get(R.string.err_lyrics_load_failed, "Failed to load lyrics"))
         }
     }
 

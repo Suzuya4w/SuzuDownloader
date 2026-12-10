@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -217,19 +220,19 @@ object RemoteRarReader {
         when {
             mediaEntries.any { it.isEncrypted } -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR terenkripsi/berpassword tidak dapat diputar langsung.",
+                    AppStrings.get(R.string.err_rar_encrypted, "Encrypted/password-protected RAR archives cannot be streamed directly."),
                     UnsupportedReason.ENCRYPTED_DATA,
                 )
             }
             mediaEntries.any { it.isSplit } -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR multi-part (split) tidak mendukung streaming langsung.",
+                    AppStrings.get(R.string.err_rar_multipart, "Multi-part (split) RAR archives do not support direct streaming."),
                     UnsupportedReason.SPLIT_ARCHIVE,
                 )
             }
             else -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR terkompresi (-m1..-m5) tidak mendukung streaming seek instan. Silakan unduh berkas terlebih dahulu.",
+                    AppStrings.get(R.string.err_rar_compressed_no_seek, "Compressed RAR archives (-m1..-m5) do not support instant-seek streaming. Please download the file first."),
                     UnsupportedReason.COMPRESSED_UNSUPPORTED,
                 )
             }
@@ -262,19 +265,19 @@ object RemoteRarReader {
         when {
             mediaEntries.any { it.isEncrypted } -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR terenkripsi/berpassword tidak dapat diputar langsung.",
+                    AppStrings.get(R.string.err_rar_encrypted, "Encrypted/password-protected RAR archives cannot be streamed directly."),
                     UnsupportedReason.ENCRYPTED_DATA,
                 )
             }
             mediaEntries.any { it.isSplit } -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR multi-part (split) tidak mendukung streaming langsung.",
+                    AppStrings.get(R.string.err_rar_multipart, "Multi-part (split) RAR archives do not support direct streaming."),
                     UnsupportedReason.SPLIT_ARCHIVE,
                 )
             }
             else -> {
                 throw UnsupportedRarException(
-                    "Arsip RAR terkompresi (-m1..-m5) tidak mendukung streaming seek instan. Silakan unduh berkas terlebih dahulu.",
+                    AppStrings.get(R.string.err_rar_compressed_no_seek, "Compressed RAR archives (-m1..-m5) do not support instant-seek streaming. Please download the file first."),
                     UnsupportedReason.COMPRESSED_UNSUPPORTED,
                 )
             }
@@ -288,7 +291,7 @@ object RemoteRarReader {
         val total = source.totalSize()
         if (total < 16L) {
             throw UnsupportedRarException(
-                "Berkas RAR tidak valid (ukuran terlalu kecil).",
+                AppStrings.get(R.string.err_rar_too_small, "Invalid RAR file (file size too small)."),
                 UnsupportedReason.INVALID_FORMAT,
             )
         }
@@ -304,7 +307,7 @@ object RemoteRarReader {
             }
             else -> {
                 throw UnsupportedRarException(
-                    "Signature arsip RAR4/RAR5 tidak ditemukan.",
+                    AppStrings.get(R.string.err_rar_no_signature, "RAR4/RAR5 archive signature not found."),
                     UnsupportedReason.INVALID_FORMAT,
                 )
             }
@@ -333,7 +336,7 @@ object RemoteRarReader {
             if (headType == RAR4_MAIN_HEAD) {
                 if ((headFlags and RAR4_MHD_PASSWORD) != 0) {
                     throw UnsupportedRarException(
-                        "Header arsip RAR4 terenkripsi (-hp), daftar file tidak dapat dibaca.",
+                        AppStrings.get(R.string.err_rar4_header_encrypted, "RAR4 archive header is encrypted (-hp); file list cannot be read."),
                         UnsupportedReason.ENCRYPTED_HEADERS,
                     )
                 }
@@ -480,7 +483,7 @@ object RemoteRarReader {
 
             if (headerType == RAR5_HEAD_CRYPT) {
                 throw UnsupportedRarException(
-                    "Header arsip RAR5 terenkripsi (-hp), daftar file tidak dapat dibaca.",
+                    AppStrings.get(R.string.err_rar5_header_encrypted, "RAR5 archive header is encrypted (-hp); file list cannot be read."),
                     UnsupportedReason.ENCRYPTED_HEADERS,
                 )
             }

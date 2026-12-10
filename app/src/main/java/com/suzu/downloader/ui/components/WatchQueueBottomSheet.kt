@@ -1788,7 +1788,7 @@ private fun WatchQueueItemCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Putar",
+                        text = stringResource(R.string.action_play),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                     )

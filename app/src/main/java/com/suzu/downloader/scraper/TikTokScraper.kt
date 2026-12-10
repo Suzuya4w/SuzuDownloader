@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -166,17 +169,17 @@ class TikTokScraper(
         val json = JSONObject(jsonString)
         if (json.optInt("code", -1) != 0) {
             val msg = json.optString("msg", "API response error")
-            return Result.failure(IOException("Gagal mengambil metadata audio TikTok: $msg"))
+            return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_audio_meta_failed, "Failed to fetch TikTok audio metadata: %s", msg)))
         }
         val data = json.optJSONObject("data")
-            ?: return Result.failure(IOException("Data TikWM kosong"))
+            ?: return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_tikwm_empty, "Empty TikWM data")))
         val musicInfo = data.optJSONObject("music_info")
         val authorObj = data.optJSONObject("author")
 
         val streamUrl = musicInfo?.optString("play")?.takeIf { it.isNotBlank() }
             ?: data.optString("music").takeIf { it.isNotBlank() }
             ?: data.optString("play").takeIf { it.isNotBlank() }
-            ?: return Result.failure(IOException("URL audio TikTok tidak ditemukan"))
+            ?: return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_audio_url_not_found, "TikTok audio URL not found")))
 
         val videoId = data.optString("id").takeIf { it.isNotBlank() } ?: extractIdFromUrl(originalUrl)
         val soundId = musicInfo?.optString("id")?.takeIf { it.isNotBlank() }
@@ -272,7 +275,7 @@ class TikTokScraper(
                     }
                 }
                 if (!response.isSuccessful) {
-                    throw IOException("Gagal mengakses TikTok, HTTP kode: ${response.code}")
+                    throw IOException(AppStrings.get(R.string.err_tiktok_http_failed, "Failed to access TikTok, HTTP code: %d", response.code))
                 }
                 val html = response.body?.string().orEmpty()
                 parseHtml(html, url).getOrThrow()
@@ -323,7 +326,7 @@ class TikTokScraper(
             val ttPattern = Pattern.compile("""(?:s_tt\s*=\s*['"]|tt:\s*['"])([^'"]+)['"]""")
             val matcher = ttPattern.matcher(homeHtml)
             if (!matcher.find()) {
-                return Result.failure(IOException("Token SSSTik tidak ditemukan"))
+                return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_ssstik_token_missing, "SSSTik token not found")))
             }
             val tt = matcher.group(1) ?: return Result.failure(IOException("Token null"))
 
@@ -409,7 +412,7 @@ class TikTokScraper(
             )
         }
 
-        return Result.failure(IOException("Gagal mengekstrak tautan media dari SSSTik"))
+        return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_ssstik_extract_failed, "Failed to extract media link from SSSTik")))
     }
 
     /**
@@ -447,7 +450,7 @@ class TikTokScraper(
     fun parseTikMateJson(jsonString: String, originalUrl: String): Result<MediaItem> {
         val json = JSONObject(jsonString)
         if (!json.optBoolean("success", false)) {
-            val msg = json.optString("message", "TikMate API lookup gagal")
+            val msg = json.optString("message", AppStrings.get(R.string.err_tiktok_tikmate_failed, "TikMate API lookup failed"))
             return Result.failure(IOException(msg))
         }
 
@@ -461,7 +464,7 @@ class TikTokScraper(
         val downloadUrl = when {
             hdToken != null -> "https://tikmate.app/download/$hdToken/$videoId.mp4?hd=1"
             token != null -> "https://tikmate.app/download/$token/$videoId.mp4"
-            else -> return Result.failure(IOException("TikMate tidak mengembalikan token unduhan yang valid"))
+            else -> return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_tikmate_no_token, "TikMate did not return a valid download token")))
         }
 
         val cover = json.optString("cover").takeIf { it.isNotBlank() }
@@ -487,7 +490,7 @@ class TikTokScraper(
         val json = JSONObject(jsonString)
         if (json.optInt("code", -1) != 0) {
             val msg = json.optString("msg", "API response error")
-            return Result.failure(IOException("Gagal mengambil data TikTok: $msg"))
+            return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_data_failed, "Failed to fetch TikTok data: %s", msg)))
         }
 
         val data = json.getJSONObject("data")
@@ -515,7 +518,7 @@ class TikTokScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_all_photos",
-                            label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                            label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", imageUrls.size),
                             downloadUrl = imageUrls.first(),
                             isVideo = false,
                             qualityLabel = "${imageUrls.size} Foto",
@@ -528,7 +531,7 @@ class TikTokScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_photo_${index + 1}",
-                            label = "Foto ${index + 1} dari ${imageUrls.size}",
+                            label = AppStrings.get(R.string.format_photo_index_of, "Photo %d of %d", index + 1, imageUrls.size),
                             downloadUrl = imgUrl,
                             isVideo = false,
                             qualityLabel = "Foto ${index + 1}",
@@ -544,7 +547,7 @@ class TikTokScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_dynamic_video",
-                            label = "Video Animasi Slideshow (MP4)",
+                            label = AppStrings.get(R.string.format_video_slideshow_mp4, "Animated Slideshow Video (MP4)"),
                             downloadUrl = dynamicVideoUrl,
                             isVideo = true,
                             qualityLabel = "Video MP4",
@@ -559,7 +562,7 @@ class TikTokScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_music",
-                            label = "Musik Pengiring (Audio MP3)",
+                            label = AppStrings.get(R.string.format_audio_background_mp3, "Background Music (MP3 Audio)"),
                             downloadUrl = musicUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -589,7 +592,7 @@ class TikTokScraper(
         val videoUrl = hdplay ?: play ?: data.optString("wmplay").takeIf { it.isNotBlank() }
 
         if (videoUrl.isNullOrBlank()) {
-            return Result.failure(IOException("Tidak ditemukan URL video TikTok yang valid."))
+            return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_no_valid_url, "No valid TikTok video URL found.")))
         }
 
         val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
@@ -601,7 +604,7 @@ class TikTokScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "tiktok_hd",
-                    label = "Video HD (Tanpa Watermark)",
+                    label = AppStrings.get(R.string.format_video_hd_no_wm, "HD Video (No Watermark)"),
                     downloadUrl = hdplay,
                     isVideo = true,
                     qualityLabel = "HD",
@@ -613,7 +616,7 @@ class TikTokScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "tiktok_sd",
-                    label = "Video Standar (Ukuran Ringan)",
+                    label = AppStrings.get(R.string.format_video_standard_lite, "Standard Video (Light Size)"),
                     downloadUrl = play,
                     isVideo = true,
                     qualityLabel = "SD",
@@ -625,7 +628,7 @@ class TikTokScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "tiktok_music",
-                    label = "Audio Musik Asli (MP3)",
+                    label = AppStrings.get(R.string.format_audio_original_mp3, "Original Music Audio (MP3)"),
                     downloadUrl = musicUrl,
                     isVideo = false,
                     qualityLabel = "MP3",
@@ -689,7 +692,7 @@ class TikTokScraper(
             }
         }
 
-        return Result.failure(IOException("Gagal menemukan media di halaman TikTok."))
+        return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_no_media, "No media found on this TikTok page.")))
     }
 
     private fun extractJsonVideoUrl(jsonBlob: String): String? {

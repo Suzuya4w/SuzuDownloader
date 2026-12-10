@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -40,9 +43,9 @@ class XScraper(
         runCatching {
             val matcher = tweetIdPattern.matcher(url)
             val tweetId = if (matcher.find()) {
-                matcher.group(1) ?: throw IllegalArgumentException("Tidak dapat menemukan ID tweet dari URL")
+                matcher.group(1) ?: throw IllegalArgumentException(AppStrings.get(R.string.err_x_no_tweet_id, "Could not extract tweet ID from URL"))
             } else {
-                throw IllegalArgumentException("Format URL X/Twitter tidak valid")
+                throw IllegalArgumentException(AppStrings.get(R.string.err_x_invalid_url, "Invalid X/Twitter URL format"))
             }
 
             // 1. Ekstraksi via Twitter Syndication API (Anonim & mendukung multi-bitrate)
@@ -109,7 +112,7 @@ class XScraper(
             val downloadUrls = if (isVideo) listOf(videoUrl!!) else imageUrls
 
             if (downloadUrls.isEmpty()) {
-                throw IOException("Gagal mengekstrak media X/Twitter. Postingan mungkin tidak berisi media atau akun dibatasi.")
+                throw IOException(AppStrings.get(R.string.err_x_no_media, "Failed to extract X/Twitter media. The post may have no media or the account is restricted."))
             }
 
             val formatOptions = mutableListOf<MediaFormatOption>()
@@ -118,7 +121,7 @@ class XScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "x_all_photos",
-                        label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                        label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", imageUrls.size),
                         downloadUrl = imageUrls.first(),
                         isVideo = false,
                         qualityLabel = "${imageUrls.size} Foto",
@@ -273,7 +276,7 @@ class XScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "x_audio",
-                            label = "Audio Saja (M4A)",
+                            label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                             downloadUrl = bestVariantUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -298,7 +301,7 @@ class XScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "x_all_photos",
-                    label = "Unduh Semua Foto (${imageUrls.size} Gambar)",
+                    label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", imageUrls.size),
                     downloadUrl = imageUrls.first(),
                     isVideo = false,
                     qualityLabel = "${imageUrls.size} Foto",

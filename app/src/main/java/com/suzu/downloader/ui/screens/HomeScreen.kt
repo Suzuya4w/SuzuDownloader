@@ -714,7 +714,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Close Search",
+                                contentDescription = stringResource(R.string.action_close_search),
                             )
                         }
                     },
@@ -2042,7 +2042,7 @@ fun HomeScreen(
                         val msg = if (addedCount > 0) {
                             context.getString(R.string.unified_preview_queue_added, addedCount)
                         } else {
-                            "Semua video sudah ada di antrian"
+                            context.getString(R.string.unified_preview_queue_all_exists)
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         onDismissUnifiedPreview()
@@ -2075,7 +2075,7 @@ fun HomeScreen(
                                 val msg = if (addedCount > 0) {
                                     context.getString(R.string.unified_preview_queue_added, addedCount)
                                 } else {
-                                    "Semua video sudah ada di antrian"
+                                    context.getString(R.string.unified_preview_queue_all_exists)
                                 }
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 onDismissUnifiedPreview()

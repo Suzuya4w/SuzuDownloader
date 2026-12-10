@@ -17,6 +17,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.di.AppContainer
+import com.suzu.downloader.ui.util.AppStrings
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,7 @@ class SuzuApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        AppStrings.init(this)
 
         // Rule: Multi-process WebView isolation untuk proses :auth
         if (isAuthProcess()) {

@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -83,7 +86,7 @@ class ThreadsScraper(
             }
 
             parseHtml(html, shortcode)
-                ?: throw IOException("Gagal menemukan media pada postingan Threads. Konten mungkin hanya berupa teks atau telah dihapus.")
+                ?: throw IOException(AppStrings.get(R.string.err_threads_no_media, "Could not find media in Threads post. It may be text-only or deleted."))
         }
     }
 
@@ -141,14 +144,14 @@ class ThreadsScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "threads_video_best",
-                        label = "Video Kualitas Asli (MP4)",
+                        label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                         downloadUrl = ogVideo,
                         isVideo = true,
                         qualityLabel = "MP4",
                     ),
                     MediaFormatOption(
                         id = "threads_audio",
-                        label = "Audio Saja (M4A)",
+                        label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                         downloadUrl = ogVideo,
                         isVideo = false,
                         qualityLabel = "Audio",
@@ -170,7 +173,7 @@ class ThreadsScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "threads_image",
-                        label = "Foto Kualitas Asli (JPG)",
+                        label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                         downloadUrl = ogImage,
                         isVideo = false,
                         qualityLabel = "JPG",
@@ -217,14 +220,14 @@ class ThreadsScraper(
                     formatOptions = listOf(
                         MediaFormatOption(
                             id = "threads_video_best",
-                            label = "Video Kualitas Asli (MP4)",
+                            label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                             downloadUrl = videoUrl,
                             isVideo = true,
                             qualityLabel = "MP4",
                         ),
                         MediaFormatOption(
                             id = "threads_audio",
-                            label = "Audio Saja (M4A)",
+                            label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                             downloadUrl = videoUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -243,7 +246,7 @@ class ThreadsScraper(
                     formatOptions = listOf(
                         MediaFormatOption(
                             id = "threads_image",
-                            label = "Foto Kualitas Asli (JPG)",
+                            label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                             downloadUrl = imageUrl,
                             isVideo = false,
                             qualityLabel = "JPG",
@@ -333,7 +336,7 @@ class ThreadsScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "threads_carousel",
-                        label = "Unduh Semua Slide (${carouselList.size} Media)",
+                        label = AppStrings.get(R.string.format_download_all_slides, "Download All Slides (%d Media)", carouselList.size),
                         downloadUrl = carouselList.first(),
                         isVideo = false,
                         qualityLabel = "${carouselList.size} Slide",
@@ -388,14 +391,14 @@ class ThreadsScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "threads_video_best",
-                        label = "Video Kualitas Asli (MP4)",
+                        label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                         downloadUrl = bestVideo!!,
                         isVideo = true,
                         qualityLabel = "MP4",
                     ),
                     MediaFormatOption(
                         id = "threads_audio",
-                        label = "Audio Saja (M4A)",
+                        label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                         downloadUrl = bestVideo!!,
                         isVideo = false,
                         qualityLabel = "Audio",
@@ -417,7 +420,7 @@ class ThreadsScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "threads_image",
-                        label = "Foto Kualitas Asli (JPG)",
+                        label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                         downloadUrl = bestImage!!,
                         isVideo = false,
                         qualityLabel = "JPG",

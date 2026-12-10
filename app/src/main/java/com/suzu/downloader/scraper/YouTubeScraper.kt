@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.model.NetworkConfig
@@ -249,7 +252,7 @@ class YouTubeScraper(
         runCatching {
             val trimmed = url.trim()
             if (!isCollectionUrl(trimmed)) {
-                throw IllegalArgumentException("Tautan bukan playlist atau channel YouTube yang valid.")
+                throw IllegalArgumentException(AppStrings.get(R.string.err_youtube_invalid_playlist, "Not a valid YouTube playlist or channel link."))
             }
             val effectiveLimit = maxItems.coerceAtLeast(1)
 
@@ -294,7 +297,7 @@ class YouTubeScraper(
                 }
             }
 
-            throw IOException("Gagal memuat daftar video dari playlist atau channel YouTube. Pastikan bersifat publik dan koneksi stabil.")
+            throw IOException(AppStrings.get(R.string.err_youtube_playlist_load_failed, "Failed to load videos from YouTube playlist or channel. Make sure it is public and your connection is stable."))
         }
     }
 
@@ -550,7 +553,7 @@ class YouTubeScraper(
             }
 
             val videoId = extractVideoId(trimmedUrl)
-                ?: throw IllegalArgumentException("Format tautan YouTube tidak valid atau ID video tidak ditemukan.")
+                ?: throw IllegalArgumentException(AppStrings.get(R.string.err_youtube_invalid_url, "Invalid YouTube link format or video ID not found."))
 
             val canonicalUrl = "https://www.youtube.com/watch?v=$videoId"
 
@@ -610,7 +613,7 @@ class YouTubeScraper(
                 } catch (_: Exception) {}
             }
 
-            throw IOException("Gagal mengekstrak video YouTube. Pastikan video bersifat publik dan koneksi internet stabil.")
+            throw IOException(AppStrings.get(R.string.err_youtube_extract_failed, "Failed to extract YouTube video. Make sure the video is public and your internet connection is stable."))
         }
     }
 
@@ -842,7 +845,7 @@ class YouTubeScraper(
         formatOptions.add(
             MediaFormatOption(
                 id = "yt_cobalt_video",
-                label = "Video Kualitas Tinggi (MP4)",
+                label = AppStrings.get(R.string.format_video_high_mp4, "High Quality Video (MP4)"),
                 downloadUrl = downloadUrl,
                 isVideo = true,
                 qualityLabel = "1080p / 720p",
@@ -853,7 +856,7 @@ class YouTubeScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "yt_cobalt_audio",
-                    label = "Audio Musik (MP3)",
+                    label = AppStrings.get(R.string.format_audio_music_mp3, "Music Audio (MP3)"),
                     downloadUrl = audioUrl,
                     isVideo = false,
                     qualityLabel = "MP3",
@@ -864,7 +867,7 @@ class YouTubeScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "yt_cobalt_audio_extract",
-                    label = "Ekstrak Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_extract_audio_m4a, "Extract Audio Only (M4A)"),
                     downloadUrl = downloadUrl,
                     isVideo = false,
                     qualityLabel = "Audio",
@@ -932,7 +935,7 @@ class YouTubeScraper(
                         formatOptions.add(
                             MediaFormatOption(
                                 id = "yt_invidious_audio",
-                                label = "Audio Saja (M4A)",
+                                label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                                 downloadUrl = aUrl,
                                 isVideo = false,
                                 qualityLabel = "Audio",

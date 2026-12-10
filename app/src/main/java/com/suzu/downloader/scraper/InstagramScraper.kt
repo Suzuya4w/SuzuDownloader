@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -135,9 +138,9 @@ class InstagramScraper(
             val finalDownloadUrl = videoUrl ?: imageUrl
             if (finalDownloadUrl == null) {
                 if (cookies.isNullOrBlank()) {
-                    throw IOException("Gagal mengekstrak media Instagram. Akun mungkin bersifat private (perlu login via Akun & Cookies di Pengaturan) atau tautan tidak valid.")
+                    throw IOException(AppStrings.get(R.string.err_instagram_extract_no_login, "Failed to extract Instagram media. The account may be private (login via Accounts & Cookies in Settings) or the link is invalid."))
                 } else {
-                    throw IOException("Gagal mengekstrak media Instagram. Pastikan akun Anda sudah mem-follow akun private ini atau perbarui sesi login di Pengaturan.")
+                    throw IOException(AppStrings.get(R.string.err_instagram_extract_private, "Failed to extract Instagram media. Make sure your account follows this private account or refresh your login session in Settings."))
                 }
             }
 
@@ -150,7 +153,7 @@ class InstagramScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "ig_video",
-                        label = "Video Kualitas Asli (MP4)",
+                        label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                         downloadUrl = finalDownloadUrl,
                         isVideo = true,
                         qualityLabel = "MP4",
@@ -159,7 +162,7 @@ class InstagramScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "ig_audio",
-                        label = "Audio Saja (M4A)",
+                        label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                         downloadUrl = finalDownloadUrl,
                         isVideo = false,
                         qualityLabel = "Audio",
@@ -170,7 +173,7 @@ class InstagramScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "ig_photo",
-                        label = "Foto Kualitas Asli (JPG)",
+                        label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                         downloadUrl = finalDownloadUrl,
                         isVideo = false,
                         qualityLabel = "JPG",
@@ -203,7 +206,7 @@ class InstagramScraper(
         storyMatcher: java.util.regex.Matcher
     ): MediaItem {
         if (cookies.isNullOrBlank()) {
-            throw IOException("Mengunduh Instagram Stories atau Highlights memerlukan sesi login. Silakan login ke akun Instagram Anda di menu Pengaturan > Akun & Cookies.")
+            throw IOException(AppStrings.get(R.string.err_instagram_story_login_required, "Downloading Instagram Stories or Highlights requires a login session. Please sign in to Instagram in Settings > Accounts & Cookies."))
         }
 
         val reelId: String
@@ -213,7 +216,7 @@ class InstagramScraper(
         if (isHighlight) {
             val highlightId = highlightMatcher.group(1).orEmpty()
             if (highlightId.isBlank()) {
-                throw IOException("ID Highlight Instagram tidak valid")
+                throw IOException(AppStrings.get(R.string.err_instagram_invalid_highlight_id, "Invalid Instagram Highlight ID"))
             }
             reelId = "highlight:$highlightId"
             targetMediaId = extractQueryParam(url, "story_media_id")
@@ -221,22 +224,22 @@ class InstagramScraper(
         } else {
             val username = storyMatcher.group(1).orEmpty()
             if (username.isBlank()) {
-                throw IOException("Username Instagram Story tidak valid")
+                throw IOException(AppStrings.get(R.string.err_instagram_invalid_story_username, "Invalid Instagram Story username"))
             }
             targetMediaId = storyMatcher.group(2)?.takeIf { it.isNotBlank() }
             identifier = username
 
             // Resolusi username ke numeric user ID via web_profile_info
             val numericUserId = fetchUserIdFromUsername(username, cookies)
-                ?: throw IOException("Tidak dapat menemukan ID pengguna untuk akun '@$username'. Akun mungkin diprivat, dinonaktifkan, atau sesi cookies Anda telah kadaluwarsa.")
+                ?: throw IOException(AppStrings.get(R.string.err_instagram_user_id_not_found, "Could not find user ID for @%s. The account may be private, disabled, or your cookie session has expired.", username))
             reelId = numericUserId
         }
 
         val reelsJson = fetchReelsMedia(reelId, cookies)
-            ?: throw IOException("Gagal mengakses endpoint reels media Instagram. Pastikan akun Anda telah mem-follow akun ini jika privat.")
+            ?: throw IOException(AppStrings.get(R.string.err_instagram_reels_endpoint_failed, "Failed to access Instagram reels media endpoint. Make sure your account follows this account if it is private."))
 
         return parseReelsMediaResponse(reelsJson, reelId, targetMediaId, identifier)
-            ?: throw IOException("Tidak ada Story atau Highlight aktif yang ditemukan untuk tautan ini (mungkin telah kadaluwarsa lebih dari 24 jam atau telah dihapus).")
+            ?: throw IOException(AppStrings.get(R.string.err_instagram_no_active_story, "No active Story or Highlight found for this link (it may have expired after 24 hours or been deleted)."))
     }
 
     /**
@@ -383,7 +386,7 @@ class InstagramScraper(
                     formatOptions = listOf(
                         MediaFormatOption(
                             id = "ig_story_all",
-                            label = "Unduh Semua Story (${slideUrls.size} Media)",
+                            label = AppStrings.get(R.string.format_download_all_stories, "Download All Stories (%d Media)", slideUrls.size),
                             downloadUrl = slideUrls.first(),
                             isVideo = false,
                             qualityLabel = "${slideUrls.size} Story",
@@ -415,7 +418,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_story_video",
-                    label = "Video Story (MP4)",
+                    label = AppStrings.get(R.string.format_video_story_mp4, "Story Video (MP4)"),
                     downloadUrl = finalUrl,
                     isVideo = true,
                     qualityLabel = "MP4",
@@ -424,7 +427,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_story_audio",
-                    label = "Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                     downloadUrl = finalUrl,
                     isVideo = false,
                     qualityLabel = "Audio",
@@ -435,7 +438,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_story_photo",
-                    label = "Foto Story (JPG)",
+                    label = AppStrings.get(R.string.format_photo_story_jpg, "Story Photo (JPG)"),
                     downloadUrl = finalUrl,
                     isVideo = false,
                     qualityLabel = "JPG",
@@ -533,7 +536,7 @@ class InstagramScraper(
                             formatOptions = listOf(
                                 MediaFormatOption(
                                     id = "ig_carousel",
-                                    label = "Unduh Semua Slide (${slideUrls.size} Media)",
+                                    label = AppStrings.get(R.string.format_download_all_slides, "Download All Slides (%d Media)", slideUrls.size),
                                     downloadUrl = slideUrls.first(),
                                     isVideo = false,
                                     qualityLabel = "${slideUrls.size} Slide",
@@ -562,7 +565,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_video",
-                            label = "Video Kualitas Asli (MP4)",
+                            label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                             downloadUrl = finalUrl,
                             isVideo = true,
                             qualityLabel = "MP4",
@@ -571,7 +574,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_audio",
-                            label = "Audio Saja (M4A)",
+                            label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                             downloadUrl = finalUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -582,7 +585,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_photo",
-                            label = "Foto Kualitas Asli (JPG)",
+                            label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                             downloadUrl = finalUrl,
                             isVideo = false,
                             qualityLabel = "JPG",
@@ -633,7 +636,7 @@ class InstagramScraper(
                             formatOptions = listOf(
                                 MediaFormatOption(
                                     id = "ig_carousel",
-                                    label = "Unduh Semua Slide (${slideUrls.size} Media)",
+                                    label = AppStrings.get(R.string.format_download_all_slides, "Download All Slides (%d Media)", slideUrls.size),
                                     downloadUrl = slideUrls.first(),
                                     isVideo = false,
                                     qualityLabel = "${slideUrls.size} Slide",
@@ -656,7 +659,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_video",
-                            label = "Video Kualitas Asli (MP4)",
+                            label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                             downloadUrl = finalUrl,
                             isVideo = true,
                             qualityLabel = "MP4",
@@ -665,7 +668,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_audio",
-                            label = "Audio Saja (M4A)",
+                            label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                             downloadUrl = finalUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -676,7 +679,7 @@ class InstagramScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "ig_photo",
-                            label = "Foto Kualitas Asli (JPG)",
+                            label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                             downloadUrl = finalUrl,
                             isVideo = false,
                             qualityLabel = "JPG",
@@ -767,7 +770,7 @@ class InstagramScraper(
             val formatOptions = listOf(
                 MediaFormatOption(
                     id = "ig_all_slides",
-                    label = "Unduh Semua Slide (${carouselUrls.size} Media)",
+                    label = AppStrings.get(R.string.format_download_all_slides, "Download All Slides (%d Media)", carouselUrls.size),
                     downloadUrl = carouselUrls.first(),
                     isVideo = false,
                     qualityLabel = "${carouselUrls.size} Slide",
@@ -794,7 +797,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_video",
-                    label = "Video Kualitas Asli (MP4)",
+                    label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                     downloadUrl = finalUrl,
                     isVideo = true,
                     qualityLabel = "MP4",
@@ -803,7 +806,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_audio",
-                    label = "Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                     downloadUrl = finalUrl,
                     isVideo = false,
                     qualityLabel = "Audio",
@@ -814,7 +817,7 @@ class InstagramScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "ig_photo",
-                    label = "Foto Kualitas Asli (JPG)",
+                    label = AppStrings.get(R.string.format_photo_original_jpg, "Original Quality Photo (JPG)"),
                     downloadUrl = finalUrl,
                     isVideo = false,
                     qualityLabel = "JPG",

@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -52,13 +55,13 @@ class PinterestScraper(
 
             val html = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Gagal memuat halaman Pinterest (HTTP ${response.code}).")
+                    throw IOException(AppStrings.get(R.string.err_pinterest_http_failed, "Failed to load Pinterest page (HTTP %d).", response.code))
                 }
                 response.body?.string().orEmpty()
             }
 
             if (html.isBlank()) {
-                throw IOException("Respons halaman Pinterest kosong.")
+                throw IOException(AppStrings.get(R.string.err_pinterest_empty_response, "Empty Pinterest page response."))
             }
 
             parsePinterestHtml(html, canonicalUrl)
@@ -158,7 +161,7 @@ class PinterestScraper(
             )
         }
 
-        throw IOException("Tidak dapat menemukan media gambar atau video pada tautan Pinterest ini.")
+        throw IOException(AppStrings.get(R.string.err_pinterest_no_media, "Could not find image or video media on this Pinterest link."))
     }
 
     /**

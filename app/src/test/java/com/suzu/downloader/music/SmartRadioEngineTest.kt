@@ -233,7 +233,7 @@ class SmartRadioEngineTest {
         assertEquals("Never Gonna Give You Up", items[0].title)
         assertEquals("Rick Astley", items[0].artist)
         assertEquals("content://media/external/audio/1", items[0].localUri)
-        assertEquals("Lokal", items[0].reasonLabel)
+        assertEquals("Local", items[0].reasonLabel)
         assertEquals("Another Track", items[1].title)
         assertEquals("Some Artist", items[1].artist)
         assertEquals("YouTube Playlist", items[1].reasonLabel)

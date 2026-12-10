@@ -1,5 +1,8 @@
 package com.suzu.downloader.downloader
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -131,7 +134,7 @@ object AudioExtractor {
             }
 
             if (audioTrackIdx == -1 || inputFormat == null) {
-                return Result.failure(IOException("Track audio tidak ditemukan untuk ditranskode."))
+                return Result.failure(IOException(AppStrings.get(R.string.err_audio_no_track_transcode, "No audio track found to transcode.")))
             }
 
             extractor.selectTrack(audioTrackIdx)
@@ -369,7 +372,7 @@ object AudioExtractor {
             }
 
             if (audioTrackIndex == -1 || audioFormat == null) {
-                return Result.failure(IOException("Tidak ditemukan track audio dalam file video."))
+                return Result.failure(IOException(AppStrings.get(R.string.err_audio_no_track_in_video, "No audio track found in the video file.")))
             }
 
             val canRemuxOgg = canRemuxOpusToOgg(audioMime, outputAudio.name)
@@ -473,7 +476,7 @@ object AudioExtractor {
             }
 
             if (videoTrackIdx == -1 || videoFormat == null) {
-                return Result.failure(IOException("Track video tidak ditemukan."))
+                return Result.failure(IOException(AppStrings.get(R.string.err_video_no_track_found, "No video track found.")))
             }
 
             // Periksa track audio awal

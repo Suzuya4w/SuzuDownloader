@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.util.Base64
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
@@ -246,7 +249,7 @@ class FileHosterResolver(
         entries: List<ExpandedFolderEntry>,
     ): MediaItem {
         if (entries.isEmpty()) {
-            throw IllegalStateException("Folder kosong atau bersifat privat")
+            throw IllegalStateException(AppStrings.get(R.string.err_hoster_folder_empty_or_private, "Folder is empty or private"))
         }
         val first = entries.first()
         val isVid = inferIsVideo(first.title)
@@ -289,7 +292,7 @@ class FileHosterResolver(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "mediafire_direct",
-                        label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                        label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                         downloadUrl = url,
                         isVideo = isVid,
                         ext = ext,
@@ -326,7 +329,7 @@ class FileHosterResolver(
                     formatOptions = listOf(
                         MediaFormatOption(
                             id = "mediafire_direct",
-                            label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                            label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                             downloadUrl = finalUrl,
                             isVideo = isVid,
                             fileSizeEstimate = size,
@@ -360,7 +363,7 @@ class FileHosterResolver(
         }
 
         if (directUrl.isNullOrBlank()) {
-            throw IllegalStateException("Tautan unduh MediaFire tidak ditemukan (mungkin file dihapus atau butuh captcha)")
+            throw IllegalStateException(AppStrings.get(R.string.err_hoster_mediafire_not_found, "MediaFire download link not found (file may be deleted or require captcha)"))
         }
 
         val rawTitle = doc.selectFirst(".dl-btn-label")?.attr("title")?.takeIf { it.isNotBlank() }
@@ -381,7 +384,7 @@ class FileHosterResolver(
             formatOptions = listOf(
                 MediaFormatOption(
                     id = "mediafire_direct",
-                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                     downloadUrl = directUrl,
                     isVideo = isVid,
                     ext = ext,
@@ -438,7 +441,7 @@ class FileHosterResolver(
 
     private fun resolveGoogleDriveFile(url: String): MediaItem {
         val fileId = extractGoogleDriveFileId(url)
-            ?: throw IllegalArgumentException("ID berkas Google Drive tidak valid")
+            ?: throw IllegalArgumentException(AppStrings.get(R.string.err_hoster_gdrive_invalid_id, "Invalid Google Drive file ID"))
 
         var fileName: String? = null
         val viewUrl = "https://drive.google.com/file/d/$fileId/view"
@@ -559,7 +562,7 @@ class FileHosterResolver(
             formatOptions = listOf(
                 MediaFormatOption(
                     id = "gdrive_direct",
-                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                     downloadUrl = resolvedUrl,
                     isVideo = isVid,
                     fileSizeEstimate = detectedSize,
@@ -630,7 +633,7 @@ class FileHosterResolver(
 
     private fun resolvePixelDrainFile(url: String): MediaItem {
         val match = PIXELDRAIN_FILE_REGEX.find(url)
-            ?: throw IllegalArgumentException("URL PixelDrain tidak valid")
+            ?: throw IllegalArgumentException(AppStrings.get(R.string.err_hoster_pixeldrain_invalid_url, "Invalid PixelDrain URL"))
         val fileId = match.groupValues[1]
         val infoUrl = "https://pixeldrain.com/api/file/$fileId/info"
         val req = Request.Builder()
@@ -645,7 +648,7 @@ class FileHosterResolver(
         }
 
         if (!json.optBoolean("success", true)) {
-            throw IllegalStateException(json.optString("message", "Gagal membaca berkas PixelDrain"))
+            throw IllegalStateException(json.optString("message", AppStrings.get(R.string.err_hoster_pixeldrain_read_failed, "Failed to read PixelDrain file")))
         }
 
         val name = DirectLinkScraper.sanitizeFileName(
@@ -667,7 +670,7 @@ class FileHosterResolver(
             formatOptions = listOf(
                 MediaFormatOption(
                     id = "pixeldrain_direct",
-                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                     downloadUrl = directUrl,
                     isVideo = isVid,
                     fileSizeEstimate = size,
@@ -727,7 +730,7 @@ class FileHosterResolver(
             if (!resp.isSuccessful) throw IllegalStateException("Gofile auth HTTP ${resp.code}")
             val json = JSONObject(resp.body?.string().orEmpty())
             json.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("Gagal membuat sesi guest Gofile")
+                ?: throw IllegalStateException(AppStrings.get(R.string.err_hoster_gofile_guest_failed, "Failed to create Gofile guest session"))
         }
         cachedGofileToken = token
         cachedGofileTokenTs = now
@@ -789,7 +792,7 @@ class FileHosterResolver(
     private fun resolveGofileContent(sourceUrl: String, contentId: String): MediaItem {
         val entries = expandGofileFolder(contentId)
         if (entries.isEmpty()) {
-            throw IllegalStateException("Folder Gofile kosong atau diproteksi kata sandi")
+            throw IllegalStateException(AppStrings.get(R.string.err_hoster_gofile_empty_or_protected, "Gofile folder is empty or password-protected"))
         }
         if (entries.size == 1) {
             val single = entries.first()
@@ -803,7 +806,7 @@ class FileHosterResolver(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "gofile_direct",
-                        label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                        label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                         downloadUrl = single.url,
                         isVideo = isVid,
                         fileSizeEstimate = single.sizeBytes,
@@ -859,7 +862,7 @@ class FileHosterResolver(
         val rawRedirect = noRedirectClient.newCall(dlReq).execute().use { resp ->
             resp.header("HX-Redirect")?.takeIf { it.isNotBlank() }
                 ?: resp.header("Location")?.takeIf { it.isNotBlank() }
-        } ?: throw IllegalStateException("Tautan unduh Buzzheavier tidak ditemukan")
+        } ?: throw IllegalStateException(AppStrings.get(R.string.err_hoster_buzzheavier_not_found, "Buzzheavier download link not found"))
 
         val directUrl = if (rawRedirect.startsWith("http://", ignoreCase = true) ||
             rawRedirect.startsWith("https://", ignoreCase = true)
@@ -887,7 +890,7 @@ class FileHosterResolver(
             formatOptions = listOf(
                 MediaFormatOption(
                     id = "buzzheavier_direct",
-                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                     downloadUrl = directUrl,
                     isVideo = isVid,
                     ext = ext,

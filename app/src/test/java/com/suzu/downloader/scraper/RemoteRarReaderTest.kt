@@ -481,7 +481,7 @@ class RemoteRarReaderTest {
             contentRangeHeader = null,
             htmlBodySnippet = "<html><title>Google Drive - Quota exceeded</title><body>Too many users have viewed or downloaded this file recently.</body></html>",
         )
-        assertTrue(errQuota != null && errQuota.contains("Quota exceeded"))
+        assertTrue(errQuota != null && errQuota.contains("quota exceeded", ignoreCase = true))
 
         // Respons HTML login Google Drive -> pesan spesifik privat/login
         val errPrivate = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
@@ -492,7 +492,7 @@ class RemoteRarReaderTest {
             htmlBodySnippet = "<html><body>Sign in</body></html>",
             finalUrl = "https://accounts.google.com/ServiceLogin",
         )
-        assertTrue(errPrivate != null && errPrivate.contains("privat"))
+        assertTrue(errPrivate != null && errPrivate.contains("privat", ignoreCase = true))
 
         // Respons HTML rate-limit Google Drive (/sorry/) -> pesan spesifik rate limit
         val errRateLimit = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
@@ -503,7 +503,7 @@ class RemoteRarReaderTest {
             htmlBodySnippet = "<html><body>Our systems have detected unusual traffic from your computer network.</body></html>",
             finalUrl = "https://www.google.com/sorry/index",
         )
-        assertTrue(errRateLimit != null && errRateLimit.contains("rate limit"))
+        assertTrue(errRateLimit != null && (errRateLimit.contains("rate limit", ignoreCase = true) || errRateLimit.contains("rate-limit", ignoreCase = true)))
 
         // Offset Content-Range tidak cocok -> ditolak
         val errMismatch = com.suzu.downloader.sniffer.RarRollingStreamSession.validateRangeHttpResponse(
@@ -512,7 +512,7 @@ class RemoteRarReaderTest {
             contentType = "application/octet-stream",
             contentRangeHeader = "bytes 0-650000000/9000000000",
         )
-        assertTrue(errMismatch != null && errMismatch.contains("Offset"))
+        assertTrue(errMismatch != null && errMismatch.contains("offset", ignoreCase = true))
 
         // Ekstraksi token dari URI proxy lokal
         assertEquals(

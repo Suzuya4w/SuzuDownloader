@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -54,19 +57,19 @@ class RedditScraper(
 
             val jsonString = client.newCall(request).execute().use { response ->
                 if (response.code == 403 || response.code == 429) {
-                    throw IOException("Reddit membatasi akses sementara (HTTP ${response.code}). Silakan coba beberapa saat lagi.")
+                    throw IOException(AppStrings.get(R.string.err_reddit_rate_limited, "Reddit temporarily rate-limited access (HTTP %d). Please try again shortly.", response.code))
                 }
                 if (response.code == 404) {
-                    throw IOException("Postingan Reddit tidak ditemukan atau telah dihapus.")
+                    throw IOException(AppStrings.get(R.string.err_reddit_not_found, "Reddit post not found or has been deleted."))
                 }
                 if (!response.isSuccessful) {
-                    throw IOException("Gagal memuat data Reddit (HTTP ${response.code}).")
+                    throw IOException(AppStrings.get(R.string.err_reddit_http_failed, "Failed to load Reddit data (HTTP %d).", response.code))
                 }
                 response.body?.string().orEmpty()
             }
 
             if (jsonString.isBlank()) {
-                throw IOException("Respons data Reddit kosong.")
+                throw IOException(AppStrings.get(R.string.err_reddit_empty_response, "Empty Reddit data response."))
             }
 
             parseRedditJson(jsonString, canonicalUrl)
@@ -112,13 +115,13 @@ class RedditScraper(
     fun parseRedditJson(jsonString: String, originalUrl: String): MediaItem {
         val rootArray = JSONArray(jsonString)
         if (rootArray.length() == 0) {
-            throw IOException("Struktur data Reddit tidak valid.")
+            throw IOException(AppStrings.get(R.string.err_reddit_invalid_structure, "Invalid Reddit data structure."))
         }
 
         val listingObj = rootArray.getJSONObject(0)
         val children = listingObj.getJSONObject("data").getJSONArray("children")
         if (children.length() == 0) {
-            throw IOException("Konten postingan Reddit tidak ditemukan.")
+            throw IOException(AppStrings.get(R.string.err_reddit_post_not_found, "Reddit post content not found."))
         }
 
         val postData = children.getJSONObject(0).getJSONObject("data")
@@ -170,7 +173,7 @@ class RedditScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "reddit_video_$qualityLabel",
-                        label = "Video Kualitas Penuh ($qualityLabel MP4)",
+                        label = AppStrings.get(R.string.format_video_full_quality_mp4, "Full Quality Video (%s MP4)", qualityLabel),
                         downloadUrl = fallbackUrl,
                         isVideo = true,
                         qualityLabel = qualityLabel,
@@ -183,7 +186,7 @@ class RedditScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "reddit_audio_track",
-                            label = "Ekstrak Audio Saja (M4A)",
+                            label = AppStrings.get(R.string.format_extract_audio_m4a, "Extract Audio Only (M4A)"),
                             downloadUrl = audioUrl,
                             isVideo = false,
                             qualityLabel = "Audio",
@@ -217,10 +220,10 @@ class RedditScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "reddit_all_photos",
-                        label = "Unduh Semua Foto (${galleryItems.length()} Gambar)",
+                        label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", galleryItems.length()),
                         downloadUrl = "",
                         isVideo = false,
-                        qualityLabel = "Semua (${galleryItems.length()})",
+                        qualityLabel = AppStrings.get(R.string.format_all_count, "All (%d)", galleryItems.length()),
                     )
                 )
 
@@ -235,10 +238,10 @@ class RedditScraper(
                         formatOptions.add(
                             MediaFormatOption(
                                 id = "reddit_photo_${i + 1}",
-                                label = "Foto ${i + 1}",
+                                label = AppStrings.get(R.string.format_photo_index, "Photo %d", i + 1),
                                 downloadUrl = cleanUrl,
                                 isVideo = false,
-                                qualityLabel = "Foto ${i + 1}",
+                                qualityLabel = AppStrings.get(R.string.format_photo_index, "Photo %d", i + 1),
                                 ext = "jpg",
                             )
                         )
@@ -312,7 +315,7 @@ class RedditScraper(
             }
         }
 
-        throw IOException("Tidak ditemukan media video atau gambar yang dapat diunduh pada postingan Reddit ini.")
+        throw IOException(AppStrings.get(R.string.err_reddit_no_media, "No downloadable video or image media found in this Reddit post."))
     }
 
     /**

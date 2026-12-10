@@ -994,7 +994,7 @@ fun VideoPlayerSlide(
             exoPlayer.setMediaItems(updatedItems, idx, pos)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = wasPlaying
-            rarSeekNoticeMessage = "Buffering RAR selesai 100% · Seek penuh aktif"
+            rarSeekNoticeMessage = context.getString(R.string.player_rar_buffering_done)
             rarSeekNoticeSeq++
         }
     }
@@ -1269,9 +1269,14 @@ fun VideoPlayerSlide(
             ""
         }
         rarSeekNoticeMessage = if (maxAvailMs > 0L) {
-            "Buffering RAR$relayTag$pctPart · skip tersedia s/d ${DownloadFormatUtils.formatDuration(maxAvailMs)}"
+            context.getString(
+                R.string.player_rar_buffering_seek_avail,
+                relayTag,
+                pctPart,
+                DownloadFormatUtils.formatDuration(maxAvailMs),
+            )
         } else {
-            "Buffering RAR$relayTag$pctPart · tunggu progres bertambah untuk skip"
+            context.getString(R.string.player_rar_buffering_wait_seek, relayTag, pctPart)
         }
         rarSeekNoticeSeq++
     }
@@ -1877,109 +1882,14 @@ fun VideoPlayerSlide(
                 }
         )
 
-        // Brightness indicator overlay
-        if (brightnessOverlay != null && !isInPiP) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.75f),
-                modifier = Modifier.align(Alignment.Center)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.BrightnessMedium,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.player_brightness, brightnessOverlay!!),
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-
-        // Volume indicator overlay
-        if (volumeOverlay != null && !isInPiP) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.75f),
-                modifier = Modifier.align(Alignment.Center)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.player_volume, volumeOverlay!!),
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-
-        // Double Tap Feedback Left
-        if (doubleTapSeekBackwardSec > 0 && !isInPiP) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.4f)
-                    .fillMaxSize(0.6f)
-                    .align(Alignment.CenterStart)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SkipSeekIcon(
-                        seconds = skipSeconds,
-                        isForward = false,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("-${doubleTapSeekBackwardSec}s", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Double Tap Feedback Right
-        if (doubleTapSeekForwardSec > 0 && !isInPiP) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.4f)
-                    .fillMaxSize(0.6f)
-                    .align(Alignment.CenterEnd)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("+${doubleTapSeekForwardSec}s", color = Color.White, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    SkipSeekIcon(
-                        seconds = skipSeconds,
-                        isForward = true,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp),
-                    )
-                }
-            }
-        }
+        VideoGestureFeedbackOverlays(
+            isInPiP = isInPiP,
+            brightnessOverlay = brightnessOverlay,
+            volumeOverlay = volumeOverlay,
+            doubleTapSeekBackwardSec = doubleTapSeekBackwardSec,
+            doubleTapSeekForwardSec = doubleTapSeekForwardSec,
+            skipSeconds = skipSeconds,
+        )
 
         // Indikator progres background RAR (tetap terlihat saat menonton dengan kontrol tersembunyi,
         // dan otomatis hilang begitu mencapai 100%!)
@@ -2031,1215 +1941,193 @@ fun VideoPlayerSlide(
         }
         val liveRarRelayTag = if (liveRarProg?.isPcRelay == true) " (PC)" else ""
 
-        if (liveRarProg != null && !isBuffering && !isInPiP && !controlsVisibleState.targetState) {
-            val isSlowTopChip = liveRarProg.isPcRelay && liveRarProg.isSlowPcDetected
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (isSlowTopChip) Color(0xCC5A3000) else Color.Black.copy(alpha = 0.58f),
-                border = if (isSlowTopChip) BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.65f)) else null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.only(
-                            WindowInsetsSides.Top + WindowInsetsSides.End
-                        )
-                    )
-                    .padding(top = 14.dp, end = 14.dp)
-                    .then(
-                        if (isSlowTopChip) {
-                            Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(enabled = !isSwitchingRarToDevice) { switchActiveRarToPhone() }
-                        } else {
-                            Modifier
-                        }
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (liveRarProg.totalBytes > 0L && liveRarProg.writtenBytes > 0L) {
-                        CircularProgressIndicator(
-                            progress = { liveRarFraction },
-                            color = if (isSlowTopChip) Color(0xFFFFB74D) else MaterialTheme.colorScheme.primary,
-                            trackColor = Color.White.copy(alpha = 0.22f),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(13.dp),
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            color = if (isSlowTopChip) Color(0xFFFFB74D) else MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(13.dp),
-                        )
-                    }
-                    val compactLabel = when {
-                        isSlowTopChip -> {
-                            val spdLabel = DownloadFormatUtils.formatSpeed(liveRarProg.speedBytesPerSec)
-                            "PC $spdLabel • ${stringResource(R.string.rar_switch_to_phone)}"
-                        }
-                        liveRarProg.writtenBytes > 0L && liveRarProg.totalBytes > 0L ->
-                            "RAR$liveRarRelayTag $liveRarPct%"
-                        liveRarProg.downloadedBytes > 0L -> {
-                            val dlMb = String.format(Locale.US, "%.0f", liveRarProg.downloadedBytes / (1024f * 1024f))
-                            "RAR$liveRarRelayTag ${dlMb}MB"
-                        }
-                        else -> "RAR$liveRarRelayTag…"
-                    }
-                    Text(
-                        text = compactLabel,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-
-        // Notifikasi singkat saat user mencoba skip melampaui buffer pada mode Instant-Start MKV
-        val noticeMsg = rarSeekNoticeMessage
-        if (!noticeMsg.isNullOrBlank() && !isInPiP) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.78f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 64.dp, start = 16.dp, end = 16.dp),
-            ) {
-                Text(
-                    text = noticeMsg,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                )
-            }
-        }
-
-        // Buffering Indicator (hanya tampil setelah kontrol benar-benar selesai fade-out agar tidak double spinner)
-        val isControlsFullyHidden = !controlsVisibleState.currentState && !controlsVisibleState.targetState
-        if (isBuffering && playbackErrorMessage == null && !isInPiP) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (isControlsFullyHidden) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.size(64.dp))
-                }
-                if (isCurrentRarRolling) {
-                    Spacer(modifier = Modifier.height(26.dp))
-                    val prog = rollingProgress
-                    val relayTag = if (prog?.isPcRelay == true) {
-                        val hostLabel = prog.relayHostName?.takeIf { it.isNotBlank() }?.take(18)
-                        if (hostLabel != null) " (PC: $hostLabel)" else " (PC)"
-                    } else {
-                        ""
-                    }
-                    val statusText = when {
-                        prog == null || (prog.writtenBytes <= 0L && prog.downloadedBytes <= 0L) -> {
-                            "Menyiapkan streaming arsip RAR$relayTag…"
-                        }
-                        prog.writtenBytes <= 0L && prog.downloadedBytes > 0L -> {
-                            val dlMb = String.format(Locale.US, "%.1f", prog.downloadedBytes / (1024f * 1024f))
-                            "Mengunduh RAR$relayTag ($dlMb MB)…"
-                        }
-                        prog.isCompleted -> {
-                            val totalMb = String.format(Locale.US, "%.1f", maxOf(prog.writtenBytes, prog.totalBytes) / (1024f * 1024f))
-                            "Memuat stream RAR$relayTag… ($totalMb MB · 100%)"
-                        }
-                        prog.totalBytes > 0L -> {
-                            val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
-                            val totalMb = String.format(Locale.US, "%.1f", prog.totalBytes / (1024f * 1024f))
-                            val pct = ((prog.writtenBytes * 100L) / prog.totalBytes).coerceIn(0L, 100L)
-                            "Buffering RAR$relayTag… $writtenMb / $totalMb MB ($pct%)"
-                        }
-                        else -> {
-                            val writtenMb = String.format(Locale.US, "%.1f", prog.writtenBytes / (1024f * 1024f))
-                            "Buffering RAR$relayTag… $writtenMb MB"
-                        }
-                    }
-                    val speedSuffix = if (prog != null && !prog.isCompleted && prog.speedBytesPerSec > 0L) {
-                        " · ${DownloadFormatUtils.formatSpeed(prog.speedBytesPerSec)}"
-                    } else {
-                        ""
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Black.copy(alpha = 0.72f),
-                    ) {
-                        Text(
-                            text = statusText + speedSuffix,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                    if (prog != null && prog.isPcRelay && !prog.isCompleted && prog.isSlowPcDetected) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val spdLabel = DownloadFormatUtils.formatSpeed(prog.speedBytesPerSec)
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xE64B2800),
-                            border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.75f)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.rar_pc_slow_detected, spdLabel),
-                                    color = Color(0xFFFFE0B2),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFFFFB74D),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable(enabled = !isSwitchingRarToDevice) {
-                                            switchActiveRarToPhone()
-                                        },
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.rar_switch_to_phone),
-                                        color = Color(0xFF1A1200),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Overlay controls
-        if (!isInPiP) {
-            AnimatedVisibility(
-                visibleState = controlsVisibleState,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.7f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.8f),
-                                ),
-                            )
-                        ),
-                ) {
-                    // Top App Bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(
-                                WindowInsets.displayCutout.only(
-                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-                                )
-                            )
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBackPressed) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.action_back),
-                                tint = Color.White,
-                            )
-                        }
-
-                        val titleText = if (slides.size > 1) {
-                            "(${currentSlideIndex + 1}/${slides.size}) ${currentSlide.fileName}"
-                        } else {
-                            currentSlide.fileName
-                        }
-
-                        Text(
-                            text = titleText,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(
-                                    if (slides.size > 1) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { showEpisodeListSheet = true }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-
-                        if (slides.size > 1) {
-                            IconButton(onClick = { showEpisodeListSheet = true }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = stringResource(R.string.player_episode_list_title, slides.size),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp),
-                                )
-                            }
-                        }
-
-                        if (isDualBoostActive && !isBoostDisabledState && dataSourceFactory?.isBoostDisabled?.get() == false) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showDualBoostDialog = true },
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Bolt,
-                                        contentDescription = "Smart Buffer Boost",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text(
-                                        text = "Dual-Boost",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (hasSubtitleTracks) {
-                            IconButton(onClick = { showTracksSheet = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Subtitles,
-                                    contentDescription = stringResource(R.string.player_tracks_title),
-                                    tint = if (hasActiveSubtitle) MaterialTheme.colorScheme.primary else Color.White,
-                                )
-                            }
-                        }
-
-                        // Cast ke PC Companion (mpv / VLC / Browser)
-                        IconButton(onClick = { showCastSheet = true }) {
-                            Icon(
-                                imageVector = if (activeCastRelay != null) Icons.Default.CastConnected else Icons.Default.Cast,
-                                contentDescription = stringResource(R.string.cast_pc_title),
-                                tint = if (activeCastRelay != null) MaterialTheme.colorScheme.primary else Color.White,
-                            )
-                        }
-
-                        // Aspect Ratio Toggle
-                        IconButton(onClick = {
-                            aspectRatioMode = when (aspectRatioMode) {
-                                VideoAspectRatio.FIT -> VideoAspectRatio.STRETCH
-                                VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
-                                VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
-                            }
-                            videoScale = 1f
-                            videoOffset = Offset.Zero
-                        }) {
-                            Icon(
-                                imageVector = Icons.Outlined.AspectRatio,
-                                contentDescription = stringResource(aspectRatioMode.labelRes),
-                                tint = if (aspectRatioMode != VideoAspectRatio.FIT) MaterialTheme.colorScheme.primary else Color.White,
-                            )
-                        }
-
-                        // Fullscreen / Rotate Screen Toggle
-                        IconButton(onClick = { toggleFullscreenOrientation() }) {
-                            Icon(
-                                imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                contentDescription = stringResource(
-                                    if (isLandscape) R.string.player_exit_fullscreen else R.string.player_fullscreen
-                                ),
-                                tint = if (isLandscapeVideo || isLandscape) MaterialTheme.colorScheme.primary else Color.White,
-                            )
-                        }
-
-                        // Menu Titik Tiga (Overflow Menu) untuk opsi sekunder agar rapi dan tidak terhimpit
-                        Box {
-                            IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = stringResource(R.string.more_options),
-                                    tint = Color.White,
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false },
-                            ) {
-                                if (currentSlide.isVideo || hasSelectableAudioTracks || hasSubtitleTracks) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.player_tracks_title)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Subtitles,
-                                                contentDescription = null,
-                                                tint = if (hasActiveSubtitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            showTracksSheet = true
-                                        },
-                                    )
-                                }
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.audio_mixer_title)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Tune,
-                                            contentDescription = null,
-                                            tint = if (backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showAudioMixerSheet = true
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Speed,
-                                            contentDescription = null,
-                                            tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showSpeedDialog = true
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.player_skip_duration_title) + " (${skipDurationMs / 1000}s)") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.FastForward,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showSkipDurationDialog = true
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.cast_pc_title)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (activeCastRelay != null) Icons.Default.CastConnected else Icons.Default.Cast,
-                                            contentDescription = null,
-                                            tint = if (activeCastRelay != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showCastSheet = true
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = {
-                                        val baseLabel = stringResource(R.string.sleep_timer_title)
-                                        Text(
-                                            text = when {
-                                                sleepTimerDeadlineElapsedMs != null ->
-                                                    "$baseLabel (${formatSleepTimerCountdown(sleepTimerRemainingMs)})"
-                                                sleepTimerEndOfEpisode -> "$baseLabel (1)"
-                                                else -> baseLabel
-                                            },
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        val isTimerArmed = sleepTimerDeadlineElapsedMs != null || sleepTimerEndOfEpisode
-                                        Icon(
-                                            imageVector = Icons.Default.Bedtime,
-                                            contentDescription = null,
-                                            tint = if (isTimerArmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showSleepTimerSheet = true
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_pip)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.PictureInPictureAlt,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onPipRequested()
-                                    },
-                                )
-
-                                val isCurrentRarSaveReady = isCurrentRarRolling &&
-                                    currentRarToken != null &&
-                                    com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(currentRarToken)
-                                if (isCurrentRarSaveReady) {
-                                    val saveScope = androidx.compose.runtime.rememberCoroutineScope()
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.player_save_rar_episode)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Download,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            val tok = currentRarToken
-                                            val name = currentSlide.fileName
-                                            val isVid = currentSlide.isVideo
-                                            val savingMsg = context.getString(R.string.player_save_rar_episode_saving)
-                                            val savedFmt = context.getString(R.string.player_save_rar_episode_saved, name)
-                                            val failedMsg = context.getString(R.string.player_save_rar_episode_failed)
-                                            android.widget.Toast.makeText(context, savingMsg, android.widget.Toast.LENGTH_SHORT).show()
-                                            saveScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                val savedUri = com.suzu.downloader.sniffer.LocalZipStreamServer
-                                                    .saveRollingEpisodeToStorage(context, tok, name, isVid)
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        if (savedUri != null) savedFmt else failedMsg,
-                                                        android.widget.Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_file_info)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Info,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onInfoRequested(currentSlide)
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_share)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Share,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onShare(currentSlide)
-                                    },
-                                )
-
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_open_external)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenExternal(currentSlide)
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    // Zoom indicator badge
-                    if (videoScale > 1.05f) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.Black.copy(alpha = 0.75f),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
-                                .padding(top = 58.dp)
-                                .clickable {
-                                    videoScale = 1f
-                                    videoOffset = Offset.Zero
-                                }
-                        ) {
-                            Text(
-                                text = "Zoom: ${String.format(Locale.US, "%.1f", videoScale)}x (Ketuk untuk reset)",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-
-                    // Center Play / Pause / Replay / Forward / Next / Previous Controls
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (slides.size > 1) {
-                            IconButton(
-                                onClick = {
-                                    controlsInteractionSeq++
-                                    if (exoPlayer.hasPreviousMediaItem()) {
-                                        exoPlayer.seekToPreviousMediaItem()
-                                    }
-                                },
-                                enabled = hasPrevious,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipPrevious,
-                                    contentDescription = stringResource(R.string.player_previous_episode),
-                                    tint = if (hasPrevious) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                controlsInteractionSeq++
-                                seekByDelta(-skipDurationMs)
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                        ) {
-                            SkipSeekIcon(
-                                seconds = skipSeconds,
-                                isForward = false,
-                                contentDescription = stringResource(R.string.player_rewind_seconds, skipSeconds),
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                controlsInteractionSeq++
-                                if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    onPlayRequested()
-                                    exoPlayer.play()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(64.dp)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape),
-                        ) {
-                            if (isBuffering && playbackErrorMessage == null && !isPlaying) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = stringResource(
-                                        if (isPlaying) R.string.action_pause else R.string.watch_queue_play
-                                    ),
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(36.dp),
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                controlsInteractionSeq++
-                                seekByDelta(skipDurationMs)
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                        ) {
-                            SkipSeekIcon(
-                                seconds = skipSeconds,
-                                isForward = true,
-                                contentDescription = stringResource(R.string.player_forward_seconds, skipSeconds),
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-
-                        if (slides.size > 1) {
-                            IconButton(
-                                onClick = {
-                                    controlsInteractionSeq++
-                                    if (exoPlayer.hasNextMediaItem()) {
-                                        exoPlayer.seekToNextMediaItem()
-                                    }
-                                },
-                                enabled = hasNext,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SkipNext,
-                                    contentDescription = stringResource(R.string.player_next_episode),
-                                    tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // Bottom Seekbar & Timer Controls
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter)
-                            .windowInsetsPadding(
-                                WindowInsets.displayCutout.only(
-                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
-                                )
-                            )
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                    ) {
-                        if (liveRarProg != null) {
-                            val writtenMb = String.format(Locale.US, "%.1f", liveRarProg.writtenBytes / (1024f * 1024f))
-                            val totalMb = String.format(Locale.US, "%.1f", liveRarProg.totalBytes / (1024f * 1024f))
-                            val detailText = when {
-                                liveRarProg.writtenBytes > 0L && liveRarProg.totalBytes > 0L ->
-                                    "Buffering RAR$liveRarRelayTag… $writtenMb / $totalMb MB ($liveRarPct%)"
-                                liveRarProg.downloadedBytes > 0L -> {
-                                    val dlMb = String.format(Locale.US, "%.1f", liveRarProg.downloadedBytes / (1024f * 1024f))
-                                    "Mengunduh RAR$liveRarRelayTag ($dlMb MB)…"
-                                }
-                                else -> "Menyiapkan buffering RAR$liveRarRelayTag…"
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = detailText,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                val maxSeekAvailMs = com.suzu.downloader.sniffer.LocalZipStreamServer.getMaxIndexedTimeMs(currentRarToken)
-                                val seekHintLabel = when {
-                                    exoPlayer.isCurrentMediaItemSeekable && maxSeekAvailMs > 0L ->
-                                        "Skip s/d ${DownloadFormatUtils.formatDuration(maxSeekAvailMs)}"
-                                    !exoPlayer.isCurrentMediaItemSeekable ->
-                                        "Seek penuh di 100%"
-                                    else -> null
-                                }
-                                if (seekHintLabel != null) {
-                                    Text(
-                                        text = seekHintLabel,
-                                        color = Color.White.copy(alpha = 0.68f),
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                            }
-                            if (liveRarProg.totalBytes > 0L && liveRarProg.writtenBytes > 0L) {
-                                LinearProgressIndicator(
-                                    progress = { liveRarFraction },
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                    trackColor = Color.White.copy(alpha = 0.2f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp)),
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                    trackColor = Color.White.copy(alpha = 0.2f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp)),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = DownloadFormatUtils.formatDuration(
-                                    if (isDraggingSlider) sliderPositionMs.toLong() else currentPositionMs
-                                ),
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = DownloadFormatUtils.formatDuration(durationMs),
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                if (durationMs >= 120_000L) {
-                                    Surface(
-                                        onClick = {
-                                            controlsInteractionSeq++
-                                            if (seekByDelta(85_000L)) {
-                                                doubleTapSeekBackwardSec = 0
-                                                doubleTapSeekForwardSec = 85
-                                                doubleTapSeekForwardSeq++
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color.White.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.player_skip_intro_short),
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-
-                                IconButton(
-                                    onClick = { showAudioMixerSheet = true },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Tune,
-                                        contentDescription = stringResource(R.string.audio_mixer_title),
-                                        tint = if (backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            Color.White
-                                        },
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(6.dp))
-
-                                IconButton(
-                                    onClick = { toggleFullscreenOrientation() },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                        contentDescription = stringResource(
-                                            if (isLandscape) R.string.player_exit_fullscreen else R.string.player_fullscreen
-                                        ),
-                                        tint = if (isLandscapeVideo || isLandscape) MaterialTheme.colorScheme.primary else Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Slider(
-                            value = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat(),
-                            onValueChange = { newVal ->
-                                isDraggingSlider = true
-                                sliderPositionMs = newVal
-                            },
-                            onValueChangeFinished = {
-                                lastBurstSeekElapsedMs = 0L
-                                safeSeekTo(sliderPositionMs.toLong(), SeekParameters.CLOSEST_SYNC)
-                                isDraggingSlider = false
-                                controlsInteractionSeq++
-                            },
-                            valueRange = 0f..maxOf(durationMs.toFloat(), 1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Pill "Lanjutkan dari MM:SS" / "Mulai dari Awal" (opsional & tidak mengganggu kontrol tengah)
-        val activeResumeTarget = resumePromptPosMs
-        val activeRestartPos = autoResumedFromMs
-        val showResumeBanner = !isInPiP && playbackErrorMessage == null &&
-            (activeResumeTarget != null || activeRestartPos != null)
-        val pillBottomOffset by animateDpAsState(
-            targetValue = if (controlsVisibleState.targetState) 118.dp else 28.dp,
-            animationSpec = tween(durationMillis = 200),
-            label = "resume_pill_bottom_offset",
+        VideoRarStatusOverlays(
+            isInPiP = isInPiP,
+            isBuffering = isBuffering,
+            isCurrentRarRolling = isCurrentRarRolling,
+            playbackErrorMessage = playbackErrorMessage,
+            controlsVisibleState = controlsVisibleState,
+            rollingProgress = rollingProgress,
+            liveRarProg = liveRarProg,
+            liveRarFraction = liveRarFraction,
+            liveRarPct = liveRarPct,
+            liveRarRelayTag = liveRarRelayTag,
+            rarSeekNoticeMessage = rarSeekNoticeMessage,
+            isSwitchingRarToDevice = isSwitchingRarToDevice,
+            onSwitchRarToPhone = switchActiveRarToPhone,
         )
-        AnimatedVisibility(
-            visible = showResumeBanner,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = pillBottomOffset, start = 16.dp, end = 16.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color(0xDE0E1018),
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (activeResumeTarget != null) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    if (safeSeekTo(activeResumeTarget, SeekParameters.CLOSEST_SYNC)) {
-                                        exoPlayer.play()
-                                        resumePromptPosMs = null
-                                    }
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.player_resume_pill_action,
-                                    DownloadFormatUtils.formatDuration(activeResumeTarget),
-                                ),
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+
+        if (!isInPiP) {
+            VideoPlayerControlsOverlay(
+                state = VideoPlayerControlsState(
+                    controlsVisibleState = controlsVisibleState,
+                    slidesCount = slides.size,
+                    currentSlideIndex = currentSlideIndex,
+                    currentSlide = currentSlide,
+                    isDualBoostVisible = isDualBoostActive && !isBoostDisabledState && dataSourceFactory?.isBoostDisabled?.get() == false,
+                    hasSelectableAudioTracks = hasSelectableAudioTracks,
+                    hasSubtitleTracks = hasSubtitleTracks,
+                    hasActiveSubtitle = hasActiveSubtitle,
+                    isCastActive = activeCastRelay != null,
+                    aspectRatioMode = aspectRatioMode,
+                    isLandscape = isLandscape,
+                    isLandscapeVideo = isLandscapeVideo,
+                    showOverflowMenu = showOverflowMenu,
+                    isMixerHighlighted = backgroundMusicState.isActive || streamVolume < 0.99f || musicVolume < 0.99f,
+                    playbackSpeed = playbackSpeed,
+                    skipDurationMs = skipDurationMs,
+                    skipSeconds = skipSeconds,
+                    sleepTimerDeadlineElapsedMs = sleepTimerDeadlineElapsedMs,
+                    sleepTimerRemainingMs = sleepTimerRemainingMs,
+                    sleepTimerEndOfEpisode = sleepTimerEndOfEpisode,
+                    isCurrentRarRolling = isCurrentRarRolling,
+                    currentRarToken = currentRarToken,
+                    videoScale = videoScale,
+                    hasPrevious = hasPrevious,
+                    hasNext = hasNext,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    playbackErrorMessage = playbackErrorMessage,
+                    liveRarProg = liveRarProg,
+                    liveRarFraction = liveRarFraction,
+                    liveRarPct = liveRarPct,
+                    liveRarRelayTag = liveRarRelayTag,
+                    isCurrentMediaItemSeekable = exoPlayer.isCurrentMediaItemSeekable,
+                    isDraggingSlider = isDraggingSlider,
+                    sliderPositionMs = sliderPositionMs,
+                    currentPositionMs = currentPositionMs,
+                    durationMs = durationMs,
+                ),
+                callbacks = VideoPlayerControlsCallbacks(
+                    onShowOverflowMenuChange = { showOverflowMenu = it },
+                    onBackPressed = onBackPressed,
+                    onOpenEpisodeList = { showEpisodeListSheet = true },
+                    onOpenDualBoostDialog = { showDualBoostDialog = true },
+                    onOpenTracksSheet = { showTracksSheet = true },
+                    onOpenCastSheet = { showCastSheet = true },
+                    onCycleAspectRatio = {
+                        aspectRatioMode = when (aspectRatioMode) {
+                            VideoAspectRatio.FIT -> VideoAspectRatio.STRETCH
+                            VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
+                            VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        IconButton(
-                            onClick = { resumePromptPosMs = null },
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cancel),
-                                tint = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(15.dp),
-                            )
+                        videoScale = 1f
+                        videoOffset = Offset.Zero
+                    },
+                    onToggleFullscreen = { toggleFullscreenOrientation() },
+                    onOpenAudioMixer = { showAudioMixerSheet = true },
+                    onOpenSpeedDialog = { showSpeedDialog = true },
+                    onOpenSkipDurationDialog = { showSkipDurationDialog = true },
+                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                    onPipRequested = onPipRequested,
+                    onInfoRequested = { onInfoRequested(currentSlide) },
+                    onShare = { onShare(currentSlide) },
+                    onOpenExternal = { onOpenExternal(currentSlide) },
+                    onResetZoom = {
+                        videoScale = 1f
+                        videoOffset = Offset.Zero
+                    },
+                    onPreviousEpisode = {
+                        controlsInteractionSeq++
+                        if (exoPlayer.hasPreviousMediaItem()) {
+                            exoPlayer.seekToPreviousMediaItem()
                         }
-                    } else if (activeRestartPos != null) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                                    exoPlayer.seekTo(0L)
-                                    currentPositionMs = 0L
-                                    VideoPlaybackPositionRepository.clearPosition(context, currentSlide, isStreaming)
-                                    autoResumedFromMs = null
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Replay,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.player_restart_pill_action),
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                    },
+                    onNextEpisode = {
+                        controlsInteractionSeq++
+                        if (exoPlayer.hasNextMediaItem()) {
+                            exoPlayer.seekToNextMediaItem()
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        IconButton(
-                            onClick = { autoResumedFromMs = null },
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cancel),
-                                tint = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(15.dp),
-                            )
+                    },
+                    onSeekDelta = { delta ->
+                        controlsInteractionSeq++
+                        seekByDelta(delta)
+                    },
+                    onTogglePlayPause = {
+                        controlsInteractionSeq++
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            onPlayRequested()
+                            exoPlayer.play()
                         }
-                    }
-                }
-            }
+                    },
+                    onSkipIntro = {
+                        controlsInteractionSeq++
+                        if (seekByDelta(85_000L)) {
+                            doubleTapSeekBackwardSec = 0
+                            doubleTapSeekForwardSec = 85
+                            doubleTapSeekForwardSeq++
+                        }
+                    },
+                    onSliderChange = { newVal ->
+                        isDraggingSlider = true
+                        sliderPositionMs = newVal
+                    },
+                    onSliderChangeFinished = {
+                        lastBurstSeekElapsedMs = 0L
+                        safeSeekTo(sliderPositionMs.toLong(), SeekParameters.CLOSEST_SYNC)
+                        isDraggingSlider = false
+                        controlsInteractionSeq++
+                    },
+                ),
+            )
         }
 
-        // Pill Countdown Auto-Next Episode (5 detik terakhir video agar tidak memotong post-credits scene)
-        val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
-        val nextSlide = slides.getOrNull(currentSlideIndex + 1)
-        val showAutoNextCountdown = !isInPiP &&
-            playbackErrorMessage == null &&
-            !showResumeBanner &&
-            !autoNextCancelledForSlide &&
-            hasNext &&
-            nextSlide != null &&
-            isPlaying &&
-            durationMs >= 30_000L &&
-            remainingMs in 1L..5_500L
-        val autoNextSeconds = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 5)
-        AnimatedVisibility(
-            visible = showAutoNextCountdown,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = pillBottomOffset, start = 16.dp, end = 16.dp),
-        ) {
-            if (nextSlide != null) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xDE0E1018),
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.widthIn(max = 180.dp)) {
-                            Text(
-                                text = stringResource(R.string.player_auto_next_countdown, autoNextSeconds),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = nextSlide.fileName.substringBeforeLast('.'),
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            onClick = {
-                                exoPlayer.pauseAtEndOfMediaItems = false
-                                if (exoPlayer.hasNextMediaItem()) {
-                                    exoPlayer.seekToNextMediaItem()
-                                }
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primary,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.player_auto_next_play_now),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(
-                            onClick = {
-                                autoNextCancelledForSlide = true
-                                exoPlayer.pauseAtEndOfMediaItems = true
-                            },
-                            modifier = Modifier.size(26.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cancel),
-                                tint = Color.White.copy(alpha = 0.75f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
+        VideoResumeAndAutoNextOverlays(
+            isInPiP = isInPiP,
+            playbackErrorMessage = playbackErrorMessage,
+            controlsVisibleState = controlsVisibleState,
+            resumePromptPosMs = resumePromptPosMs,
+            autoResumedFromMs = autoResumedFromMs,
+            durationMs = durationMs,
+            currentPositionMs = currentPositionMs,
+            nextSlide = slides.getOrNull(currentSlideIndex + 1),
+            autoNextCancelledForSlide = autoNextCancelledForSlide,
+            hasNext = hasNext,
+            isPlaying = isPlaying,
+            onResumeFromSaved = { target ->
+                if (safeSeekTo(target, SeekParameters.CLOSEST_SYNC)) {
+                    exoPlayer.play()
+                    resumePromptPosMs = null
                 }
-            }
-        }
+            },
+            onDismissResumePrompt = { resumePromptPosMs = null },
+            onRestartFromBeginning = {
+                exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                exoPlayer.seekTo(0L)
+                currentPositionMs = 0L
+                VideoPlaybackPositionRepository.clearPosition(context, currentSlide, isStreaming)
+                autoResumedFromMs = null
+            },
+            onDismissRestartPrompt = { autoResumedFromMs = null },
+            onPlayNextNow = {
+                exoPlayer.pauseAtEndOfMediaItems = false
+                if (exoPlayer.hasNextMediaItem()) {
+                    exoPlayer.seekToNextMediaItem()
+                }
+            },
+            onCancelAutoNext = {
+                autoNextCancelledForSlide = true
+                exoPlayer.pauseAtEndOfMediaItems = true
+            },
+        )
 
-        // Error Playback / Token Expired Overlay
-        if (playbackErrorMessage != null && !isInPiP) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.85f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Card(
-                    modifier = Modifier
-                        .padding(24.dp)
-                        .fillMaxWidth(0.88f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(44.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = playbackErrorMessage ?: "",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            val sourcePage = currentSlide.sourceUrl
-                            if (!sourcePage.isNullOrBlank()) {
-                                Button(
-                                    onClick = {
-                                        if (onOpenSourceUrl != null) {
-                                            onOpenSourceUrl(sourcePage)
-                                        } else {
-                                            val mainAct = context.findMainActivity()
-                                            if (mainAct != null) {
-                                                MediaViewerHelper.openSourceUrl(mainAct, sourcePage) {
-                                                    mainAct.isNavigatingAwayFromViewer = it
-                                                }
-                                            } else {
-                                                val intent = BrowserActivity.createIntent(context, sourcePage).apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(intent)
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp),
-                                    shape = RoundedCornerShape(10.dp),
-                                ) {
-                                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.player_open_source_page),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    if (isCurrentRarRolling) {
-                                        com.suzu.downloader.sniffer.LocalZipStreamServer.resetRollingSessionIfFailed(currentRarToken)
-                                    }
-                                    playbackErrorMessage = null
-                                    exoPlayer.prepare()
-                                    exoPlayer.play()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_retry),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+        val currentErrorMessage = playbackErrorMessage
+        if (currentErrorMessage != null && !isInPiP) {
+            VideoPlaybackErrorOverlay(
+                errorMessage = currentErrorMessage,
+                sourcePage = currentSlide.sourceUrl,
+                onOpenSourceUrl = onOpenSourceUrl,
+                onRetry = {
+                    if (isCurrentRarRolling) {
+                        com.suzu.downloader.sniffer.LocalZipStreamServer.resetRollingSessionIfFailed(currentRarToken)
                     }
-                }
-            }
+                    playbackErrorMessage = null
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                },
+            )
         }
 
         // Cast Remote Control Overlay saat sedang memutar di PC
@@ -3399,488 +2287,51 @@ fun VideoPlayerSlide(
         }
 
         if (showTracksSheet) {
-            val tracksSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val tracksScrollState = rememberScrollState()
-            val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
-            @OptIn(ExperimentalLayoutApi::class)
-            ModalBottomSheet(
-                onDismissRequest = { showTracksSheet = false },
-                sheetState = tracksSheetState,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentWindowInsets = { WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom) },
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = maxSheetHeight)
-                        .preventSheetBounceOnScroll { tracksScrollState.canScrollBackward }
-                        .verticalScroll(
-                            state = tracksScrollState,
-                            overscrollEffect = null,
+            VideoTracksSelectionSheet(
+                exoPlayer = exoPlayer,
+                currentTracks = currentTracks,
+                audioTracks = audioTracks,
+                subtitleTracks = subtitleTracks,
+                hasActiveSubtitle = hasActiveSubtitle,
+                isVideoSlide = currentSlide.isVideo,
+                subtitleStylePreset = subtitleStylePreset,
+                subtitleSizePreset = subtitleSizePreset,
+                onSubtitleStyleSelected = { subtitleStylePreset = it },
+                onSubtitleSizeSelected = { subtitleSizePreset = it },
+                onPickExternalSubtitle = {
+                    subtitlePickerLauncher.launch(
+                        arrayOf(
+                            "application/x-subrip",
+                            "text/vtt",
+                            "text/plain",
+                            "application/octet-stream",
+                            "*/*",
                         )
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 28.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Subtitles,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.player_tracks_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-
-                    if (audioTracks.size > 1) {
-                        Text(
-                            text = stringResource(R.string.player_audio_tracks_section),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                        audioTracks.forEach { track ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        PlayerTrackHelper.applyTrackSelection(
-                                            player = exoPlayer,
-                                            tracks = currentTracks,
-                                            trackType = C.TRACK_TYPE_AUDIO,
-                                            option = track,
-                                        )
-                                        showTracksSheet = false
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = track.isSelected,
-                                    onClick = {
-                                        PlayerTrackHelper.applyTrackSelection(
-                                            player = exoPlayer,
-                                            tracks = currentTracks,
-                                            trackType = C.TRACK_TYPE_AUDIO,
-                                            option = track,
-                                        )
-                                        showTracksSheet = false
-                                    },
-                                )
-                                Text(
-                                    text = track.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (audioTracks.size > 1 && subtitleTracks.isNotEmpty()) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                    }
-
-                    if (subtitleTracks.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.player_subtitle_tracks_section),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                        val isSubOff = !hasActiveSubtitle
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    PlayerTrackHelper.applyTrackSelection(
-                                        player = exoPlayer,
-                                        tracks = currentTracks,
-                                        trackType = C.TRACK_TYPE_TEXT,
-                                        option = null,
-                                    )
-                                    showTracksSheet = false
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = isSubOff,
-                                onClick = {
-                                    PlayerTrackHelper.applyTrackSelection(
-                                        player = exoPlayer,
-                                        tracks = currentTracks,
-                                        trackType = C.TRACK_TYPE_TEXT,
-                                        option = null,
-                                    )
-                                    showTracksSheet = false
-                                },
-                            )
-                            Text(
-                                text = stringResource(R.string.player_subtitle_off),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                        subtitleTracks.forEach { track ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        PlayerTrackHelper.applyTrackSelection(
-                                            player = exoPlayer,
-                                            tracks = currentTracks,
-                                            trackType = C.TRACK_TYPE_TEXT,
-                                            option = track,
-                                        )
-                                        showTracksSheet = false
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = track.isSelected,
-                                    onClick = {
-                                        PlayerTrackHelper.applyTrackSelection(
-                                            player = exoPlayer,
-                                            tracks = currentTracks,
-                                            trackType = C.TRACK_TYPE_TEXT,
-                                            option = track,
-                                        )
-                                        showTracksSheet = false
-                                    },
-                                )
-                                Text(
-                                    text = track.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (currentSlide.isVideo) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        Text(
-                            text = stringResource(R.string.player_subtitle_appearance_section),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val styleOptions = listOf(
-                                SubtitleStylePreset.OUTLINE to R.string.player_subtitle_style_outline,
-                                SubtitleStylePreset.DROP_SHADOW to R.string.player_subtitle_style_shadow,
-                                SubtitleStylePreset.SEMI_TRANSPARENT to R.string.player_subtitle_style_semi,
-                                SubtitleStylePreset.BLACK_BOX to R.string.player_subtitle_style_box,
-                            )
-                            styleOptions.forEach { (preset, labelRes) ->
-                                FilterChip(
-                                    selected = subtitleStylePreset == preset,
-                                    onClick = {
-                                        subtitleStylePreset = preset
-                                        UserPreferencesRepository.saveSubtitleStylePresetSync(context, preset)
-                                    },
-                                    label = { Text(stringResource(labelRes), maxLines = 1) },
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val sizeOptions = listOf(
-                                SubtitleSizePreset.SMALL to R.string.player_subtitle_size_small,
-                                SubtitleSizePreset.MEDIUM to R.string.player_subtitle_size_medium,
-                                SubtitleSizePreset.LARGE to R.string.player_subtitle_size_large,
-                                SubtitleSizePreset.EXTRA_LARGE to R.string.player_subtitle_size_xl,
-                            )
-                            sizeOptions.forEach { (preset, labelRes) ->
-                                FilterChip(
-                                    selected = subtitleSizePreset == preset,
-                                    onClick = {
-                                        subtitleSizePreset = preset
-                                        UserPreferencesRepository.saveSubtitleSizePresetSync(context, preset)
-                                    },
-                                    label = { Text(stringResource(labelRes), maxLines = 1) },
-                                )
-                            }
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        OutlinedButton(
-                            onClick = {
-                                subtitlePickerLauncher.launch(
-                                    arrayOf(
-                                        "application/x-subrip",
-                                        "text/vtt",
-                                        "text/plain",
-                                        "application/octet-stream",
-                                        "*/*",
-                                    )
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Subtitles,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.player_load_external_subtitle))
-                        }
-                    }
-                }
-            }
+                    )
+                },
+                onDismiss = { showTracksSheet = false },
+            )
         }
 
-        // Episode / Playlist Jump Sheet (untuk Nonton 1 Folder, ZIP, & Daftar Streaming)
         if (showEpisodeListSheet && slides.size > 1) {
-            val episodeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentSlideIndex.coerceAtLeast(0))
-            val screenHeightDp = LocalConfiguration.current.screenHeightDp
-            val maxSheetHeight = (screenHeightDp * 0.85f).dp
-            val maxEpisodeListHeight = minOf(420.dp, (screenHeightDp * 0.62f).dp)
-            @OptIn(ExperimentalLayoutApi::class)
-            ModalBottomSheet(
-                onDismissRequest = { showEpisodeListSheet = false },
-                sheetState = episodeSheetState,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentWindowInsets = { WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom) },
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = maxSheetHeight)
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 28.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = stringResource(R.string.player_episode_list_title, slides.size),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "${stringResource(R.string.player_now_playing)}: #${currentSlideIndex + 1}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = maxEpisodeListHeight)
-                            .preventSheetBounceOnScroll { listState.canScrollBackward },
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 8.dp),
-                    ) {
-                        itemsIndexed(slides) { idx, epSlide ->
-                            val isCurrent = idx == currentSlideIndex
-                            Card(
-                                onClick = {
-                                    exoPlayer.seekTo(idx, 0L)
-                                    exoPlayer.prepare()
-                                    exoPlayer.play()
-                                    currentSlideIndex = idx
-                                    playbackErrorMessage = null
-                                    showEpisodeListSheet = false
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isCurrent) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                    },
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 64.dp, height = 44.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = if (epSlide.isVideo) Icons.Default.Videocam else Icons.Default.Audiotrack,
-                                            contentDescription = null,
-                                            tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        if (!epSlide.thumbnailUri.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = ImageRequest.Builder(context)
-                                                    .data(epSlide.thumbnailUri)
-                                                    .crossfade(true)
-                                                    .build(),
-                                                contentDescription = null,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop,
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                                            ) {
-                                                Text(
-                                                    text = "#${idx + 1}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                )
-                                            }
-                                            if (isCurrent) {
-                                                Text(
-                                                    text = stringResource(R.string.player_now_playing),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                )
-                                            }
-                                            if (epSlide.fileSize > 0L) {
-                                                Text(
-                                                    text = DownloadFormatUtils.formatBytes(epSlide.fileSize),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = epSlide.fileName,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-
-                                    if (isCurrent) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            VideoEpisodeListSheet(
+                slides = slides,
+                currentSlideIndex = currentSlideIndex,
+                onEpisodeSelected = { idx ->
+                    exoPlayer.seekTo(idx, 0L)
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                    currentSlideIndex = idx
+                    playbackErrorMessage = null
+                    showEpisodeListSheet = false
+                },
+                onDismiss = { showEpisodeListSheet = false },
+            )
         }
 
-        // Dual-Boost Information Dialog (muncul saat badge Dual-Boost ditekan)
         if (showDualBoostDialog) {
-            AlertDialog(
-                onDismissRequest = { showDualBoostDialog = false },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp),
-                    )
-                },
-                title = {
-                    Text(
-                        text = stringResource(R.string.dual_boost_dialog_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.dual_boost_dialog_status_active),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(R.string.dual_boost_dialog_desc),
-                            style = MaterialTheme.typography.bodyMedium,
-                            lineHeight = 20.sp,
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = { showDualBoostDialog = false },
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text(stringResource(R.string.dual_boost_dialog_btn))
-                    }
-                },
+            DualBoostInfoDialog(
+                onDismiss = { showDualBoostDialog = false },
             )
         }
 

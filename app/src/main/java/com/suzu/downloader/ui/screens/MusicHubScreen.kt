@@ -1160,7 +1160,7 @@ fun MusicHubScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Bulk", style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.music_bulk_button), style = MaterialTheme.typography.labelMedium)
                         }
                     }
 

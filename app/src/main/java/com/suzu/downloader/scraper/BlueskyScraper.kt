@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -76,7 +79,7 @@ class BlueskyScraper(
             }
 
             parseHtmlFallback(html, rkey)
-                ?: throw IOException("Gagal menemukan media pada postingan Bluesky. Konten mungkin berupa teks saja atau telah dihapus.")
+                ?: throw IOException(AppStrings.get(R.string.err_bluesky_no_media, "Could not find media in Bluesky post. It may be text-only or deleted."))
         }
     }
 
@@ -116,7 +119,7 @@ class BlueskyScraper(
                         formatOptions = listOf(
                             MediaFormatOption(
                                 id = "bsky_video_best",
-                                label = "Video Kualitas Asli (HLS / MP4)",
+                                label = AppStrings.get(R.string.format_video_original_hls_mp4, "Original Quality Video (HLS / MP4)"),
                                 downloadUrl = playlistUrl,
                                 isVideo = true,
                                 qualityLabel = "HLS",
@@ -124,7 +127,7 @@ class BlueskyScraper(
                             ),
                             MediaFormatOption(
                                 id = "bsky_audio",
-                                label = "Audio Saja (M4A)",
+                                label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                                 downloadUrl = playlistUrl,
                                 isVideo = false,
                                 qualityLabel = "Audio",
@@ -166,7 +169,7 @@ class BlueskyScraper(
                             formatOptions = listOf(
                                 MediaFormatOption(
                                     id = "bsky_carousel",
-                                    label = "Unduh Semua Gambar (${imageUrls.size} Foto)",
+                                    label = AppStrings.get(R.string.format_download_all_images, "Download All Images (%d Photos)", imageUrls.size),
                                     downloadUrl = imageUrls.first(),
                                     isVideo = false,
                                     qualityLabel = "${imageUrls.size} Foto",
@@ -187,7 +190,7 @@ class BlueskyScraper(
                             formatOptions = listOf(
                                 MediaFormatOption(
                                     id = "bsky_photo",
-                                    label = "Foto Kualitas Penuh (JPG)",
+                                    label = AppStrings.get(R.string.format_photo_full_jpg, "Full Quality Photo (JPG)"),
                                     downloadUrl = singleUrl,
                                     isVideo = false,
                                     qualityLabel = "JPG",
@@ -230,7 +233,7 @@ class BlueskyScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "bsky_video_og",
-                        label = "Video Kualitas Asli (MP4)",
+                        label = AppStrings.get(R.string.format_video_original_mp4, "Original Quality Video (MP4)"),
                         downloadUrl = ogVideo,
                         isVideo = true,
                         qualityLabel = if (isHls) "HLS" else "MP4",
@@ -238,7 +241,7 @@ class BlueskyScraper(
                     ),
                     MediaFormatOption(
                         id = "bsky_audio_og",
-                        label = "Audio Saja (M4A)",
+                        label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                         downloadUrl = ogVideo,
                         isVideo = false,
                         qualityLabel = "Audio",
@@ -260,7 +263,7 @@ class BlueskyScraper(
                 formatOptions = listOf(
                     MediaFormatOption(
                         id = "bsky_image_og",
-                        label = "Foto Kualitas Penuh (JPG)",
+                        label = AppStrings.get(R.string.format_photo_full_jpg, "Full Quality Photo (JPG)"),
                         downloadUrl = ogImage,
                         isVideo = false,
                         qualityLabel = "JPG",

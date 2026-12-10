@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -114,7 +117,7 @@ class FacebookScraper(
 
         return client.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Gagal mengakses tautan Facebook, HTTP kode: ${response.code}")
+                throw IOException(AppStrings.get(R.string.err_facebook_http_failed, "Failed to access Facebook link, HTTP code: %d", response.code))
             }
             response.body?.string().orEmpty()
         }
@@ -194,7 +197,7 @@ class FacebookScraper(
 
         if (videoUrl.isNullOrBlank()) {
             return Result.failure(
-                IOException("Gagal menemukan tautan video Facebook. Konten mungkin bersifat private atau memerlukan login.")
+                IOException(AppStrings.get(R.string.err_facebook_no_video, "Could not find Facebook video link. The content may be private or require login."))
             )
         }
 
@@ -224,7 +227,7 @@ class FacebookScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "fb_hd",
-                    label = "HD (Kualitas Tinggi)",
+                    label = AppStrings.get(R.string.format_video_hd_high, "HD (High Quality)"),
                     downloadUrl = hdUrl,
                     isVideo = true,
                     qualityLabel = "HD",
@@ -235,7 +238,7 @@ class FacebookScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "fb_sd",
-                    label = "SD (Standar / Hemat Kuota)",
+                    label = AppStrings.get(R.string.format_video_sd_lite, "SD (Standard / Data Saver)"),
                     downloadUrl = sdUrl,
                     isVideo = true,
                     qualityLabel = "SD",
@@ -245,7 +248,7 @@ class FacebookScraper(
         formatOptions.add(
             MediaFormatOption(
                 id = "fb_audio",
-                label = "Audio Saja (M4A)",
+                label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                 downloadUrl = videoUrl,
                 isVideo = false,
                 qualityLabel = "Audio",

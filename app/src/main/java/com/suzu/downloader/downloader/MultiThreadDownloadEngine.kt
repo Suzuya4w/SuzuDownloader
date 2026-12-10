@@ -1,5 +1,8 @@
 package com.suzu.downloader.downloader
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.scraper.PlatformDetector
 import kotlinx.coroutines.CancellationException
@@ -298,7 +301,7 @@ class MultiThreadDownloadEngine(
             val headRequest = headBuilder.build()
             client.newCall(headRequest).execute().use { response ->
                 if (response.code == 403 || response.code == 410) {
-                    throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+                    throw ExpiredUrlException(response.code, AppStrings.get(R.string.err_download_cdn_expired, "CDN link expired (HTTP %d)", response.code), url)
                 }
                 if (response.isSuccessful) {
                     contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
@@ -321,7 +324,7 @@ class MultiThreadDownloadEngine(
                 val probeRequest = probeBuilder.build()
                 client.newCall(probeRequest).execute().use { response ->
                     if (response.code == 403 || response.code == 410) {
-                        throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+                        throw ExpiredUrlException(response.code, AppStrings.get(R.string.err_download_cdn_expired, "CDN link expired (HTTP %d)", response.code), url)
                     }
                     if (response.code == 206) {
                         acceptRanges = true
@@ -597,13 +600,13 @@ class MultiThreadDownloadEngine(
                     if (response.code in 400..499 && response.code != 408 && response.code != 429) {
                         throw NonRetryableDownloadException("Server menolak permintaan (HTTP ${response.code})")
                     }
-                    throw IOException("Server tidak merespons Range dengan HTTP 206 Partial Content (kode: ${response.code})")
+                    throw IOException(AppStrings.get(R.string.err_download_range_not_206, "Server did not respond to Range with HTTP 206 Partial Content (code: %d)", response.code))
                 }
 
                 val contentType = response.header("Content-Type").orEmpty().lowercase()
                 if (!allowHtml && contentType.contains("text/html")) {
                     throw NonRetryableDownloadException(
-                        "Server mengembalikan halaman web HTML alih-alih media binary.",
+                        AppStrings.get(R.string.err_download_html_instead_of_media, "Server returned an HTML web page instead of binary media."),
                         isUnexpectedHtml = true,
                     )
                 }
@@ -664,19 +667,19 @@ class MultiThreadDownloadEngine(
         val request = requestBuilder.build()
         client.newCall(request).execute().use { response ->
             if (response.code == 403 || response.code == 410) {
-                throw ExpiredUrlException(response.code, "Tautan CDN kadaluwarsa (HTTP ${response.code})", url)
+                throw ExpiredUrlException(response.code, AppStrings.get(R.string.err_download_cdn_expired, "CDN link expired (HTTP %d)", response.code), url)
             }
             if (!response.isSuccessful) {
                 if (response.code in 400..499 && response.code != 408 && response.code != 429) {
-                    throw NonRetryableDownloadException("Gagal mengunduh file, HTTP kode: ${response.code}")
+                    throw NonRetryableDownloadException(AppStrings.get(R.string.err_download_http_failed, "Failed to download file, HTTP code: %d", response.code))
                 }
-                throw IOException("Gagal mengunduh file, HTTP kode: ${response.code}")
+                throw IOException(AppStrings.get(R.string.err_download_http_failed, "Failed to download file, HTTP code: %d", response.code))
             }
 
             val contentType = response.header("Content-Type").orEmpty().lowercase()
             if (!allowHtml && contentType.contains("text/html")) {
                 throw NonRetryableDownloadException(
-                    "Server mengembalikan halaman web HTML alih-alih media biner.",
+                    AppStrings.get(R.string.err_download_html_instead_of_media, "Server returned an HTML web page instead of binary media."),
                     isUnexpectedHtml = true,
                 )
             }
@@ -752,7 +755,7 @@ class MultiThreadDownloadEngine(
                 if (header.contains("<html", ignoreCase = true) || header.contains("<!doctype", ignoreCase = true)) {
                     destinationFile.delete()
                     throw NonRetryableDownloadException(
-                        "Unduhan dibatalkan: File yang diunduh berupa halaman web HTML ($totalRead bytes).",
+                        AppStrings.get(R.string.err_download_aborted_html, "Download aborted: downloaded file is an HTML web page (%d bytes).", totalRead),
                         isUnexpectedHtml = true,
                     )
                 }

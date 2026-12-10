@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -138,7 +141,7 @@ class MegaResolver(
 
     fun resolveMegaFile(url: String): ResolvedMegaFile {
         val parsed = parseMegaFileUrl(url)
-            ?: throw IllegalArgumentException("Tautan MEGA tidak valid atau tidak menyertakan kunci dekripsi (#KEY)")
+            ?: throw IllegalArgumentException(AppStrings.get(R.string.err_mega_invalid_link, "Invalid MEGA link or missing decryption key (#KEY)"))
 
         val payload = JSONArray().put(
             JSONObject().apply {
@@ -171,11 +174,11 @@ class MegaResolver(
             if (code != null && code < 0) {
                 throw mapMegaErrorCode(code)
             }
-            throw IllegalStateException("Respons API MEGA tidak valid")
+            throw IllegalStateException(AppStrings.get(R.string.err_mega_invalid_response, "Invalid MEGA API response"))
         }
 
         if (arr.length() == 0) {
-            throw IllegalStateException("Respons API MEGA kosong")
+            throw IllegalStateException(AppStrings.get(R.string.err_mega_empty_response, "Empty MEGA API response"))
         }
 
         val first = arr.get(0)
@@ -184,13 +187,13 @@ class MegaResolver(
         }
 
         val obj = arr.optJSONObject(0)
-            ?: throw IllegalStateException("Metadata berkas MEGA tidak ditemukan")
+            ?: throw IllegalStateException(AppStrings.get(R.string.err_mega_metadata_not_found, "MEGA file metadata not found"))
 
         val fileSize = obj.optLong("s", -1L)
         val cdnUrl = obj.optString("g", "").trim()
         val encryptedAt = obj.optString("at", "").trim()
         if (cdnUrl.isBlank() || fileSize <= 0L) {
-            throw IllegalStateException("Tautan unduh CDN MEGA tidak tersedia")
+            throw IllegalStateException(AppStrings.get(R.string.err_mega_cdn_unavailable, "MEGA CDN download link unavailable"))
         }
 
         val decryptedName = decryptAttributesName(encryptedAt, parsed.aesKey)
@@ -231,7 +234,7 @@ class MegaResolver(
             formatOptions = listOf(
                 MediaFormatOption(
                     id = "mega_decrypted",
-                    label = if (isVid) "Video ($ext)" else "Berkas ($ext)",
+                    label = if (isVid) "Video ($ext)" else AppStrings.get(R.string.format_file_ext, "File (%s)", ext),
                     downloadUrl = effectiveUrl,
                     isVideo = isVid,
                     fileSizeEstimate = resolved.fileSize,
@@ -244,11 +247,11 @@ class MegaResolver(
 
     private fun mapMegaErrorCode(code: Int): Exception {
         return when (code) {
-            -9, -11 -> IllegalStateException("Berkas MEGA tidak ditemukan atau sudah dihapus ($code)")
+            -9, -11 -> IllegalStateException(AppStrings.get(R.string.err_mega_file_not_found, "MEGA file not found or has been deleted (%d)", code))
             -16, -18, -17 -> FileHosterResolver.PrivateOrQuotaException(
-                "Berkas MEGA diblokir atau melebihi kuota transfer sementara ($code)"
+                AppStrings.get(R.string.err_mega_quota_exceeded, "MEGA file is blocked or exceeded temporary transfer quota (%d)", code)
             )
-            -3 -> IllegalStateException("Server MEGA sedang sibuk, coba lagi sebentar ($code)")
+            -3 -> IllegalStateException(AppStrings.get(R.string.err_mega_server_busy, "MEGA server is busy, please try again shortly (%d)", code))
             else -> IllegalStateException("MEGA mengembalikan galat kode $code")
         }
     }

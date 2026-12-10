@@ -199,7 +199,7 @@ fun DownloadHistoryCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Video",
+                            contentDescription = stringResource(R.string.filter_video),
                             tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
@@ -231,7 +231,7 @@ fun DownloadHistoryCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Options",
+                                    contentDescription = stringResource(R.string.more_options),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp),
                                 )

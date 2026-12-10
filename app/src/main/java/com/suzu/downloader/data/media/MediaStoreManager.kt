@@ -1,5 +1,8 @@
 package com.suzu.downloader.data.media
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.ContentValues
@@ -193,7 +196,7 @@ class MediaStoreManager(private val context: Context) {
         newFullFileName: String,
     ): RenameResult {
         val uri = findMediaStoreUri(mediaUriString, currentFileName)
-            ?: return RenameResult.Failed("File tidak ditemukan di penyimpanan")
+            ?: return RenameResult.Failed(AppStrings.get(R.string.err_storage_file_not_found, "File not found in storage"))
 
         // 1. Dokumen SAF
         if (DocumentsContract.isDocumentUri(context, uri)) {
@@ -202,7 +205,7 @@ class MediaStoreManager(private val context: Context) {
                     context.contentResolver,
                     uri,
                     newFullFileName,
-                ) ?: return RenameResult.Failed("Gagal mengubah nama dokumen SAF")
+                ) ?: return RenameResult.Failed(AppStrings.get(R.string.err_storage_rename_saf_failed, "Failed to rename SAF document"))
                 val actualName = queryDisplayName(renamedUri) ?: newFullFileName
                 RenameResult.Success(actualName, renamedUri.toString())
             } catch (e: Exception) {
@@ -291,7 +294,7 @@ class MediaStoreManager(private val context: Context) {
             return try {
                 val oldFile = File(uri.path.orEmpty())
                 if (!oldFile.exists() || oldFile.parentFile == null) {
-                    return RenameResult.Failed("File tidak ditemukan di penyimpanan")
+                    return RenameResult.Failed(AppStrings.get(R.string.err_storage_file_not_found, "File not found in storage"))
                 }
                 val targetFile = File(oldFile.parentFile, newFullFileName)
                 if (targetFile.exists() && targetFile.canonicalPath != oldFile.canonicalPath) {
@@ -306,14 +309,14 @@ class MediaStoreManager(private val context: Context) {
                     )
                     RenameResult.Success(targetFile.name, Uri.fromFile(targetFile).toString())
                 } else {
-                    RenameResult.Failed("Gagal mengubah nama file")
+                    RenameResult.Failed(AppStrings.get(R.string.err_storage_rename_failed, "Failed to rename file"))
                 }
             } catch (e: Exception) {
                 RenameResult.Failed(e.message)
             }
         }
 
-        return RenameResult.Failed("Gagal mengubah nama file")
+        return RenameResult.Failed(AppStrings.get(R.string.err_storage_rename_failed, "Failed to rename file"))
     }
 
     /**
@@ -524,7 +527,7 @@ class MediaStoreManager(private val context: Context) {
                     if (targetName != null) cleanupStagingFile(targetName)
                     DeleteResult.Success
                 } else {
-                    DeleteResult.Failed("Gagal menghapus dokumen SAF")
+                    DeleteResult.Failed(AppStrings.get(R.string.err_storage_delete_saf_failed, "Failed to delete SAF document"))
                 }
             } catch (e: Exception) {
                 DeleteResult.Failed(e.message)
@@ -596,7 +599,7 @@ class MediaStoreManager(private val context: Context) {
         return if (anyDeleted || !stillExists) {
             DeleteResult.Success
         } else {
-            DeleteResult.Failed("File tidak dapat dihapus dari penyimpanan")
+            DeleteResult.Failed(AppStrings.get(R.string.err_storage_delete_failed, "File could not be deleted from storage"))
         }
     }
 
@@ -906,7 +909,7 @@ class MediaStoreManager(private val context: Context) {
                     inputStream.copyTo(outputStream)
                 }
                 outputStream.flush()
-            } ?: throw IOException("Gagal membuka OutputStream untuk URI: $insertedUri")
+            } ?: throw IOException(AppStrings.get(R.string.err_storage_open_output_failed, "Failed to open OutputStream for URI: %s", insertedUri.toString()))
 
             // Tandai IS_PENDING = 0 pada Android 10+ agar file resmi dipublikasikan
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -962,7 +965,7 @@ class MediaStoreManager(private val context: Context) {
                     inStream.copyTo(outStream)
                 }
                 outStream.flush()
-            } ?: throw IOException("Gagal membuka OutputStream untuk dokumen SAF: $newDocUri")
+            } ?: throw IOException(AppStrings.get(R.string.err_storage_open_output_failed, "Failed to open OutputStream for URI: %s", newDocUri.toString()))
 
             tempFile.delete()
             newDocUri

@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.network.NetworkClientProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,12 +97,12 @@ object RemoteZipReader {
             applyHeaders(rangeBuilder)
             client.newCall(rangeBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) {
-                    throw IllegalStateException("HTTP ${resp.code} saat membaca ukuran arsip")
+                    throw IllegalStateException(AppStrings.get(R.string.err_zip_http_size_failed, "HTTP %d while reading archive size", resp.code))
                 }
                 val cr = resp.header("Content-Range")
                 val total = cr?.substringAfterLast('/')?.toLongOrNull()
                     ?: resp.header("Content-Length")?.toLongOrNull()
-                    ?: throw IllegalStateException("Server tidak memberikan ukuran berkas arsip")
+                    ?: throw IllegalStateException(AppStrings.get(R.string.err_zip_no_content_length, "Server did not return archive file size"))
                 cachedTotalSize = total
                 total
             }
@@ -116,7 +119,7 @@ object RemoteZipReader {
                     throw IllegalStateException("Server menolak HTTP Range (HTTP ${resp.code})")
                 }
                 if (resp.code != 206 && start > 0L) {
-                    throw IllegalStateException("Server tidak mendukung HTTP Range")
+                    throw IllegalStateException(AppStrings.get(R.string.err_zip_no_range_support, "Server does not support HTTP Range requests"))
                 }
                 resp.body?.bytes() ?: ByteArray(0)
             }
@@ -170,14 +173,14 @@ object RemoteZipReader {
     suspend fun listAllEntries(source: RangeSource): List<RemoteZipEntry> = withContext(Dispatchers.IO) {
         val total = source.totalSize()
         if (total < 22L) {
-            throw IllegalStateException("Berkas ZIP tidak valid (ukuran terlalu kecil)")
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_too_small, "Invalid ZIP file (file size too small)"))
         }
 
         val tailStart = (total - MAX_TAIL_BYTES).coerceAtLeast(0L)
         val tailBytes = source.readRange(tailStart, total - 1L)
         val eocdOffsetInTail = findSignatureBackwards(tailBytes, EOCD_SIG)
         if (eocdOffsetInTail < 0) {
-            throw IllegalStateException("Signature ZIP (EOCD) tidak ditemukan")
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_no_eocd, "ZIP signature (EOCD) not found"))
         }
 
         val buf = ByteBuffer.wrap(tailBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -199,7 +202,7 @@ object RemoteZipReader {
         }
 
         if (cdSize <= 0L || cdOffset < 0L || cdOffset + cdSize > total) {
-            throw IllegalStateException("Central Directory ZIP tidak valid")
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_invalid_cd, "Invalid ZIP Central Directory"))
         }
 
         val cdBytes = if (cdOffset >= tailStart && (cdOffset + cdSize) <= total) {

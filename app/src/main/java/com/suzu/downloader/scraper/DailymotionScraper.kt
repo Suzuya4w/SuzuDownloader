@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -48,7 +51,7 @@ class DailymotionScraper(
             forwardCookiesToCdnDomain(responseCookies)
 
             parseMetadataResponse(jsonResponse, videoId)
-                ?: throw IOException("Gagal mengekstrak stream video dari metadata Dailymotion. Video mungkin bersifat privat atau dihapus.")
+                ?: throw IOException(AppStrings.get(R.string.err_dailymotion_extract_failed, "Failed to extract video stream from Dailymotion metadata. The video may be private or deleted."))
         }
     }
 
@@ -97,7 +100,7 @@ class DailymotionScraper(
                         formatOptions.add(
                             MediaFormatOption(
                                 id = "dm_hls_auto",
-                                label = "Video Kualitas Asli (HLS / MP4)",
+                                label = AppStrings.get(R.string.format_video_original_hls_mp4, "Original Quality Video (HLS / MP4)"),
                                 downloadUrl = streamUrl,
                                 isVideo = true,
                                 qualityLabel = "HLS",
@@ -122,7 +125,7 @@ class DailymotionScraper(
                     formatOptions.add(
                         MediaFormatOption(
                             id = "dm_video_$res",
-                            label = "Resolusi ${res}p (${if (isMp4) "MP4" else "HLS"})",
+                            label = AppStrings.get(R.string.format_video_resolution, "Resolution %dp (%s)", res, if (isMp4) "MP4" else "HLS"),
                             downloadUrl = resUrl,
                             isVideo = true,
                             qualityLabel = "${res}p",
@@ -142,7 +145,7 @@ class DailymotionScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "dm_audio",
-                    label = "Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                     downloadUrl = primaryUrl,
                     isVideo = false,
                     qualityLabel = "Audio",

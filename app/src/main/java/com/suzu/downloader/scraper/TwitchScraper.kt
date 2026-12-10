@@ -1,5 +1,8 @@
 package com.suzu.downloader.scraper
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import com.suzu.downloader.data.model.MediaFormatOption
 import com.suzu.downloader.data.model.MediaItem
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -72,7 +75,7 @@ class TwitchScraper(
             }
 
             parseGqlClipResponse(jsonResponse, slug)
-                ?: throw IOException("Gagal menemukan data klip video Twitch. Klip mungkin telah dihapus atau kadaluwarsa.")
+                ?: throw IOException(AppStrings.get(R.string.err_twitch_no_clip, "Could not find Twitch clip data. The clip may have been deleted or expired."))
         }
     }
 
@@ -146,7 +149,7 @@ class TwitchScraper(
                 formatOptions.add(
                     MediaFormatOption(
                         id = "twitch_video_${q.quality}",
-                        label = if (idx == 0) "Kualitas Terbaik ($fpsLabel MP4)" else "Resolusi $fpsLabel (MP4)",
+                        label = if (idx == 0) AppStrings.get(R.string.format_video_best_variant_mp4, "Best Quality (%s MP4)", fpsLabel) else "Resolusi $fpsLabel (MP4)",
                         downloadUrl = q.url,
                         isVideo = true,
                         qualityLabel = fpsLabel,
@@ -159,7 +162,7 @@ class TwitchScraper(
             formatOptions.add(
                 MediaFormatOption(
                     id = "twitch_audio",
-                    label = "Audio Saja (M4A)",
+                    label = AppStrings.get(R.string.format_audio_only_m4a, "Audio Only (M4A)"),
                     downloadUrl = bestQuality.url,
                     isVideo = false,
                     qualityLabel = "Audio",

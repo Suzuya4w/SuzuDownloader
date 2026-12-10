@@ -1,5 +1,8 @@
 package com.suzu.downloader.adblock
 
+import com.suzu.downloader.R
+import com.suzu.downloader.ui.util.AppStrings
+
 import android.content.Context
 import android.util.Log
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -395,7 +398,7 @@ class BraveAdblockManager private constructor(context: Context) {
         }
 
         if (downloadedCount == 0 || combinedRules.isBlank()) {
-            return@withContext Result.failure(Exception("Gagal mengunduh filter dari seluruh sumber"))
+            return@withContext Result.failure(Exception(AppStrings.get(R.string.err_adblock_download_all_failed, "Failed to download adblock filters from all sources")))
         }
 
         val rulesString = combinedRules.toString()
