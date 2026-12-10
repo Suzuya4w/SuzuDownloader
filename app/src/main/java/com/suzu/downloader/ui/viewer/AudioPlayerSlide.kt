@@ -92,6 +92,7 @@ import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lyrics
@@ -225,8 +226,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.service.AudioEffectsController
 import com.suzu.downloader.sniffer.LocalLanMediaServer
 import com.suzu.downloader.sniffer.RarRelayClient
+import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
+import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
 import com.suzu.downloader.ui.components.PcCastRemoteOverlay
@@ -291,6 +295,8 @@ fun AudioPlayerSlide(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showEqualizerSheet by remember { mutableStateOf(false) }
+    var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
 
@@ -479,6 +485,7 @@ fun AudioPlayerSlide(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
                 ) {
+                    val audioEqState by AudioEffectsController.state.collectAsState()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.player_speed_label, playbackSpeed)) },
                         leadingIcon = {
@@ -493,6 +500,37 @@ fun AudioPlayerSlide(
                             showSpeedDialog = true
                         },
                     )
+
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.audio_eq_title)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = if (audioEqState.isActiveAny) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showEqualizerSheet = true
+                        },
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.audio_mixer_title)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showAudioMixerSheet = true
+                        },
+                    )
+
+                    HorizontalDivider()
 
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_file_info)) },
@@ -904,6 +942,14 @@ fun AudioPlayerSlide(
                 },
                 onDismissRequest = { showSpeedDialog = false },
             )
+        }
+
+        if (showEqualizerSheet) {
+            AudioEqualizerBottomSheet(onDismiss = { showEqualizerSheet = false })
+        }
+
+        if (showAudioMixerSheet) {
+            AudioMixerBottomSheet(onDismiss = { showAudioMixerSheet = false })
         }
 
         if (showSleepTimerSheet) {
