@@ -103,4 +103,59 @@ class LocalDohProxyServerTest {
             echoThread.join(1000)
         }
     }
+
+    @Test
+    fun httpCleartextProxy_forcesConnectionCloseHeaderAndRelaysResponse() {
+        val capturedRequest = StringBuilder()
+        val originServer = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val originThread = Thread {
+            try {
+                originServer.accept().use { s ->
+                    val reqBytes = LocalDohProxyServer.readHttpHeaderBytes(s.getInputStream())
+                    if (reqBytes != null) {
+                        capturedRequest.append(String(reqBytes, Charsets.ISO_8859_1))
+                    }
+                    val resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                    s.getOutputStream().write(resp.toByteArray(Charsets.US_ASCII))
+                    s.getOutputStream().flush()
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+
+        val fakeDoh = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                listOf(InetAddress.getByName("127.0.0.1"))
+        }
+        val proxyServer = LocalDohProxyServer(
+            config = NetworkConfig(dohMode = DohMode.CLOUDFLARE),
+            dohDns = fakeDoh,
+        )
+        val proxyPort = proxyServer.start()
+
+        try {
+            Socket().use { client ->
+                client.connect(InetSocketAddress("127.0.0.1", proxyPort), 5_000)
+                val out = client.getOutputStream()
+                val req = "GET http://example.test:${originServer.localPort}/page HTTP/1.1\r\n" +
+                    "Host: example.test:${originServer.localPort}\r\n" +
+                    "Proxy-Connection: keep-alive\r\n" +
+                    "Connection: keep-alive\r\n\r\n"
+                out.write(req.toByteArray(Charsets.US_ASCII))
+                out.flush()
+
+                val responseText = String(client.getInputStream().readBytes(), Charsets.US_ASCII)
+                assertTrue(responseText.contains("200 OK"))
+                assertTrue(responseText.endsWith("OK"))
+            }
+            originThread.join(1500)
+            val forwarded = capturedRequest.toString()
+            assertTrue("Forwarded request should use origin-form path", forwarded.startsWith("GET /page HTTP/1.1\r\n"))
+            assertTrue("Forwarded request must enforce Connection: close", forwarded.contains("Connection: close\r\n"))
+            assertTrue("Proxy-Connection header must be stripped", !forwarded.contains("Proxy-Connection:", ignoreCase = true))
+        } finally {
+            proxyServer.stop()
+            originServer.close()
+            originThread.join(1000)
+        }
+    }
 }

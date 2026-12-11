@@ -74,4 +74,32 @@ class DualNetworkDataSourceFactoryTest {
         factory.isBoostDisabled.set(true)
         assertTrue(factory.isBoostDisabled.get())
     }
+
+    @Test
+    fun testResolvePlaybackHeadersInheritsRefererForCrossDomainHlsSegmentsWithoutLeakingCookies() {
+        val dummyClient = OkHttpClient()
+        val factory = DualNetworkDataSourceFactory(
+            wifiClient = dummyClient,
+            cellularClient = null,
+        )
+        val masterHeaders = mapOf(
+            "Referer" to "https://embed-player.example/",
+            "Origin" to "https://embed-player.example",
+            "User-Agent" to "CustomUA/1.0",
+            "Cookie" to "secret=abc",
+        )
+        factory.setHeadersForUrl("https://cdn1.example.com/hls/master.m3u8", masterHeaders)
+
+        // Master playlist exact match keeps Cookie + Referer + Origin + UA
+        val masterMatched = factory.resolvePlaybackHeaders("https://cdn1.example.com/hls/master.m3u8")
+        assertEquals("secret=abc", masterMatched["Cookie"])
+        assertEquals("https://embed-player.example/", masterMatched["Referer"])
+
+        // Cross-domain edge node segment inherits Referer, Origin, and UA, but strips Cookie
+        val crossHostSegment = factory.resolvePlaybackHeaders("https://edge-07.other-cdn.net/seg/0001.ts")
+        assertEquals("https://embed-player.example/", crossHostSegment["Referer"])
+        assertEquals("https://embed-player.example", crossHostSegment["Origin"])
+        assertEquals("CustomUA/1.0", crossHostSegment["User-Agent"])
+        assertFalse(crossHostSegment.containsKey("Cookie"))
+    }
 }

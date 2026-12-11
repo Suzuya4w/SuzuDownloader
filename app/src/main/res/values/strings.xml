@@ -479,6 +479,8 @@
     <!-- Brave Adblock Shields -->
     <string name="brave_shields_title">Brave Shields</string>
     <string name="brave_shields_status">Brave Shields active: %1$d ads &amp; trackers blocked</string>
+    <string name="brave_shields_paused">Brave Shields paused for this browser session</string>
+    <string name="brave_shields_toggle_label">Block ads &amp; trackers</string>
     <string name="adblock_filter_title">Update Adblock Filters</string>
     <string name="adblock_filter_desc">Download latest EasyList, uBlock Filters, and ABPindo (%s)</string>
     <string name="adblock_filter_updating">Updating...</string>

@@ -420,13 +420,9 @@ fun AudioPlayerSlide(
                     )
                 )
             )
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent().changes.forEach { it.consume() }
-                    }
-                }
-            }
+            // Pasang node pointerInput tanpa consume() agar touch tidak tembus ke sibling di belakang
+            // tanpa membatalkan drag Slider seekbar di dalam pemutar audio.
+            .pointerInput(Unit) {}
             .safeDrawingPadding(),
     ) {
         // Top App Bar

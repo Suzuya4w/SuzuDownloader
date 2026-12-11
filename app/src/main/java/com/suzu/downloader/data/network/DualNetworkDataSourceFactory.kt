@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -31,6 +32,10 @@ class DualNetworkDataSourceFactory(
 ) : DataSource.Factory {
 
     private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>(initialHeadersMap)
+    @Volatile
+    private var lastActiveHost: String = ""
+    @Volatile
+    private var lastActiveHeaders: Map<String, String> = emptyMap()
     val isBoostDisabled = AtomicBoolean(false)
 
     // Client khusus proxy lokal (127.0.0.1) terisolasi penuh (tanpa Proxy/DoH/RetryInterceptor dari wifiClient)
@@ -61,6 +66,28 @@ class DualNetworkDataSourceFactory(
 
     fun findHeadersForUrl(url: String): Map<String, String> = Companion.findHeadersForUrl(perUrlHeaders, url)
 
+    internal fun resolvePlaybackHeaders(url: String): Map<String, String> {
+        val targetHost = extractHost(url)
+        val direct = findHeadersForUrl(url)
+        if (direct.isNotEmpty()) {
+            lastActiveHost = targetHost
+            lastActiveHeaders = direct
+            return direct
+        }
+        // Fallback lintas-host untuk segmen HLS/DASH, AES key, dan redirect CDN (302 ke edge node lain)
+        val fallback = lastActiveHeaders.ifEmpty {
+            if (perUrlHeaders.size == 1) perUrlHeaders.values.first() else emptyMap()
+        }
+        if (fallback.isEmpty()) return emptyMap()
+        val sameHost = targetHost.isNotBlank() && targetHost.equals(lastActiveHost, ignoreCase = true)
+        return if (sameHost) {
+            fallback
+        } else {
+            // Jangan bocorkan Cookie ke host berbeda, namun pertahankan Referer, Origin, dan User-Agent
+            fallback.filterKeys { !it.equals("Cookie", ignoreCase = true) }
+        }
+    }
+
     override fun createDataSource(): DataSource {
         return DualNetworkDataSource(
             wifiClient = wifiClient,
@@ -68,7 +95,7 @@ class DualNetworkDataSourceFactory(
             getCellularClient = { cellularClient },
             bufferedDurationMs = bufferedDurationMs,
             isBoostDisabled = isBoostDisabled,
-            findHeaders = ::findHeadersForUrl,
+            findHeaders = ::resolvePlaybackHeaders,
         )
     }
 
@@ -188,19 +215,12 @@ private class DualNetworkDataSource(
             return bytes
         }
 
-        val customHeaders = findHeaders(url)
+        val customHeaders = sanitizeStreamHeaders(findHeaders(url))
+        val customUserAgent = customHeaders.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value
 
-        val effectiveDataSpec = if (customHeaders.isNotEmpty()) {
-            val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)
-            customHeaders.forEach { (k, v) ->
-                if (!mergedHeaders.containsKey(k)) {
-                    mergedHeaders[k] = v
-                }
-            }
-            dataSpec.buildUpon().setHttpRequestHeaders(mergedHeaders).build()
-        } else {
-            dataSpec
-        }
+        val effectiveDataSpec = buildDataSpecWithHeaders(dataSpec, customHeaders)
 
         val buffer = bufferedDurationMs.get()
         val cellClient = getCellularClient()
@@ -209,6 +229,7 @@ private class DualNetworkDataSource(
         if (canBoost) {
             val nonNullCellClient = cellClient!!
             val cellSource = OkHttpDataSource.Factory(nonNullCellClient)
+                .apply { if (!customUserAgent.isNullOrBlank()) setUserAgent(customUserAgent) }
                 .createDataSource()
             transferListeners.forEach { cellSource.addTransferListener(it) }
 
@@ -226,13 +247,103 @@ private class DualNetworkDataSource(
             }
         }
 
-        val wifiSource = OkHttpDataSource.Factory(wifiClient)
-            .createDataSource()
-        transferListeners.forEach { wifiSource.addTransferListener(it) }
-        val bytes = wifiSource.open(effectiveDataSpec)
-        activeDelegate = wifiSource
-        isUsingCellular = false
-        return bytes
+        val wifiFactory = OkHttpDataSource.Factory(wifiClient)
+            .apply { if (!customUserAgent.isNullOrBlank()) setUserAgent(customUserAgent) }
+
+        fun openWithWifi(spec: DataSpec): Long {
+            val wifiSource = wifiFactory.createDataSource()
+            transferListeners.forEach { wifiSource.addTransferListener(it) }
+            return try {
+                val bytes = wifiSource.open(spec)
+                activeDelegate = wifiSource
+                isUsingCellular = false
+                bytes
+            } catch (e: Exception) {
+                try { wifiSource.close() } catch (_: Exception) {}
+                throw e
+            }
+        }
+
+        return try {
+            openWithWifi(effectiveDataSpec)
+        } catch (firstErr: HttpDataSource.InvalidResponseCodeException) {
+            if (firstErr.responseCode != 403 || customHeaders.isEmpty()) {
+                throw firstErr
+            }
+            // Retry 403 #1: hapus header Origin (banyak CDN video menolak Origin pada GET langsung / mismatch Origin)
+            val withoutOrigin = customHeaders.filterKeys { !it.equals("Origin", ignoreCase = true) }
+            val hadOrigin = withoutOrigin.size != customHeaders.size
+            if (hadOrigin) {
+                try {
+                    return openWithWifi(buildDataSpecWithHeaders(dataSpec, withoutOrigin))
+                } catch (_: HttpDataSource.InvalidResponseCodeException) {
+                    // Lanjut ke retry #2
+                }
+            }
+            // Retry 403 #2: sederhanakan Referer menjadi origin saja (https://host/) karena beberapa CDN menolak path panjang
+            val rawReferer = withoutOrigin.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+            val originOnlyReferer = extractOriginReferer(rawReferer)
+            if (originOnlyReferer != null && !originOnlyReferer.equals(rawReferer, ignoreCase = true)) {
+                val simplified = withoutOrigin.toMutableMap().apply {
+                    keys.removeAll { it.equals("Referer", ignoreCase = true) }
+                    put("Referer", originOnlyReferer)
+                }
+                return openWithWifi(buildDataSpecWithHeaders(dataSpec, simplified))
+            }
+            throw firstErr
+        }
+    }
+
+    private fun buildDataSpecWithHeaders(base: DataSpec, headers: Map<String, String>): DataSpec {
+        if (headers.isEmpty()) return base
+        val mergedHeaders = HashMap(base.httpRequestHeaders)
+        headers.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true) &&
+                mergedHeaders.keys.none { it.equals(k, ignoreCase = true) }
+            ) {
+                mergedHeaders[k] = v
+            }
+        }
+        return base.buildUpon().setHttpRequestHeaders(mergedHeaders).build()
+    }
+
+    private fun sanitizeStreamHeaders(headers: Map<String, String>): Map<String, String> {
+        if (headers.isEmpty()) return emptyMap()
+        val blocked = setOf(
+            "range",
+            "if-range",
+            "if-none-match",
+            "if-modified-since",
+            "accept-encoding",
+            "host",
+            "connection",
+            "content-length",
+            "upgrade-insecure-requests",
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "sec-fetch-user",
+        )
+        val out = linkedMapOf<String, String>()
+        headers.forEach { (k, v) ->
+            val trimmed = v.trim()
+            if (trimmed.isNotEmpty() && k.lowercase() !in blocked) {
+                out[k] = trimmed
+            }
+        }
+        return out
+    }
+
+    private fun extractOriginReferer(referer: String?): String? {
+        if (referer.isNullOrBlank()) return null
+        return try {
+            val uri = java.net.URI(referer)
+            if (uri.scheme.isNullOrBlank() || uri.host.isNullOrBlank()) return null
+            val portPart = if (uri.port != -1 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+            "${uri.scheme}://${uri.host}$portPart/"
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

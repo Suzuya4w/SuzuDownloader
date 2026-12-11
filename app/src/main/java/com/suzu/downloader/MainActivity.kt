@@ -1131,13 +1131,9 @@ fun MainApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
-                                    }
-                                }
-                            },
+                            // Pasang node pointerInput tanpa consume() agar touch tidak tembus ke layar di belakang
+                            // tanpa membatalkan gesture drag/slop di dalam MediaViewerScreen.
+                            .pointerInput(Unit) {},
                     ) {
                         MediaViewerScreen(
                             slides = viewerSession.slides,

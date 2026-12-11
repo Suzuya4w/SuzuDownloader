@@ -42,6 +42,8 @@ class BrowserTab(
     val activeUrlRef = java.util.concurrent.atomic.AtomicReference(initialUrl)
     val activeTitleRef = java.util.concurrent.atomic.AtomicReference(initialTitle)
     val activePosterRef = java.util.concurrent.atomic.AtomicReference("")
+    val pendingBlockedAds = java.util.concurrent.atomic.AtomicInteger(0)
+    val blockedAdsFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Nama domain untuk ditampilkan pada ringkasan tab.

@@ -479,6 +479,8 @@
     <!-- Brave Adblock Shields -->
     <string name="brave_shields_title">Brave Shields</string>
     <string name="brave_shields_status">Brave Shields aktif: %1$d iklan &amp; pelacak diblokir</string>
+    <string name="brave_shields_paused">Brave Shields dijeda untuk sesi peramban ini</string>
+    <string name="brave_shields_toggle_label">Blokir iklan &amp; pelacak</string>
     <string name="adblock_filter_title">Perbarui Filter Adblock</string>
     <string name="adblock_filter_desc">Unduh aturan filter terbaru EasyList, uBlock Filters, dan ABPindo (%s)</string>
     <string name="adblock_filter_updating">Memperbarui...</string>

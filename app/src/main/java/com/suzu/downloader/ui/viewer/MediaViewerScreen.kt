@@ -289,6 +289,11 @@ fun MediaViewerScreen(
             )
         } else null
     }
+    androidx.compose.runtime.SideEffect {
+        if (isStreaming && headersMap.isNotEmpty()) {
+            dataSourceFactory?.addHeadersMap(headersMap)
+        }
+    }
 
     LaunchedEffect(isStreaming) {
         if (isStreaming) {
@@ -334,13 +339,9 @@ fun MediaViewerScreen(
             modifier = modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    }
-                },
+                // Pasang node pointerInput tanpa consume() agar tetap memblokir sibling di belakang
+                // tanpa membatalkan gesture drag/slop child (swipe brightness/volume, zoom).
+                .pointerInput(Unit) {},
         ) {
             VideoPlayerSlide(
                 slides = slides,
@@ -440,13 +441,9 @@ fun MediaViewerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent().changes.forEach { it.consume() }
-                    }
-                }
-            },
+            // Pasang node pointerInput tanpa consume() agar tetap memblokir sibling di belakang
+            // tanpa membatalkan gesture drag/slop child (swipe brightness/volume, zoom).
+            .pointerInput(Unit) {},
     ) {
         if (currentSlide.isVideo) {
             VideoPlayerSlide(

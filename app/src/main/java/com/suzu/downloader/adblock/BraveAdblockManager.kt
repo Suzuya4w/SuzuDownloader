@@ -39,6 +39,8 @@ class BraveAdblockManager private constructor(context: Context) {
     private val lock = Any()
     private val initLock = Any()
     private val updateMutex = Mutex()
+    private val cosmeticCache = java.util.concurrent.ConcurrentHashMap<String, CosmeticResources>()
+    private val blockDecisionCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     init {
         scope.launch {
@@ -338,6 +340,8 @@ class BraveAdblockManager private constructor(context: Context) {
                         enginePtr = newPtr
                         old
                     }
+                    cosmeticCache.clear()
+                    blockDecisionCache.clear()
                     if (previousPtr != 0L && previousPtr != newPtr) {
                         try {
                             BraveAdblockBridge.destroyEngine(previousPtr)
@@ -457,7 +461,13 @@ class BraveAdblockManager private constructor(context: Context) {
         // Jangan blokir endpoint verifikasi bot / CAPTCHA (Cloudflare / DDoS-Guard)
         if (isChallengeUrl(url) || isChallengeUrl(sourceUrl)) return false
         val safeSource = if (sourceUrl.isBlank()) url else sourceUrl
-        return synchronized(lock) {
+        val safeType = requestType.ifBlank { "other" }
+        val safeMethod = method.ifBlank { "GET" }
+        val cacheKey = if (url.length <= 256) "$safeType|$safeMethod|$safeSource|$url" else null
+        if (cacheKey != null) {
+            blockDecisionCache[cacheKey]?.let { return it }
+        }
+        val blocked = synchronized(lock) {
             val ptr = enginePtr
             if (ptr == 0L) return@synchronized false
             try {
@@ -465,13 +475,20 @@ class BraveAdblockManager private constructor(context: Context) {
                     enginePtr = ptr,
                     url = url,
                     sourceUrl = safeSource,
-                    requestType = requestType.ifBlank { "other" },
-                    method = method.ifBlank { "GET" },
+                    requestType = safeType,
+                    method = safeMethod,
                 )
             } catch (_: Throwable) {
                 false
             }
         }
+        if (cacheKey != null) {
+            if (blockDecisionCache.size >= 1024) {
+                blockDecisionCache.clear()
+            }
+            blockDecisionCache[cacheKey] = blocked
+        }
+        return blocked
     }
 
     suspend fun awaitAndGetCosmeticResources(url: String): CosmeticResources? {
@@ -490,6 +507,10 @@ class BraveAdblockManager private constructor(context: Context) {
      */
     fun getCosmeticResources(url: String): CosmeticResources? {
         if (url.isBlank() || isChallengeUrl(url) || enginePtr == 0L) return null
+        val cacheHost = extractHostLower(url)
+        if (cacheHost.isNotBlank()) {
+            cosmeticCache[cacheHost]?.let { return it }
+        }
         val jsonStr = synchronized(lock) {
             val ptr = enginePtr
             if (ptr == 0L) return@synchronized null
@@ -509,11 +530,18 @@ class BraveAdblockManager private constructor(context: Context) {
                     selectorsList.add(selectorsArray.getString(i))
                 }
             }
-            CosmeticResources(
+            val parsed = CosmeticResources(
                 hideSelectors = selectorsList,
                 injectedScript = json.optString("injected_script", ""),
                 genericHide = json.optBoolean("generichide", false),
             )
+            if (cacheHost.isNotBlank()) {
+                if (cosmeticCache.size >= 128) {
+                    cosmeticCache.clear()
+                }
+                cosmeticCache[cacheHost] = parsed
+            }
+            parsed
         } catch (_: Exception) {
             null
         }

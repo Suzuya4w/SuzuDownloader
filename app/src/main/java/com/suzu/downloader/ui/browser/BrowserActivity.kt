@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -102,6 +103,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.webkit.ProxyConfig
@@ -133,6 +137,8 @@ import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.theme.SuzuActivityTheme
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
@@ -150,6 +156,17 @@ class BrowserActivity : ComponentActivity() {
     companion object {
         const val EXTRA_INITIAL_URL = "extra_initial_url"
         const val DEFAULT_HOME_URL = "https://www.google.com"
+
+        internal val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "ico", "avif")
+        internal val MEDIA_EXTENSIONS = setOf("mp4", "m3u8", "mpd", "ts", "m4s", "webm", "mp3", "m4a", "aac", "ogg", "mkv")
+
+        internal fun extractUrlExtension(lowerUrl: String): String {
+            val clean = lowerUrl.substringBefore('?').substringBefore('#')
+            val lastSlash = clean.lastIndexOf('/')
+            val lastDot = clean.lastIndexOf('.')
+            if (lastDot <= lastSlash || lastDot == clean.lastIndex) return ""
+            return clean.substring(lastDot + 1)
+        }
 
         fun createIntent(context: Context, initialUrl: String? = null): Intent {
             return Intent(context, BrowserActivity::class.java).apply {
@@ -236,6 +253,41 @@ fun BrowserScreen(
         activeTabRef.set(activeTab)
     }
 
+    // Batasi konkurensi probe & metadata sniffer agar tidak berebut bandwidth/decoder dengan stream aktif
+    val probeSemaphore = remember { Semaphore(2) }
+    val metadataSemaphore = remember { Semaphore(2) }
+    val frameExtractSemaphore = remember { Semaphore(1) }
+    var shieldsEnabled by remember { mutableStateOf(true) }
+    val shieldsEnabledRef = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+    androidx.compose.runtime.SideEffect {
+        shieldsEnabledRef.set(shieldsEnabled)
+    }
+
+    fun buildBlockedWebResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "UTF-8",
+        403,
+        "Blocked",
+        mapOf("Cache-Control" to "no-store"),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+    fun incrementBlockedAds(tab: BrowserTab) {
+        tab.pendingBlockedAds.incrementAndGet()
+        if (tab.blockedAdsFlushScheduled.compareAndSet(false, true)) {
+            mainHandler.postDelayed(
+                {
+                    tab.blockedAdsFlushScheduled.set(false)
+                    val delta = tab.pendingBlockedAds.getAndSet(0)
+                    if (delta > 0) {
+                        tab.blockedAdsCount += delta
+                    }
+                },
+                250L,
+            )
+        }
+    }
+
     // Daftarkan ServiceWorkerClientCompat sekali saja di level BrowserScreen (singleton per proses)
     // agar tidak tertimpa saat tab baru dibuat dan tidak menahan referensi tab yang sudah ditutup.
     androidx.compose.runtime.DisposableEffect(adblockManager) {
@@ -251,13 +303,16 @@ fun BrowserScreen(
                             val swRef = swHeaders["Referer"] ?: swHeaders["referer"] ?: ""
                             val fallbackTab = activeTabRef.get()
                             val sourceUrl = swRef.ifBlank { fallbackTab?.activeUrlRef?.get().orEmpty() }
-                            if (!BraveAdblockManager.isChallengeUrl(swUrl) &&
+                            val swMethod = request.method ?: "GET"
+                            if (shieldsEnabledRef.get() &&
+                                !swMethod.equals("OPTIONS", ignoreCase = true) &&
+                                !BraveAdblockManager.isChallengeUrl(swUrl) &&
                                 !BraveAdblockManager.isChallengeUrl(swRef) &&
                                 adblockManager.shouldBlockRequest(
                                     url = swUrl,
                                     sourceUrl = sourceUrl,
                                     requestType = "other",
-                                    method = request.method ?: "GET",
+                                    method = swMethod,
                                 )
                             ) {
                                 mainHandler.post {
@@ -275,9 +330,9 @@ fun BrowserScreen(
                                     val targetTab = matchedTab
                                         ?: tabs.firstOrNull { it.id == activeTabId }
                                         ?: activeTabRef.get()
-                                    targetTab?.let { it.blockedAdsCount++ }
+                                    targetTab?.let { incrementBlockedAds(it) }
                                 }
-                                return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                return buildBlockedWebResponse()
                             }
                             return null
                         }
@@ -303,6 +358,11 @@ fun BrowserScreen(
     val streamVolume by remember {
         com.suzu.downloader.data.preferences.UserPreferencesRepository.observeStreamVolume(context)
     }.collectAsState()
+    val streamVolumeRef = remember { java.util.concurrent.atomic.AtomicReference(1f) }
+    androidx.compose.runtime.SideEffect {
+        streamVolumeRef.set(streamVolume)
+    }
+    var customFullscreenView by remember { mutableStateOf<Pair<View, WebChromeClient.CustomViewCallback>?>(null) }
     val musicVolume by remember {
         com.suzu.downloader.data.preferences.UserPreferencesRepository.observeMusicVolume(context)
     }.collectAsState()
@@ -361,6 +421,9 @@ fun BrowserScreen(
                 val port = server.start()
                 val proxyConfig = ProxyConfig.Builder()
                     .addProxyRule("http://127.0.0.1:$port")
+                    .addBypassRule("localhost")
+                    .addBypassRule("127.0.0.1")
+                    .addBypassRule("[::1]")
                     .build()
                 ProxyController.getInstance().setProxyOverride(
                     proxyConfig,
@@ -390,17 +453,71 @@ fun BrowserScreen(
         inputUrlText = activeTab.url
     }
 
+    // Jalankan ekstraksi frame & durasi (MediaMetadataRetriever) secara malas HANYA saat Sniffer dibuka
+    // agar tidak merebut hardware video decoder dan koneksi server saat pengguna sedang streaming di WebView.
+    androidx.compose.runtime.LaunchedEffect(showSnifferSheet, activeTabId) {
+        if (!showSnifferSheet) return@LaunchedEffect
+        val candidates = activeTab.detectedMediaList.toList().filter { item ->
+            item.isVideo && !item.isHls && !item.isDash &&
+                !item.isResolvingMetadata &&
+                !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) &&
+                !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) &&
+                (item.durationMs == null || item.quality == null ||
+                    item.thumbnailUri.isNullOrBlank() ||
+                    item.thumbnailUri.startsWith("http://", ignoreCase = true) ||
+                    item.thumbnailUri.startsWith("https://", ignoreCase = true))
+        }.take(6)
+        candidates.forEach { target ->
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                frameExtractSemaphore.withPermit {
+                    val resolved = try {
+                        SnifferMetadataResolver.resolveMetadata(
+                            context = context,
+                            item = target,
+                            forceRefresh = false,
+                            extractVideoFrame = true,
+                        )
+                    } catch (_: Throwable) {
+                        target
+                    }
+                    if (resolved != target) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            val idx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
+                            if (idx >= 0) {
+                                activeTab.detectedMediaList[idx] = resolved
+                            }
+                            SnifferCacheRepository.upsertItem(resolved)
+                            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Kontrol system bars saat pemutar video HTML5 masuk/keluar layar penuh
+    androidx.compose.runtime.LaunchedEffect(customFullscreenView != null) {
+        val window = (context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (customFullscreenView != null) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     fun captureThumbnail(wv: WebView): Bitmap? {
         return try {
             if (wv.width > 0 && wv.height > 0) {
-                val bmp = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bmp)
-                wv.draw(canvas)
                 val targetWidth = 180
-                val targetHeight = (wv.height * (180f / wv.width)).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(bmp, targetWidth, targetHeight, true)
-                if (scaled != bmp) bmp.recycle()
-                scaled
+                val scale = targetWidth.toFloat() / wv.width.toFloat()
+                val targetHeight = (wv.height * scale).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.scale(scale, scale)
+                wv.draw(canvas)
+                bmp
             } else null
         } catch (_: Throwable) { null }
     }
@@ -473,6 +590,7 @@ fun BrowserScreen(
         method: String,
         checkPopupHijack: Boolean,
     ): Boolean {
+        if (!shieldsEnabledRef.get()) return false
         if (adblockManager.shouldBlockRequest(url = targetUrl, sourceUrl = sourceUrl, requestType = requestType, method = method)) {
             return true
         }
@@ -622,15 +740,8 @@ fun BrowserScreen(
         Toast.makeText(context, context.getString(R.string.browser_ad_redirect_blocked), Toast.LENGTH_SHORT).show()
     }
 
-    fun getOrCreateLiveWebView(tab: BrowserTab): WebView {
-        val existing = liveWebViews[tab.id]
-        if (existing != null) {
-            liveTabLruList.remove(tab.id)
-            liveTabLruList.add(tab.id)
-            return existing
-        }
-
-        val wv = WebView(context).apply {
+    fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
+        wv.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -645,8 +756,9 @@ fun BrowserScreen(
                 loadWithOverviewMode = true
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
+                mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 // Pertahankan User-Agent bawaan WebView agar konsisten dengan header Sec-CH-UA ("Android WebView")
                 userAgentRef.set(userAgentString)
             }
@@ -695,12 +807,17 @@ fun BrowserScreen(
                     (lowerMime == "application/octet-stream" && !com.suzu.downloader.scraper.FileHosterResolver.inferIsVideo(guessedFileName))
                 val isVideoMedia = !isAudio && !isArchiveOrBinary
                 val pageUrl = tab.activeUrlRef.get().orEmpty()
+                val refererUrl = pageUrl.takeIf { it.isNotBlank() && !it.equals(downloadUrl, ignoreCase = true) }
+                    ?: tab.openerUrl?.takeIf { it.isNotBlank() }
+                    ?: pageUrl
                 val headersMap = mutableMapOf<String, String>()
                 val ua = userAgent ?: userAgentRef.get()
                 if (!ua.isNullOrBlank()) headersMap["User-Agent"] = ua
-                if (pageUrl.isNotBlank()) headersMap["Referer"] = pageUrl
+                if (refererUrl.isNotBlank()) headersMap["Referer"] = refererUrl
                 try {
-                    val dlCookies = cookieManager.getCookie(downloadUrl) ?: cookieManager.getCookie(pageUrl)
+                    val dlCookies = cookieManager.getCookie(downloadUrl)
+                        ?: refererUrl.takeIf { it.isNotBlank() }?.let { cookieManager.getCookie(it) }
+                        ?: tab.openerUrl?.takeIf { it.isNotBlank() }?.let { cookieManager.getCookie(it) }
                     if (!dlCookies.isNullOrBlank()) {
                         headersMap["Cookie"] = dlCookies
                     }
@@ -716,7 +833,7 @@ fun BrowserScreen(
                     url = downloadUrl,
                     mimeType = mimeType,
                     title = guessedFileName,
-                    pageUrl = pageUrl,
+                    pageUrl = refererUrl.ifBlank { pageUrl },
                     headers = headersMap,
                     isVideo = isVideoMedia,
                     sizeBytes = initialSize,
@@ -725,11 +842,25 @@ fun BrowserScreen(
                     isResolvingMetadata = isVideoMedia,
                 )
                 mainHandler.post {
-                    val existingIdx = tab.detectedMediaList.indexOfFirst {
+                    // Jika tab baru dibuka khusus ke tautan unduhan langsung dan belum merender HTML apa pun,
+                    // pindahkan item ke tab pembuka lalu tutup tab kosong ini agar tidak meninggalkan layar putih blank.
+                    val isBlankDownloadTab = tabs.size > 1 &&
+                        tab.openerTabId != null &&
+                        !this@apply.canGoBack() &&
+                        (this@apply.url.isNullOrBlank() ||
+                            this@apply.url == "about:blank" ||
+                            tab.activeTitleRef.get().isBlank() ||
+                            tab.title == "Tab Baru")
+                    val openerTab = if (isBlankDownloadTab) {
+                        tabs.firstOrNull { it.id == tab.openerTabId }
+                    } else null
+                    val targetTab = openerTab ?: tab
+
+                    val existingIdx = targetTab.detectedMediaList.indexOfFirst {
                         isSameMediaUrl(it.url, downloadUrl)
                     }
                     val targetItem = if (existingIdx >= 0) {
-                        val existing = tab.detectedMediaList[existingIdx]
+                        val existing = targetTab.detectedMediaList[existingIdx]
                         val updated = existing.copy(
                             title = selectBetterMediaTitle(existing.title, guessedFileName),
                             mimeType = mimeType ?: existing.mimeType,
@@ -740,27 +871,37 @@ fun BrowserScreen(
                             thumbnailUri = posterUri ?: existing.thumbnailUri,
                             isResolvingMetadata = isVideoMedia,
                         )
-                        tab.detectedMediaList[existingIdx] = updated
+                        targetTab.detectedMediaList[existingIdx] = updated
                         updated
                     } else {
-                        tab.detectedMediaList.add(0, detectedItem)
+                        targetTab.detectedMediaList.add(0, detectedItem)
                         detectedItem
                     }
                     SnifferCacheRepository.upsertItem(targetItem)
+                    if (openerTab != null && tabs.any { it.id == tab.id }) {
+                        closeTab(tab)
+                        selectTab(openerTab)
+                    }
                     showSnifferSheet = true
 
                     if (isVideoMedia || initialSize == null) {
                         coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            val resolved = try {
-                                SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                            } catch (_: Throwable) {
-                                targetItem
+                            val resolved = metadataSemaphore.withPermit {
+                                try {
+                                    SnifferMetadataResolver.resolveMetadata(
+                                        context = context,
+                                        item = targetItem,
+                                        extractVideoFrame = false,
+                                    )
+                                } catch (_: Throwable) {
+                                    targetItem
+                                }
                             }.copy(isResolvingMetadata = false)
 
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
+                                val idx = targetTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
                                 if (idx >= 0) {
-                                    tab.detectedMediaList[idx] = resolved
+                                    targetTab.detectedMediaList[idx] = resolved
                                 }
                                 SnifferCacheRepository.upsertItem(resolved)
                                 com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
@@ -795,10 +936,16 @@ fun BrowserScreen(
 
                         if (existingIdx < 0) {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                val resolved = try {
-                                    SnifferMetadataResolver.resolveMetadata(context, targetItem)
-                                } catch (_: Throwable) {
-                                    targetItem
+                                val resolved = metadataSemaphore.withPermit {
+                                    try {
+                                        SnifferMetadataResolver.resolveMetadata(
+                                            context = context,
+                                            item = targetItem,
+                                            extractVideoFrame = false,
+                                        )
+                                    } catch (_: Throwable) {
+                                        targetItem
+                                    }
                                 }.copy(isResolvingMetadata = false)
 
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -830,6 +977,38 @@ fun BrowserScreen(
                     }
                 }
 
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null || callback == null) {
+                        super.onShowCustomView(view, callback)
+                        return
+                    }
+                    mainHandler.post {
+                        customFullscreenView?.second?.onCustomViewHidden()
+                        customFullscreenView = view to callback
+                    }
+                }
+
+                override fun onHideCustomView() {
+                    mainHandler.post {
+                        val active = customFullscreenView
+                        customFullscreenView = null
+                        active?.second?.onCustomViewHidden()
+                    }
+                    super.onHideCustomView()
+                }
+
+                override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                    if (request == null) return
+                    val protectedMedia = request.resources.filter {
+                        it == android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                    }.toTypedArray()
+                    if (protectedMedia.isNotEmpty()) {
+                        request.grant(protectedMedia)
+                    } else {
+                        request.deny()
+                    }
+                }
+
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
@@ -838,7 +1017,7 @@ fun BrowserScreen(
                 ): Boolean {
                     // Tolak popup otomatis yang tidak berasal dari sentuhan user
                     if (!isUserGesture) {
-                        mainHandler.post { tab.blockedAdsCount++ }
+                        incrementBlockedAds(tab)
                         return false
                     }
 
@@ -847,7 +1026,7 @@ fun BrowserScreen(
                     val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
                         hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
 
-                    // Jika user menyentuh tautan asli dan bukan iklan, buka di Tab Baru
+                    // Jika user menyentuh tautan asli dan bukan iklan, buka di Tab Baru (bukan auto-popup)
                     if (isRealLink && !targetUrl.isNullOrBlank() &&
                         (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
                     ) {
@@ -857,7 +1036,7 @@ fun BrowserScreen(
                             sourceUrl = sourcePage,
                             requestType = "main_frame",
                             method = "GET",
-                            checkPopupHijack = true,
+                            checkPopupHijack = false,
                         )
                         if (!isAd) {
                             mainHandler.post {
@@ -865,25 +1044,65 @@ fun BrowserScreen(
                                     url = targetUrl,
                                     openerTabId = tab.id,
                                     openerUrl = sourcePage,
-                                    isAutoOpenedPopup = true,
+                                    isAutoOpenedPopup = false,
                                 )
                             }
                             return false
                         }
-                        mainHandler.post { tab.blockedAdsCount++ }
+                        incrementBlockedAds(tab)
                         return false
                     }
 
-                    // Tangani tombol JS / window.open / form target="_blank" yang dipicu gestur user (misal tombol Download Google Drive)
+                    // Tangani tombol JS / window.open / form target="_blank" yang dipicu gestur user.
+                    // Promosikan popupWebView langsung menjadi Tab nyata bila bukan iklan agar POST body,
+                    // window.opener, Referer, dan token unduhan sekali pakai tidak hangus oleh loadUrl ulang.
                     val transport = resultMsg?.obj as? WebView.WebViewTransport
                     if (transport != null) {
                         val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
+                        val popupHandled = java.util.concurrent.atomic.AtomicBoolean(false)
+                        var timeoutCleanup: Runnable? = null
+
+                        fun promoteToVisibleTab(popupWv: WebView, targetUrl: String, isAutoPopup: Boolean) {
+                            val curWv = liveWebViews[activeTab.id]
+                            if (curWv != null) {
+                                val thumb = captureThumbnail(curWv)
+                                if (thumb != null) {
+                                    activeTab.previewBitmap?.recycle()
+                                    activeTab.previewBitmap = thumb
+                                }
+                            }
+                            val newTab = BrowserTab(
+                                initialUrl = targetUrl,
+                                openerTabId = tab.id,
+                                openerUrl = sourcePageUrl,
+                                isAutoOpenedPopup = isAutoPopup,
+                            )
+                            attachTabToWebView(popupWv, newTab)
+                            liveWebViews[newTab.id] = popupWv
+                            liveTabLruList.remove(newTab.id)
+                            liveTabLruList.add(newTab.id)
+                            evictOldestIfNeeded(newTab.id)
+                            tabs.add(newTab)
+                            activeTabId = newTab.id
+                            inputUrlText = targetUrl
+                        }
+
                         val popupWebView = WebView(context).apply {
                             @SuppressLint("SetJavaScriptEnabled")
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                setSupportMultipleWindows(true)
+                                javaScriptCanOpenWindowsAutomatically = false
+                                mediaPlaybackRequiresUserGesture = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            }
                             cookieManager.setAcceptThirdPartyCookies(this, true)
                             setDownloadListener { dlUrl, ua, cd, mime, len ->
+                                if (!popupHandled.compareAndSet(false, true)) return@setDownloadListener
+                                timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
                                 val guessedName = resolveDownloadFileName(
                                     downloadUrl = dlUrl,
                                     contentDisposition = cd,
@@ -925,6 +1144,7 @@ fun BrowserScreen(
                                     if (tab.detectedMediaList.none { isSameMediaUrl(it.url, dlUrl) }) {
                                         tab.detectedMediaList.add(0, item)
                                     }
+                                    SnifferCacheRepository.upsertItem(item)
                                     showSnifferSheet = true
                                     stopLoading()
                                     destroy()
@@ -936,8 +1156,14 @@ fun BrowserScreen(
                                     if (!popupUrl.startsWith("http://", ignoreCase = true) &&
                                         !popupUrl.startsWith("https://", ignoreCase = true)
                                     ) {
-                                        mainHandler.post { tab.blockedAdsCount++ }
-                                        wv?.destroy()
+                                        if (popupHandled.compareAndSet(false, true)) {
+                                            timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
+                                            incrementBlockedAds(tab)
+                                            mainHandler.post {
+                                                wv?.stopLoading()
+                                                wv?.destroy()
+                                            }
+                                        }
                                         return true
                                     }
                                     val isAd = isBlockedAdOrHijack(
@@ -948,28 +1174,31 @@ fun BrowserScreen(
                                         checkPopupHijack = true,
                                     )
                                     if (isAd) {
-                                        mainHandler.post { tab.blockedAdsCount++ }
-                                        wv?.destroy()
-                                        return true
-                                    }
-                                    if ((req?.method ?: "GET").equals("GET", ignoreCase = true)) {
-                                        mainHandler.post {
-                                            openNewTab(
-                                                url = popupUrl,
-                                                openerTabId = tab.id,
-                                                openerUrl = sourcePageUrl,
-                                                isAutoOpenedPopup = true,
-                                            )
-                                            wv?.stopLoading()
-                                            wv?.destroy()
+                                        if (popupHandled.compareAndSet(false, true)) {
+                                            timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
+                                            incrementBlockedAds(tab)
+                                            mainHandler.post {
+                                                wv?.stopLoading()
+                                                wv?.destroy()
+                                            }
                                         }
                                         return true
+                                    }
+                                    // Bukan iklan: promosikan WebView ini langsung ke tab nyata tanpa stopLoading/loadUrl ulang
+                                    if (wv != null && popupHandled.compareAndSet(false, true)) {
+                                        timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
+                                        val isPost = !(req?.method ?: "GET").equals("GET", ignoreCase = true)
+                                        mainHandler.post {
+                                            promoteToVisibleTab(wv, popupUrl, isAutoPopup = !isPost)
+                                        }
                                     }
                                     return false
                                 }
 
                                 override fun onPageStarted(wv: WebView?, popupUrl: String?, favicon: Bitmap?) {
                                     if (popupUrl.isNullOrBlank() || popupUrl == "about:blank") return
+                                    if (!popupHandled.compareAndSet(false, true)) return
+                                    timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
                                     val isAd = isBlockedAdOrHijack(
                                         targetUrl = popupUrl,
                                         sourceUrl = sourcePageUrl,
@@ -978,20 +1207,15 @@ fun BrowserScreen(
                                         checkPopupHijack = true,
                                     )
                                     mainHandler.post {
-                                        if (isAd) {
-                                            tab.blockedAdsCount++
-                                        } else if (popupUrl.startsWith("http://", ignoreCase = true) ||
-                                            popupUrl.startsWith("https://", ignoreCase = true)
+                                        if (isAd || (!popupUrl.startsWith("http://", ignoreCase = true) &&
+                                                !popupUrl.startsWith("https://", ignoreCase = true))
                                         ) {
-                                            openNewTab(
-                                                url = popupUrl,
-                                                openerTabId = tab.id,
-                                                openerUrl = sourcePageUrl,
-                                                isAutoOpenedPopup = true,
-                                            )
+                                            incrementBlockedAds(tab)
+                                            wv?.stopLoading()
+                                            wv?.destroy()
+                                        } else if (wv != null) {
+                                            promoteToVisibleTab(wv, popupUrl, isAutoPopup = true)
                                         }
-                                        wv?.stopLoading()
-                                        wv?.destroy()
                                     }
                                 }
 
@@ -1000,13 +1224,23 @@ fun BrowserScreen(
                                 }
                             }
                         }
+                        // Cegah kebocoran WebView sementara bila popup tetap di about:blank dan tidak pernah menavigasi
+                        timeoutCleanup = Runnable {
+                            if (popupHandled.compareAndSet(false, true)) {
+                                try {
+                                    popupWebView.stopLoading()
+                                    popupWebView.destroy()
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        mainHandler.postDelayed(timeoutCleanup, 12_000L)
                         transport.webView = popupWebView
                         resultMsg.sendToTarget()
                         return true
                     }
 
                     // Pop-under / click-hijack diblokir
-                    mainHandler.post { tab.blockedAdsCount++ }
+                    incrementBlockedAds(tab)
                     return false
                 }
             }
@@ -1043,12 +1277,20 @@ fun BrowserScreen(
                             checkPopupHijack = shouldCheckHijack,
                         )
                     ) {
-                        mainHandler.post {
-                            if (isRecentPopup && request.isForMainFrame) {
-                                closePopupTabAndReturn(tab)
-                            } else {
-                                tab.blockedAdsCount++
+                        val isCurrentlyBlank = view?.url.isNullOrBlank() || view?.url == "about:blank"
+                        if (request.isForMainFrame && (isRecentPopup || (isCurrentlyBlank && tabs.size > 1))) {
+                            mainHandler.post { closePopupTabAndReturn(tab) }
+                        } else if (request.isForMainFrame && isCurrentlyBlank) {
+                            incrementBlockedAds(tab)
+                            mainHandler.post {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.browser_ad_redirect_blocked),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             }
+                        } else {
+                            incrementBlockedAds(tab)
                         }
                         return true
                     }
@@ -1089,7 +1331,7 @@ fun BrowserScreen(
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
-                    if (!url.isNullOrBlank() && !isWafChallengeUrl(url)) {
+                    if (shieldsEnabledRef.get() && !url.isNullOrBlank() && !isWafChallengeUrl(url)) {
                         coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             try {
                                 val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
@@ -1117,9 +1359,10 @@ fun BrowserScreen(
                         // Ekstrak poster video, OpenGraph image, tag <video>/<audio>, dan tautan media langsung dari DOM
                         if (view != null) {
                             scanDomForMedia(view, tab, tabSniffer, url)
-                            if (streamVolume < 0.999f) {
-                                val mutedJs = if (streamVolume <= 0.001f) "true" else "false"
-                                val volJs = String.format(java.util.Locale.US, "%.3f", streamVolume)
+                            val curStreamVol = streamVolumeRef.get()
+                            if (curStreamVol < 0.999f) {
+                                val mutedJs = if (curStreamVol <= 0.001f) "true" else "false"
+                                val volJs = String.format(java.util.Locale.US, "%.3f", curStreamVol)
                                 view.evaluateJavascript(
                                     "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.volume=$volJs;el.muted=$mutedJs;}catch(e){}});})();",
                                     null,
@@ -1127,17 +1370,15 @@ fun BrowserScreen(
                             }
                         }
 
-                        if (!isWafChallengeUrl(url)) {
+                        if (shieldsEnabledRef.get() && !isWafChallengeUrl(url)) {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                                 try {
+                                    // Cosmetic awal sudah disuntik di onPageCommitVisible; terapkan ulang 1 detik kemudian untuk overlay JS dinamis
+                                    kotlinx.coroutines.delay(1000L)
+                                    if (tab.activeUrlRef.get() != url) return@launch
                                     val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
                                     val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
                                     if (cosmeticScript.isNotBlank()) {
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                            view?.evaluateJavascript(cosmeticScript, null)
-                                        }
-                                        // Terapkan ulang setelah 1 detik untuk menangkap overlay iklan yang dimuat dinamis oleh JS
-                                        kotlinx.coroutines.delay(1000L)
                                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                             if (tab.activeUrlRef.get() == url) {
                                                 view?.evaluateJavascript(cosmeticScript, null)
@@ -1170,33 +1411,35 @@ fun BrowserScreen(
                         val secFetchDest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"]
                         val acceptHeader = headers["Accept"] ?: headers["accept"] ?: ""
                         val lower = reqUrl.lowercase()
+                        val ext = BrowserActivity.extractUrlExtension(lower)
 
                         val reqType = when {
                             request.isForMainFrame -> "main_frame"
                             secFetchDest == "iframe" || secFetchDest == "frame" -> "sub_frame"
-                            secFetchDest == "script" || lower.endsWith(".js") || lower.contains(".js?") -> "script"
-                            secFetchDest == "style" || acceptHeader.contains("text/css") || lower.endsWith(".css") || lower.contains(".css?") -> "stylesheet"
-                            secFetchDest == "image" || acceptHeader.contains("image/") || lower.matches(Regex(".*\\.(jpg|jpeg|png|gif|webp|svg|ico)(\\?.*)?$")) -> "image"
-                            secFetchDest == "video" || secFetchDest == "audio" || lower.matches(Regex(".*\\.(mp4|m3u8|mpd|ts|webm|mp3)(\\?.*)?$")) -> "media"
+                            secFetchDest == "script" || ext == "js" || ext == "mjs" -> "script"
+                            secFetchDest == "style" || acceptHeader.contains("text/css") || ext == "css" -> "stylesheet"
+                            secFetchDest == "image" || acceptHeader.contains("image/") || ext in BrowserActivity.IMAGE_EXTENSIONS -> "image"
+                            secFetchDest == "video" || secFetchDest == "audio" || ext in BrowserActivity.MEDIA_EXTENSIONS -> "media"
                             secFetchDest == "empty" || acceptHeader.contains("application/json") -> "xmlhttprequest"
                             else -> "other"
                         }
 
                         val isChallengePath = isWafChallengeUrl(reqUrl) || isWafChallengeUrl(page)
 
-                        // 1. Cek apakah request diblokir oleh Brave Adblock Engine (kecualikan jalur verifikasi WAF/Cloudflare)
-                        if (!isChallengePath &&
+                        // 1. Cek apakah subresource diblokir oleh Brave Adblock Engine.
+                        // JANGAN pernah blokir main_frame di sini dengan respons kosong 200 OK (penyebab tab baru blank putih),
+                        // dan jangan blokir CORS preflight (OPTIONS) maupun jalur verifikasi WAF/Cloudflare.
+                        if (shieldsEnabledRef.get() &&
+                            !request.isForMainFrame &&
+                            !method.equals("OPTIONS", ignoreCase = true) &&
+                            !isChallengePath &&
                             adblockManager.shouldBlockRequest(url = reqUrl, sourceUrl = page, requestType = reqType, method = method)
                         ) {
-                            mainHandler.post { tab.blockedAdsCount++ }
-                            return WebResourceResponse(
-                                "text/plain",
-                                "UTF-8",
-                                ByteArrayInputStream(ByteArray(0)),
-                            )
+                            incrementBlockedAds(tab)
+                            return buildBlockedWebResponse()
                         }
 
-                        // 2. Teruskan request non-iklan ke Video Sniffer (langsung + probe Content-Type pasif untuk stream tanpa ekstensi)
+                        // 2. Teruskan request non-iklan ke Video Sniffer (langsung + probe Content-Type pasif berbatas konkurensi)
                         val title = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
                         val ua = headers["User-Agent"]
                             ?: headers["user-agent"]
@@ -1205,7 +1448,7 @@ fun BrowserScreen(
                         // Utamakan URL halaman utama tab yang sedang dikunjungi user (misal halaman episode streaming)
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         val directDetected = tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
-                        if (directDetected == null && !isChallengePath) {
+                        if (directDetected == null && !isChallengePath && !tabSniffer.isAlreadyTrackedOrProbed(reqUrl)) {
                             val hasRangeHeader = headers.keys.any { it.equals("Range", ignoreCase = true) }
                             if (WebMediaSniffer.shouldProbeForMediaContentType(
                                     url = reqUrl,
@@ -1216,14 +1459,19 @@ fun BrowserScreen(
                                     hasRangeHeader = hasRangeHeader,
                                 )
                             ) {
-                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    tabSniffer.probeCandidateInBackground(
-                                        request = request,
-                                        pageUrl = userPageUrl,
-                                        pageTitle = title,
-                                        customUserAgent = ua,
-                                        initialThumbnailUri = poster,
-                                    )
+                                // Prioritaskan request Range; untuk XHR umum jangan antri jika slot probe sedang penuh
+                                if (hasRangeHeader || probeSemaphore.availablePermits > 0) {
+                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        probeSemaphore.withPermit {
+                                            tabSniffer.probeCandidateInBackground(
+                                                request = request,
+                                                pageUrl = userPageUrl,
+                                                pageTitle = title,
+                                                customUserAgent = ua,
+                                                initialThumbnailUri = poster,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1317,11 +1565,29 @@ fun BrowserScreen(
                     else -> false
                 }
             }
+        }
+    }
 
-            if (tab.savedState != null) {
-                restoreState(tab.savedState!!)
+    fun getOrCreateLiveWebView(tab: BrowserTab): WebView {
+        val existing = liveWebViews[tab.id]
+        if (existing != null) {
+            liveTabLruList.remove(tab.id)
+            liveTabLruList.add(tab.id)
+            return existing
+        }
+
+        val wv = WebView(context)
+        attachTabToWebView(wv, tab)
+
+        val restoredList = tab.savedState?.let { wv.restoreState(it) }
+        if (restoredList == null || restoredList.size == 0) {
+            val referer = tab.openerUrl?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            if (referer != null) {
+                wv.loadUrl(tab.url, mapOf("Referer" to referer))
             } else {
-                loadUrl(tab.url)
+                wv.loadUrl(tab.url)
             }
         }
 
@@ -1333,7 +1599,11 @@ fun BrowserScreen(
     }
 
     BackHandler {
-        if (showBookmarksSheet) {
+        val activeFullscreen = customFullscreenView
+        if (activeFullscreen != null) {
+            customFullscreenView = null
+            activeFullscreen.second.onCustomViewHidden()
+        } else if (showBookmarksSheet) {
             showBookmarksSheet = false
         } else if (showAudioMixerSheet) {
             showAudioMixerSheet = false
@@ -1355,6 +1625,8 @@ fun BrowserScreen(
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            customFullscreenView?.second?.onCustomViewHidden()
+            customFullscreenView = null
             pendingSslPrompt?.second?.cancel()
             pendingSslPrompt = null
             if (localDohProxyServer != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -1381,7 +1653,8 @@ fun BrowserScreen(
         }
     }
 
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -1461,7 +1734,7 @@ fun BrowserScreen(
                         }) {
                             BadgedBox(
                                 badge = {
-                                    if (activeTab.blockedAdsCount > 0) {
+                                    if (shieldsEnabled && activeTab.blockedAdsCount > 0) {
                                         Badge(
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1477,7 +1750,11 @@ fun BrowserScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Security,
                                     contentDescription = stringResource(R.string.brave_shields_title),
-                                    tint = if (activeTab.blockedAdsCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = when {
+                                        !shieldsEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                        activeTab.blockedAdsCount > 0 -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
@@ -1719,7 +1996,9 @@ fun BrowserScreen(
                         // Baca versi recovery agar AndroidView membuat ulang WebView bila renderer crash
                         if (rendererRecoveryVersion >= 0) {
                             val activeWv = getOrCreateLiveWebView(activeTab)
-                            if (container.childCount == 0 || container.getChildAt(0) != activeWv) {
+                            val prevChild = if (container.childCount > 0) container.getChildAt(0) as? WebView else null
+                            if (prevChild != activeWv) {
+                                prevChild?.onPause()
                                 (activeWv.parent as? ViewGroup)?.removeView(activeWv)
                                 container.removeAllViews()
                                 container.addView(
@@ -1729,8 +2008,48 @@ fun BrowserScreen(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                     )
                                 )
+                                activeWv.onResume()
                             }
                         }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        }
+
+        // Overlay video layar penuh HTML5 (onShowCustomView)
+        customFullscreenView?.let { (fsView, _) ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        }
+                    },
+                    update = { fsContainer ->
+                        if (fsContainer.childCount == 0 || fsContainer.getChildAt(0) != fsView) {
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            fsContainer.removeAllViews()
+                            fsContainer.addView(
+                                fsView,
+                                ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                    onRelease = { fsContainer ->
+                        fsContainer.removeAllViews()
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -2076,9 +2395,21 @@ fun BrowserScreen(
 
         WebViewLinkContextSheet(
             target = target,
-            onOpenInNewTab = { url -> openNewTab(url, switchToTab = true) },
+            onOpenInNewTab = { url ->
+                openNewTab(
+                    url = url,
+                    switchToTab = true,
+                    openerTabId = activeTab.id,
+                    openerUrl = activeTab.activeUrlRef.get().orEmpty().ifBlank { activeTab.url },
+                )
+            },
             onOpenInBackgroundTab = { url ->
-                openNewTab(url, switchToTab = false)
+                openNewTab(
+                    url = url,
+                    switchToTab = false,
+                    openerTabId = activeTab.id,
+                    openerUrl = activeTab.activeUrlRef.get().orEmpty().ifBlank { activeTab.url },
+                )
                 Toast.makeText(context, context.getString(R.string.browser_tab_opened_bg), Toast.LENGTH_SHORT).show()
             },
             onCopyUrl = { url ->
@@ -2118,6 +2449,12 @@ fun BrowserScreen(
     if (showShieldsDialog) {
         BraveShieldsDialog(
             blockedCount = activeTab.blockedAdsCount,
+            shieldsEnabled = shieldsEnabled,
+            onToggleShields = { enabled ->
+                shieldsEnabled = enabled
+                shieldsEnabledRef.set(enabled)
+                liveWebViews[activeTab.id]?.reload()
+            },
             lastUpdatedTimestamp = lastAdblockUpdateTs,
             isUpdating = isUpdatingAdblock,
             onUpdateFilters = {

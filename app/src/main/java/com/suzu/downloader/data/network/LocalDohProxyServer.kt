@@ -14,10 +14,14 @@ import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Proxy HTTP/CONNECT lokal ringan pada 127.0.0.1 untuk WebView.
@@ -38,6 +42,7 @@ class LocalDohProxyServer(
     private var acceptExecutor: ExecutorService? = null
     private var workerExecutor: ExecutorService? = null
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val inFlightDns = ConcurrentHashMap<String, CompletableFuture<List<InetAddress>>>()
 
     @Volatile
     var port: Int = -1
@@ -45,7 +50,7 @@ class LocalDohProxyServer(
 
     fun start(): Int {
         if (running.get() && port > 0) return port
-        val server = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
+        val server = ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"))
         serverSocket = server
         port = server.localPort
         running.set(true)
@@ -61,6 +66,7 @@ class LocalDohProxyServer(
             while (running.get() && !server.isClosed) {
                 try {
                     val client = server.accept()
+                    try { client.tcpNoDelay = true } catch (_: Exception) {}
                     activeSockets.add(client)
                     workerExecutor?.execute { handleClient(client) }
                 } catch (_: IOException) {
@@ -78,6 +84,11 @@ class LocalDohProxyServer(
         } catch (_: Exception) {}
         serverSocket = null
         port = -1
+
+        inFlightDns.values.forEach { fut ->
+            try { fut.complete(emptyList()) } catch (_: Exception) {}
+        }
+        inFlightDns.clear()
 
         activeSockets.forEach { sock ->
             try {
@@ -132,8 +143,8 @@ class LocalDohProxyServer(
                 clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.US_ASCII))
                 clientOut.flush()
 
-                client.soTimeout = 0
-                remote.soTimeout = 0
+                client.soTimeout = IDLE_SOCKET_TIMEOUT_MS
+                remote.soTimeout = IDLE_SOCKET_TIMEOUT_MS
                 pipeBidirectional(client, remote)
             } else {
                 // Request HTTP cleartext biasa (GET http://host/path HTTP/1.1, POST, dll.)
@@ -147,6 +158,7 @@ class LocalDohProxyServer(
 
                 if (useUpstreamHttpProxy) {
                     remote = Socket().apply {
+                        tcpNoDelay = true
                         connect(InetSocketAddress(config.proxyHost, config.proxyPort), 15_000)
                     }
                     activeSockets.add(remote)
@@ -155,7 +167,10 @@ class LocalDohProxyServer(
                         append(requestLine).append("\r\n")
                         for (i in 1 until lines.size) {
                             val line = lines[i]
-                            if (line.isNotEmpty() && !line.startsWith("Proxy-Connection:", ignoreCase = true)) {
+                            if (line.isNotEmpty() &&
+                                !line.startsWith("Proxy-Connection:", ignoreCase = true) &&
+                                !line.startsWith("Connection:", ignoreCase = true)
+                            ) {
                                 append(line).append("\r\n")
                             }
                         }
@@ -163,6 +178,8 @@ class LocalDohProxyServer(
                             val cred = Credentials.basic(config.proxyUsername, config.proxyPassword)
                             append("Proxy-Authorization: ").append(cred).append("\r\n")
                         }
+                        append("Proxy-Connection: close\r\n")
+                        append("Connection: close\r\n")
                         append("\r\n")
                     }
                     remoteOut.write(rebuilt.toByteArray(Charsets.ISO_8859_1))
@@ -181,19 +198,22 @@ class LocalDohProxyServer(
                             val line = lines[i]
                             if (line.isNotEmpty() &&
                                 !line.startsWith("Proxy-Connection:", ignoreCase = true) &&
-                                !line.startsWith("Proxy-Authorization:", ignoreCase = true)
+                                !line.startsWith("Proxy-Authorization:", ignoreCase = true) &&
+                                !line.startsWith("Connection:", ignoreCase = true)
                             ) {
                                 append(line).append("\r\n")
                             }
                         }
+                        // Paksa Connection: close agar Chromium tidak memakai ulang socket cleartext ini untuk host lain
+                        append("Connection: close\r\n")
                         append("\r\n")
                     }
                     remoteOut.write(rebuilt.toByteArray(Charsets.ISO_8859_1))
                     remoteOut.flush()
                 }
 
-                client.soTimeout = 0
-                remote.soTimeout = 0
+                client.soTimeout = IDLE_SOCKET_TIMEOUT_MS
+                remote.soTimeout = IDLE_SOCKET_TIMEOUT_MS
                 pipeBidirectional(client, remote)
             }
         } catch (_: Exception) {
@@ -218,10 +238,12 @@ class LocalDohProxyServer(
                         InetSocketAddress.createUnresolved(config.proxyHost, config.proxyPort),
                     )
                     Socket(proxy).apply {
+                        tcpNoDelay = true
                         connect(InetSocketAddress.createUnresolved(host, targetPort), 15_000)
                     }
                 } else {
                     val proxySock = Socket().apply {
+                        tcpNoDelay = true
                         connect(InetSocketAddress(config.proxyHost, config.proxyPort), 15_000)
                         soTimeout = 15_000
                     }
@@ -252,16 +274,88 @@ class LocalDohProxyServer(
         }
 
         val addresses = resolveHost(host)
-        for (addr in addresses) {
-            val sock = Socket()
-            try {
-                sock.connect(InetSocketAddress(addr, targetPort), 6_000)
-                return sock
-            } catch (_: Exception) {
-                try { sock.close() } catch (_: Exception) {}
+        if (addresses.isEmpty()) return null
+        if (addresses.size == 1) {
+            return connectSingleAddress(addresses[0], targetPort)
+        }
+        return connectHappyEyeballs(addresses.take(3), targetPort)
+    }
+
+    private fun connectSingleAddress(addr: InetAddress, targetPort: Int): Socket? {
+        val sock = Socket()
+        return try {
+            sock.tcpNoDelay = true
+            sock.connect(InetSocketAddress(addr, targetPort), CONNECT_TIMEOUT_MS)
+            sock
+        } catch (_: Exception) {
+            try { sock.close() } catch (_: Exception) {}
+            null
+        }
+    }
+
+    /**
+     * Koneksi paralel bertahap (Happy Eyeballs) untuk menghindari jeda 5-6 detik saat IP pertama mati/lambat.
+     */
+    private fun connectHappyEyeballs(addresses: List<InetAddress>, targetPort: Int): Socket? {
+        val executor = workerExecutor ?: return addresses.firstNotNullOfOrNull { connectSingleAddress(it, targetPort) }
+        val winner = AtomicReference<Socket?>(null)
+        val abandoned = AtomicBoolean(false)
+        val connectedLatch = CountDownLatch(1)
+        val pendingSockets = ConcurrentHashMap.newKeySet<Socket>()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(addresses.size)
+
+        fun launchAttempt(addr: InetAddress) {
+            executor.execute {
+                if (abandoned.get() || winner.get() != null || !running.get()) {
+                    if (remaining.decrementAndGet() == 0) connectedLatch.countDown()
+                    return@execute
+                }
+                val sock = Socket()
+                pendingSockets.add(sock)
+                try {
+                    sock.tcpNoDelay = true
+                    sock.connect(InetSocketAddress(addr, targetPort), CONNECT_TIMEOUT_MS)
+                    if (!abandoned.get() && winner.compareAndSet(null, sock)) {
+                        pendingSockets.remove(sock)
+                        connectedLatch.countDown()
+                    } else {
+                        pendingSockets.remove(sock)
+                        try { sock.close() } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {
+                    pendingSockets.remove(sock)
+                    try { sock.close() } catch (_: Exception) {}
+                } finally {
+                    if (remaining.decrementAndGet() == 0) {
+                        connectedLatch.countDown()
+                    }
+                }
             }
         }
-        return null
+
+        // Mulai IP pertama langsung, lalu IP berikutnya secara staggered (250ms) bila belum tersambung
+        launchAttempt(addresses[0])
+        for (i in 1 until addresses.size) {
+            if (connectedLatch.await(HAPPY_EYEBALLS_STAGGER_MS, TimeUnit.MILLISECONDS)) {
+                break
+            }
+            if (winner.get() != null || !running.get()) break
+            launchAttempt(addresses[i])
+        }
+
+        if (winner.get() == null) {
+            connectedLatch.await(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        }
+
+        abandoned.set(true)
+        val chosen = winner.get()
+        pendingSockets.forEach { loser ->
+            if (loser !== chosen) {
+                try { loser.close() } catch (_: Exception) {}
+            }
+        }
+        pendingSockets.clear()
+        return chosen
     }
 
     private fun resolveHost(host: String): List<InetAddress> {
@@ -283,49 +377,97 @@ class LocalDohProxyServer(
             return cached.addresses
         }
 
-        val dnsResolved = try {
-            dohDns?.lookup(host)
-        } catch (_: Exception) {
-            null
+        // Singleflight coalescing: cegah puluhan query DoH duplikat ke host yang sama pada halaman baru
+        val existingFuture = inFlightDns[cacheKey]
+        if (existingFuture != null) {
+            return try {
+                existingFuture.get(6, TimeUnit.SECONDS)
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
-        if (!dnsResolved.isNullOrEmpty()) {
-            cacheDnsEntry(cacheKey, dnsResolved, now)
-            return dnsResolved
+
+        val newFuture = CompletableFuture<List<InetAddress>>()
+        val raced = inFlightDns.putIfAbsent(cacheKey, newFuture)
+        if (raced != null) {
+            return try {
+                raced.get(6, TimeUnit.SECONDS)
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
 
         return try {
-            val systemAddrs = InetAddress.getAllByName(host).toList()
-            if (systemAddrs.isNotEmpty()) {
-                cacheDnsEntry(cacheKey, systemAddrs, now)
+            val dnsResolved = try {
+                dohDns?.lookup(host)
+            } catch (_: Exception) {
+                null
             }
-            systemAddrs
-        } catch (_: Exception) {
-            emptyList()
+            val result = if (!dnsResolved.isNullOrEmpty()) {
+                cacheDnsEntry(cacheKey, dnsResolved, System.currentTimeMillis())
+                dnsResolved
+            } else {
+                try {
+                    val systemAddrs = InetAddress.getAllByName(host).toList()
+                    if (systemAddrs.isNotEmpty()) {
+                        cacheDnsEntry(cacheKey, systemAddrs, System.currentTimeMillis())
+                    }
+                    systemAddrs
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            newFuture.complete(result)
+            result
+        } finally {
+            inFlightDns.remove(cacheKey, newFuture)
+            if (!newFuture.isDone) {
+                newFuture.complete(emptyList())
+            }
         }
     }
 
     private fun pipeBidirectional(client: Socket, remote: Socket) {
-        val c2r = Thread {
-            copyStream(client.getInputStream(), remote.getOutputStream())
+        val c2rDone = CountDownLatch(1)
+        val executor = workerExecutor
+        val c2rTask = Runnable {
+            val cleanEof = copyStream(client.getInputStream(), remote.getOutputStream())
             try { remote.shutdownOutput() } catch (_: Exception) {}
-        }.apply { isDaemon = true }
+            if (!cleanEof) {
+                // Koneksi client terputus/timeout: segera tutup remote agar r2c tidak menggantung
+                try { remote.close() } catch (_: Exception) {}
+            }
+            c2rDone.countDown()
+        }
 
-        c2r.start()
-        copyStream(remote.getInputStream(), client.getOutputStream())
+        if (executor != null && !executor.isShutdown) {
+            executor.execute(c2rTask)
+        } else {
+            Thread(c2rTask, "LocalDohProxyPipe").apply { isDaemon = true }.start()
+        }
+
+        val remoteCleanEof = copyStream(remote.getInputStream(), client.getOutputStream())
         try { client.shutdownOutput() } catch (_: Exception) {}
-        try { c2r.join(2000) } catch (_: Exception) {}
+        if (!remoteCleanEof) {
+            try { client.close() } catch (_: Exception) {}
+        }
+        try {
+            c2rDone.await(500, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {}
     }
 
-    private fun copyStream(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(16 * 1024)
-        try {
+    private fun copyStream(input: InputStream, output: OutputStream): Boolean {
+        val buffer = ByteArray(RELAY_BUFFER_BYTES)
+        return try {
             while (running.get()) {
                 val read = input.read(buffer)
-                if (read == -1) break
+                if (read == -1) return true
                 output.write(buffer, 0, read)
-                output.flush()
             }
-        } catch (_: Exception) {}
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun sendErrorResponse(out: OutputStream, code: Int, message: String) {
@@ -337,8 +479,12 @@ class LocalDohProxyServer(
 
     companion object {
         private const val MAX_HEADER_BYTES = 32 * 1024
-        private const val DNS_CACHE_TTL_MS = 60_000L
-        private const val DNS_CACHE_MAX_ENTRIES = 256
+        private const val RELAY_BUFFER_BYTES = 64 * 1024
+        private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val HAPPY_EYEBALLS_STAGGER_MS = 250L
+        private const val IDLE_SOCKET_TIMEOUT_MS = 90_000
+        private const val DNS_CACHE_TTL_MS = 5 * 60_000L
+        private const val DNS_CACHE_MAX_ENTRIES = 1024
 
         private data class CachedDnsEntry(
             val addresses: List<InetAddress>,
@@ -349,7 +495,16 @@ class LocalDohProxyServer(
 
         private fun cacheDnsEntry(key: String, addresses: List<InetAddress>, nowMs: Long) {
             if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
-                dnsCache.clear()
+                val expiredKeys = dnsCache.entries
+                    .filter { nowMs - it.value.timestampMs >= DNS_CACHE_TTL_MS }
+                    .map { it.key }
+                expiredKeys.forEach { dnsCache.remove(it) }
+                if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+                    dnsCache.entries
+                        .sortedBy { it.value.timestampMs }
+                        .take(DNS_CACHE_MAX_ENTRIES / 4)
+                        .forEach { dnsCache.remove(it.key) }
+                }
             }
             dnsCache[key] = CachedDnsEntry(addresses, nowMs)
         }

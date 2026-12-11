@@ -87,6 +87,7 @@ object SnifferMetadataResolver {
         context: Context,
         item: SniffedMediaItem,
         forceRefresh: Boolean = false,
+        extractVideoFrame: Boolean = true,
     ): SniffedMediaItem = withContext(Dispatchers.IO) {
         var title = item.title
         var sizeBytes = item.sizeBytes
@@ -102,8 +103,14 @@ object SnifferMetadataResolver {
         var httpStatusCode = if (forceRefresh) null else item.httpStatusCode
 
         // 1. Ekstrak Ukuran File (Content-Length), Content-Disposition, & Content-Type sebenarnya
+        // Lewati probe HTTP ekstra untuk manifest HLS/DASH yang sudah dikenali (kecuali forceRefresh)
+        // dan untuk file yang ukuran serta MIME-nya sudah diketahui agar tidak memicu koneksi ganda ke server video.
         val needsNameFix = title.endsWith(".bin", ignoreCase = true) || !title.contains('.')
-        if (forceRefresh || sizeBytes == null || sizeBytes <= 0 || mimeType.isNullOrBlank() || (!isHls && !isDash) || needsNameFix) {
+        val needsHttpProbe = forceRefresh ||
+            mimeType.isNullOrBlank() ||
+            needsNameFix ||
+            (!isHls && !isDash && (sizeBytes == null || sizeBytes <= 0))
+        if (needsHttpProbe) {
             val probe = probeContentLengthAndType(item)
             httpStatusCode = probe.httpStatusCode
             if ((sizeBytes == null || sizeBytes <= 0 || forceRefresh) && probe.sizeBytes != null && probe.sizeBytes > 0) {
@@ -165,7 +172,8 @@ object SnifferMetadataResolver {
                 !thumbnailUri.startsWith("http://", ignoreCase = true) &&
                 !thumbnailUri.startsWith("https://", ignoreCase = true)
 
-        if (isVideo && !isHls && !isDash &&
+        if (extractVideoFrame &&
+            isVideo && !isHls && !isDash &&
             !FileHosterResolver.isArchiveNameOrUrl(title) &&
             !FileHosterResolver.isArchiveNameOrUrl(item.url) &&
             (quality == null || !hasLocalThumbnail || durationMs == null)

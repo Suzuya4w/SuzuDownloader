@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -223,6 +224,8 @@ private fun ContextMenuActionRow(
 @Composable
 internal fun BraveShieldsDialog(
     blockedCount: Int,
+    shieldsEnabled: Boolean,
+    onToggleShields: (Boolean) -> Unit,
     lastUpdatedTimestamp: Long,
     isUpdating: Boolean,
     onUpdateFilters: () -> Unit,
@@ -242,7 +245,7 @@ internal fun BraveShieldsDialog(
             Icon(
                 imageVector = Icons.Outlined.Security,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (shieldsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(30.dp),
             )
         },
@@ -254,8 +257,27 @@ internal fun BraveShieldsDialog(
         },
         text = {
             Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.brave_shields_toggle_label),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = shieldsEnabled,
+                        onCheckedChange = onToggleShields,
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = stringResource(R.string.brave_shields_status, blockedCount),
+                    text = if (shieldsEnabled) {
+                        stringResource(R.string.brave_shields_status, blockedCount)
+                    } else {
+                        stringResource(R.string.brave_shields_paused)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
