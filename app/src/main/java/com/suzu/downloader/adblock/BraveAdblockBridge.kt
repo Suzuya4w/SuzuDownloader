@@ -9,7 +9,8 @@ class BraveAdblockBridge {
             try {
                 System.loadLibrary("suzu_adblock_jni")
                 isLibraryLoaded = true
-            } catch (e: UnsatisfiedLinkError) {
+            } catch (t: Throwable) {
+                android.util.Log.e("BraveAdblockBridge", "Gagal memuat native library suzu_adblock_jni", t)
                 isLibraryLoaded = false
             }
         }

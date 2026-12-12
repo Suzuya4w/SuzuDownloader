@@ -47,12 +47,20 @@ object NetworkClientProvider {
      * Membangun ulang instance OkHttpClient dan memperbarui batas kecepatan secara instan.
      */
     fun applyConfig(config: NetworkConfig) {
+        val oldClients = listOf(defaultClient, browserClient, downloadClient)
         currentConfig = config
         BandwidthLimiter.global.maxBytesPerSecond = config.speedLimitBytesPerSec
         configureGlobalSocksAuthenticator(config)
         defaultClient = buildClient(isDownload = false, config)
         browserClient = buildClient(isDownload = false, config, enableRetry = false, useCookieJar = false)
         downloadClient = buildClient(isDownload = true, config)
+
+        oldClients.forEach { old ->
+            try {
+                old.connectionPool.evictAll()
+                old.dispatcher.executorService.shutdown()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun configureGlobalSocksAuthenticator(config: NetworkConfig) {
@@ -96,10 +104,14 @@ object NetworkClientProvider {
             builder.addInterceptor(RetryInterceptor())
         }
 
-        // 1. Konfigurasi DNS-over-HTTPS (DoH)
-        val dohDns = createDohDns(config)
-        if (dohDns != null) {
-            builder.dns(dohDns)
+        val isSocks5Proxy = config.proxyType == AppProxyType.SOCKS5 && config.proxyHost.isNotBlank()
+
+        // 1. Konfigurasi DNS-over-HTTPS (DoH) — untuk SOCKS5 biarkan proxy me-resolve nama host tujuan secara remote
+        if (!isSocks5Proxy) {
+            val dohDns = createDohDns(config)
+            if (dohDns != null) {
+                builder.dns(dohDns)
+            }
         }
 
         // 2. Konfigurasi Proxy (HTTP / SOCKS5 / Tor / Orbot)
@@ -159,7 +171,16 @@ object NetworkClientProvider {
             .includeIPv6(false)
 
         val bootstrapIps = if (mode == DohMode.CUSTOM) {
-            emptyList()
+            listOfNotNull(
+                try {
+                    val h = httpUrl.host
+                    if (h.count { it == '.' } == 3 && h.split('.').all { it.toIntOrNull() in 0..255 } || h.contains(':')) {
+                        InetAddress.getByName(h)
+                    } else null
+                } catch (_: Exception) {
+                    null
+                }
+            )
         } else {
             mode.bootstrapIps.mapNotNull { ipStr ->
                 try {

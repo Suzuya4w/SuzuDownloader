@@ -1,4 +1,4 @@
-package com.suzu.downloader.data.repository
+    package com.suzu.downloader.data.repository
 
 import android.content.Context
 import android.util.Log
@@ -25,17 +25,21 @@ object SnifferCacheRepository {
     const val CACHE_TTL_MS = 12L * 60L * 60L * 1000L
     const val MAX_CACHED_ITEMS = 30
 
+    @Volatile
     private var appContext: Context? = null
     private val _cachedItems = MutableStateFlow<List<SniffedMediaItem>>(emptyList())
     val cachedItems: StateFlow<List<SniffedMediaItem>> = _cachedItems.asStateFlow()
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SnifferCacheIO").apply { isDaemon = true }
+    }
+    private val savePending = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    @Synchronized
     fun init(context: Context) {
         if (appContext == null) {
             appContext = context.applicationContext
-            loadPersistedCache()
+            ioExecutor.execute { loadPersistedCache() }
         } else {
-            pruneExpired()
+            ioExecutor.execute { pruneExpired() }
         }
     }
 
@@ -44,28 +48,61 @@ object SnifferCacheRepository {
         return File(ctx.filesDir, CACHE_FILE_NAME)
     }
 
-    @Synchronized
+    private fun cleanupOrphanThumbnails(
+        previousItems: List<SniffedMediaItem>,
+        currentItems: List<SniffedMediaItem>,
+    ) {
+        val retainedPaths = currentItems.mapNotNull { it.thumbnailUri }.toSet()
+        val stalePaths = previousItems
+            .mapNotNull { it.thumbnailUri }
+            .filter { path ->
+                path !in retainedPaths &&
+                    !path.startsWith("http://", ignoreCase = true) &&
+                    !path.startsWith("https://", ignoreCase = true) &&
+                    path.contains("sniff_thumb_")
+            }
+        if (stalePaths.isEmpty()) return
+        ioExecutor.execute {
+            stalePaths.forEach { path ->
+                try {
+                    val f = File(path)
+                    if (f.exists()) f.delete()
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun scheduleSavePersistedCache() {
+        if (!savePending.compareAndSet(false, true)) return
+        ioExecutor.execute {
+            savePending.set(false)
+            savePersistedCacheSync()
+        }
+    }
+
     private fun loadPersistedCache(nowMs: Long = System.currentTimeMillis()) {
         val file = getCacheFile() ?: return
         if (!file.exists() || file.length() <= 0L) return
         try {
             val content = file.readText(Charsets.UTF_8)
             val parsed = parseFromJson(content)
-            val pruned = pruneAndCap(parsed, nowMs)
-            _cachedItems.value = pruned
-            if (pruned.size != parsed.size) {
-                savePersistedCache()
+            synchronized(this) {
+                val combined = (_cachedItems.value + parsed)
+                val pruned = pruneAndCap(combined, nowMs)
+                cleanupOrphanThumbnails(parsed, pruned)
+                _cachedItems.value = pruned
             }
+            savePersistedCacheSync()
         } catch (e: Exception) {
             Log.w(TAG, "Gagal membaca cache sniffer: ${e.message}")
         }
     }
 
-    @Synchronized
-    private fun savePersistedCache() {
+    private fun savePersistedCacheSync() {
         val file = getCacheFile() ?: return
+        val snapshot = _cachedItems.value
         try {
-            val jsonStr = serializeToJson(_cachedItems.value)
+            val jsonStr = serializeToJson(snapshot)
             val tmpFile = File(file.parentFile, "$CACHE_FILE_NAME.tmp")
             FileOutputStream(tmpFile).use { fos ->
                 OutputStreamWriter(fos, Charsets.UTF_8).use { writer ->
@@ -88,16 +125,19 @@ object SnifferCacheRepository {
         val pruned = pruneAndCap(current, nowMs)
         if (pruned != current) {
             _cachedItems.value = pruned
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, pruned)
+            scheduleSavePersistedCache()
         }
     }
 
     @Synchronized
     fun upsertItem(item: SniffedMediaItem, nowMs: Long = System.currentTimeMillis()) {
-        val updated = upsertAndPrune(_cachedItems.value, item, nowMs)
-        if (updated != _cachedItems.value) {
+        val current = _cachedItems.value
+        val updated = upsertAndPrune(current, item, nowMs)
+        if (updated != current) {
             _cachedItems.value = updated
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, updated)
+            scheduleSavePersistedCache()
         }
     }
 
@@ -125,7 +165,7 @@ object SnifferCacheRepository {
         }
         if (changed) {
             _cachedItems.value = updated
-            savePersistedCache()
+            scheduleSavePersistedCache()
         }
     }
 
@@ -137,7 +177,8 @@ object SnifferCacheRepository {
         }
         if (filtered.size != current.size) {
             _cachedItems.value = filtered
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, filtered)
+            scheduleSavePersistedCache()
         }
     }
 
@@ -147,7 +188,8 @@ object SnifferCacheRepository {
         val remaining = current.filter { it.timestamp >= cutoffTimestampMs }
         if (remaining.size != current.size) {
             _cachedItems.value = remaining
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, remaining)
+            scheduleSavePersistedCache()
         }
     }
 
@@ -157,15 +199,18 @@ object SnifferCacheRepository {
         val remaining = current.filter { it.url in urlsToKeep }
         if (remaining.size != current.size) {
             _cachedItems.value = remaining
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, remaining)
+            scheduleSavePersistedCache()
         }
     }
 
     @Synchronized
     fun clearAll() {
-        if (_cachedItems.value.isNotEmpty()) {
+        val current = _cachedItems.value
+        if (current.isNotEmpty()) {
             _cachedItems.value = emptyList()
-            savePersistedCache()
+            cleanupOrphanThumbnails(current, emptyList())
+            scheduleSavePersistedCache()
         }
     }
 

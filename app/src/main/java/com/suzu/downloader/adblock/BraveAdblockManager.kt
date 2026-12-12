@@ -36,11 +36,19 @@ class BraveAdblockManager private constructor(context: Context) {
     private var enginePtr: Long = 0L
     @Volatile
     private var readySignal = CompletableDeferred<Boolean>()
-    private val lock = Any()
+    private val rwLock = java.util.concurrent.locks.ReentrantReadWriteLock()
     private val initLock = Any()
     private val updateMutex = Mutex()
-    private val cosmeticCache = java.util.concurrent.ConcurrentHashMap<String, CosmeticResources>()
-    private val blockDecisionCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val cosmeticCache: MutableMap<String, CosmeticResources> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, CosmeticResources>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CosmeticResources>?): Boolean = size > 256
+        }
+    )
+    private val blockDecisionCache: MutableMap<String, Boolean> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 1024
+        }
+    )
 
     init {
         scope.launch {
@@ -241,11 +249,12 @@ class BraveAdblockManager private constructor(context: Context) {
             } else ""
 
             val scriptletBlock = if (scriptlet.isNotBlank()) {
+                val quotedScriptlet = JSONObject.quote(scriptlet)
                 """
                 if (!window.__suzu_scriptlet_injected) {
                     window.__suzu_scriptlet_injected = true;
                     try {
-                        $scriptlet
+                        (new Function($quotedScriptlet))();
                     } catch(e) {}
                 }
                 """.trimIndent()
@@ -279,6 +288,9 @@ class BraveAdblockManager private constructor(context: Context) {
 
             synchronized(initLock) {
                 if (!forceRebuild && enginePtr != 0L) return
+                if (forceRebuild && readySignal.isCompleted) {
+                    readySignal = CompletableDeferred()
+                }
 
                 // Bersihkan cache lama (v1) bila ada
                 val oldCache = File(appContext.filesDir, "adblock_rules.dat")
@@ -334,11 +346,15 @@ class BraveAdblockManager private constructor(context: Context) {
                     } catch (_: Throwable) {}
                 }
 
-                if (newPtr != 0L || forceRebuild) {
-                    val previousPtr = synchronized(lock) {
+                if (newPtr != 0L) {
+                    val writeLock = rwLock.writeLock()
+                    writeLock.lock()
+                    val previousPtr = try {
                         val old = enginePtr
                         enginePtr = newPtr
                         old
+                    } finally {
+                        writeLock.unlock()
                     }
                     cosmeticCache.clear()
                     blockDecisionCache.clear()
@@ -434,9 +450,6 @@ class BraveAdblockManager private constructor(context: Context) {
         }?.forEach { it.delete() }
 
         // Inisialisasi ulang Rust Engine secara thread-safe tanpa memblokir thread UI/WebView
-        if (readySignal.isCompleted) {
-            readySignal = CompletableDeferred()
-        }
         initEngine(appContext, forceRebuild = true)
 
             UserPreferencesRepository.saveLastAdblockUpdateTimestampSync(appContext, System.currentTimeMillis())
@@ -467,10 +480,12 @@ class BraveAdblockManager private constructor(context: Context) {
         if (cacheKey != null) {
             blockDecisionCache[cacheKey]?.let { return it }
         }
-        val blocked = synchronized(lock) {
+        val readLock = rwLock.readLock()
+        readLock.lock()
+        val blocked = try {
             val ptr = enginePtr
-            if (ptr == 0L) return@synchronized false
-            try {
+            if (ptr == 0L) false
+            else try {
                 BraveAdblockBridge.shouldBlock(
                     enginePtr = ptr,
                     url = url,
@@ -481,11 +496,10 @@ class BraveAdblockManager private constructor(context: Context) {
             } catch (_: Throwable) {
                 false
             }
+        } finally {
+            readLock.unlock()
         }
         if (cacheKey != null) {
-            if (blockDecisionCache.size >= 1024) {
-                blockDecisionCache.clear()
-            }
             blockDecisionCache[cacheKey] = blocked
         }
         return blocked
@@ -505,20 +519,36 @@ class BraveAdblockManager private constructor(context: Context) {
      * Mengambil sumber daya kosmetik (CSS selectors yang harus disembunyikan dan scriptlet defuser)
      * untuk halaman target.
      */
+    private fun buildCosmeticCacheKey(url: String): String {
+        return try {
+            val uri = java.net.URI(url.trim())
+            val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
+            if (host.isBlank()) return ""
+            val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+            "$host$path"
+        } catch (_: Exception) {
+            extractHostLower(url)
+        }
+    }
+
     fun getCosmeticResources(url: String): CosmeticResources? {
         if (url.isBlank() || isChallengeUrl(url) || enginePtr == 0L) return null
-        val cacheHost = extractHostLower(url)
-        if (cacheHost.isNotBlank()) {
-            cosmeticCache[cacheHost]?.let { return it }
+        val cacheKey = buildCosmeticCacheKey(url)
+        if (cacheKey.isNotBlank()) {
+            cosmeticCache[cacheKey]?.let { return it }
         }
-        val jsonStr = synchronized(lock) {
+        val readLock = rwLock.readLock()
+        readLock.lock()
+        val jsonStr = try {
             val ptr = enginePtr
-            if (ptr == 0L) return@synchronized null
-            try {
+            if (ptr == 0L) null
+            else try {
                 BraveAdblockBridge.getCosmeticResources(ptr, url)
             } catch (_: Throwable) {
                 null
             }
+        } finally {
+            readLock.unlock()
         } ?: return null
 
         return try {
@@ -535,11 +565,8 @@ class BraveAdblockManager private constructor(context: Context) {
                 injectedScript = json.optString("injected_script", ""),
                 genericHide = json.optBoolean("generichide", false),
             )
-            if (cacheHost.isNotBlank()) {
-                if (cosmeticCache.size >= 128) {
-                    cosmeticCache.clear()
-                }
-                cosmeticCache[cacheHost] = parsed
+            if (cacheKey.isNotBlank()) {
+                cosmeticCache[cacheKey] = parsed
             }
             parsed
         } catch (_: Exception) {

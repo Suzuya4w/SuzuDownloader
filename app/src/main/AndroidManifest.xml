@@ -128,7 +128,7 @@
             android:name=".ui.browser.BrowserActivity"
             android:exported="false"
             android:theme="@style/Theme.SuzuDownloader"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- Quick Settings Tile Clipboard Translucent Handler -->

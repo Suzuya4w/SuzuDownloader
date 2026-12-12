@@ -1083,41 +1083,48 @@ fun SnifferBottomSheet(
                     }
                 }
 
-                if (totalCount > 1) {
+                val availableTypeChips = remember(allCombined) {
                     val hasVideo = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.VIDEO) }
                     val hasAudio = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.AUDIO) }
                     val hasStream = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.STREAM) }
                     val hasArchive = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.ARCHIVE) }
-                    val availableTypeChips = buildList {
+                    buildList {
                         add(SnifferMediaTypeFilter.ALL to R.string.sniffer_type_all)
                         if (hasVideo) add(SnifferMediaTypeFilter.VIDEO to R.string.sniffer_type_video)
                         if (hasAudio) add(SnifferMediaTypeFilter.AUDIO to R.string.sniffer_type_audio)
                         if (hasStream) add(SnifferMediaTypeFilter.STREAM to R.string.sniffer_type_stream)
                         if (hasArchive) add(SnifferMediaTypeFilter.ARCHIVE to R.string.sniffer_type_archive)
                     }
-                    if (availableTypeChips.size > 2) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            availableTypeChips.forEach { (typeFilter, labelRes) ->
-                                FilterChip(
-                                    selected = selectedTypeFilter == typeFilter,
-                                    onClick = { selectedTypeFilter = typeFilter },
-                                    label = {
-                                        Text(
-                                            text = stringResource(labelRes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    } else if (selectedTypeFilter != SnifferMediaTypeFilter.ALL) {
+                }
+
+                LaunchedEffect(totalCount, availableTypeChips) {
+                    if ((totalCount <= 1 || availableTypeChips.size <= 2) &&
+                        selectedTypeFilter != SnifferMediaTypeFilter.ALL
+                    ) {
                         selectedTypeFilter = SnifferMediaTypeFilter.ALL
+                    }
+                }
+
+                if (totalCount > 1 && availableTypeChips.size > 2) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        availableTypeChips.forEach { (typeFilter, labelRes) ->
+                            FilterChip(
+                                selected = selectedTypeFilter == typeFilter,
+                                onClick = { selectedTypeFilter = typeFilter },
+                                label = {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -1315,6 +1322,7 @@ fun SnifferBottomSheet(
                                             draggedItemKey = draggedItemKey,
                                             draggingOffsetY = draggingOffsetY,
                                             isDeleting = item.id in deletingIds,
+                                            
                                             onDragStart = {},
                                             onDragDelta = {},
                                             onDragOffsetAdjust = {},
@@ -1336,6 +1344,7 @@ fun SnifferBottomSheet(
                                             },
                                             onGroupDragEnd = { finishGroupDrag(commitDrop = true) },
                                             onGroupDragCancel = { finishGroupDrag(commitDrop = false) },
+                                            onDismiss = onDismiss,
                                             onDeleteSwipe = {
                                                 val origIdx = if (isFromSaved) {
                                                     filteredSavedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
@@ -1426,6 +1435,7 @@ fun SnifferBottomSheet(
                                             false
                                         }
                                     },
+                                    onDismiss = onDismiss,
                                     onDeleteSwipe = {
                                         performDeleteItem(index, item, isFromSaved = false, withExitAnim = false)
                                     },
@@ -1506,6 +1516,7 @@ fun SnifferBottomSheet(
                                     onDragOffsetAdjust = {},
                                     onDragEnd = {},
                                     onMoveByKeys = { _, _ -> false },
+                                    onDismiss = onDismiss,
                                     onDeleteSwipe = {
                                         performDeleteItem(index, item, isFromSaved = true, withExitAnim = false)
                                     },
@@ -1671,6 +1682,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     onGroupDragMove: ((pointerInRoot: Offset) -> Unit)? = null,
     onGroupDragEnd: (() -> Unit)? = null,
     onGroupDragCancel: (() -> Unit)? = null,
+    onDismiss: () -> Unit = {},
     onDeleteSwipe: () -> Unit,
     onDeleteButton: () -> Unit,
     onDownload: (saveToVault: Boolean) -> Unit,
@@ -1973,6 +1985,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     onScheduleClick = onScheduleClick,
                     onRefreshMetadataClick = onRefreshMetadataClick,
                     onSelectVariant = onSelectVariant,
+                    onDismissSheet = onDismiss,
                 )
             }
         }
@@ -1999,6 +2012,7 @@ private fun SniffedItemCard(
     onScheduleClick: ((saveToVault: Boolean) -> Unit)? = null,
     onRefreshMetadataClick: (() -> Unit)? = null,
     onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
+    onDismissSheet: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val cardScope = rememberCoroutineScope()
@@ -2006,6 +2020,13 @@ private fun SniffedItemCard(
     var isSubmitting by remember { mutableStateOf(false) }
     var archiveActionLoading by remember { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSubmitting) {
+        if (isSubmitting) {
+            kotlinx.coroutines.delay(1500L)
+            isSubmitting = false
+        }
+    }
 
     Card(
         modifier = Modifier
@@ -2393,17 +2414,23 @@ private fun SniffedItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!isSelectionMode && item.pageUrl.isNotBlank()) {
+                    val hasValidSourcePage = item.pageUrl.startsWith("http://", ignoreCase = true) ||
+                        item.pageUrl.startsWith("https://", ignoreCase = true)
+                    if (!isSelectionMode && hasValidSourcePage) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable {
-                                    val intent = BrowserActivity.createIntent(context, item.pageUrl).apply {
-                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    onDismissSheet()
+                                    runCatching {
+                                        val intent = BrowserActivity.createIntent(context, item.pageUrl)
+                                        if (context !is android.app.Activity) {
+                                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
                                     }
-                                    context.startActivity(intent)
                                 }
                                 .padding(vertical = 2.dp, horizontal = 4.dp),
                         ) {

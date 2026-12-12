@@ -177,6 +177,8 @@ class BrowserActivity : ComponentActivity() {
             }
         }
 
+        internal val activeBrowserScreens = java.util.concurrent.atomic.AtomicInteger(0)
+
         private fun normalizeInitialUrl(raw: String?): String? {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isBlank()) return null
@@ -247,7 +249,8 @@ fun BrowserScreen(
     val tabs = remember { mutableStateListOf(BrowserTab(initialUrl = initialUrl)) }
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
     var rendererRecoveryVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val activeTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() ?: BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL)
+    val resolvedTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
+    val activeTab = resolvedTab ?: remember { BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL) }
     val activeTabRef = remember { java.util.concurrent.atomic.AtomicReference(activeTab) }
     androidx.compose.runtime.SideEffect {
         activeTabRef.set(activeTab)
@@ -291,6 +294,7 @@ fun BrowserScreen(
     // Daftarkan ServiceWorkerClientCompat sekali saja di level BrowserScreen (singleton per proses)
     // agar tidak tertimpa saat tab baru dibuat dan tidak menahan referensi tab yang sudah ditutup.
     androidx.compose.runtime.DisposableEffect(adblockManager) {
+        BrowserActivity.activeBrowserScreens.incrementAndGet()
         val swSupported = WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
         if (swSupported) {
@@ -341,7 +345,8 @@ fun BrowserScreen(
             } catch (_: Throwable) {}
         }
         onDispose {
-            if (swSupported) {
+            val remainingOwners = BrowserActivity.activeBrowserScreens.decrementAndGet()
+            if (swSupported && remainingOwners <= 0) {
                 try {
                     ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(null)
                 } catch (_: Throwable) {}
@@ -414,11 +419,15 @@ fun BrowserScreen(
             WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
     }
     var isProxyReady by remember { mutableStateOf(!needsTunnel) }
-    val localDohProxyServer = remember(needsTunnel, netConfig) {
+
+    androidx.compose.runtime.DisposableEffect(needsTunnel, netConfig) {
+        var startedServer: LocalDohProxyServer? = null
         if (needsTunnel) {
+            isProxyReady = false
             try {
                 val server = LocalDohProxyServer(netConfig)
                 val port = server.start()
+                startedServer = server
                 val proxyConfig = ProxyConfig.Builder()
                     .addProxyRule("http://127.0.0.1:$port")
                     .addBypassRule("localhost")
@@ -430,12 +439,13 @@ fun BrowserScreen(
                     { runnable -> mainHandler.post(runnable) },
                     { isProxyReady = true },
                 )
-                server
             } catch (_: Throwable) {
+                startedServer?.stop()
+                startedServer = null
                 isProxyReady = true
-                null
             }
         } else {
+            isProxyReady = true
             if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 try {
                     ProxyController.getInstance().clearProxyOverride(
@@ -444,7 +454,31 @@ fun BrowserScreen(
                     )
                 } catch (_: Throwable) {}
             }
-            null
+        }
+
+        onDispose {
+            val serverToStop = startedServer
+            if (serverToStop != null) {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                    val stoppedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val stopRunnable = Runnable {
+                        if (stoppedOnce.compareAndSet(false, true)) {
+                            serverToStop.stop()
+                        }
+                    }
+                    mainHandler.postDelayed(stopRunnable, 300L)
+                    try {
+                        ProxyController.getInstance().clearProxyOverride(
+                            { runnable -> mainHandler.post(runnable) },
+                            stopRunnable,
+                        )
+                    } catch (_: Throwable) {
+                        stopRunnable.run()
+                    }
+                } else {
+                    serverToStop.stop()
+                }
+            }
         }
     }
 
@@ -545,24 +579,34 @@ fun BrowserScreen(
         } catch (_: Throwable) { null }
     }
 
+    fun updateTabThumbnail(tab: BrowserTab, wv: WebView?) {
+        if (wv == null) return
+        val currentUrl = wv.url.orEmpty()
+        if (currentUrl.isBlank() || currentUrl == "about:blank") return
+        if (tab.previewBitmap != null && tab.lastThumbnailUrl == currentUrl) return
+        val thumb = captureThumbnail(wv) ?: return
+        tab.previewBitmap = thumb
+        tab.lastThumbnailUrl = currentUrl
+    }
+
     fun evictOldestIfNeeded(excludeTabId: String) {
+        val currentDisplayedId = activeTabId
         while (liveTabLruList.size > 2) {
-            val oldestId = liveTabLruList.firstOrNull { it != excludeTabId } ?: break
+            val oldestId = liveTabLruList.firstOrNull {
+                it != excludeTabId && it != currentDisplayedId
+            } ?: break
             liveTabLruList.remove(oldestId)
             tabSniffers.remove(oldestId)
             val oldWv = liveWebViews.remove(oldestId) ?: continue
             val oldTab = tabs.find { it.id == oldestId }
             if (oldTab != null) {
-                val thumb = captureThumbnail(oldWv)
-                if (thumb != null) {
-                    oldTab.previewBitmap?.recycle()
-                    oldTab.previewBitmap = thumb
-                }
+                updateTabThumbnail(oldTab, oldWv)
                 val b = Bundle()
                 oldWv.saveState(b)
                 oldTab.savedState = b
             }
             (oldWv.parent as? ViewGroup)?.removeView(oldWv)
+            oldWv.onPause()
             oldWv.stopLoading()
             oldWv.loadUrl("about:blank")
             oldWv.clearHistory()
@@ -585,14 +629,7 @@ fun BrowserScreen(
             isAutoOpenedPopup = isAutoOpenedPopup,
         )
         if (switchToTab) {
-            val curWv = liveWebViews[activeTab.id]
-            if (curWv != null) {
-                val thumb = captureThumbnail(curWv)
-                if (thumb != null) {
-                    activeTab.previewBitmap?.recycle()
-                    activeTab.previewBitmap = thumb
-                }
-            }
+            updateTabThumbnail(activeTab, liveWebViews[activeTab.id])
             tabs.add(newTab)
             activeTabId = newTab.id
             inputUrlText = url
@@ -693,14 +730,7 @@ fun BrowserScreen(
 
     fun selectTab(tab: BrowserTab) {
         if (tab.id != activeTabId) {
-            val curWv = liveWebViews[activeTab.id]
-            if (curWv != null) {
-                val thumb = captureThumbnail(curWv)
-                if (thumb != null) {
-                    activeTab.previewBitmap?.recycle()
-                    activeTab.previewBitmap = thumb
-                }
-            }
+            updateTabThumbnail(activeTab, liveWebViews[activeTab.id])
             activeTabId = tab.id
             inputUrlText = tab.url
         }
@@ -729,7 +759,6 @@ fun BrowserScreen(
             wv.removeAllViews()
             wv.destroy()
         }
-        tabToClose.previewBitmap?.recycle()
         tabToClose.previewBitmap = null
 
         val closedIdx = tabs.indexOfFirst { it.id == tabToClose.id }
@@ -1076,14 +1105,9 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
 
                     val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
                     val currentActive = activeTabRef.get() ?: activeTab
-                    val curWv = liveWebViews[currentActive.id]
-                    if (curWv != null) {
-                        val thumb = captureThumbnail(curWv)
-                        if (thumb != null) {
-                            currentActive.previewBitmap?.recycle()
-                            currentActive.previewBitmap = thumb
-                        }
-                    }
+                    updateTabThumbnail(currentActive, liveWebViews[currentActive.id])
+                    liveTabLruList.remove(currentActive.id)
+                    liveTabLruList.add(currentActive.id)
 
                     val newTab = BrowserTab(
                         initialUrl = "about:blank",
@@ -1333,20 +1357,25 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                         val directDetected = tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
                         if (directDetected == null && !isChallengePath && !tabSniffer.isAlreadyTrackedOrProbed(reqUrl)) {
                             val hasRangeHeader = headers.keys.any { it.equals("Range", ignoreCase = true) }
+                            val isMainFrameReq = request.isForMainFrame
                             if (WebMediaSniffer.shouldProbeForMediaContentType(
                                     url = reqUrl,
                                     method = method,
-                                    isForMainFrame = request.isForMainFrame,
+                                    isForMainFrame = isMainFrameReq,
                                     secFetchDest = secFetchDest,
                                     acceptHeader = acceptHeader,
                                     hasRangeHeader = hasRangeHeader,
                                 )
                             ) {
                                 if (hasRangeHeader || probeSemaphore.availablePermits > 0) {
+                                    val snapshotHeaders = HashMap(headers)
                                     coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                         probeSemaphore.withPermit {
                                             tabSniffer.probeCandidateInBackground(
-                                                request = request,
+                                                url = reqUrl,
+                                                method = method,
+                                                isForMainFrame = isMainFrameReq,
+                                                rawHeaders = snapshotHeaders,
                                                 pageUrl = userPageUrl,
                                                 pageTitle = title,
                                                 customUserAgent = ua,
@@ -1384,7 +1413,8 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     val recoveryUrl = tab.activeUrlRef.get()
                         ?.takeIf { it.isNotBlank() }
                         ?: tab.url.ifBlank { BrowserActivity.DEFAULT_HOME_URL }
-                    mainHandler.post {
+
+                    fun cleanupCrashedWebView() {
                         if (liveWebViews[tab.id] === view) {
                             liveWebViews.remove(tab.id)
                             liveTabLruList.remove(tab.id)
@@ -1402,6 +1432,12 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                             context.getString(R.string.browser_renderer_reloaded),
                             Toast.LENGTH_SHORT
                         ).show()
+                    }
+
+                    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                        cleanupCrashedWebView()
+                    } else {
+                        mainHandler.post { cleanupCrashedWebView() }
                     }
                     return true
                 }
@@ -1506,16 +1542,12 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
 
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
+            linkHrefHandler.removeCallbacksAndMessages(null)
             customFullscreenView?.second?.onCustomViewHidden()
             customFullscreenView = null
             pendingSslPrompt?.second?.cancel()
             pendingSslPrompt = null
-            if (localDohProxyServer != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                try {
-                    ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
-                } catch (_: Throwable) {}
-            }
-            localDohProxyServer?.stop()
             liveWebViews.values.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.stopLoading()
@@ -1528,7 +1560,6 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
             liveTabLruList.clear()
             tabSniffers.clear()
             tabs.forEach { tab ->
-                tab.previewBitmap?.recycle()
                 tab.previewBitmap = null
             }
         }
@@ -1582,6 +1613,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                                         trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
                                         else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
                                     }
+                                    activeTab.isAutoOpenedPopup = false
                                     activeTab.url = targetUrl
                                     liveWebViews[activeTab.id]?.loadUrl(targetUrl)
                                 }
@@ -1731,14 +1763,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     // Tab Switcher Button (Square Box dengan jumlah tab aktif)
                     Surface(
                         onClick = {
-                            val curWv = liveWebViews[activeTab.id]
-                            if (curWv != null) {
-                                val thumb = captureThumbnail(curWv)
-                                if (thumb != null) {
-                                    activeTab.previewBitmap?.recycle()
-                                    activeTab.previewBitmap = thumb
-                                }
-                            }
+                            updateTabThumbnail(activeTab, liveWebViews[activeTab.id])
                             showTabSwitcherSheet = true
                         },
                         shape = RoundedCornerShape(8.dp),
@@ -1863,7 +1888,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 .padding(innerPadding)
                 .imePadding(),
         ) {
-            if (isProxyReady) {
+            if (isProxyReady && resolvedTab != null) {
                 AndroidView(
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
@@ -1875,8 +1900,8 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     },
                     update = { container ->
                         // Baca versi recovery agar AndroidView membuat ulang WebView bila renderer crash
-                        if (rendererRecoveryVersion >= 0) {
-                            val activeWv = getOrCreateLiveWebView(activeTab)
+                        if (rendererRecoveryVersion >= 0 && tabs.any { it.id == resolvedTab.id }) {
+                            val activeWv = getOrCreateLiveWebView(resolvedTab)
                             val prevChild = if (container.childCount > 0) container.getChildAt(0) as? WebView else null
                             if (prevChild != activeWv) {
                                 prevChild?.onPause()
@@ -1963,6 +1988,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
             onOpenBookmark = { bookmark ->
                 showBookmarksSheet = false
                 inputUrlText = bookmark.url
+                activeTab.isAutoOpenedPopup = false
                 activeTab.url = bookmark.url
                 liveWebViews[activeTab.id]?.loadUrl(bookmark.url)
             },

@@ -23,12 +23,15 @@ class BrowserTab(
     initialTitle: String = "",
     val openerTabId: String? = null,
     val openerUrl: String? = null,
-    val isAutoOpenedPopup: Boolean = false,
+    isAutoOpenedPopup: Boolean = false,
     val openedAtMs: Long = System.currentTimeMillis(),
 ) {
+    @Volatile
+    var isAutoOpenedPopup: Boolean = isAutoOpenedPopup
     var url by mutableStateOf(initialUrl)
     var title by mutableStateOf(initialTitle.ifBlank { "Tab Baru" })
     var previewBitmap by mutableStateOf<Bitmap?>(null)
+    var lastThumbnailUrl by mutableStateOf("")
     var savedState by mutableStateOf<Bundle?>(null)
 
     val detectedMediaList: SnapshotStateList<SniffedMediaItem> = mutableStateListOf()

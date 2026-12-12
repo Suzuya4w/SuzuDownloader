@@ -220,7 +220,8 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
             // Langsung gunakan GET Range: bytes=0-0 (1x RTT, menghindari penolakan HEAD di CDN video)
             val rangeReq = Request.Builder().url(item.url).get().header("Range", "bytes=0-0")
             cleanHeaders.forEach { (k, v) -> rangeReq.header(k, v) }
-            probeClient.newCall(rangeReq.build()).execute().use { resp ->
+            val call = probeClient.newCall(rangeReq.build())
+            call.execute().use { resp ->
                 lastStatusCode = resp.code
                 discoveredMime = resp.header("Content-Type") ?: discoveredMime
                 discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
@@ -232,6 +233,9 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
                     }
                 }
                 val len = resp.header("Content-Length")?.toLongOrNull()
+                if (resp.code == 200 && (len == null || len > 4096L)) {
+                    call.cancel()
+                }
                 if (len != null && (resp.code == 200 || len > 1)) {
                     return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
                 }
@@ -305,7 +309,11 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
                 if (!resp.isSuccessful) {
                     return HlsProbeResult(httpStatusCode = resp.code)
                 }
-                val body = resp.body?.string() ?: return HlsProbeResult(httpStatusCode = resp.code)
+                // Batasi pembacaan maksimum 512 KB untuk mencegah OOM jika URL mengalihkan ke file video besar
+                val body = resp.peekBody(512L * 1024L).string()
+                if (!body.trimStart('\uFEFF').startsWith("#EXTM3U", ignoreCase = true)) {
+                    return HlsProbeResult(httpStatusCode = resp.code)
+                }
                 val (bestQuality, variants) = parseHlsMasterVariants(item.url, body)
                 HlsProbeResult(bestQuality = bestQuality, variants = variants, httpStatusCode = resp.code)
             }
@@ -325,6 +333,7 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
         item: SniffedMediaItem,
     ): RetrieverResult? = withTimeoutOrNull(5000L) {
         val retriever = MediaMetadataRetriever()
+        var bitmap: Bitmap? = null
         try {
             retriever.setDataSource(item.url, item.headers)
 
@@ -333,7 +342,7 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
             val quality = if (height != null && height > 0) formatHeightToQuality(height) else null
 
             var thumbPath: String? = null
-            val bitmap = try {
+            bitmap = try {
                 retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime()
@@ -344,11 +353,10 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
                 val stagingDir = File(context.externalCacheDir ?: context.cacheDir, "staging").apply {
                     if (!exists()) mkdirs()
                 }
-                val thumbFile = File(stagingDir, "sniff_thumb_${item.id.take(8)}.jpg")
+                val thumbFile = File(stagingDir, "sniff_thumb_${item.id}.jpg")
                 FileOutputStream(thumbFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    bitmap!!.compress(Bitmap.CompressFormat.JPEG, 80, out)
                 }
-                bitmap.recycle()
                 thumbPath = thumbFile.absolutePath
             }
 
@@ -357,6 +365,9 @@ private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
         } catch (_: Exception) {
             null
         } finally {
+            try {
+                bitmap?.recycle()
+            } catch (_: Throwable) {}
             try {
                 retriever.release()
             } catch (_: Exception) {}

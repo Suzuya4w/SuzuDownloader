@@ -87,19 +87,19 @@ internal object BrowserMediaUtils {
             }
         }
 
-        val file1 = u1.substringAfterLast('/')
-        val file2 = u2.substringAfterLast('/')
-        if (file1.isNotBlank() && file1.contains('.') && file1.equals(file2, ignoreCase = true)) {
-            try {
-                val host1 = URI(u1).host?.removePrefix("www.")
-                val host2 = URI(u2).host?.removePrefix("www.")
-                if (host1 != null && host2 != null) {
-                    val domain1 = host1.split('.').takeLast(2).joinToString(".")
-                    val domain2 = host2.split('.').takeLast(2).joinToString(".")
-                    if (domain1.equals(domain2, ignoreCase = true)) return true
-                }
-            } catch (_: Exception) {
+        // Hanya anggap identik lintas-subdomain CDN (misal cdn1.site.com vs cdn2.site.com) jika path lengkapnya sama persis
+        try {
+            val uri1 = URI(u1)
+            val uri2 = URI(u2)
+            val path1 = uri1.rawPath.orEmpty()
+            val path2 = uri2.rawPath.orEmpty()
+            val host1 = uri1.host?.lowercase()?.removePrefix("www.")
+            val host2 = uri2.host?.lowercase()?.removePrefix("www.")
+            if (path1.length > 1 && path1.equals(path2, ignoreCase = true) && host1 != null && host2 != null) {
+                val stripEdgeNode = { h: String -> h.replaceFirst(Regex("""^(?:cdn|node|edge|srv|server|s|v)\d*\."""), "") }
+                if (stripEdgeNode(host1) == stripEdgeNode(host2)) return true
             }
+        } catch (_: Exception) {
         }
         return false
     }

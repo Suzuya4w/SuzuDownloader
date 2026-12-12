@@ -310,6 +310,15 @@ class WebMediaSniffer(
         }
     }
 
+    private fun appendDetectedItem(item: SniffedMediaItem) {
+        while (detectedItems.size >= 100) {
+            val oldest = detectedItems.firstOrNull() ?: break
+            removeItem(oldest)
+        }
+        detectedItems.add(item)
+        onMediaDetected(item)
+    }
+
     fun clear() {
         detectedItems.clear()
         seenUrlKeys.clear()
@@ -319,11 +328,11 @@ class WebMediaSniffer(
 fun removeItem(item: SniffedMediaItem) {
         detectedItems.removeAll { it.id == item.id || it.url == item.url }
         val dedupKey = buildMediaDedupKey(item.url)
-        val baseNoQuery = item.url.substringBefore('?').substringBefore('#')
+        val exactKey = item.url.trim().substringBefore('#')
         seenUrlKeys.remove(dedupKey)
-        seenUrlKeys.remove(baseNoQuery)
+        seenUrlKeys.remove(exactKey)
         seenUrlKeys.remove(item.url)
-        probedUrlKeys.remove(baseNoQuery)
+        probedUrlKeys.remove(exactKey)
         probedUrlKeys.remove(dedupKey)
     }
 
@@ -332,11 +341,11 @@ fun removeItem(item: SniffedMediaItem) {
     fun isAlreadyTrackedOrProbed(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return true
-        val probeKey = trimmed.substringBefore('?').substringBefore('#')
+        val exactKey = trimmed.substringBefore('#')
         val dedupKey = buildMediaDedupKey(trimmed)
-        return probedUrlKeys.contains(probeKey) ||
+        return probedUrlKeys.contains(exactKey) ||
             probedUrlKeys.contains(dedupKey) ||
-            seenUrlKeys.contains(probeKey) ||
+            seenUrlKeys.contains(exactKey) ||
             seenUrlKeys.contains(dedupKey)
     }
 
@@ -362,7 +371,7 @@ fun removeItem(item: SniffedMediaItem) {
         if (!seenUrlKeys.add(dedupKey)) {
             return null
         }
-        seenUrlKeys.add(url.substringBefore('?').substringBefore('#'))
+        seenUrlKeys.add(url.substringBefore('#'))
 
         val lower = url.lowercase()
         val isHls = lower.contains(".m3u8")
@@ -398,15 +407,14 @@ fun removeItem(item: SniffedMediaItem) {
             thumbnailUri = initialThumbnailUri,
         )
 
-        detectedItems.add(item)
-        onMediaDetected(item)
+appendDetectedItem(item)
         return item
     }
 
     fun interceptResponse(
         finalUrl: String,
         contentType: String,
-        request: WebResourceRequest,
+        rawHeaders: Map<String, String>?,
         pageUrl: String,
         pageTitle: String?,
         customUserAgent: String? = null,
@@ -431,11 +439,11 @@ fun removeItem(item: SniffedMediaItem) {
         }
 
         val dedupKey = buildMediaDedupKey(trimmed)
-        val baseNoQuery = trimmed.substringBefore('?').substringBefore('#')
+        val exactKey = trimmed.substringBefore('#')
         if (!seenUrlKeys.add(dedupKey)) {
             return null
         }
-        seenUrlKeys.add(baseNoQuery)
+        seenUrlKeys.add(exactKey)
         seenUrlKeys.add(trimmed)
 
         val lowerContent = contentType.lowercase()
@@ -445,9 +453,9 @@ fun removeItem(item: SniffedMediaItem) {
                 (!isHls && !isDash && (lowerUrl.contains(".mp3") || lowerUrl.contains(".m4a") || lowerUrl.contains(".aac") || lowerUrl.contains(".wav") || lowerUrl.contains(".flac") || lowerUrl.contains(".ogg")))
         val isVideo = !isAudioOnly
 
-        val requestReferer = request.requestHeaders?.let { getHeaderIgnoreCase(it, "Referer") }
+        val requestReferer = rawHeaders?.let { getHeaderIgnoreCase(it, "Referer") }
         val headersMap = collectCleanMediaHeaders(
-            rawHeaders = request.requestHeaders,
+            rawHeaders = rawHeaders,
             targetUrl = trimmed,
             pageUrl = pageUrl,
             requestReferer = requestReferer,
@@ -481,28 +489,49 @@ fun removeItem(item: SniffedMediaItem) {
             thumbnailUri = initialThumbnailUri,
         )
 
-        detectedItems.add(item)
-        onMediaDetected(item)
+appendDetectedItem(item)
         return item
     }
 
+    private fun detectBinaryContainerMime(buf: ByteArray, length: Int): String? {
+        if (length >= 8 &&
+            buf[4] == 'f'.code.toByte() &&
+            buf[5] == 't'.code.toByte() &&
+            buf[6] == 'y'.code.toByte() &&
+            buf[7] == 'p'.code.toByte()
+        ) {
+            return "video/mp4"
+        }
+        if (length >= 4 &&
+            buf[0] == 0x1A.toByte() &&
+            buf[1] == 0x45.toByte() &&
+            buf[2] == 0xDF.toByte() &&
+            buf[3] == 0xA3.toByte()
+        ) {
+            return "video/x-matroska"
+        }
+        return null
+    }
+
     fun probeCandidateInBackground(
-        request: WebResourceRequest,
+        url: String,
+        method: String,
+        isForMainFrame: Boolean,
+        rawHeaders: Map<String, String>,
         pageUrl: String,
         pageTitle: String?,
         customUserAgent: String? = null,
         initialThumbnailUri: String? = null,
     ): SniffedMediaItem? {
-        val url = request.url?.toString()?.trim().orEmpty()
-        val headers = request.requestHeaders.orEmpty()
-        val secFetchDest = headers.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }?.value
-        val acceptHeader = headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
-        val hasRangeHeader = headers.keys.any { it.equals("Range", ignoreCase = true) }
+        val trimmedUrl = url.trim()
+        val secFetchDest = rawHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }?.value
+        val acceptHeader = rawHeaders.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
+        val hasRangeHeader = rawHeaders.keys.any { it.equals("Range", ignoreCase = true) }
 
         if (!shouldProbeForMediaContentType(
-                url = url,
-                method = request.method ?: "GET",
-                isForMainFrame = request.isForMainFrame,
+                url = trimmedUrl,
+                method = method,
+                isForMainFrame = isForMainFrame,
                 secFetchDest = secFetchDest,
                 acceptHeader = acceptHeader,
                 hasRangeHeader = hasRangeHeader,
@@ -511,21 +540,21 @@ fun removeItem(item: SniffedMediaItem) {
             return null
         }
 
-        val probeKey = url.substringBefore('?').substringBefore('#')
-        val dedupKey = buildMediaDedupKey(url)
-        if (!probedUrlKeys.add(probeKey)) return null
-        probedUrlKeys.add(dedupKey)
-        if (seenUrlKeys.contains(probeKey) || seenUrlKeys.contains(dedupKey)) return null
+        val exactKey = trimmedUrl.substringBefore('#')
+        val dedupKey = buildMediaDedupKey(trimmedUrl)
+        if (!probedUrlKeys.add(dedupKey)) return null
+        probedUrlKeys.add(exactKey)
+        if (seenUrlKeys.contains(exactKey) || seenUrlKeys.contains(dedupKey)) return null
 
         return try {
             val probeClient = NetworkClientProvider.browserClient.newBuilder()
                 .callTimeout(3, TimeUnit.SECONDS)
                 .build()
 
-            val requestReferer = getHeaderIgnoreCase(headers, "Referer")
+            val requestReferer = getHeaderIgnoreCase(rawHeaders, "Referer")
             val headersMap = collectCleanMediaHeaders(
-                rawHeaders = headers,
-                targetUrl = url,
+                rawHeaders = rawHeaders,
+                targetUrl = trimmedUrl,
                 pageUrl = pageUrl,
                 requestReferer = requestReferer,
                 customUserAgent = customUserAgent,
@@ -534,11 +563,12 @@ fun removeItem(item: SniffedMediaItem) {
 
             var detectedMime: String? = null
             var detectedSize: Long? = null
-            var finalUrl = url
+            var finalUrl = trimmedUrl
             var sniffedPrefix = ""
+            var binaryContainerMime: String? = null
 
             if (hasRangeHeader) {
-                val rangeBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-31")
+                val rangeBuilder = Request.Builder().url(trimmedUrl).get().header("Range", "bytes=0-31")
                 headersMap.forEach { (k, v) -> rangeBuilder.header(k, v) }
                 probeClient.newCall(rangeBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 206) {
@@ -552,13 +582,14 @@ fun removeItem(item: SniffedMediaItem) {
                             val buf = ByteArray(32)
                             val read = stream.read(buf)
                             if (read > 0) {
+                                binaryContainerMime = detectBinaryContainerMime(buf, read)
                                 sniffedPrefix = String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
                             }
                         }
                     }
                 }
             } else {
-                val headBuilder = Request.Builder().url(url).head()
+                val headBuilder = Request.Builder().url(trimmedUrl).head()
                 headersMap.forEach { (k, v) -> headBuilder.header(k, v) }
                 probeClient.newCall(headBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful) {
@@ -569,7 +600,7 @@ fun removeItem(item: SniffedMediaItem) {
                 }
             }
 
-            probedUrlKeys.add(finalUrl.substringBefore('?').substringBefore('#'))
+            probedUrlKeys.add(finalUrl.substringBefore('#'))
             probedUrlKeys.add(buildMediaDedupKey(finalUrl))
 
             val rawMime = detectedMime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
@@ -581,6 +612,8 @@ fun removeItem(item: SniffedMediaItem) {
                     rawMime.startsWith("audio/") ||
                     rawMime.contains("mpegurl") ||
                     rawMime.contains("dash+xml") -> rawMime
+                (rawMime.isBlank() || rawMime == "application/octet-stream" || rawMime == "binary/octet-stream") &&
+                    binaryContainerMime != null -> binaryContainerMime!!
                 else -> ""
             }
             if (resolvedMime.isBlank()) return null
@@ -588,7 +621,7 @@ fun removeItem(item: SniffedMediaItem) {
             return interceptResponse(
                 finalUrl = finalUrl,
                 contentType = resolvedMime,
-                request = request,
+                rawHeaders = rawHeaders,
                 pageUrl = pageUrl,
                 pageTitle = pageTitle,
                 customUserAgent = customUserAgent,
@@ -623,7 +656,7 @@ fun removeItem(item: SniffedMediaItem) {
         }
         val dedupKey = buildMediaDedupKey(trimmed)
         if (!seenUrlKeys.add(dedupKey)) return null
-        seenUrlKeys.add(trimmed.substringBefore('?').substringBefore('#'))
+        seenUrlKeys.add(trimmed.substringBefore('#'))
 
         val headersMap = mutableMapOf<String, String>()
         if (!customUserAgent.isNullOrBlank()) headersMap["User-Agent"] = customUserAgent
@@ -649,8 +682,7 @@ fun removeItem(item: SniffedMediaItem) {
             quality = SnifferMetadataResolver.extractQualityFromText("$title $trimmed"),
             thumbnailUri = initialThumbnailUri,
         )
-        detectedItems.add(item)
-        onMediaDetected(item)
+appendDetectedItem(item)
         return item
     }
 }
