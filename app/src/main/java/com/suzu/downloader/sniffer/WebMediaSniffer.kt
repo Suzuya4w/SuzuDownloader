@@ -36,6 +36,21 @@ class WebMediaSniffer(
             RegexOption.IGNORE_CASE,
         )
 
+        private val VOLATILE_QUERY_PARAM_REGEX = Regex(
+            """(?:^|&)(?:_t|t|ts|timestamp|token|tok|sig|signature|sign|hash|h|exp|expires|expire|hdnts|auth|key|k|rand|r|wmsAuthSign)=[^&]*""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private fun buildMediaDedupKey(url: String): String {
+            val trimmed = url.trim().substringBefore('#')
+            val qIdx = trimmed.indexOf('?')
+            if (qIdx == -1) return trimmed
+            val base = trimmed.substring(0, qIdx)
+            val rawQuery = trimmed.substring(qIdx + 1)
+            val stableQuery = VOLATILE_QUERY_PARAM_REGEX.replace(rawQuery, "").trim('&')
+            return if (stableQuery.isEmpty()) base else "$base?$stableQuery"
+        }
+
         private val AD_DOMAIN_KEYWORDS = listOf(
             "googleads",
             "doubleclick",
@@ -237,7 +252,10 @@ class WebMediaSniffer(
             ) {
                 return false
             }
-            // Fetch/XHR/object tanpa tipe statis (misal manifest HLS/DASH tersembunyi tanpa ekstensi)
+            // Hanya probe XHR/fetch jika URL benar-benar tanpa ekstensi (misal /stream/12345 atau /master)
+            val cleanPath = lower.substringBefore('?').substringBefore('#')
+            val lastSegment = cleanPath.substringAfterLast('/')
+            if (lastSegment.contains('.')) return false
             return dest == "empty" || dest == "object" || dest.isBlank()
         }
 
@@ -298,34 +316,30 @@ class WebMediaSniffer(
         probedUrlKeys.clear()
     }
 
-    fun removeItem(item: SniffedMediaItem) {
+fun removeItem(item: SniffedMediaItem) {
         detectedItems.removeAll { it.id == item.id || it.url == item.url }
-        val dedupKey = item.url.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
+        val dedupKey = buildMediaDedupKey(item.url)
+        val baseNoQuery = item.url.substringBefore('?').substringBefore('#')
         seenUrlKeys.remove(dedupKey)
+        seenUrlKeys.remove(baseNoQuery)
         seenUrlKeys.remove(item.url)
-        probedUrlKeys.remove(item.url.substringBefore('?').substringBefore('#'))
+        probedUrlKeys.remove(baseNoQuery)
+        probedUrlKeys.remove(dedupKey)
     }
 
     fun getDetectedItems(): List<SniffedMediaItem> = detectedItems.toList()
 
-    /**
-     * Pengecekan cepat bebas-network agar pemanggil tidak perlu meluncurkan coroutine probe
-     * untuk URL yang sudah pernah dilihat atau di-probe sebelumnya.
-     */
     fun isAlreadyTrackedOrProbed(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return true
         val probeKey = trimmed.substringBefore('?').substringBefore('#')
-        if (probedUrlKeys.contains(probeKey) || seenUrlKeys.contains(probeKey)) {
-            return true
-        }
-        val dedupKey = trimmed.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
-        return seenUrlKeys.contains(dedupKey)
+        val dedupKey = buildMediaDedupKey(trimmed)
+        return probedUrlKeys.contains(probeKey) ||
+            probedUrlKeys.contains(dedupKey) ||
+            seenUrlKeys.contains(probeKey) ||
+            seenUrlKeys.contains(dedupKey)
     }
 
-    /**
-     * Dipanggil dari WebViewClient.shouldInterceptRequest.
-     */
     fun interceptRequest(
         request: WebResourceRequest?,
         pageUrl: String,
@@ -344,11 +358,11 @@ class WebMediaSniffer(
             ?.value
         if (!isCandidateMediaUrl(url, secFetchDest, acceptHeader)) return null
 
-        // Deduplikasi berdasarkan URL tanpa parameter timestamp acak jika memungkinkan
-        val dedupKey = url.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
+        val dedupKey = buildMediaDedupKey(url)
         if (!seenUrlKeys.add(dedupKey)) {
             return null
         }
+        seenUrlKeys.add(url.substringBefore('?').substringBefore('#'))
 
         val lower = url.lowercase()
         val isHls = lower.contains(".m3u8")
@@ -369,7 +383,6 @@ class WebMediaSniffer(
         )
 
         val title = deriveTitleFromUrl(url, pageTitle)
-
         val quality = SnifferMetadataResolver.extractQualityFromText("$title $url")
 
         val item = SniffedMediaItem(
@@ -390,10 +403,6 @@ class WebMediaSniffer(
         return item
     }
 
-    /**
-     * Dipanggil dari OkHttp executeWithOkHttp ketika respons jaringan terbukti merupakan berkas/stream media
-     * berdasarkan header Content-Type, meskipun URL-nya tidak memiliki ekstensi eksplisit (misal PlayMogo / HLS embed).
-     */
     fun interceptResponse(
         finalUrl: String,
         contentType: String,
@@ -414,24 +423,21 @@ class WebMediaSniffer(
         }
 
         val lowerUrl = trimmed.lowercase()
-        // Abaikan domain iklan & analitik
         if (AD_DOMAIN_KEYWORDS.any { lowerUrl.contains(it) }) {
             return null
         }
-
-        // Abaikan segment spam HLS/DASH dan file inisialisasi
         if (SPAM_SEGMENT_REGEX.containsMatchIn(lowerUrl) || INIT_SEGMENT_REGEX.containsMatchIn(lowerUrl)) {
             return null
         }
 
-        // a. Deduplikasi seenUrlKeys berbasis URL tanpa query string (mencegah spam 206 Partial Content)
-        val dedupKey = trimmed.substringBefore('?').substringBefore('#')
+        val dedupKey = buildMediaDedupKey(trimmed)
+        val baseNoQuery = trimmed.substringBefore('?').substringBefore('#')
         if (!seenUrlKeys.add(dedupKey)) {
             return null
         }
+        seenUrlKeys.add(baseNoQuery)
         seenUrlKeys.add(trimmed)
 
-        // b. Tentukan isHls, isDash, isVideo, dan displayExt berdasarkan contentType jika URL tidak memiliki ekstensi eksplisit
         val lowerContent = contentType.lowercase()
         val isHls = lowerContent.contains("mpegurl") || lowerUrl.contains(".m3u8")
         val isDash = lowerContent.contains("dash+xml") || lowerUrl.contains(".mpd")
@@ -439,7 +445,6 @@ class WebMediaSniffer(
                 (!isHls && !isDash && (lowerUrl.contains(".mp3") || lowerUrl.contains(".m4a") || lowerUrl.contains(".aac") || lowerUrl.contains(".wav") || lowerUrl.contains(".flac") || lowerUrl.contains(".ogg")))
         val isVideo = !isAudioOnly
 
-        // c. Kumpulkan HTTP Request Headers bersih (tanpa Range/If-None-Match/Accept-Encoding, Referer asli iframe terjaga)
         val requestReferer = request.requestHeaders?.let { getHeaderIgnoreCase(it, "Referer") }
         val headersMap = collectCleanMediaHeaders(
             rawHeaders = request.requestHeaders,
@@ -481,10 +486,6 @@ class WebMediaSniffer(
         return item
     }
 
-    /**
-     * Mem-probe Content-Type URL secara pasif di background (HEAD / Range bytes=0-0)
-     * untuk menangkap stream tanpa ekstensi (seperti cloudatacdn / PlayMogo) tanpa mengganggu TLS/playback Chromium.
-     */
     fun probeCandidateInBackground(
         request: WebResourceRequest,
         pageUrl: String,
@@ -511,12 +512,14 @@ class WebMediaSniffer(
         }
 
         val probeKey = url.substringBefore('?').substringBefore('#')
+        val dedupKey = buildMediaDedupKey(url)
         if (!probedUrlKeys.add(probeKey)) return null
-        if (seenUrlKeys.contains(probeKey)) return null
+        probedUrlKeys.add(dedupKey)
+        if (seenUrlKeys.contains(probeKey) || seenUrlKeys.contains(dedupKey)) return null
 
         return try {
             val probeClient = NetworkClientProvider.browserClient.newBuilder()
-                .callTimeout(4, TimeUnit.SECONDS)
+                .callTimeout(3, TimeUnit.SECONDS)
                 .build()
 
             val requestReferer = getHeaderIgnoreCase(headers, "Referer")
@@ -532,10 +535,10 @@ class WebMediaSniffer(
             var detectedMime: String? = null
             var detectedSize: Long? = null
             var finalUrl = url
+            var sniffedPrefix = ""
 
             if (hasRangeHeader) {
-                // Request sudah memakai Range: langsung lakukan 1x GET bytes=0-0 (hemat 1 RTT dan hindari penolakan HEAD di CDN video)
-                val rangeBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-0")
+                val rangeBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-31")
                 headersMap.forEach { (k, v) -> rangeBuilder.header(k, v) }
                 probeClient.newCall(rangeBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 206) {
@@ -543,7 +546,15 @@ class WebMediaSniffer(
                         detectedMime = resp.header("Content-Type")
                         val cr = resp.header("Content-Range")
                         val totalFromRange = cr?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0L }
-                        detectedSize = totalFromRange ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
+                        detectedSize = totalFromRange ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 32L }
+                        val stream = resp.body?.byteStream()
+                        if (stream != null) {
+                            val buf = ByteArray(32)
+                            val read = stream.read(buf)
+                            if (read > 0) {
+                                sniffedPrefix = String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                            }
+                        }
                     }
                 }
             } else {
@@ -558,16 +569,25 @@ class WebMediaSniffer(
                 }
             }
 
+            probedUrlKeys.add(finalUrl.substringBefore('?').substringBefore('#'))
+            probedUrlKeys.add(buildMediaDedupKey(finalUrl))
+
             val rawMime = detectedMime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-            val isMediaMime = rawMime.startsWith("video/") ||
-                rawMime.startsWith("audio/") ||
-                rawMime.contains("mpegurl") ||
-                rawMime.contains("dash+xml")
-            if (!isMediaMime) return null
+            val resolvedMime = when {
+                sniffedPrefix.startsWith("#EXTM3U", ignoreCase = true) -> "application/x-mpegURL"
+                sniffedPrefix.startsWith("<MPD", ignoreCase = true) ||
+                    (sniffedPrefix.startsWith("<?xml", ignoreCase = true) && sniffedPrefix.contains("MPD", ignoreCase = true)) -> "application/dash+xml"
+                rawMime.startsWith("video/") ||
+                    rawMime.startsWith("audio/") ||
+                    rawMime.contains("mpegurl") ||
+                    rawMime.contains("dash+xml") -> rawMime
+                else -> ""
+            }
+            if (resolvedMime.isBlank()) return null
 
             return interceptResponse(
                 finalUrl = finalUrl,
-                contentType = rawMime,
+                contentType = resolvedMime,
                 request = request,
                 pageUrl = pageUrl,
                 pageTitle = pageTitle,
@@ -580,9 +600,6 @@ class WebMediaSniffer(
         }
     }
 
-    /**
-     * Dipanggil saat URL media ditemukan langsung dari elemen <video>/<source> di DOM halaman.
-     */
     fun reportDirectMediaUrl(
         url: String,
         pageUrl: String,
@@ -604,8 +621,9 @@ class WebMediaSniffer(
         ) {
             return null
         }
-        val dedupKey = trimmed.substringBefore("&_t=").substringBefore("?_t=").substringBefore("&timestamp=")
+        val dedupKey = buildMediaDedupKey(trimmed)
         if (!seenUrlKeys.add(dedupKey)) return null
+        seenUrlKeys.add(trimmed.substringBefore('?').substringBefore('#'))
 
         val headersMap = mutableMapOf<String, String>()
         if (!customUserAgent.isNullOrBlank()) headersMap["User-Agent"] = customUserAgent

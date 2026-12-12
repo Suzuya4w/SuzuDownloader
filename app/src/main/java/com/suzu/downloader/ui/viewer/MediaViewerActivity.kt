@@ -100,12 +100,17 @@ class MediaViewerActivity : ComponentActivity() {
                 mainActivity.openOnlineStreamInViewer(item)
                 return
             }
+            val streamPlatform = when {
+                item.isHls -> "HLS"
+                item.isDash -> "DASH"
+                else -> item.displayExt
+            }
             val intent = Intent(context, MediaViewerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, item.id.hashCode().toLong())
                 putExtra(EXTRA_FILE_NAME, item.title)
                 putExtra(EXTRA_MEDIA_URI, item.effectiveMediaUrl)
                 putExtra(EXTRA_IS_VIDEO, item.isVideo)
-                putExtra(EXTRA_SOURCE_PLATFORM, item.displayExt)
+                putExtra(EXTRA_SOURCE_PLATFORM, streamPlatform)
                 putExtra(EXTRA_SOURCE_URL, item.pageUrl)
                 putExtra(EXTRA_THUMBNAIL_URI, item.thumbnailUri)
                 putExtra(EXTRA_TIMESTAMP, item.timestamp)
@@ -315,9 +320,25 @@ class MediaViewerActivity : ComponentActivity() {
             if (playlist.isNotEmpty()) {
                 val slideList = playlist.map { sniffed ->
                     val streamUrl = sniffed.effectiveMediaUrl
-                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
+                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+                        .parseHeadersJson(sniffed.headersJson)
+                        .toMutableMap()
+                    if (!hMap.containsKey("Cookie")) {
+                        val liveCookie = runCatching {
+                            android.webkit.CookieManager.getInstance().getCookie(streamUrl)
+                                ?: sniffed.pageUrl.takeIf { it.isNotBlank() }?.let {
+                                    android.webkit.CookieManager.getInstance().getCookie(it)
+                                }
+                        }.getOrNull()
+                        if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
+                    }
                     if (hMap.isNotEmpty()) {
                         streamHeadersMap[streamUrl] = hMap
+                    }
+                    val platformTag = when {
+                        sniffed.isHls -> "HLS"
+                        sniffed.isDash -> "DASH"
+                        else -> sniffed.displayExt
                     }
                     MediaSlide(
                         id = sniffed.id.hashCode().toLong(),
@@ -325,7 +346,7 @@ class MediaViewerActivity : ComponentActivity() {
                         mediaUri = streamUrl,
                         isVideo = sniffed.isVideo,
                         thumbnailUri = sniffed.thumbnailUri,
-                        platform = sniffed.displayExt,
+                        platform = platformTag,
                         sourceUrl = sniffed.pageUrl,
                         timestamp = sniffed.timestamp,
                         fileSize = sniffed.sizeBytes ?: 0L,
@@ -340,9 +361,25 @@ class MediaViewerActivity : ComponentActivity() {
             if (playlist.isNotEmpty()) {
                 val slideList = playlist.map { sniffed ->
                     val streamUrl = sniffed.effectiveMediaUrl
-                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(sniffed.headersJson)
+                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+                        .parseHeadersJson(sniffed.headersJson)
+                        .toMutableMap()
+                    if (!hMap.containsKey("Cookie")) {
+                        val liveCookie = runCatching {
+                            android.webkit.CookieManager.getInstance().getCookie(streamUrl)
+                                ?: sniffed.pageUrl.takeIf { it.isNotBlank() }?.let {
+                                    android.webkit.CookieManager.getInstance().getCookie(it)
+                                }
+                        }.getOrNull()
+                        if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
+                    }
                     if (hMap.isNotEmpty()) {
                         streamHeadersMap[streamUrl] = hMap
+                    }
+                    val platformTag = when {
+                        sniffed.isHls -> "HLS"
+                        sniffed.isDash -> "DASH"
+                        else -> sniffed.displayExt
                     }
                     MediaSlide(
                         id = sniffed.id.hashCode().toLong(),
@@ -350,7 +387,7 @@ class MediaViewerActivity : ComponentActivity() {
                         mediaUri = streamUrl,
                         isVideo = sniffed.isVideo,
                         thumbnailUri = sniffed.thumbnailUri,
-                        platform = sniffed.displayExt,
+                        platform = platformTag,
                         sourceUrl = sniffed.pageUrl,
                         timestamp = sniffed.timestamp,
                         fileSize = sniffed.sizeBytes ?: 0L,
@@ -360,7 +397,18 @@ class MediaViewerActivity : ComponentActivity() {
                 initialIndexState = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
             }
         } else if (isStreaming) {
-            val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory.parseHeadersJson(streamHeadersJson)
+            val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+                .parseHeadersJson(streamHeadersJson)
+                .toMutableMap()
+            if (!hMap.containsKey("Cookie")) {
+                val liveCookie = runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(mediaUri)
+                        ?: sourceUrl?.takeIf { it.isNotBlank() }?.let {
+                            android.webkit.CookieManager.getInstance().getCookie(it)
+                        }
+                }.getOrNull()
+                if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
+            }
             if (hMap.isNotEmpty()) {
                 streamHeadersMap[mediaUri] = hMap
             }

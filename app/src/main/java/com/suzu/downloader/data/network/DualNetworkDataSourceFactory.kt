@@ -76,14 +76,17 @@ class DualNetworkDataSourceFactory(
         }
         // Fallback lintas-host untuk segmen HLS/DASH, AES key, dan redirect CDN (302 ke edge node lain)
         val fallback = lastActiveHeaders.ifEmpty {
-            if (perUrlHeaders.size == 1) perUrlHeaders.values.first() else emptyMap()
+            perUrlHeaders.values.firstOrNull().orEmpty()
         }
         if (fallback.isEmpty()) return emptyMap()
-        val sameHost = targetHost.isNotBlank() && targetHost.equals(lastActiveHost, ignoreCase = true)
-        return if (sameHost) {
+        val effectiveLastHost = lastActiveHost.ifBlank {
+            perUrlHeaders.keys.firstOrNull()?.let { extractHost(it) }.orEmpty()
+        }
+        val sameSite = isSameSiteOrSubdomain(targetHost, effectiveLastHost)
+        return if (sameSite) {
             fallback
         } else {
-            // Jangan bocorkan Cookie ke host berbeda, namun pertahankan Referer, Origin, dan User-Agent
+            // Jangan bocorkan Cookie ke domain yang benar-benar berbeda, namun pertahankan Referer, Origin, dan User-Agent
             fallback.filterKeys { !it.equals("Cookie", ignoreCase = true) }
         }
     }
@@ -137,6 +140,17 @@ class DualNetworkDataSourceFactory(
             val afterScheme = urlString.substringAfter("://", "")
             if (afterScheme.isBlank()) return ""
             return afterScheme.substringBefore('/').substringBefore(':')
+        }
+
+        private fun isSameSiteOrSubdomain(hostA: String, hostB: String): Boolean {
+            if (hostA.isBlank() || hostB.isBlank()) return false
+            if (hostA.equals(hostB, ignoreCase = true)) return true
+            val partsA = hostA.lowercase().split('.')
+            val partsB = hostB.lowercase().split('.')
+            if (partsA.size < 2 || partsB.size < 2) return false
+            val baseA = "${partsA[partsA.size - 2]}.${partsA.last()}"
+            val baseB = "${partsB[partsB.size - 2]}.${partsB.last()}"
+            return baseA == baseB
         }
 
         fun parseHeadersJson(jsonStr: String?): Map<String, String> {

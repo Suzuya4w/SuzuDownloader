@@ -471,11 +471,24 @@ class LocalDohProxyServer(
     }
 
     private fun sendErrorResponse(out: OutputStream, code: Int, message: String) {
-        try {
-            out.write("HTTP/1.1 $code $message\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
-            out.flush()
-        } catch (_: Exception) {}
-    }
+            try {
+                val body = """
+                    <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>body{font-family:sans-serif;padding:24px;color:#222;background:#fafafa}
+                    button{padding:10px 18px;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-size:14px}</style>
+                    </head><body><h3>Koneksi Proxy Gagal ($code $message)</h3>
+                    <p>Domain tidak dapat di-resolve atau server tujuan menolak koneksi.</p>
+                    <button onclick="location.reload()">Muat Ulang</button></body></html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                val header = "HTTP/1.1 $code $message\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${body.size}\r\n" +
+                    "Connection: close\r\n\r\n"
+                out.write(header.toByteArray(Charsets.US_ASCII))
+                out.write(body)
+                out.flush()
+            } catch (_: Exception) {}
+        }
 
     companion object {
         private const val MAX_HEADER_BYTES = 32 * 1024

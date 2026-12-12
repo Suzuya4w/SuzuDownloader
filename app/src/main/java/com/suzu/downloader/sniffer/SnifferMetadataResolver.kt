@@ -178,7 +178,7 @@ object SnifferMetadataResolver {
             !FileHosterResolver.isArchiveNameOrUrl(item.url) &&
             (quality == null || !hasLocalThumbnail || durationMs == null)
         ) {
-            val probed = probeMediaMetadataRetriever(context, item)
+            val probed = probeMediaMetadataRetriever(context, item.copy(sizeBytes = sizeBytes))
             if (probed != null) {
                 if (quality == null && probed.quality != null) quality = probed.quality
                 if (durationMs == null && probed.durationMs != null) durationMs = probed.durationMs
@@ -202,7 +202,7 @@ object SnifferMetadataResolver {
         )
     }
 
-    private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
+private fun probeContentLengthAndType(item: SniffedMediaItem): HttpProbeResult {
         var discoveredMime: String? = null
         var discoveredName: String? = null
         var lastStatusCode: Int? = null
@@ -213,26 +213,14 @@ object SnifferMetadataResolver {
                 !it.equals("If-None-Match", ignoreCase = true)
             }
 
-            // Coba HTTP HEAD terlebih dahulu
-            val headReq = Request.Builder().url(item.url).head()
-            cleanHeaders.forEach { (k, v) -> headReq.header(k, v) }
-            val headResponse = client.newCall(headReq.build()).execute()
-            headResponse.use { resp ->
-                lastStatusCode = resp.code
-                if (resp.isSuccessful) {
-                    discoveredMime = resp.header("Content-Type") ?: discoveredMime
-                    discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
-                    val len = resp.header("Content-Length")?.toLongOrNull()
-                    if (len != null && len > 0) {
-                        return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
-                    }
-                }
-            }
+            val probeClient = client.newBuilder()
+                .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
 
-            // Fallback: Range probe bytes=0-0
+            // Langsung gunakan GET Range: bytes=0-0 (1x RTT, menghindari penolakan HEAD di CDN video)
             val rangeReq = Request.Builder().url(item.url).get().header("Range", "bytes=0-0")
             cleanHeaders.forEach { (k, v) -> rangeReq.header(k, v) }
-            client.newCall(rangeReq.build()).execute().use { resp ->
+            probeClient.newCall(rangeReq.build()).execute().use { resp ->
                 lastStatusCode = resp.code
                 discoveredMime = resp.header("Content-Type") ?: discoveredMime
                 discoveredName = DirectLinkScraper.parseContentDisposition(resp.header("Content-Disposition")) ?: discoveredName
@@ -244,7 +232,7 @@ object SnifferMetadataResolver {
                     }
                 }
                 val len = resp.header("Content-Length")?.toLongOrNull()
-                if (len != null && len > 1) {
+                if (len != null && (resp.code == 200 || len > 1)) {
                     return HttpProbeResult(sizeBytes = len, contentType = discoveredMime, fileName = discoveredName, httpStatusCode = resp.code)
                 }
             }
@@ -293,7 +281,6 @@ object SnifferMetadataResolver {
 
         if (parsed.isEmpty()) return null to emptyList()
 
-        // Deduplikasi label/resolusi yang sama, utamakan bandwidth tertinggi lalu urutkan dari kualitas tertinggi
         val deduped = parsed
             .groupBy { it.second.label }
             .mapValues { (_, group) -> group.maxBy { it.third } }
@@ -307,11 +294,14 @@ object SnifferMetadataResolver {
 
     private fun probeHlsMasterPlaylist(item: SniffedMediaItem): HlsProbeResult {
         return try {
+            val probeClient = client.newBuilder()
+                .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
             val req = Request.Builder().url(item.url).get()
             item.headers.forEach { (k, v) ->
                 if (!k.equals("Range", ignoreCase = true)) req.header(k, v)
             }
-            client.newCall(req.build()).execute().use { resp ->
+            probeClient.newCall(req.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return HlsProbeResult(httpStatusCode = resp.code)
                 }
@@ -333,24 +323,20 @@ object SnifferMetadataResolver {
     private suspend fun probeMediaMetadataRetriever(
         context: Context,
         item: SniffedMediaItem,
-    ): RetrieverResult? = withTimeoutOrNull(4000L) {
+    ): RetrieverResult? = withTimeoutOrNull(5000L) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(item.url, item.headers)
 
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-
-            val quality = if (height != null && height > 0) {
-                formatHeightToQuality(height)
-            } else null
+            val quality = if (height != null && height > 0) formatHeightToQuality(height) else null
 
             var thumbPath: String? = null
             val bitmap = try {
-                retriever.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime()
-                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
             } catch (_: Throwable) {
                 null
             }
@@ -362,14 +348,12 @@ object SnifferMetadataResolver {
                 FileOutputStream(thumbFile).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
                 }
+                bitmap.recycle()
                 thumbPath = thumbFile.absolutePath
             }
 
-            RetrieverResult(
-                quality = quality,
-                durationMs = dur,
-                thumbnailUri = thumbPath,
-            )
+            if (quality == null && dur == null && thumbPath == null) null
+            else RetrieverResult(quality = quality, durationMs = dur, thumbnailUri = thumbPath)
         } catch (_: Exception) {
             null
         } finally {

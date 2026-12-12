@@ -198,11 +198,18 @@ object PlayerTrackHelper {
             .setMediaId(slide.id.toString())
 
         val lower = slide.mediaUri.lowercase(Locale.US)
+        val lowerName = slide.fileName.lowercase(Locale.US)
+        val platformUpper = slide.platform?.uppercase(Locale.US).orEmpty()
         when {
-            lower.contains(".m3u8") || slide.platform?.contains("HLS", ignoreCase = true) == true -> {
+            lower.contains(".m3u8") ||
+                lower.contains("m3u8") ||
+                lowerName.endsWith(".m3u8") ||
+                platformUpper.contains("HLS") -> {
                 builder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
-            lower.contains(".mpd") || slide.platform?.contains("DASH", ignoreCase = true) == true -> {
+            lower.contains(".mpd") ||
+                lowerName.endsWith(".mpd") ||
+                platformUpper.contains("DASH") -> {
                 builder.setMimeType(MimeTypes.APPLICATION_MPD)
             }
         }

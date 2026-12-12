@@ -454,20 +454,44 @@ fun BrowserScreen(
     }
 
     // Jalankan ekstraksi frame & durasi (MediaMetadataRetriever) secara malas HANYA saat Sniffer dibuka
-    // agar tidak merebut hardware video decoder dan koneksi server saat pengguna sedang streaming di WebView.
-    androidx.compose.runtime.LaunchedEffect(showSnifferSheet, activeTabId) {
+    // sambil menyalakan indikator loader (isResolvingMetadata = true) dan menjeda video WebView agar bandwidth tidak berebut.
+    val attemptedFrameExtractionIds = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val pendingFrameIds = if (showSnifferSheet) {
+        activeTab.detectedMediaList
+            .filter { item ->
+                item.isVideo && !item.isHls && !item.isDash &&
+                    !item.isResolvingMetadata &&
+                    attemptedFrameExtractionIds[item.id] != true &&
+                    !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) &&
+                    !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) &&
+                    (item.durationMs == null || item.quality == null ||
+                        item.thumbnailUri.isNullOrBlank() ||
+                        item.thumbnailUri.startsWith("http://", ignoreCase = true) ||
+                        item.thumbnailUri.startsWith("https://", ignoreCase = true))
+            }
+            .take(6)
+            .map { it.id }
+    } else {
+        emptyList()
+    }
+
+    androidx.compose.runtime.LaunchedEffect(showSnifferSheet, activeTabId, pendingFrameIds) {
         if (!showSnifferSheet) return@LaunchedEffect
-        val candidates = activeTab.detectedMediaList.toList().filter { item ->
-            item.isVideo && !item.isHls && !item.isDash &&
-                !item.isResolvingMetadata &&
-                !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.title) &&
-                !com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(item.url) &&
-                (item.durationMs == null || item.quality == null ||
-                    item.thumbnailUri.isNullOrBlank() ||
-                    item.thumbnailUri.startsWith("http://", ignoreCase = true) ||
-                    item.thumbnailUri.startsWith("https://", ignoreCase = true))
-        }.take(6)
-        candidates.forEach { target ->
+        liveWebViews[activeTab.id]?.evaluateJavascript(
+            "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.pause();}catch(e){}});})();",
+            null,
+        )
+        if (pendingFrameIds.isEmpty()) return@LaunchedEffect
+
+        val targets = activeTab.detectedMediaList.filter { it.id in pendingFrameIds }
+        targets.forEach { target ->
+            attemptedFrameExtractionIds[target.id] = true
+            val pendingIdx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
+            if (pendingIdx >= 0) {
+                activeTab.detectedMediaList[pendingIdx] = activeTab.detectedMediaList[pendingIdx].copy(
+                    isResolvingMetadata = true,
+                )
+            }
             coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 frameExtractSemaphore.withPermit {
                     val resolved = try {
@@ -479,16 +503,15 @@ fun BrowserScreen(
                         )
                     } catch (_: Throwable) {
                         target
-                    }
-                    if (resolved != target) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val idx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
-                            if (idx >= 0) {
-                                activeTab.detectedMediaList[idx] = resolved
-                            }
-                            SnifferCacheRepository.upsertItem(resolved)
-                            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
+                    }.copy(isResolvingMetadata = false)
+
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        val idx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
+                        if (idx >= 0) {
+                            activeTab.detectedMediaList[idx] = resolved
                         }
+                        SnifferCacheRepository.upsertItem(resolved)
+                        com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
                     }
                 }
             }
@@ -739,8 +762,7 @@ fun BrowserScreen(
         }
         Toast.makeText(context, context.getString(R.string.browser_ad_redirect_blocked), Toast.LENGTH_SHORT).show()
     }
-
-    fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
+fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
         wv.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -759,7 +781,6 @@ fun BrowserScreen(
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                // Pertahankan User-Agent bawaan WebView agar konsisten dengan header Sec-CH-UA ("Android WebView")
                 userAgentRef.set(userAgentString)
             }
 
@@ -770,7 +791,6 @@ fun BrowserScreen(
                 } catch (_: Throwable) {}
             }
 
-            // Defuser & CSS dasar pada document_start (tanpa SuzuShieldBridge / window.open override, dan melewati URL challenge)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 try {
                     WebViewCompat.addDocumentStartJavaScript(
@@ -842,8 +862,6 @@ fun BrowserScreen(
                     isResolvingMetadata = isVideoMedia,
                 )
                 mainHandler.post {
-                    // Jika tab baru dibuka khusus ke tautan unduhan langsung dan belum merender HTML apa pun,
-                    // pindahkan item ke tab pembuka lalu tutup tab kosong ini agar tidak meninggalkan layar putih blank.
                     val isBlankDownloadTab = tabs.size > 1 &&
                         tab.openerTabId != null &&
                         !this@apply.canGoBack() &&
@@ -1015,7 +1033,6 @@ fun BrowserScreen(
                     isUserGesture: Boolean,
                     resultMsg: android.os.Message?
                 ): Boolean {
-                    // Tolak popup otomatis yang tidak berasal dari sentuhan user
                     if (!isUserGesture) {
                         incrementBlockedAds(tab)
                         return false
@@ -1026,7 +1043,6 @@ fun BrowserScreen(
                     val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
                         hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
 
-                    // Jika user menyentuh tautan asli dan bukan iklan, buka di Tab Baru (bukan auto-popup)
                     if (isRealLink && !targetUrl.isNullOrBlank() &&
                         (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
                     ) {
@@ -1047,201 +1063,49 @@ fun BrowserScreen(
                                     isAutoOpenedPopup = false,
                                 )
                             }
-                            return false
+                        } else {
+                            incrementBlockedAds(tab)
                         }
+                        return false
+                    }
+
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
                         incrementBlockedAds(tab)
                         return false
                     }
 
-                    // Tangani tombol JS / window.open / form target="_blank" yang dipicu gestur user.
-                    // Promosikan popupWebView langsung menjadi Tab nyata bila bukan iklan agar POST body,
-                    // window.opener, Referer, dan token unduhan sekali pakai tidak hangus oleh loadUrl ulang.
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                    if (transport != null) {
-                        val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
-                        val popupHandled = java.util.concurrent.atomic.AtomicBoolean(false)
-                        var timeoutCleanup: Runnable? = null
-
-                        fun promoteToVisibleTab(popupWv: WebView, targetUrl: String, isAutoPopup: Boolean) {
-                            val curWv = liveWebViews[activeTab.id]
-                            if (curWv != null) {
-                                val thumb = captureThumbnail(curWv)
-                                if (thumb != null) {
-                                    activeTab.previewBitmap?.recycle()
-                                    activeTab.previewBitmap = thumb
-                                }
-                            }
-                            val newTab = BrowserTab(
-                                initialUrl = targetUrl,
-                                openerTabId = tab.id,
-                                openerUrl = sourcePageUrl,
-                                isAutoOpenedPopup = isAutoPopup,
-                            )
-                            attachTabToWebView(popupWv, newTab)
-                            liveWebViews[newTab.id] = popupWv
-                            liveTabLruList.remove(newTab.id)
-                            liveTabLruList.add(newTab.id)
-                            evictOldestIfNeeded(newTab.id)
-                            tabs.add(newTab)
-                            activeTabId = newTab.id
-                            inputUrlText = targetUrl
+                    val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
+                    val currentActive = activeTabRef.get() ?: activeTab
+                    val curWv = liveWebViews[currentActive.id]
+                    if (curWv != null) {
+                        val thumb = captureThumbnail(curWv)
+                        if (thumb != null) {
+                            currentActive.previewBitmap?.recycle()
+                            currentActive.previewBitmap = thumb
                         }
-
-                        val popupWebView = WebView(context).apply {
-                            @SuppressLint("SetJavaScriptEnabled")
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                useWideViewPort = true
-                                loadWithOverviewMode = true
-                                setSupportMultipleWindows(true)
-                                javaScriptCanOpenWindowsAutomatically = false
-                                mediaPlaybackRequiresUserGesture = false
-                                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            }
-                            cookieManager.setAcceptThirdPartyCookies(this, true)
-                            setDownloadListener { dlUrl, ua, cd, mime, len ->
-                                if (!popupHandled.compareAndSet(false, true)) return@setDownloadListener
-                                timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
-                                val guessedName = resolveDownloadFileName(
-                                    downloadUrl = dlUrl,
-                                    contentDisposition = cd,
-                                    mimeType = mime,
-                                    pageTitle = tab.activeTitleRef.get(),
-                                )
-                                val lowerMime = mime?.lowercase().orEmpty()
-                                val isAud = lowerMime.startsWith("audio/") ||
-                                    guessedName.endsWith(".mp3", ignoreCase = true) ||
-                                    guessedName.endsWith(".m4a", ignoreCase = true) ||
-                                    guessedName.endsWith(".aac", ignoreCase = true) ||
-                                    guessedName.endsWith(".flac", ignoreCase = true) ||
-                                    guessedName.endsWith(".ogg", ignoreCase = true)
-                                val isArch = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(guessedName) ||
-                                    com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(dlUrl) ||
-                                    guessedName.endsWith(".bin", ignoreCase = true) ||
-                                    lowerMime.contains("rar") || lowerMime.contains("zip") || lowerMime.contains("7z") ||
-                                    (lowerMime == "application/octet-stream" && !com.suzu.downloader.scraper.FileHosterResolver.inferIsVideo(guessedName))
-                                val hMap = mutableMapOf<String, String>()
-                                val finalUa = ua ?: userAgentRef.get()
-                                if (!finalUa.isNullOrBlank()) hMap["User-Agent"] = finalUa
-                                if (sourcePageUrl.isNotBlank()) hMap["Referer"] = sourcePageUrl
-                                try {
-                                    val ck = cookieManager.getCookie(dlUrl) ?: cookieManager.getCookie(sourcePageUrl)
-                                    if (!ck.isNullOrBlank()) hMap["Cookie"] = ck
-                                } catch (_: Exception) {}
-
-                                val item = SniffedMediaItem(
-                                    url = dlUrl,
-                                    mimeType = mime,
-                                    title = guessedName,
-                                    pageUrl = sourcePageUrl,
-                                    headers = hMap,
-                                    isVideo = !isAud && !isArch,
-                                    sizeBytes = len.takeIf { it > 0L },
-                                    isResolvingMetadata = false,
-                                )
-                                mainHandler.post {
-                                    if (tab.detectedMediaList.none { isSameMediaUrl(it.url, dlUrl) }) {
-                                        tab.detectedMediaList.add(0, item)
-                                    }
-                                    SnifferCacheRepository.upsertItem(item)
-                                    showSnifferSheet = true
-                                    stopLoading()
-                                    destroy()
-                                }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(wv: WebView?, req: WebResourceRequest?): Boolean {
-                                    val popupUrl = req?.url?.toString().orEmpty()
-                                    if (!popupUrl.startsWith("http://", ignoreCase = true) &&
-                                        !popupUrl.startsWith("https://", ignoreCase = true)
-                                    ) {
-                                        if (popupHandled.compareAndSet(false, true)) {
-                                            timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
-                                            incrementBlockedAds(tab)
-                                            mainHandler.post {
-                                                wv?.stopLoading()
-                                                wv?.destroy()
-                                            }
-                                        }
-                                        return true
-                                    }
-                                    val isAd = isBlockedAdOrHijack(
-                                        targetUrl = popupUrl,
-                                        sourceUrl = sourcePageUrl,
-                                        requestType = "main_frame",
-                                        method = req?.method ?: "GET",
-                                        checkPopupHijack = true,
-                                    )
-                                    if (isAd) {
-                                        if (popupHandled.compareAndSet(false, true)) {
-                                            timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
-                                            incrementBlockedAds(tab)
-                                            mainHandler.post {
-                                                wv?.stopLoading()
-                                                wv?.destroy()
-                                            }
-                                        }
-                                        return true
-                                    }
-                                    // Bukan iklan: promosikan WebView ini langsung ke tab nyata tanpa stopLoading/loadUrl ulang
-                                    if (wv != null && popupHandled.compareAndSet(false, true)) {
-                                        timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
-                                        val isPost = !(req?.method ?: "GET").equals("GET", ignoreCase = true)
-                                        mainHandler.post {
-                                            promoteToVisibleTab(wv, popupUrl, isAutoPopup = !isPost)
-                                        }
-                                    }
-                                    return false
-                                }
-
-                                override fun onPageStarted(wv: WebView?, popupUrl: String?, favicon: Bitmap?) {
-                                    if (popupUrl.isNullOrBlank() || popupUrl == "about:blank") return
-                                    if (!popupHandled.compareAndSet(false, true)) return
-                                    timeoutCleanup?.let { mainHandler.removeCallbacks(it) }
-                                    val isAd = isBlockedAdOrHijack(
-                                        targetUrl = popupUrl,
-                                        sourceUrl = sourcePageUrl,
-                                        requestType = "main_frame",
-                                        method = "GET",
-                                        checkPopupHijack = true,
-                                    )
-                                    mainHandler.post {
-                                        if (isAd || (!popupUrl.startsWith("http://", ignoreCase = true) &&
-                                                !popupUrl.startsWith("https://", ignoreCase = true))
-                                        ) {
-                                            incrementBlockedAds(tab)
-                                            wv?.stopLoading()
-                                            wv?.destroy()
-                                        } else if (wv != null) {
-                                            promoteToVisibleTab(wv, popupUrl, isAutoPopup = true)
-                                        }
-                                    }
-                                }
-
-                                override fun onReceivedSslError(wv: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                                    handler?.cancel()
-                                }
-                            }
-                        }
-                        // Cegah kebocoran WebView sementara bila popup tetap di about:blank dan tidak pernah menavigasi
-                        timeoutCleanup = Runnable {
-                            if (popupHandled.compareAndSet(false, true)) {
-                                try {
-                                    popupWebView.stopLoading()
-                                    popupWebView.destroy()
-                                } catch (_: Exception) {}
-                            }
-                        }
-                        mainHandler.postDelayed(timeoutCleanup, 12_000L)
-                        transport.webView = popupWebView
-                        resultMsg.sendToTarget()
-                        return true
                     }
 
-                    // Pop-under / click-hijack diblokir
-                    incrementBlockedAds(tab)
-                    return false
+                    val newTab = BrowserTab(
+                        initialUrl = "about:blank",
+                        openerTabId = tab.id,
+                        openerUrl = sourcePageUrl,
+                        isAutoOpenedPopup = true,
+                    )
+                    val popupWebView = WebView(context)
+                    attachTabToWebView(popupWebView, newTab)
+
+                    liveWebViews[newTab.id] = popupWebView
+                    liveTabLruList.remove(newTab.id)
+                    liveTabLruList.add(newTab.id)
+                    evictOldestIfNeeded(newTab.id)
+
+                    tabs.add(newTab)
+                    activeTabId = newTab.id
+                    inputUrlText = ""
+
+                    transport.webView = popupWebView
+                    resultMsg.sendToTarget()
+                    return true
                 }
             }
 
@@ -1250,7 +1114,6 @@ fun BrowserScreen(
                     val url = request?.url?.toString() ?: return false
                     val isRecentPopup = tab.isAutoOpenedPopup && (System.currentTimeMillis() - tab.openedAtMs) <= 15_000L
 
-                    // Blokir skema eksternal/iklan (intent://, market://, shopee://, dll.)
                     if (url.startsWith("intent://", ignoreCase = true) ||
                         url.startsWith("market://", ignoreCase = true) ||
                         (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))
@@ -1265,10 +1128,9 @@ fun BrowserScreen(
                         return true
                     }
 
-                    // Cegat redirect iklan/tracker/affiliate (baik main_frame maupun subframe iframe player)
                     val sourcePage = tab.openerUrl?.takeIf { isRecentPopup } ?: tab.activeUrlRef.get().orEmpty()
                     val reqType = if (request.isForMainFrame) "main_frame" else "sub_frame"
-                    val shouldCheckHijack = isRecentPopup || request.isRedirect || !request.isForMainFrame
+                    val shouldCheckHijack = isRecentPopup || !request.isForMainFrame
                     if (isBlockedAdOrHijack(
                             targetUrl = url,
                             sourceUrl = sourcePage,
@@ -1356,7 +1218,6 @@ fun BrowserScreen(
                             inputUrlText = url
                         }
 
-                        // Ekstrak poster video, OpenGraph image, tag <video>/<audio>, dan tautan media langsung dari DOM
                         if (view != null) {
                             scanDomForMedia(view, tab, tabSniffer, url)
                             val curStreamVol = streamVolumeRef.get()
@@ -1373,7 +1234,6 @@ fun BrowserScreen(
                         if (shieldsEnabledRef.get() && !isWafChallengeUrl(url)) {
                             coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                                 try {
-                                    // Cosmetic awal sudah disuntik di onPageCommitVisible; terapkan ulang 1 detik kemudian untuk overlay JS dinamis
                                     kotlinx.coroutines.delay(1000L)
                                     if (tab.activeUrlRef.get() != url) return@launch
                                     val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
@@ -1391,6 +1251,34 @@ fun BrowserScreen(
                     }
                     tab.canGoBack = view?.canGoBack() ?: false
                     tab.canGoForward = view?.canGoForward() ?: false
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame != true) return
+                    val failedUrl = request.url?.toString().orEmpty()
+                    val desc = error?.description?.toString().orEmpty()
+                    if (failedUrl.isBlank() || failedUrl == "about:blank" || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                        return
+                    }
+                    tab.isLoading = false
+                    val safeUrl = android.text.TextUtils.htmlEncode(failedUrl)
+                    val safeErr = android.text.TextUtils.htmlEncode(desc.ifBlank { "Network Error" })
+                    val errorHtml = """
+                        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                        <style>body{font-family:sans-serif;padding:24px;color:#222;background:#fafafa}
+                        code{display:block;word-break:break-all;background:#eee;padding:8px;border-radius:6px;margin:12px 0;font-size:12px}
+                        button{padding:10px 18px;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-size:14px}</style>
+                        </head><body><h3>Halaman Gagal Dimuat</h3>
+                        <p>Penyebab: <b>$safeErr</b></p>
+                        <code>$safeUrl</code>
+                        <button onclick="location.replace('$safeUrl')">Coba Lagi</button></body></html>
+                    """.trimIndent()
+                    view?.loadDataWithBaseURL(failedUrl, errorHtml, "text/html", "UTF-8", failedUrl)
                 }
 
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -1426,9 +1314,6 @@ fun BrowserScreen(
 
                         val isChallengePath = isWafChallengeUrl(reqUrl) || isWafChallengeUrl(page)
 
-                        // 1. Cek apakah subresource diblokir oleh Brave Adblock Engine.
-                        // JANGAN pernah blokir main_frame di sini dengan respons kosong 200 OK (penyebab tab baru blank putih),
-                        // dan jangan blokir CORS preflight (OPTIONS) maupun jalur verifikasi WAF/Cloudflare.
                         if (shieldsEnabledRef.get() &&
                             !request.isForMainFrame &&
                             !method.equals("OPTIONS", ignoreCase = true) &&
@@ -1439,13 +1324,11 @@ fun BrowserScreen(
                             return buildBlockedWebResponse()
                         }
 
-                        // 2. Teruskan request non-iklan ke Video Sniffer (langsung + probe Content-Type pasif berbatas konkurensi)
                         val title = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
                         val ua = headers["User-Agent"]
                             ?: headers["user-agent"]
                             ?: userAgentRef.get()
                         val poster = tab.activePosterRef.get().takeIf { it.isNotBlank() }
-                        // Utamakan URL halaman utama tab yang sedang dikunjungi user (misal halaman episode streaming)
                         val userPageUrl = tab.activeUrlRef.get().takeIf { it.isNotBlank() } ?: page
                         val directDetected = tabSniffer.interceptRequest(request, userPageUrl, title, ua, poster)
                         if (directDetected == null && !isChallengePath && !tabSniffer.isAlreadyTrackedOrProbed(reqUrl)) {
@@ -1459,7 +1342,6 @@ fun BrowserScreen(
                                     hasRangeHeader = hasRangeHeader,
                                 )
                             ) {
-                                // Prioritaskan request Range; untuk XHR umum jangan antri jika slot probe sedang penuh
                                 if (hasRangeHeader || probeSemaphore.availablePermits > 0) {
                                     coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                         probeSemaphore.withPermit {
@@ -1476,7 +1358,6 @@ fun BrowserScreen(
                             }
                         }
                     }
-                    // Biarkan Chromium native menjalankan seluruh GET & POST dengan TLS BoringSSL asli (melalui LocalDohProxyServer bila aktif)
                     return super.shouldInterceptRequest(view, request)
                 }
 
