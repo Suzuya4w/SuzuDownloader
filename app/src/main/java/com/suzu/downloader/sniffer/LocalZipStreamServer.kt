@@ -153,23 +153,19 @@ object LocalZipStreamServer {
         activePlaybackToken = cleanToken
         if (cleanToken != null) {
             sessionLastTouchMs[cleanToken] = System.currentTimeMillis()
-            // Prioritas dinamis: bila pengguna lompat/mundur ke episode lain sementara background preload
-            // episode berbeda masih berjalan (< 100%), hentikan preload agar 100% bandwidth fokus ke episode aktif!
-            val prevPreload = activePreloadToken
-            if (prevPreload != null && prevPreload != cleanToken) {
-                val preloadSess = rollingSessions[prevPreload]
-                if (preloadSess != null && !preloadSess.isCompleted()) {
-                    rollingSessions.remove(prevPreload, preloadSess)
-                    lastProgressByToken.remove(prevPreload)
-                    sessionLastTouchMs.remove(prevPreload)
+            // Hentikan semua sesi episode lain yang belum 100% selesai agar 100% bandwidth fokus ke episode aktif
+            // (sesi yang sudah selesai 100% tetap dipertahankan di cache agar pindah balik instan).
+            for ((otherToken, otherSess) in rollingSessions.entries.toList()) {
+                if (otherToken != cleanToken && !otherSess.isCompleted()) {
+                    rollingSessions.remove(otherToken, otherSess)
+                    lastProgressByToken.remove(otherToken)
+                    sessionLastTouchMs.remove(otherToken)
                     try {
-                        preloadSess.cancel()
+                        otherSess.cancel()
                     } catch (_: Exception) {}
                 }
-                activePreloadToken = null
-            } else if (prevPreload == cleanToken) {
-                activePreloadToken = null
             }
+            activePreloadToken = null
 
             val cachedProg = lastProgressByToken[cleanToken]
             if (cachedProg != null) {

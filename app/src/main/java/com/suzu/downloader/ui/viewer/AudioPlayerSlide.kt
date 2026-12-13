@@ -225,6 +225,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.SponsorSegment
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.service.AudioEffectsController
 import com.suzu.downloader.sniffer.LocalLanMediaServer
@@ -383,6 +384,7 @@ fun AudioPlayerSlide(
                 title = slide.fileName,
                 headersJson = headersJson,
                 thumbnailUri = slide.thumbnailUri ?: initialArtworkUrl,
+                sourceUrl = slide.sourceUrl,
             )
         }
         onDispose {
@@ -836,6 +838,7 @@ fun AudioPlayerSlide(
                             title = slide.fileName,
                             headersJson = headersJson,
                             thumbnailUri = slide.thumbnailUri ?: initialArtworkUrl,
+                            sourceUrl = slide.sourceUrl,
                         )
                     }
                 },
@@ -1023,6 +1026,16 @@ private fun AudioSlideSeekSection(
     progress: AudioSlideProgressHolder,
     isPlaying: Boolean,
 ) {
+    val context = LocalContext.current
+    val sponsorSegments by PlaybackService.sponsorSegments.collectAsState()
+    val autoSkippedBanner by PlaybackService.activeAutoSkippedSegment.collectAsState()
+    val sbEnabled by remember {
+        UserPreferencesRepository.observeSponsorBlockEnabled(context)
+    }.collectAsState()
+    val sbAutoSkip by remember {
+        UserPreferencesRepository.observeSponsorBlockAutoSkip(context)
+    }.collectAsState()
+
     val durationMs = progress.durationMs
     val displayPos = if (progress.isDraggingSlider) {
         progress.sliderPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
@@ -1031,17 +1044,87 @@ private fun AudioSlideSeekSection(
     } else {
         0L
     }
+    val activeManualSegment: SponsorSegment? = if (!sbEnabled || sponsorSegments.isEmpty() || progress.isDraggingSlider) {
+        null
+    } else {
+        sponsorSegments.firstOrNull { seg ->
+            val needsManual = !sbAutoSkip || PlaybackService.isSponsorSegmentHandled(seg.uuid)
+            needsManual && displayPos >= seg.startMs && displayPos < (seg.endMs - 300L)
+        }
+    }
+    val bannerSegment = activeManualSegment ?: autoSkippedBanner
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp),
     ) {
+        if (bannerSegment != null) {
+            val isManual = activeManualSegment != null
+            val catColor = Color(bannerSegment.category.colorArgb)
+            val catLabel = stringResource(bannerSegment.category.labelRes)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xCC0E1018),
+                border = BorderStroke(1.dp, catColor.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(bottom = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(catColor),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (isManual) R.string.sponsorblock_skip_btn else R.string.sponsorblock_autoskipped_msg,
+                            catLabel,
+                        ),
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Surface(
+                        onClick = {
+                            if (isManual) {
+                                PlaybackService.skipSponsorSegmentNow(bannerSegment)
+                                progress.currentPositionMs = bannerSegment.endMs
+                            } else {
+                                PlaybackService.undoAutoSkipSponsorSegment(bannerSegment)
+                                progress.currentPositionMs = bannerSegment.startMs
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = if (isManual) catColor else Color.White.copy(alpha = 0.16f),
+                    ) {
+                        Text(
+                            text = if (isManual) "Skip" else stringResource(R.string.undo),
+                            color = if (isManual) Color.Black else catColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         SleekMusicSeekBar(
             positionMs = displayPos,
             durationMs = durationMs,
             isPlaying = isPlaying,
             isResolving = durationMs <= 0L,
             lightOnDark = true,
+            sponsorSegments = if (sbEnabled) sponsorSegments else emptyList(),
             onSeekPreview = { ms ->
                 progress.isDraggingSlider = true
                 progress.sliderPositionMs = ms

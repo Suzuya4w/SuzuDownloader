@@ -1160,6 +1160,10 @@ fun MusicHubScreen(
                 onClick = { showSleepTimerSheet = true },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
+            MusicSponsorBlockStatusPill(
+                isActivePlayback = playbackState.isActive,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
             if (dynamicIslandEnabled || playbackState.isActive) {
                 val isNowPlayingSurfaceActive = isForegroundScreen && !(showSpotlightFocus && playbackState.isActive)
                 NowPlayingCard(
@@ -4114,6 +4118,97 @@ fun MusicSleepTimerStatusPill(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
             )
+        }
+    }
+}
+
+@Composable
+private fun MusicSponsorBlockStatusPill(
+    isActivePlayback: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!isActivePlayback) return
+    val context = LocalContext.current
+    val sponsorSegments by PlaybackService.sponsorSegments.collectAsState()
+    val autoSkippedBanner by PlaybackService.activeAutoSkippedSegment.collectAsState()
+    val sbEnabled by remember {
+        UserPreferencesRepository.observeSponsorBlockEnabled(context)
+    }.collectAsState()
+    val sbAutoSkip by remember {
+        UserPreferencesRepository.observeSponsorBlockAutoSkip(context)
+    }.collectAsState()
+
+    var currentPosMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isActivePlayback, sponsorSegments, sbEnabled, sbAutoSkip) {
+        if (!sbEnabled || sponsorSegments.isEmpty() || sbAutoSkip) {
+            currentPosMs = 0L
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            currentPosMs = PlaybackService.activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            delay(350L)
+        }
+    }
+
+    val manualSegment = if (sbEnabled && !sbAutoSkip && sponsorSegments.isNotEmpty()) {
+        sponsorSegments.firstOrNull { seg ->
+            currentPosMs >= seg.startMs && currentPosMs < (seg.endMs - 300L)
+        }
+    } else {
+        null
+    }
+
+    val targetSegment = manualSegment ?: autoSkippedBanner ?: return
+    val isManual = manualSegment != null
+    val catColor = Color(targetSegment.category.colorArgb)
+    val catLabel = stringResource(targetSegment.category.labelRes)
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, catColor.copy(alpha = 0.65f)),
+        modifier = modifier.padding(bottom = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(catColor),
+            )
+            Text(
+                text = stringResource(
+                    if (isManual) R.string.sponsorblock_skip_btn else R.string.sponsorblock_autoskipped_msg,
+                    catLabel,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+                onClick = {
+                    if (isManual) {
+                        PlaybackService.skipSponsorSegmentNow(targetSegment)
+                    } else {
+                        PlaybackService.undoAutoSkipSponsorSegment(targetSegment)
+                    }
+                },
+                shape = RoundedCornerShape(999.dp),
+                color = if (isManual) catColor else MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = if (isManual) "Skip" else stringResource(R.string.undo),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isManual) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
     }
 }

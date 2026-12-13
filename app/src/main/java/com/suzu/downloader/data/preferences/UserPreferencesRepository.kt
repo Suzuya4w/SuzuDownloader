@@ -14,6 +14,7 @@ import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
+import com.suzu.downloader.data.model.SponsorCategory
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.security.SecureCryptoHelper
 import kotlinx.coroutines.flow.Flow
@@ -146,7 +147,151 @@ class UserPreferencesRepository(
         private const val KEY_BATTERY_SCREEN_OFF_DISMISSED = "battery_screen_off_notif_dismissed"
         private const val KEY_BATTERY_SCREEN_OFF_LAST_TS = "battery_screen_off_last_shown_ts"
         private const val KEY_MUSIC_WAS_PLAYING_UNINTERRUPTED = "music_was_playing_uninterrupted"
+        private const val KEY_CHAPTER_MARKERS_ENABLED = "player_chapter_markers_enabled"
+        private const val KEY_SPONSORBLOCK_ENABLED = "sponsorblock_enabled"
+        private const val KEY_SPONSORBLOCK_AUTO_SKIP = "sponsorblock_auto_skip"
+        private const val KEY_SPONSORBLOCK_CATEGORIES = "sponsorblock_categories"
         const val DEFAULT_SPLIT_VOLUME = 1.0f
+
+        private val _chapterMarkersEnabledFlow = MutableStateFlow(true)
+        @Volatile
+        private var chapterMarkersEnabledInitialized = false
+        private val _sponsorBlockEnabledFlow = MutableStateFlow(true)
+        @Volatile
+        private var sponsorBlockEnabledInitialized = false
+        private val _sponsorBlockAutoSkipFlow = MutableStateFlow(true)
+        @Volatile
+        private var sponsorBlockAutoSkipInitialized = false
+        private val _sponsorBlockCategoriesFlow = MutableStateFlow(SponsorCategory.DEFAULT_ENABLED)
+        @Volatile
+        private var sponsorBlockCategoriesInitialized = false
+
+        fun isChapterMarkersEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_CHAPTER_MARKERS_ENABLED, true)
+            } catch (_: Exception) {
+                true
+            }
+            if (!chapterMarkersEnabledInitialized) {
+                chapterMarkersEnabledInitialized = true
+                _chapterMarkersEnabledFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeChapterMarkersEnabled(context: Context): StateFlow<Boolean> {
+            if (!chapterMarkersEnabledInitialized) {
+                isChapterMarkersEnabledSync(context)
+            }
+            return _chapterMarkersEnabledFlow.asStateFlow()
+        }
+
+        fun saveChapterMarkersEnabledSync(context: Context, enabled: Boolean) {
+            chapterMarkersEnabledInitialized = true
+            _chapterMarkersEnabledFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_CHAPTER_MARKERS_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isSponsorBlockEnabledSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_SPONSORBLOCK_ENABLED, true)
+            } catch (_: Exception) {
+                true
+            }
+            if (!sponsorBlockEnabledInitialized) {
+                sponsorBlockEnabledInitialized = true
+                _sponsorBlockEnabledFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeSponsorBlockEnabled(context: Context): StateFlow<Boolean> {
+            if (!sponsorBlockEnabledInitialized) {
+                isSponsorBlockEnabledSync(context)
+            }
+            return _sponsorBlockEnabledFlow.asStateFlow()
+        }
+
+        fun saveSponsorBlockEnabledSync(context: Context, enabled: Boolean) {
+            sponsorBlockEnabledInitialized = true
+            _sponsorBlockEnabledFlow.value = enabled
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_SPONSORBLOCK_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isSponsorBlockAutoSkipSync(context: Context): Boolean {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_SPONSORBLOCK_AUTO_SKIP, true)
+            } catch (_: Exception) {
+                true
+            }
+            if (!sponsorBlockAutoSkipInitialized) {
+                sponsorBlockAutoSkipInitialized = true
+                _sponsorBlockAutoSkipFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeSponsorBlockAutoSkip(context: Context): StateFlow<Boolean> {
+            if (!sponsorBlockAutoSkipInitialized) {
+                isSponsorBlockAutoSkipSync(context)
+            }
+            return _sponsorBlockAutoSkipFlow.asStateFlow()
+        }
+
+        fun saveSponsorBlockAutoSkipSync(context: Context, autoSkip: Boolean) {
+            sponsorBlockAutoSkipInitialized = true
+            _sponsorBlockAutoSkipFlow.value = autoSkip
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_SPONSORBLOCK_AUTO_SKIP, autoSkip).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSponsorBlockCategoriesSync(context: Context): Set<SponsorCategory> {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getStringSet(KEY_SPONSORBLOCK_CATEGORIES, null)
+                if (raw == null) {
+                    SponsorCategory.DEFAULT_ENABLED
+                } else {
+                    raw.mapNotNull { SponsorCategory.fromApiKey(it) }.toSet()
+                }
+            } catch (_: Exception) {
+                SponsorCategory.DEFAULT_ENABLED
+            }
+            if (!sponsorBlockCategoriesInitialized) {
+                sponsorBlockCategoriesInitialized = true
+                _sponsorBlockCategoriesFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeSponsorBlockCategories(context: Context): StateFlow<Set<SponsorCategory>> {
+            if (!sponsorBlockCategoriesInitialized) {
+                getSponsorBlockCategoriesSync(context)
+            }
+            return _sponsorBlockCategoriesFlow.asStateFlow()
+        }
+
+        fun saveSponsorBlockCategoriesSync(context: Context, categories: Set<SponsorCategory>) {
+            sponsorBlockCategoriesInitialized = true
+            _sponsorBlockCategoriesFlow.value = categories
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putStringSet(KEY_SPONSORBLOCK_CATEGORIES, categories.map { it.apiKey }.toSet())
+                    .apply()
+            } catch (_: Exception) {}
+        }
 
         fun isBatteryScreenOffNotifDismissedSync(context: Context): Boolean {
             return try {

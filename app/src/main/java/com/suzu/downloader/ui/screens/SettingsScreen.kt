@@ -41,17 +41,20 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.outlined.Wifi
+import com.suzu.downloader.data.model.SponsorCategory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1544,6 +1547,204 @@ fun SettingsScreen(
                         showVideoResumeModeDialog = true
                     },
                 )
+            }
+            item {
+                val context = LocalContext.current
+                val chaptersEnabled by remember {
+                    UserPreferencesRepository.observeChapterMarkersEnabled(context)
+                }.collectAsState()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.chapter_markers_title))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.chapter_markers_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Bookmarks,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = chaptersEnabled,
+                            onCheckedChange = { checked ->
+                                UserPreferencesRepository.saveChapterMarkersEnabledSync(context, checked)
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        UserPreferencesRepository.saveChapterMarkersEnabledSync(context, !chaptersEnabled)
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val sbEnabled by remember {
+                    UserPreferencesRepository.observeSponsorBlockEnabled(context)
+                }.collectAsState()
+                val sbAutoSkip by remember {
+                    UserPreferencesRepository.observeSponsorBlockAutoSkip(context)
+                }.collectAsState()
+                val sbCategories by remember {
+                    UserPreferencesRepository.observeSponsorBlockCategories(context)
+                }.collectAsState()
+                var showSponsorBlockDialog by remember { mutableStateOf(false) }
+
+                val summaryText = if (!sbEnabled) {
+                    stringResource(R.string.sponsorblock_status_off)
+                } else {
+                    val modeText = stringResource(
+                        if (sbAutoSkip) R.string.sponsorblock_mode_autoskip else R.string.sponsorblock_mode_manual
+                    )
+                    stringResource(R.string.sponsorblock_status_summary, modeText, sbCategories.size)
+                }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.sponsorblock_settings_title))
+                    },
+                    supportingContent = {
+                        Text(summaryText)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.SkipNext,
+                            contentDescription = null,
+                            tint = if (sbEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = sbEnabled,
+                            onCheckedChange = { checked ->
+                                UserPreferencesRepository.saveSponsorBlockEnabledSync(context, checked)
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showSponsorBlockDialog = true
+                    },
+                )
+
+                if (showSponsorBlockDialog) {
+                    var draftEnabled by remember { mutableStateOf(sbEnabled) }
+                    var draftAutoSkip by remember { mutableStateOf(sbAutoSkip) }
+                    var draftCats by remember { mutableStateOf(sbCategories) }
+
+                    AlertDialog(
+                        onDismissRequest = { showSponsorBlockDialog = false },
+                        title = { Text(stringResource(R.string.sponsorblock_settings_title)) },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sponsorblock_settings_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { draftEnabled = !draftEnabled }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sponsorblock_enable_label),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Switch(
+                                        checked = draftEnabled,
+                                        onCheckedChange = { draftEnabled = it },
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = draftEnabled) { draftAutoSkip = !draftAutoSkip }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.sponsorblock_autoskip_label),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.sponsorblock_autoskip_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = draftAutoSkip,
+                                        enabled = draftEnabled,
+                                        onCheckedChange = { draftAutoSkip = it },
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                Text(
+                                    text = stringResource(R.string.sponsorblock_categories_header),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                SponsorCategory.entries.forEach { cat ->
+                                    val checked = cat in draftCats
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = draftEnabled) {
+                                                draftCats = if (checked) draftCats - cat else draftCats + cat
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            enabled = draftEnabled,
+                                            onCheckedChange = { isChecked ->
+                                                draftCats = if (isChecked) draftCats + cat else draftCats - cat
+                                            },
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(cat.labelRes),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    UserPreferencesRepository.saveSponsorBlockEnabledSync(context, draftEnabled)
+                                    UserPreferencesRepository.saveSponsorBlockAutoSkipSync(context, draftAutoSkip)
+                                    UserPreferencesRepository.saveSponsorBlockCategoriesSync(context, draftCats)
+                                    showSponsorBlockDialog = false
+                                },
+                            ) {
+                                Text(stringResource(R.string.action_save))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSponsorBlockDialog = false }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                    )
+                }
             }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }

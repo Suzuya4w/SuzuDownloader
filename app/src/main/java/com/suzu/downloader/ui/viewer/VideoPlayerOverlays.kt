@@ -122,6 +122,8 @@ import androidx.media3.exoplayer.SeekParameters
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.MediaChapter
+import com.suzu.downloader.data.model.SponsorSegment
 import com.suzu.downloader.data.preferences.SubtitleSizePreset
 import com.suzu.downloader.data.preferences.SubtitleStylePreset
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -508,7 +510,11 @@ internal data class VideoPlayerControlsState(
     val isDraggingSlider: Boolean,
     val sliderPositionMs: Float,
     val currentPositionMs: Long,
+    val bufferedPositionMs: Long = 0L,
     val durationMs: Long,
+    val chapters: List<MediaChapter> = emptyList(),
+    val activeChapter: MediaChapter? = null,
+    val sponsorSegments: List<SponsorSegment> = emptyList(),
 )
 
 internal class VideoPlayerControlsCallbacks(
@@ -534,6 +540,9 @@ internal class VideoPlayerControlsCallbacks(
     val onSeekDelta: (Long) -> Unit,
     val onTogglePlayPause: () -> Unit,
     val onSkipIntro: () -> Unit,
+    val onPreviousChapter: () -> Unit = {},
+    val onNextChapter: () -> Unit = {},
+    val onOpenChaptersSheet: () -> Unit = {},
     val onSliderChange: (Float) -> Unit,
     val onSliderChangeFinished: () -> Unit,
 )
@@ -580,6 +589,9 @@ internal fun VideoPlayerControlsOverlay(
     val sliderPositionMs = state.sliderPositionMs
     val currentPositionMs = state.currentPositionMs
     val durationMs = state.durationMs
+    val chapters = state.chapters
+    val activeChapter = state.activeChapter
+    val sponsorSegments = state.sponsorSegments
     val onShowOverflowMenuChange = callbacks.onShowOverflowMenuChange
     val onBackPressed = callbacks.onBackPressed
     val onOpenEpisodeList = callbacks.onOpenEpisodeList
@@ -1239,16 +1251,25 @@ internal fun VideoPlayerControlsOverlay(
                     }
                 }
 
-                Slider(
-                    value = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat(),
+                if (chapters.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    VideoChapterNavigationBar(
+                        chapters = chapters,
+                        activeChapter = activeChapter,
+                        onPreviousChapter = callbacks.onPreviousChapter,
+                        onNextChapter = callbacks.onNextChapter,
+                        onOpenChaptersSheet = callbacks.onOpenChaptersSheet,
+                    )
+                }
+
+                ChapterSponsorVideoSeekBar(
+                    valueMs = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat(),
+                    durationMs = durationMs,
+                    bufferedPositionMs = state.bufferedPositionMs,
+                    chapters = chapters,
+                    sponsorSegments = sponsorSegments,
                     onValueChange = onSliderChange,
                     onValueChangeFinished = onSliderChangeFinished,
-                    valueRange = 0f..maxOf(durationMs.toFloat(), 1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

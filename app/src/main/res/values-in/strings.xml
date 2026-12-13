@@ -1371,4 +1371,33 @@
     <string name="music_txt_import_resolving">Mencocokkan %1$d lagu…</string>
     <string name="music_txt_import_success">\"%1$s\" disimpan dengan %2$d lagu cocok</string>
     <string name="music_txt_import_none_matched">Tidak ada lagu yang berhasil dicocokkan dari file teks ini</string>
+
+    <!-- Penanda Chapter MKV/MP4 & SponsorBlock -->
+    <string name="chapter_markers_title">Penanda Chapter (MKV / MP4)</string>
+    <string name="chapter_markers_desc">Tampilkan pembatas chapter OP, Episode, ED, dan Preview di bilah durasi video</string>
+    <string name="chapter_prev">Chapter Sebelumnya</string>
+    <string name="chapter_next">Chapter Berikutnya</string>
+    <string name="chapter_list_title">Daftar Chapter (%1$d)</string>
+
+    <string name="sponsorblock_settings_title">SponsorBlock (YouTube)</string>
+    <string name="sponsorblock_settings_desc">Lewati bagian sponsor, intro, outro, dan segmen non-musik pada video maupun audio YouTube secara otomatis atau lewat tombol Skip menggunakan SponsorBlock.</string>
+    <string name="sponsorblock_status_off">Nonaktif</string>
+    <string name="sponsorblock_mode_autoskip">Lewati Otomatis</string>
+    <string name="sponsorblock_mode_manual">Tombol Skip Manual</string>
+    <string name="sponsorblock_status_summary">%1$s · %2$d kategori</string>
+    <string name="sponsorblock_enable_label">Aktifkan SponsorBlock</string>
+    <string name="sponsorblock_autoskip_label">Lewati Segmen Otomatis</string>
+    <string name="sponsorblock_autoskip_desc">Lompati segmen yang cocok secara otomatis dengan tombol Urungkan cepat</string>
+    <string name="sponsorblock_categories_header">Kategori Segmen yang Dilewati</string>
+    <string name="sponsorblock_skip_btn">Lewati %1$s</string>
+    <string name="sponsorblock_autoskipped_msg">Melewati %1$s</string>
+
+    <string name="sponsor_cat_sponsor">Sponsor</string>
+    <string name="sponsor_cat_selfpromo">Promosi Diri / Tanpa Bayaran</string>
+    <string name="sponsor_cat_interaction">Pengingat Interaksi (Subscribe)</string>
+    <string name="sponsor_cat_intro">Jeda / Animasi Intro</string>
+    <string name="sponsor_cat_outro">Kredit Akhir / Outro</string>
+    <string name="sponsor_cat_preview">Pratinjau / Rekap</string>
+    <string name="sponsor_cat_music_offtopic">Musik: Bagian Non-Musik</string>
+    <string name="sponsor_cat_filler">Obrolan Selingan / Filler</string>
 </resources>

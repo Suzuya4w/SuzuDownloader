@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.suzu.downloader.data.model.SponsorSegment
 import kotlin.math.roundToLong
 
 /**
@@ -51,6 +52,7 @@ fun SleekMusicSeekBar(
     onSeekCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
     touchHeight: Dp = 28.dp,
+    sponsorSegments: List<SponsorSegment> = emptyList(),
 ) {
     val canSeek = durationMs > 0L && !isResolving
     var isDragging by remember { mutableStateOf(false) }
@@ -238,6 +240,26 @@ fun SleekMusicSeekBar(
                     size = Size(activeWidth, hPx),
                     cornerRadius = CornerRadius(radius, radius),
                 )
+            }
+
+            // Blok segmen SponsorBlock (Non-Music Section, Sponsor, Intro, Outro, dll.)
+            if (durationMs > 0L && sponsorSegments.isNotEmpty()) {
+                val safeDur = durationMs.toFloat()
+                for (seg in sponsorSegments) {
+                    val startFrac = (seg.startMs.toFloat() / safeDur).coerceIn(0f, 1f)
+                    val endFrac = (seg.endMs.toFloat() / safeDur).coerceIn(startFrac, 1f)
+                    val segX = horizontalInset + usableWidth * startFrac
+                    val segW = ((endFrac - startFrac) * usableWidth).coerceAtLeast(3.dp.toPx())
+                    val clampedW = segW.coerceAtMost((horizontalInset + usableWidth) - segX)
+                    if (clampedW > 0.5f) {
+                        drawRoundRect(
+                            color = Color(seg.category.colorArgb).copy(alpha = 0.88f),
+                            topLeft = Offset(segX, trackTop),
+                            size = Size(clampedW, hPx),
+                            cornerRadius = CornerRadius(radius * 0.6f, radius * 0.6f),
+                        )
+                    }
+                }
             }
 
             // Thumb tactile + halo halus

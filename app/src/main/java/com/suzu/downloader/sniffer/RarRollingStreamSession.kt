@@ -490,10 +490,21 @@ class RarRollingStreamSession(
     private inner class StreamingSeekableHttpSource(
         private val url: String,
     ) {
+        private val firstPrefetchChunkSize = 512L * 1024L
         private val prefetchChunkSize = 2L * 1024L * 1024L
         private val prefetchWorkerCount = 3
         private val prefetchWindowChunks = 4
         private val headerWalkChunkSize = 16 * 1024L
+
+        private fun chunkIndexForRelOffset(relOffset: Long): Long {
+            if (relOffset < firstPrefetchChunkSize) return 0L
+            return 1L + (relOffset - firstPrefetchChunkSize) / prefetchChunkSize
+        }
+
+        private fun chunkStartForIndex(chunkIdx: Long): Long {
+            if (chunkIdx <= 0L) return prefetchBaseOffset
+            return prefetchBaseOffset + firstPrefetchChunkSize + (chunkIdx - 1L) * prefetchChunkSize
+        }
 
         private var position: Long = 0L
         private var totalSize: Long = -1L
@@ -698,7 +709,7 @@ class RarRollingStreamSession(
                 prefetchUpperBound = upper
             }
 
-            val curIdx = (pos - prefetchBaseOffset) / prefetchChunkSize
+            val curIdx = chunkIndexForRelOffset(pos - prefetchBaseOffset)
             // Hapus chunk lama yang sudah terlewati
             val staleKeys = prefetchFutures.keys.filter { it < curIdx }
             staleKeys.forEach { k ->
@@ -708,10 +719,11 @@ class RarRollingStreamSession(
             val exec = getOrCreatePrefetchExecutor()
             for (offsetIdx in 0 until prefetchWindowChunks) {
                 val idx = curIdx + offsetIdx
-                val chunkStart = prefetchBaseOffset + idx * prefetchChunkSize
+                val chunkStart = chunkStartForIndex(idx)
                 if (chunkStart >= prefetchUpperBound) break
                 if (!prefetchFutures.containsKey(idx)) {
-                    val chunkEnd = minOf(prefetchUpperBound - 1L, chunkStart + prefetchChunkSize - 1L)
+                    val thisChunkSize = if (idx == 0L) firstPrefetchChunkSize else prefetchChunkSize
+                    val chunkEnd = minOf(prefetchUpperBound - 1L, chunkStart + thisChunkSize - 1L)
                     prefetchFutures[idx] = exec.submit<PrefetchChunkResult> {
                         downloadPrefetchChunk(idx, chunkStart, chunkEnd)
                     }
@@ -804,7 +816,7 @@ class RarRollingStreamSession(
 
         private fun readFromPrefetcher(pos: Long, out: ByteArray): Int {
             ensurePrefetchWindow(pos)
-            val curIdx = (pos - prefetchBaseOffset) / prefetchChunkSize
+            val curIdx = chunkIndexForRelOffset(pos - prefetchBaseOffset)
             val chunkData = if (currentChunkIdx == curIdx && currentChunkData != null) {
                 currentChunkData!!
             } else {
@@ -836,7 +848,7 @@ class RarRollingStreamSession(
                 loaded
             }
 
-            val chunkStart = prefetchBaseOffset + curIdx * prefetchChunkSize
+            val chunkStart = chunkStartForIndex(curIdx)
             val offsetInChunk = (pos - chunkStart).toInt()
             if (offsetInChunk < 0 || offsetInChunk >= chunkData.size) {
                 currentChunkIdx = -1L
@@ -952,7 +964,7 @@ class RarRollingStreamSession(
 
             // Jika seek jauh ke luar jendela prefetch aktif, reset jendela agar tidak membuang bandwidth
             if (prefetchBaseOffset >= 0L) {
-                val windowMax = prefetchBaseOffset + (currentChunkIdx.coerceAtLeast(0L) + prefetchWindowChunks) * prefetchChunkSize
+                val windowMax = chunkStartForIndex(currentChunkIdx.coerceAtLeast(0L) + prefetchWindowChunks)
                 if (target < prefetchBaseOffset || target >= windowMax) {
                     resetPrefetcher()
                 }

@@ -193,6 +193,28 @@ object StreamUrlResolver {
             cleanUrl.endsWith(".rar") || cleanTitle.endsWith(".rar")
     }
 
+    private fun isConfirmedDirectHosterDownloadUrl(
+        url: String,
+        archiveItem: SniffedMediaItem? = null,
+    ): Boolean {
+        val lower = url.lowercase()
+        val isGoogleUserContentDirect = lower.contains("drive.usercontent.google.com/") &&
+            (lower.contains("confirm=") || lower.contains("uuid="))
+        val isGoogleDriveUcDirect = lower.contains("drive.google.com/uc") &&
+            (lower.contains("confirm=") || lower.contains("uuid="))
+        if (isGoogleUserContentDirect || isGoogleDriveUcDirect) return true
+
+        if (archiveItem != null) {
+            val mime = archiveItem.mimeType?.lowercase().orEmpty()
+            val hasBinaryMime = mime.contains("rar") ||
+                mime.contains("zip") ||
+                mime == "application/octet-stream"
+            val hasKnownFileSize = (archiveItem.sizeBytes ?: 0L) > 0L
+            if (hasBinaryMime || hasKnownFileSize) return true
+        }
+        return false
+    }
+
     suspend fun resolveSniffedArchiveItem(
         context: Context,
         archiveItem: SniffedMediaItem,
@@ -201,20 +223,43 @@ object StreamUrlResolver {
         if (targetUrl.isBlank()) {
             return@withContext BatchResolveResult.Error(context.getString(R.string.error_invalid_url))
         }
-        val preDirectUrl = if (FileHosterResolver.isSupportedFileHoster(targetUrl)) null else targetUrl
-        when (
-            val result = tryResolveRemoteArchiveItems(
+        val isDirectBinary = !FileHosterResolver.isSupportedFileHoster(targetUrl) ||
+            isConfirmedDirectHosterDownloadUrl(targetUrl, archiveItem)
+        val preDirectUrl = if (isDirectBinary) targetUrl else null
+        val effectivePageUrl = archiveItem.pageUrl.ifBlank { targetUrl }
+
+        val firstAttempt = tryResolveRemoteArchiveItems(
+            context = context,
+            url = targetUrl,
+            preResolvedDirectUrl = preDirectUrl,
+            preResolvedTitle = archiveItem.title,
+            preResolvedSize = archiveItem.sizeBytes,
+            customHeaders = archiveItem.headers,
+            pageUrlOverride = effectivePageUrl,
+        )
+
+        val finalResult = if (firstAttempt is ArchiveResolveResult.NotApplicable && preDirectUrl != null) {
+            // Fallback menggunakan pageUrl bersih (...&export=download) agar FileHosterResolver
+            // mengambil token confirm=t&uuid baru yang valid untuk OkHttp
+            val cleanPageUrl = archiveItem.pageUrl
+                .takeIf { it.isNotBlank() && !it.equals(targetUrl, ignoreCase = true) }
+                ?: targetUrl
+            tryResolveRemoteArchiveItems(
                 context = context,
-                url = targetUrl,
-                preResolvedDirectUrl = preDirectUrl,
+                url = cleanPageUrl,
+                preResolvedDirectUrl = null,
                 preResolvedTitle = archiveItem.title,
                 preResolvedSize = archiveItem.sizeBytes,
                 customHeaders = archiveItem.headers,
-                pageUrlOverride = archiveItem.pageUrl.ifBlank { targetUrl },
+                pageUrlOverride = effectivePageUrl,
             )
-        ) {
-            is ArchiveResolveResult.Success -> BatchResolveResult.Success(result.items)
-            is ArchiveResolveResult.Error -> BatchResolveResult.Error(result.message)
+        } else {
+            firstAttempt
+        }
+
+        when (finalResult) {
+            is ArchiveResolveResult.Success -> BatchResolveResult.Success(finalResult.items)
+            is ArchiveResolveResult.Error -> BatchResolveResult.Error(finalResult.message)
             ArchiveResolveResult.NotApplicable -> BatchResolveResult.Error(
                 context.getString(R.string.error_archive_not_streamable)
             )
@@ -394,10 +439,13 @@ object StreamUrlResolver {
 
         val platform = PlatformDetector.detectPlatform(trimmedUrl)
         val lower = trimmedUrl.lowercase()
+        val isConfirmedDirectHoster = isConfirmedDirectHosterDownloadUrl(trimmedUrl)
         val isHosterPage = FileHosterResolver.isSupportedFileHoster(trimmedUrl) &&
+            !isConfirmedDirectHoster &&
             !WebMediaSniffer.isMediaStreamOrFile(lower)
         val isDirectMedia = !isHosterPage && (
             platform == SupportedPlatform.DIRECT_LINK ||
+                isConfirmedDirectHoster ||
                 lower.contains(".m3u8") ||
                 lower.contains(".mpd") ||
                 WebMediaSniffer.isCandidateMediaUrl(lower)

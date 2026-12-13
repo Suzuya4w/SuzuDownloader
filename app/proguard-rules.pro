@@ -79,5 +79,9 @@
 -keep,allowobfuscation class com.suzu.downloader.ui.viewer.VideoPlayerOverlaysKt$* { *; }
 -keep,allowobfuscation class com.suzu.downloader.ui.viewer.ComposableSingletons$VideoPlayerOverlaysKt { *; }
 -keep,allowobfuscation class com.suzu.downloader.ui.viewer.ComposableSingletons$VideoPlayerOverlaysKt$* { *; }
+-keep,allowobfuscation class com.suzu.downloader.ui.viewer.VideoChapterSponsorOverlaysKt {
+    public static *** *(...);
+}
+-keep,allowobfuscation class com.suzu.downloader.ui.viewer.VideoChapterSponsorOverlaysKt$* { *; }
 
 

@@ -224,8 +224,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.MediaChapter
+import com.suzu.downloader.data.model.SponsorSegment
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.music.SponsorBlockClient
 import com.suzu.downloader.sniffer.LocalLanMediaServer
+import com.suzu.downloader.sniffer.MediaChapterParser
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
 import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
@@ -657,6 +661,7 @@ fun VideoPlayerSlide(
     var isBuffering by remember { mutableStateOf(true) }
     var hasRenderedFirstFrame by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isControlsVisible by remember { mutableStateOf(true) }
     val controlsVisibleState = remember { MutableTransitionState(true) }
@@ -691,6 +696,25 @@ fun VideoPlayerSlide(
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val backgroundMusicState by PlaybackService.playbackState.collectAsState()
+    val chapterMarkersEnabled by remember {
+        UserPreferencesRepository.observeChapterMarkersEnabled(context)
+    }.collectAsState()
+    val sponsorBlockEnabled by remember {
+        UserPreferencesRepository.observeSponsorBlockEnabled(context)
+    }.collectAsState()
+    val sponsorBlockAutoSkip by remember {
+        UserPreferencesRepository.observeSponsorBlockAutoSkip(context)
+    }.collectAsState()
+    val sponsorBlockCategories by remember {
+        UserPreferencesRepository.observeSponsorBlockCategories(context)
+    }.collectAsState()
+
+    var chapters by remember(currentSlide.mediaUri) { mutableStateOf<List<MediaChapter>>(emptyList()) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
+    var sponsorSegments by remember(currentSlide.mediaUri) { mutableStateOf<List<SponsorSegment>>(emptyList()) }
+    val autoSkippedSegmentUuids = remember(currentSlide.mediaUri) { mutableSetOf<String>() }
+    var lastSkippedSegmentBanner by remember(currentSlide.mediaUri) { mutableStateOf<SponsorSegment?>(null) }
+    var lastSkippedBannerSeq by remember { mutableIntStateOf(0) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     val unknownTrackLabel = stringResource(R.string.player_track_unknown)
     val audioTracks = remember(currentTracks, unknownTrackLabel) {
@@ -784,6 +808,29 @@ fun VideoPlayerSlide(
         }
     }
 
+    LaunchedEffect(lastSkippedBannerSeq) {
+        if (lastSkippedBannerSeq > 0 && lastSkippedSegmentBanner != null) {
+            delay(4500L)
+            lastSkippedSegmentBanner = null
+        }
+    }
+
+    LaunchedEffect(currentSlide.mediaUri, currentSlide.sourceUrl, sponsorBlockEnabled, sponsorBlockCategories) {
+        if (!sponsorBlockEnabled || sponsorBlockCategories.isEmpty()) {
+            sponsorSegments = emptyList()
+            return@LaunchedEffect
+        }
+        val videoId = SponsorBlockClient.extractYouTubeVideoId(currentSlide.sourceUrl, currentSlide.mediaUri)
+        if (videoId == null) {
+            sponsorSegments = emptyList()
+            return@LaunchedEffect
+        }
+        sponsorSegments = SponsorBlockClient.fetchSegments(
+            videoId = videoId,
+            enabledCategories = sponsorBlockCategories,
+        )
+    }
+
     var skipDurationMs by remember {
         mutableLongStateOf(UserPreferencesRepository.getPlayerSkipDurationMsSync(context))
     }
@@ -808,6 +855,24 @@ fun VideoPlayerSlide(
     val isCurrentRarRolling = currentSlide.mediaUri.contains("/rar-cache/")
     val currentRarToken = remember(currentSlide.mediaUri) {
         com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(currentSlide.mediaUri)
+    }
+    val isCurrentRarCompleted = isCurrentRarRolling &&
+        (rollingProgress?.isCompleted == true ||
+            com.suzu.downloader.sniffer.LocalZipStreamServer.isRollingSessionCompleted(currentRarToken))
+
+    LaunchedEffect(currentSlide.mediaUri, chapterMarkersEnabled, durationMs, isCurrentRarCompleted) {
+        if (!chapterMarkersEnabled || !currentSlide.isVideo) {
+            chapters = emptyList()
+            return@LaunchedEffect
+        }
+        val slideHeaders = headersMap[currentSlide.mediaUri].orEmpty()
+        chapters = MediaChapterParser.extractChapters(
+            context = context,
+            mediaUri = currentSlide.mediaUri,
+            headers = slideHeaders,
+            durationHintMs = durationMs,
+            forceRefresh = isCurrentRarCompleted,
+        )
     }
     var subtitleStylePreset by remember {
         mutableStateOf(UserPreferencesRepository.getSubtitleStylePresetSync(context))
@@ -1407,6 +1472,7 @@ fun VideoPlayerSlide(
     val hasOpenPlayerModal = showSpeedDialog ||
         showDualBoostDialog ||
         showEpisodeListSheet ||
+        showChaptersSheet ||
         showOverflowMenu ||
         showSkipDurationDialog ||
         showTracksSheet ||
@@ -1712,9 +1778,24 @@ fun VideoPlayerSlide(
         while (isPlaying && !isDraggingSlider) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             currentPositionMs = pos
+            bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(pos)
             onPlaybackSnapshot(currentSlideIndex, pos)
             if (durationMs <= 0L && exoPlayer.duration > 0) {
                 durationMs = exoPlayer.duration
+            }
+            if (sponsorBlockEnabled && sponsorBlockAutoSkip && sponsorSegments.isNotEmpty() && activeCastRelay == null) {
+                val hitSegment = sponsorSegments.firstOrNull { seg ->
+                    seg.uuid !in autoSkippedSegmentUuids &&
+                        pos >= seg.startMs &&
+                        pos < (seg.endMs - 300L)
+                }
+                if (hitSegment != null) {
+                    autoSkippedSegmentUuids.add(hitSegment.uuid)
+                    if (safeSeekTo(hitSegment.endMs, SeekParameters.CLOSEST_SYNC)) {
+                        lastSkippedSegmentBanner = hitSegment
+                        lastSkippedBannerSeq++
+                    }
+                }
             }
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
             val effectiveDur = if (durationMs > 0L) durationMs else exoPlayer.duration
@@ -1985,7 +2066,7 @@ fun VideoPlayerSlide(
         val liveRarRelayTag = if (liveRarProg?.isPcRelay == true) " (PC)" else ""
 
         VideoRarStatusOverlays(
-            isInPiP = isInPiP,
+            isInPiP = isInPiP || activeCastRelay != null,
             isBuffering = isBuffering,
             isCurrentRarRolling = isCurrentRarRolling,
             playbackErrorMessage = playbackErrorMessage,
@@ -2069,6 +2150,29 @@ fun VideoPlayerSlide(
                         doubleTapSeekForwardSeq++
                     }
                 },
+                onPreviousChapter = {
+                    controlsInteractionSeq++
+                    val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val curIdx = chapters.indexOfLast { curPos >= it.startMs }
+                    val targetMs = when {
+                        curIdx >= 0 && curPos - chapters[curIdx].startMs > 3_000L -> chapters[curIdx].startMs
+                        curIdx > 0 -> chapters[curIdx - 1].startMs
+                        else -> 0L
+                    }
+                    safeSeekTo(targetMs, SeekParameters.CLOSEST_SYNC)
+                },
+                onNextChapter = {
+                    controlsInteractionSeq++
+                    val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val nextCh = chapters.firstOrNull { it.startMs > curPos + 500L }
+                    if (nextCh != null) {
+                        safeSeekTo(nextCh.startMs, SeekParameters.CLOSEST_SYNC)
+                    }
+                },
+                onOpenChaptersSheet = {
+                    controlsInteractionSeq++
+                    showChaptersSheet = true
+                },
                 onSliderChange = { newVal ->
                     isDraggingSlider = true
                     sliderPositionMs = newVal
@@ -2082,7 +2186,13 @@ fun VideoPlayerSlide(
             )
         }
 
-        if (!isInPiP && (controlsVisibleState.currentState || controlsVisibleState.targetState)) {
+        val effectiveChapterPosMs = if (isDraggingSlider) sliderPositionMs.toLong() else currentPositionMs
+        val activeChapter = remember(chapters, effectiveChapterPosMs) {
+            if (chapters.isEmpty()) null
+            else chapters.lastOrNull { effectiveChapterPosMs >= it.startMs } ?: chapters.first()
+        }
+
+        if (!isInPiP && activeCastRelay == null && (controlsVisibleState.currentState || controlsVisibleState.targetState)) {
             VideoPlayerControlsOverlay(
                 state = VideoPlayerControlsState(
                     controlsVisibleState = controlsVisibleState,
@@ -2121,11 +2231,44 @@ fun VideoPlayerSlide(
                     isDraggingSlider = isDraggingSlider,
                     sliderPositionMs = sliderPositionMs,
                     currentPositionMs = currentPositionMs,
+                    bufferedPositionMs = bufferedPositionMs,
                     durationMs = durationMs,
+                    chapters = chapters,
+                    activeChapter = activeChapter,
+                    sponsorSegments = sponsorSegments,
                 ),
                 callbacks = controlsCallbacks,
             )
         }
+
+        val activeManualSkipSegment = remember(sponsorBlockEnabled, sponsorBlockAutoSkip, sponsorSegments, currentPositionMs, isDraggingSlider) {
+            if (!sponsorBlockEnabled || sponsorSegments.isEmpty() || isDraggingSlider) {
+                null
+            } else {
+                sponsorSegments.firstOrNull { seg ->
+                    val needsManual = !sponsorBlockAutoSkip || seg.uuid in autoSkippedSegmentUuids
+                    needsManual && currentPositionMs >= seg.startMs && currentPositionMs < (seg.endMs - 300L)
+                }
+            }
+        }
+
+        VideoSponsorBlockOverlay(
+            isInPiP = isInPiP,
+            playbackErrorMessage = playbackErrorMessage,
+            controlsVisibleState = controlsVisibleState,
+            activeManualSkipSegment = activeManualSkipSegment,
+            autoSkippedBannerSegment = lastSkippedSegmentBanner,
+            onSkipSegmentNow = { seg ->
+                autoSkippedSegmentUuids.add(seg.uuid)
+                safeSeekTo(seg.endMs, SeekParameters.CLOSEST_SYNC)
+                lastSkippedSegmentBanner = null
+            },
+            onUndoAutoSkip = { seg ->
+                autoSkippedSegmentUuids.add(seg.uuid)
+                safeSeekTo(seg.startMs, SeekParameters.CLOSEST_SYNC)
+                lastSkippedSegmentBanner = null
+            },
+        )
 
         VideoResumeAndAutoNextOverlays(
             isInPiP = isInPiP,
@@ -2363,6 +2506,18 @@ fun VideoPlayerSlide(
                     )
                 },
                 onDismiss = { showTracksSheet = false },
+            )
+        }
+
+        if (showChaptersSheet && chapters.isNotEmpty()) {
+            VideoChaptersBottomSheet(
+                chapters = chapters,
+                activeChapterIndex = activeChapter?.index ?: 0,
+                onChapterSelected = { selectedChapter ->
+                    safeSeekTo(selectedChapter.startMs, SeekParameters.CLOSEST_SYNC)
+                    showChaptersSheet = false
+                },
+                onDismiss = { showChaptersSheet = false },
             )
         }
 

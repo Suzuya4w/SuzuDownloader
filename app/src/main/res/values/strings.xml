@@ -1373,4 +1373,33 @@
     <string name="music_txt_import_resolving">Matching %1$d songs…</string>
     <string name="music_txt_import_success">Saved \"%1$s\" with %2$d matched track(s)</string>
     <string name="music_txt_import_none_matched">Could not match any songs from this text file</string>
+
+    <!-- MKV/MP4 Chapter Markers & SponsorBlock -->
+    <string name="chapter_markers_title">Chapter Markers (MKV / MP4)</string>
+    <string name="chapter_markers_desc">Show OP, Episode, ED, and Preview chapter dividers on the video seekbar</string>
+    <string name="chapter_prev">Previous Chapter</string>
+    <string name="chapter_next">Next Chapter</string>
+    <string name="chapter_list_title">Chapters (%1$d)</string>
+
+    <string name="sponsorblock_settings_title">SponsorBlock (YouTube)</string>
+    <string name="sponsorblock_settings_desc">Automatically skip or manually bypass sponsors, intros, outros, and non-music sections on YouTube videos and audio using SponsorBlock.</string>
+    <string name="sponsorblock_status_off">Off</string>
+    <string name="sponsorblock_mode_autoskip">Auto-Skip</string>
+    <string name="sponsorblock_mode_manual">Manual Skip button</string>
+    <string name="sponsorblock_status_summary">%1$s · %2$d categories</string>
+    <string name="sponsorblock_enable_label">Enable SponsorBlock</string>
+    <string name="sponsorblock_autoskip_label">Auto-Skip Segments</string>
+    <string name="sponsorblock_autoskip_desc">Jump past matching segments automatically with a quick Undo button</string>
+    <string name="sponsorblock_categories_header">Segments to Skip</string>
+    <string name="sponsorblock_skip_btn">Skip %1$s</string>
+    <string name="sponsorblock_autoskipped_msg">Skipped %1$s</string>
+
+    <string name="sponsor_cat_sponsor">Sponsor</string>
+    <string name="sponsor_cat_selfpromo">Unpaid / Self Promotion</string>
+    <string name="sponsor_cat_interaction">Interaction Reminder (Subscribe)</string>
+    <string name="sponsor_cat_intro">Intermission / Intro Animation</string>
+    <string name="sponsor_cat_outro">Endcards / Credits (Outro)</string>
+    <string name="sponsor_cat_preview">Preview / Recap</string>
+    <string name="sponsor_cat_music_offtopic">Music: Non-Music Section</string>
+    <string name="sponsor_cat_filler">Filler Tangent / Jokes</string>
 </resources>

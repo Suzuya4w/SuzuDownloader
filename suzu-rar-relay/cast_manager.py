@@ -3,6 +3,7 @@
 import base64
 import http.client
 import http.server
+import ctypes
 import json
 import os
 import re
@@ -830,6 +831,7 @@ class CastManager:
             "--keep-open=yes",
             "--ytdl=no",
             "--cache=yes",
+            "--force-seekable=yes",
             "--demuxer-max-bytes=384MiB",
             "--demuxer-max-back-bytes=128MiB",
             "--network-timeout=90",

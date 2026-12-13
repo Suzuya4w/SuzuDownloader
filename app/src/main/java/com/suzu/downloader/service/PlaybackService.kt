@@ -55,7 +55,9 @@ import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.AudioStreamStats
 import com.suzu.downloader.data.model.RadioMood
+import com.suzu.downloader.data.model.SponsorSegment
 import com.suzu.downloader.data.model.SupportedPlatform
+import com.suzu.downloader.music.SponsorBlockClient
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -148,6 +150,10 @@ class PlaybackService : MediaSessionService() {
     private var refillJob: Job? = null
     private var retryJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var sponsorFetchJob: Job? = null
+    private var sponsorMonitorJob: Job? = null
+    private var sponsorBannerClearJob: Job? = null
+    private val autoSkippedSponsorUuids = ConcurrentHashMap.newKeySet<String>()
     private var currentTrackRetryKey: String? = null
     private var currentTrackRetryCount: Int = 0
     private val spectrumDelayQueue = SpectrumDelayQueue()
@@ -178,6 +184,7 @@ class PlaybackService : MediaSessionService() {
         private const val ACTION_STOP_AUDIO = "ACTION_STOP_AUDIO"
         private const val EXTRA_TITLE = "EXTRA_TITLE"
         private const val EXTRA_THUMBNAIL_URI = "EXTRA_THUMBNAIL_URI"
+        private const val EXTRA_SOURCE_URL = "EXTRA_SOURCE_URL"
         private const val EXTRA_QUEUE_INDEX = "EXTRA_QUEUE_INDEX"
         const val EXTRA_HEADERS_JSON = "EXTRA_HEADERS_JSON"
 
@@ -210,6 +217,30 @@ class PlaybackService : MediaSessionService() {
 
         private val _sleepTimerState = MutableStateFlow(SleepTimerState())
         val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
+
+        private val _sponsorSegments = MutableStateFlow<List<SponsorSegment>>(emptyList())
+        val sponsorSegments: StateFlow<List<SponsorSegment>> = _sponsorSegments.asStateFlow()
+
+        private val _activeAutoSkippedSegment = MutableStateFlow<SponsorSegment?>(null)
+        val activeAutoSkippedSegment: StateFlow<SponsorSegment?> = _activeAutoSkippedSegment.asStateFlow()
+
+        fun isSponsorSegmentHandled(uuid: String): Boolean {
+            return activeInstance?.autoSkippedSponsorUuids?.contains(uuid) == true
+        }
+
+        fun skipSponsorSegmentNow(segment: SponsorSegment) {
+            val inst = activeInstance ?: return
+            inst.autoSkippedSponsorUuids.add(segment.uuid)
+            activePlayer?.seekTo(segment.endMs)
+            _activeAutoSkippedSegment.value = null
+        }
+
+        fun undoAutoSkipSponsorSegment(segment: SponsorSegment) {
+            val inst = activeInstance ?: return
+            inst.autoSkippedSponsorUuids.add(segment.uuid)
+            activePlayer?.seekTo(segment.startMs)
+            _activeAutoSkippedSegment.value = null
+        }
 
         @Volatile
         private var sleepTimerDeadlineElapsedMs: Long = 0L
@@ -353,6 +384,7 @@ class PlaybackService : MediaSessionService() {
             title: String,
             headersJson: String? = null,
             thumbnailUri: String? = null,
+            sourceUrl: String? = null,
         ) {
             _audioQueue.value = emptyList()
             _currentQueueIndex.value = -1
@@ -365,6 +397,9 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (!thumbnailUri.isNullOrBlank()) {
                     putExtra(EXTRA_THUMBNAIL_URI, thumbnailUri)
+                }
+                if (!sourceUrl.isNullOrBlank()) {
+                    putExtra(EXTRA_SOURCE_URL, sourceUrl)
                 }
             }
             startForegroundCompat(context, intent)
@@ -1131,11 +1166,13 @@ class PlaybackService : MediaSessionService() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     isAudioActivelyPlaying = isPlaying
                     if (isPlaying) {
+                        startSponsorMonitorLoop()
                         UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(
                             this@PlaybackService,
                             true,
                         )
                     } else {
+                        sponsorMonitorJob?.cancel()
                         flushSpectrumPipeline()
                         if (!player.playWhenReady) {
                             UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(
@@ -1592,6 +1629,10 @@ class PlaybackService : MediaSessionService() {
                     repeatMode = _repeatMode.value,
                 )
 
+                loadSponsorSegmentsForTrack(
+                    sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL),
+                    mediaUri = uri.toString(),
+                )
                 player?.apply {
                     setMediaItem(mediaItem)
                     prepare()
@@ -1647,6 +1688,7 @@ class PlaybackService : MediaSessionService() {
             currentTrackRetryKey = item.id
             currentTrackRetryCount = 0
         }
+        loadSponsorSegmentsForTrack(sourceUrl = item.sourceUrl, mediaUri = item.localUri)
         maybeRefillInfiniteRadio(index)
 
         val localUri = item.localUri?.takeIf { it.isNotBlank() }
@@ -1927,6 +1969,64 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun loadSponsorSegmentsForTrack(sourceUrl: String?, mediaUri: String?) {
+        sponsorFetchJob?.cancel()
+        sponsorBannerClearJob?.cancel()
+        autoSkippedSponsorUuids.clear()
+        _sponsorSegments.value = emptyList()
+        _activeAutoSkippedSegment.value = null
+
+        if (!UserPreferencesRepository.isSponsorBlockEnabledSync(this)) return
+        val enabledCategories = UserPreferencesRepository.getSponsorBlockCategoriesSync(this)
+        if (enabledCategories.isEmpty()) return
+
+        val videoId = SponsorBlockClient.extractYouTubeVideoId(sourceUrl, mediaUri) ?: return
+        sponsorFetchJob = serviceScope.launch {
+            val segments = SponsorBlockClient.fetchSegments(
+                videoId = videoId,
+                enabledCategories = enabledCategories,
+            )
+            _sponsorSegments.value = segments
+            if (segments.isNotEmpty() && exoPlayer?.isPlaying == true) {
+                startSponsorMonitorLoop()
+            }
+        }
+    }
+
+    private fun startSponsorMonitorLoop() {
+        sponsorMonitorJob?.cancel()
+        sponsorMonitorJob = serviceScope.launch {
+            while (isActive) {
+                val player = exoPlayer
+                val segments = _sponsorSegments.value
+                if (player != null && player.isPlaying && segments.isNotEmpty() &&
+                    UserPreferencesRepository.isSponsorBlockEnabledSync(this@PlaybackService) &&
+                    UserPreferencesRepository.isSponsorBlockAutoSkipSync(this@PlaybackService)
+                ) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val hit = segments.firstOrNull { seg ->
+                        seg.uuid !in autoSkippedSponsorUuids &&
+                            pos >= seg.startMs &&
+                            pos < (seg.endMs - 300L)
+                    }
+                    if (hit != null) {
+                        autoSkippedSponsorUuids.add(hit.uuid)
+                        player.seekTo(hit.endMs)
+                        _activeAutoSkippedSegment.value = hit
+                        sponsorBannerClearJob?.cancel()
+                        sponsorBannerClearJob = serviceScope.launch {
+                            delay(4500L)
+                            if (_activeAutoSkippedSegment.value?.uuid == hit.uuid) {
+                                _activeAutoSkippedSegment.value = null
+                            }
+                        }
+                    }
+                }
+                delay(250L)
+            }
+        }
+    }
+
     private fun stopAndClearPlayback() {
         UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(this, false)
         cancelSleepTimer()
@@ -1935,6 +2035,12 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         retryJob?.cancel()
         sleepTimerJob?.cancel()
+        sponsorFetchJob?.cancel()
+        sponsorMonitorJob?.cancel()
+        sponsorBannerClearJob?.cancel()
+        autoSkippedSponsorUuids.clear()
+        _sponsorSegments.value = emptyList()
+        _activeAutoSkippedSegment.value = null
         sleepTimerDeadlineElapsedMs = 0L
         _sleepTimerState.value = SleepTimerState()
         currentTrackRetryKey = null
@@ -2078,6 +2184,12 @@ class PlaybackService : MediaSessionService() {
         refillJob?.cancel()
         retryJob?.cancel()
         sleepTimerJob?.cancel()
+        sponsorFetchJob?.cancel()
+        sponsorMonitorJob?.cancel()
+        sponsorBannerClearJob?.cancel()
+        autoSkippedSponsorUuids.clear()
+        _sponsorSegments.value = emptyList()
+        _activeAutoSkippedSegment.value = null
         sleepTimerDeadlineElapsedMs = 0L
         _sleepTimerState.value = SleepTimerState()
         spectrumEmitterJob?.cancel()
