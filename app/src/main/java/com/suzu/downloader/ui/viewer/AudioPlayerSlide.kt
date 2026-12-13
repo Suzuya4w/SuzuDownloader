@@ -409,7 +409,27 @@ fun AudioPlayerSlide(
         }
     }
 
-    Column(
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    var hasShownBatterySnackbar by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isPlaying) {
+        if (isPlaying && !hasShownBatterySnackbar &&
+            com.suzu.downloader.util.BatteryOptimizationHelper.isBatteryOptimized(context)
+        ) {
+            hasShownBatterySnackbar = true
+            val result = snackbarHostState.showSnackbar(
+                message = context.getString(R.string.audio_player_battery_snackbar),
+                actionLabel = context.getString(R.string.schedule_battery_action_allow),
+                duration = androidx.compose.material3.SnackbarDuration.Long,
+            )
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                com.suzu.downloader.util.BatteryOptimizationHelper
+                    .requestIgnoreBatteryOptimization(context)
+            }
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -424,6 +444,9 @@ fun AudioPlayerSlide(
             // tanpa membatalkan drag Slider seekbar di dalam pemutar audio.
             .pointerInput(Unit) {}
             .safeDrawingPadding(),
+    ) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
     ) {
         // Top App Bar
         Row(
@@ -962,6 +985,12 @@ fun AudioPlayerSlide(
                 onDismiss = { showSleepTimerSheet = false },
             )
         }
+    }
+
+    androidx.compose.material3.SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
     }
 }
 

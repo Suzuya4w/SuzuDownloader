@@ -143,7 +143,58 @@ class UserPreferencesRepository(
         private const val KEY_RAR_INSTANT_START_MKV = "rar_instant_start_mkv"
         private const val KEY_RAR_STREAM_STRATEGY = "rar_stream_strategy"
         private const val KEY_PC_CAST_PLAYER = "pc_cast_player_preference"
+        private const val KEY_BATTERY_SCREEN_OFF_DISMISSED = "battery_screen_off_notif_dismissed"
+        private const val KEY_BATTERY_SCREEN_OFF_LAST_TS = "battery_screen_off_last_shown_ts"
+        private const val KEY_MUSIC_WAS_PLAYING_UNINTERRUPTED = "music_was_playing_uninterrupted"
         const val DEFAULT_SPLIT_VOLUME = 1.0f
+
+        fun isBatteryScreenOffNotifDismissedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_BATTERY_SCREEN_OFF_DISMISSED, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveBatteryScreenOffNotifDismissedSync(context: Context, dismissed: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_BATTERY_SCREEN_OFF_DISMISSED, dismissed).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getBatteryScreenOffLastShownTsSync(context: Context): Long {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getLong(KEY_BATTERY_SCREEN_OFF_LAST_TS, 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+
+        fun saveBatteryScreenOffLastShownTsSync(context: Context, timestampMs: Long) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_BATTERY_SCREEN_OFF_LAST_TS, timestampMs).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun wasMusicPlayingUninterruptedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_WAS_PLAYING_UNINTERRUPTED, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun setMusicWasPlayingUninterruptedSync(context: Context, wasPlaying: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_WAS_PLAYING_UNINTERRUPTED, wasPlaying).commit()
+            } catch (_: Exception) {}
+        }
         private val _spectrumLatencyOffsetMsFlow = MutableStateFlow(DEFAULT_SPECTRUM_LATENCY_OFFSET_MS)
         @Volatile
         private var spectrumLatencyOffsetInitialized = false

@@ -281,6 +281,88 @@ fun SettingsScreen(
                     },
                 )
             }
+            item {
+                val context = LocalContext.current
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                var isBatteryOptimized by remember {
+                    mutableStateOf(
+                        com.suzu.downloader.util.BatteryOptimizationHelper.isBatteryOptimized(context)
+                    )
+                }
+
+                androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            isBatteryOptimized =
+                                com.suzu.downloader.util.BatteryOptimizationHelper.isBatteryOptimized(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.battery_optimization_setting_title))
+                    },
+                    supportingContent = {
+                        Column {
+                            Text(
+                                text = stringResource(
+                                    if (isBatteryOptimized) {
+                                        R.string.battery_optimization_setting_restricted
+                                    } else {
+                                        R.string.battery_optimization_setting_unrestricted
+                                    }
+                                ),
+                                color = if (isBatteryOptimized) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                            if (com.suzu.downloader.util.BatteryOptimizationHelper.hasOemBatterySettings(context)) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        com.suzu.downloader.util.BatteryOptimizationHelper
+                                            .openOemBatterySettings(context)
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.battery_optimization_oem_btn))
+                                }
+                            }
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.ElectricBolt,
+                            contentDescription = null,
+                            tint = if (isBatteryOptimized) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    },
+                    trailingContent = {
+                        if (isBatteryOptimized) {
+                            FilledTonalButton(
+                                onClick = {
+                                    com.suzu.downloader.util.BatteryOptimizationHelper
+                                        .requestIgnoreBatteryOptimization(context)
+                                },
+                            ) {
+                                Text(stringResource(R.string.schedule_battery_action_allow))
+                            }
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        com.suzu.downloader.util.BatteryOptimizationHelper
+                            .requestIgnoreBatteryOptimization(context)
+                    },
+                )
+            }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 

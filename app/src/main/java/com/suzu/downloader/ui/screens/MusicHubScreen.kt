@@ -177,7 +177,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.suzu.downloader.util.BatteryOptimizationHelper
 import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -362,6 +364,28 @@ fun MusicHubScreen(
         mutableStateOf<MusicPlaylistBackupManager.AutoBackupSnapshot?>(null)
     }
     var isAutoBackupBusy by remember { mutableStateOf(false) }
+
+    var showBatteryWarningBanner by remember { mutableStateOf(false) }
+    var batteryWarningDismissed by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(isForegroundScreen, batteryWarningDismissed) {
+        if (isForegroundScreen && !batteryWarningDismissed) {
+            showBatteryWarningBanner = BatteryOptimizationHelper.isBatteryOptimized(context)
+        }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, batteryWarningDismissed) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !batteryWarningDismissed) {
+                showBatteryWarningBanner = BatteryOptimizationHelper.isBatteryOptimized(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Sinkronkan localUri playlist & lagu disukai otomatis saat riwayat unduhan berubah
     LaunchedEffect(localEntities) {
@@ -1070,9 +1094,9 @@ fun MusicHubScreen(
                             }
                         }
                     }
-                },
-            )
-        },
+                }
+                )
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -1081,6 +1105,57 @@ fun MusicHubScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
+            if (showBatteryWarningBanner) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.battery_optimization_music_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.battery_optimization_music_action),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clickable {
+                                        BatteryOptimizationHelper.requestIgnoreBatteryOptimization(context)
+                                    },
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                showBatteryWarningBanner = false
+                                batteryWarningDismissed = true
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.close),
+                            )
+                        }
+                    }
+                }
+            }
             MusicSleepTimerStatusPill(
                 onClick = { showSleepTimerSheet = true },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -3971,7 +4046,7 @@ fun MusicHubScreen(
 }
 
 @Composable
-private fun MusicSleepTimerMenuItem(
+fun MusicSleepTimerMenuItem(
     onClick: () -> Unit,
 ) {
     val sleepTimerState by PlaybackService.sleepTimerState.collectAsState()
@@ -4002,7 +4077,7 @@ private fun MusicSleepTimerMenuItem(
 }
 
 @Composable
-private fun MusicSleepTimerStatusPill(
+fun MusicSleepTimerStatusPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

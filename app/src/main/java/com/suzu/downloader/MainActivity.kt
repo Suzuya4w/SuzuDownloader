@@ -129,6 +129,28 @@ class MainActivity : FragmentActivity() {
     private var pipSourceRect by mutableStateOf<Rect?>(null)
     var isVaultSheetVisible by mutableStateOf(false)
     var isNavigatingAwayFromViewer = false
+    var pendingBatteryOptimizationPrompt by mutableStateOf(false)
+
+    private fun handleBatteryOptimizationIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.getBooleanExtra(
+                com.suzu.downloader.service.PlaybackService.EXTRA_REQUEST_BATTERY_OPTIMIZATION,
+                false,
+            ) == true
+        ) {
+            incomingIntent.removeExtra(
+                com.suzu.downloader.service.PlaybackService.EXTRA_REQUEST_BATTERY_OPTIMIZATION
+            )
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            nm?.cancel(com.suzu.downloader.service.PlaybackService.BATTERY_WARNING_NOTIFICATION_ID)
+            pendingBatteryOptimizationPrompt = true
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleBatteryOptimizationIntent(intent)
+    }
     private var wasInPiP = false
     private var latestViewerSlideIndex = 0
     private var latestViewerPositionMs = 0L
@@ -390,6 +412,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         MediaViewerHelper.configureDisplayCutout(this)
+        handleBatteryOptimizationIntent(intent)
 
         // Pulihkan sesi tontonan jika OS menghancurkan Activity saat jendela PiP ditutup
         val pendingRestore = PiPResumeStore.pendingRestoreSession
@@ -606,6 +629,29 @@ fun MainApp(
     var pendingRenameItemId by remember { mutableStateOf<Long?>(null) }
     var pendingRenameFileName by remember { mutableStateOf<String?>(null) }
     var pendingUpdateApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var showBatteryKilledDialog by rememberSaveable { mutableStateOf(false) }
+
+    val hasPendingBatteryPrompt = activity?.pendingBatteryOptimizationPrompt == true
+    LaunchedEffect(hasPendingBatteryPrompt) {
+        if (hasPendingBatteryPrompt) {
+            activity?.pendingBatteryOptimizationPrompt = false
+            com.suzu.downloader.util.BatteryOptimizationHelper.requestIgnoreBatteryOptimization(context)
+        }
+    }
+
+    LaunchedEffect(showSignatureIntro) {
+        if (showSignatureIntro) return@LaunchedEffect
+        val wasInterrupted = UserPreferencesRepository.wasMusicPlayingUninterruptedSync(context)
+        if (wasInterrupted) {
+            UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(context, false)
+            val isStillPlaying = com.suzu.downloader.service.PlaybackService.activePlayer?.isPlaying == true
+            if (!isStillPlaying &&
+                com.suzu.downloader.util.BatteryOptimizationHelper.isBatteryOptimized(context)
+            ) {
+                showBatteryKilledDialog = true
+            }
+        }
+    }
 
     val deletePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -1217,6 +1263,32 @@ fun MainApp(
                                 onClick = { activity?.clearClipboardDetectedUrl() }
                             ) {
                                 androidx.compose.material3.Text(stringResource(R.string.smart_clipboard_ignore))
+                            }
+                        }
+                    )
+                }
+
+                if (showBatteryKilledDialog && viewerSession == null && !showSignatureIntro) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showBatteryKilledDialog = false },
+                        title = { androidx.compose.material3.Text(stringResource(R.string.battery_killed_dialog_title)) },
+                        text = { androidx.compose.material3.Text(stringResource(R.string.battery_killed_dialog_desc)) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    showBatteryKilledDialog = false
+                                    com.suzu.downloader.util.BatteryOptimizationHelper
+                                        .requestIgnoreBatteryOptimization(context)
+                                }
+                            ) {
+                                androidx.compose.material3.Text(stringResource(R.string.battery_optimization_music_action))
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { showBatteryKilledDialog = false }
+                            ) {
+                                androidx.compose.material3.Text(stringResource(R.string.battery_killed_dialog_later))
                             }
                         }
                     )

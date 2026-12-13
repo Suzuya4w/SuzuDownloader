@@ -1,7 +1,9 @@
 package com.suzu.downloader.util
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -49,5 +51,90 @@ object BatteryOptimizationHelper {
                 } catch (_: Exception) {}
             }
         }
+    }
+
+    private fun buildOemBatteryIntents(context: Context): List<Intent> {
+        val pkg = context.packageName
+        return listOf(
+            // Xiaomi / Redmi / POCO (MIUI / HyperOS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.miui.powerkeeper",
+                    "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
+                )
+            ).putExtra("package_name", pkg).putExtra("package_label", "Suzu Downloader"),
+            Intent().setComponent(
+                ComponentName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                )
+            ),
+            // Oppo / Realme / OnePlus (ColorOS / OxygenOS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.oplus.battery",
+                    "com.oplus.powermanager.fuelgaue.PowerControlActivity",
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.coloros.safecenter",
+                    "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+                )
+            ),
+            // Vivo / iQOO (FuntouchOS / OriginOS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.iqoo.secure",
+                    "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                )
+            ),
+            // Samsung OneUI
+            Intent().setComponent(
+                ComponentName(
+                    "com.samsung.android.lool",
+                    "com.samsung.android.sm.battery.ui.BatteryActivity",
+                )
+            ),
+            // Huawei / Honor
+            Intent().setComponent(
+                ComponentName(
+                    "com.huawei.systemmanager",
+                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                )
+            ),
+            // Asus
+            Intent().setComponent(
+                ComponentName(
+                    "com.asus.mobilemanager",
+                    "com.asus.mobilemanager.powersaver.PowerSaverSettings",
+                )
+            ),
+        )
+    }
+
+    fun hasOemBatterySettings(context: Context): Boolean {
+        val pm = context.packageManager
+        return buildOemBatteryIntents(context).any { intent ->
+            pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null
+        }
+    }
+
+    fun openOemBatterySettings(context: Context) {
+        for (intent in buildOemBatteryIntents(context)) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        requestIgnoreBatteryOptimization(context)
     }
 }

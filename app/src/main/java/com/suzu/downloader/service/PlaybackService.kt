@@ -1,10 +1,14 @@
 package com.suzu.downloader.service
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -58,8 +62,10 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.scraper.PlatformDetector
+import com.suzu.downloader.notification.NotificationDismissReceiver
 import com.suzu.downloader.scraper.TikTokScraper
 import com.suzu.downloader.scraper.YouTubeScraper
+import com.suzu.downloader.util.BatteryOptimizationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -157,9 +163,16 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var isAudioActivelyPlaying: Boolean = false
 
+    private var screenStateReceiver: BroadcastReceiver? = null
+
     companion object {
         const val CHANNEL_ID = "suzu_media_playback_channel"
+        const val BATTERY_ALERT_CHANNEL_ID = "suzu_battery_alert_channel"
         private const val PLAYBACK_NOTIFICATION_ID = 1500
+        const val BATTERY_WARNING_NOTIFICATION_ID = 1501
+        const val ACTION_DISMISS_BATTERY_WARNING = "com.suzu.downloader.ACTION_DISMISS_BATTERY_WARNING"
+        const val EXTRA_REQUEST_BATTERY_OPTIMIZATION = "EXTRA_REQUEST_BATTERY_OPTIMIZATION"
+        private const val BATTERY_WARNING_COOLDOWN_MS = 24L * 60L * 60L * 1000L
         private const val ACTION_PLAY_AUDIO = "ACTION_PLAY_AUDIO"
         private const val ACTION_PLAY_QUEUE_INDEX = "ACTION_PLAY_QUEUE_INDEX"
         private const val ACTION_STOP_AUDIO = "ACTION_STOP_AUDIO"
@@ -1117,8 +1130,19 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     isAudioActivelyPlaying = isPlaying
-                    if (!isPlaying) {
+                    if (isPlaying) {
+                        UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(
+                            this@PlaybackService,
+                            true,
+                        )
+                    } else {
                         flushSpectrumPipeline()
+                        if (!player.playWhenReady) {
+                            UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(
+                                this@PlaybackService,
+                                false,
+                            )
+                        }
                     }
                     syncPlaybackState(player)
                 }
@@ -1302,6 +1326,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
         addSession(session)
+        registerScreenStateReceiver()
     }
 
     private fun isInQueueMode(): Boolean {
@@ -1903,6 +1928,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun stopAndClearPlayback() {
+        UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(this, false)
         cancelSleepTimer()
         activeRadioSession = null
         resolveJob?.cancel()
@@ -1936,7 +1962,118 @@ class PlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    private fun registerScreenStateReceiver() {
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        val playing = exoPlayer?.isPlaying == true
+                        if (!playing) return
+                        if (!BatteryOptimizationHelper.isBatteryOptimized(context)) return
+                        if (UserPreferencesRepository.isBatteryScreenOffNotifDismissedSync(context)) return
+
+                        val now = System.currentTimeMillis()
+                        val lastShown = UserPreferencesRepository.getBatteryScreenOffLastShownTsSync(context)
+                        if (now - lastShown < BATTERY_WARNING_COOLDOWN_MS) return
+
+                        UserPreferencesRepository.saveBatteryScreenOffLastShownTsSync(context, now)
+                        showScreenOffBatteryWarningNotification()
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (!BatteryOptimizationHelper.isBatteryOptimized(context)) {
+                            val nm = getSystemService(NotificationManager::class.java)
+                            nm?.cancel(BATTERY_WARNING_NOTIFICATION_ID)
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        screenStateReceiver = receiver
+    }
+
+    private fun showScreenOffBatteryWarningNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val alertChannel = NotificationChannel(
+                BATTERY_ALERT_CHANNEL_ID,
+                getString(R.string.battery_alert_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = getString(R.string.battery_alert_channel_desc)
+            }
+            manager.createNotificationChannel(alertChannel)
+        }
+
+        val fixIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_REQUEST_BATTERY_OPTIMIZATION, true)
+        }
+        val fixPendingIntent = PendingIntent.getActivity(
+            this,
+            BATTERY_WARNING_NOTIFICATION_ID,
+            fixIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val dismissIntent = Intent(this, NotificationDismissReceiver::class.java).apply {
+            action = ACTION_DISMISS_BATTERY_WARNING
+        }
+        val dismissPendingIntent = PendingIntent.getBroadcast(
+            this,
+            BATTERY_WARNING_NOTIFICATION_ID + 1,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(this, BATTERY_ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(getString(R.string.battery_notif_screen_off_title))
+            .setContentText(getString(R.string.battery_notif_screen_off_desc))
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(getString(R.string.battery_notif_screen_off_desc))
+            )
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(fixPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_manage,
+                getString(R.string.battery_optimization_music_action),
+                fixPendingIntent,
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.battery_notif_dont_remind),
+                dismissPendingIntent,
+            )
+            .build()
+
+        manager.notify(BATTERY_WARNING_NOTIFICATION_ID, notification)
+    }
+
     override fun onDestroy() {
+        UserPreferencesRepository.setMusicWasPlayingUninterruptedSync(this, false)
+        screenStateReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        screenStateReceiver = null
         resolveJob?.cancel()
         refillJob?.cancel()
         retryJob?.cancel()
