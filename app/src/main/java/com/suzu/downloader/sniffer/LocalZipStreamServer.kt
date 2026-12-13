@@ -101,8 +101,22 @@ object LocalZipStreamServer {
     private val lastProgressByToken = ConcurrentHashMap<String, RollingProgress>()
     private val sessionCreateLock = Any()
     private val activeDirectCalls = ConcurrentHashMap.newKeySet<Call>()
-    private val executor = Executors.newCachedThreadPool()
-    private val rollingProducerExecutor = Executors.newCachedThreadPool()
+    private val executor = java.util.concurrent.ThreadPoolExecutor(
+        2,
+        24,
+        30L,
+        TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(64),
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
+    private val rollingProducerExecutor = java.util.concurrent.ThreadPoolExecutor(
+        1,
+        6,
+        30L,
+        TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(16),
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
     private val cleanupScheduler = Executors.newSingleThreadScheduledExecutor()
 
     private val _activeRollingProgress = MutableStateFlow<RollingProgress?>(null)
@@ -312,6 +326,17 @@ object LocalZipStreamServer {
     fun isRollingSessionCompleted(token: String?): Boolean {
         if (token.isNullOrBlank()) return false
         return rollingSessions[token]?.isCompleted() == true
+    }
+
+    fun getReservedRollingBytes(excludeToken: String? = null): Long {
+        var totalReserved = 0L
+        for ((tok, session) in rollingSessions) {
+            if (tok == excludeToken) continue
+            if (!session.isCompleted() && !session.isCancelledOrFailed() && session.expectedSize > 0L) {
+                totalReserved += session.expectedSize
+            }
+        }
+        return totalReserved
     }
 
     fun getActivePcRelaySessionInfo(token: String?): Pair<RarRelayClient.DiscoveredRelay, String>? {
@@ -1068,6 +1093,16 @@ object LocalZipStreamServer {
             }
         }
 
+        val rollingSession = if (entry.requiresNativeDecompression && method != "HEAD") {
+            getOrCreateRollingSession(reg)
+        } else {
+            null
+        }
+        if (rollingSession != null && rollingSession.isCancelledOrFailed()) {
+            writeSimpleResponse(output, 502, "Bad Gateway")
+            return
+        }
+
         val headerStr = buildString {
             append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
             append("Content-Type: $mime\r\n")
@@ -1084,9 +1119,8 @@ object LocalZipStreamServer {
         if (method == "HEAD") return
 
         when {
-            entry.requiresNativeDecompression -> {
-                val session = getOrCreateRollingSession(reg)
-                session.streamSlice(start, end, output)
+            rollingSession != null -> {
+                rollingSession.streamSlice(start, end, output)
             }
             entry.isStoredUncompressed -> {
                 streamStoredSlice(reg, start, end, output)

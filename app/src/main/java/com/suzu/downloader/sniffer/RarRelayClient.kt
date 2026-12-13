@@ -933,12 +933,13 @@ class PcRelayRollingSession(
                         return
                     }
                     consecutivePollFailures++
-                    if (consecutivePollFailures >= 5) {
+                    if (consecutivePollFailures >= 20) {
                         RarRelayClient.invalidateCache()
                         failSession(AppStrings.get(R.string.err_rar_relay_disconnected, "Connection to PC Relay (%s) was lost", relay.hostName))
                         return
                     }
-                    Thread.sleep(if (reportedCompleted) 5_000L else 500L)
+                    val backoffMs = if (reportedCompleted) 5_000L else minOf(2_000L, 500L + consecutivePollFailures * 100L)
+                    Thread.sleep(backoffMs)
                     continue
                 }
                 consecutivePollFailures = 0

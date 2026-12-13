@@ -108,10 +108,17 @@ class RarRollingStreamSession(
 
         val checkDir = cacheFile.parentFile ?: cacheRootDir
         val safetyMarginBytes = 64L * 1024L * 1024L
-        if (expectedSize > 0L && checkDir.usableSpace > 0L && checkDir.usableSpace < expectedSize + safetyMarginBytes) {
-            val needMb = String.format(Locale.US, "%.0f", (expectedSize + safetyMarginBytes) / (1024f * 1024f))
-            val availMb = String.format(Locale.US, "%.0f", checkDir.usableSpace / (1024f * 1024f))
-            val msg = AppStrings.get(R.string.err_rar_cache_insufficient, "Insufficient cache storage space (need ~%d MB, available %d MB)", needMb, availMb)
+        val reservedByOtherSessions = LocalZipStreamServer.getReservedRollingBytes(excludeToken = token)
+        val totalRequiredBytes = expectedSize + reservedByOtherSessions + safetyMarginBytes
+        if (expectedSize > 0L && checkDir.usableSpace > 0L && checkDir.usableSpace < totalRequiredBytes) {
+            val needMb = (totalRequiredBytes / (1024L * 1024L)).coerceAtLeast(1L)
+            val availMb = (checkDir.usableSpace / (1024L * 1024L)).coerceAtLeast(0L)
+            val msg = AppStrings.get(
+                R.string.err_rar_cache_insufficient,
+                "Insufficient cache storage space (need ~%d MB, available %d MB)",
+                needMb,
+                availMb,
+            )
             lock.withLock {
                 errorMessage = msg
                 dataAvailable.signalAll()
@@ -973,8 +980,8 @@ class RarRollingStreamSession(
         fun read(out: ByteArray): Int {
             if (cancelled.get() || fatalUpstreamError) return -1
             val total = ensureTotalSize()
-            if (total <= 0L) return -1
-            if (position >= total) return 0
+            if (total == 0L || (total < 0L && position > 0L)) return -1
+            if (total > 0L && position >= total) return 0
 
             // 1. Layani dari ring buffer bila posisi berada di dalam 128 KB terakhir yang sudah terbaca
             val fromRing = readFromRingIfAvailable(position, out)
@@ -1039,7 +1046,7 @@ class RarRollingStreamSession(
                     return n
                 }
 
-                if (position >= total) return 0
+                if (total > 0L && position >= total) return 0
 
                 attempts++
                 if (attempts < 4 && !cancelled.get()) {
@@ -1053,7 +1060,7 @@ class RarRollingStreamSession(
                     }
                 }
             }
-            return if (position >= total) 0 else -1
+            return if (total > 0L && position >= total) 0 else -1
         }
 
         private fun closeActiveStreamOnly() {
@@ -1095,6 +1102,7 @@ class RarRollingStreamSession(
 
         fun close() {
             resetPrefetcher()
+            cancelActiveCalls()
             try {
                 prefetchExecutor?.shutdownNow()
             } catch (_: Exception) {}

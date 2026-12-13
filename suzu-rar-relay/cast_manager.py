@@ -991,29 +991,52 @@ class CastManager:
             req_id = self._mpv_req_id
             payload = (json.dumps({"command": command, "request_id": req_id}) + "\n").encode("utf-8")
             if os.name == "nt":
+                import msvcrt
+                from ctypes import wintypes
+
+                kernel32 = ctypes.windll.kernel32
                 try:
-                    ctypes.windll.kernel32.WaitNamedPipeW(pipe_path, 350)
+                    kernel32.WaitNamedPipeW(pipe_path, 350)
                 except Exception:
                     pass
                 for attempt in range(3):
                     try:
                         with open(pipe_path, "r+b", buffering=0) as f:
                             f.write(payload)
+                            handle = msvcrt.get_osfhandle(f.fileno())
                             deadline = time.time() + 0.6
-                            buf = b""
+                            raw_buf = bytearray()
+                            avail = wintypes.DWORD(0)
                             while time.time() < deadline:
-                                chunk = f.readline()
-                                if not chunk:
+                                ok = kernel32.PeekNamedPipe(
+                                    wintypes.HANDLE(handle),
+                                    None,
+                                    0,
+                                    None,
+                                    ctypes.byref(avail),
+                                    None,
+                                )
+                                if not ok:
                                     break
-                                buf = chunk.strip()
-                                if not buf:
+                                if avail.value <= 0:
+                                    time.sleep(0.015)
                                     continue
-                                try:
-                                    resp = json.loads(buf.decode("utf-8", errors="ignore"))
-                                    if resp.get("request_id") == req_id:
-                                        return resp
-                                except Exception:
-                                    continue
+                                data = os.read(f.fileno(), min(4096, avail.value))
+                                if not data:
+                                    break
+                                raw_buf.extend(data)
+                                while b"\n" in raw_buf:
+                                    line, _, rest = raw_buf.partition(b"\n")
+                                    raw_buf = bytearray(rest)
+                                    line_s = line.strip()
+                                    if not line_s:
+                                        continue
+                                    try:
+                                        resp = json.loads(line_s.decode("utf-8", errors="ignore"))
+                                        if resp.get("request_id") == req_id:
+                                            return resp
+                                    except Exception:
+                                        continue
                         return None
                     except OSError:
                         if attempt < 2:
@@ -1132,6 +1155,16 @@ class CastManager:
                         self.muted = mute_r["data"]
                     if eof_r and isinstance(eof_r.get("data"), bool):
                         self.ended = eof_r["data"]
+            elif player == "browser":
+                with self.lock:
+                    if (
+                        self.active
+                        and self.player == "browser"
+                        and self._browser_last_seen > 0.0
+                        and (time.time() - self._browser_last_seen) > 8.0
+                    ):
+                        self.active = False
+                        self.ended = True
             elif player == "vlc":
                 proc = self._proc
                 if proc is not None and proc.poll() is not None:
@@ -1183,10 +1216,11 @@ class CastManager:
         act = (action or "").strip().lower()
         if act == "stop":
             return self.stop_cast()
-        if not self.active:
-            return {"ok": False, "error": "Tidak ada sesi Cast aktif"}
+        with self.lock:
+            if not self.active:
+                return {"ok": False, "error": "Tidak ada sesi Cast aktif"}
+            player = self.player
 
-        player = self.player
         if player == "mpv":
             if act == "play":
                 self._mpv_ipc_command(["set_property", "pause", False])

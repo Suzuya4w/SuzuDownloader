@@ -117,8 +117,12 @@ class RelayManager:
                 self.sessions.pop(token, None)
 
             if len(self.sessions) >= 3:
+                completed_idle = [
+                    k for k, s in self.sessions.items()
+                    if s.active_streams <= 0 and (s.completed or s.cancelled or s.error is not None)
+                ]
                 idle_keys = [k for k, s in self.sessions.items() if s.active_streams <= 0]
-                pool = idle_keys if idle_keys else list(self.sessions.keys())
+                pool = completed_idle or idle_keys or list(self.sessions.keys())
                 oldest_key = min(pool, key=lambda k: self.sessions[k].last_touch)
                 self.sessions.pop(oldest_key).cancel()
 
@@ -505,8 +509,10 @@ def make_handler(manager: RelayManager):
                         item_index=idx,
                     )
                     return
-                if item.get("relay_sid"):
-                    sess = manager.get_session(item["relay_sid"])
+                with manager.cast.lock:
+                    existing_sid = item.get("relay_sid")
+                if existing_sid:
+                    sess = manager.get_session(existing_sid)
                     if sess and not sess.cancelled and sess.error is None:
                         self._serve_relay_session(
                             sess,
@@ -518,7 +524,8 @@ def make_handler(manager: RelayManager):
                 if item.get("rar_meta"):
                     try:
                         sess = manager.create_or_get_session(item["rar_meta"])
-                        item["relay_sid"] = sess.session_id
+                        with manager.cast.lock:
+                            item["relay_sid"] = sess.session_id
                         self._serve_relay_session(
                             sess,
                             head_only=False,

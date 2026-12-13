@@ -29,6 +29,7 @@ object DualNetworkBinder {
     suspend fun acquireWifiAndCellular(
         context: Context,
         timeoutMs: Long = 3500L,
+        onCellularLost: (() -> Unit)? = null,
     ): BoundNetworks? {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return null
@@ -61,6 +62,10 @@ object DualNetworkBinder {
                         if (continuation.isActive) {
                             continuation.resume(null)
                         }
+                    }
+
+                    override fun onLost(network: Network) {
+                        onCellularLost?.invoke()
                     }
                 }
                 registeredCallback = callback

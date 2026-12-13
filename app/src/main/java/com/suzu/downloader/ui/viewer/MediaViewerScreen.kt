@@ -299,7 +299,16 @@ fun MediaViewerScreen(
         if (isStreaming) {
             val isDualEnabled = UserPreferencesRepository.isExperimentalDualNetworkSync(context)
             if (isDualEnabled) {
-                val networks = DualNetworkBinder.acquireWifiAndCellular(context)
+                val networks = DualNetworkBinder.acquireWifiAndCellular(
+                    context = context,
+                    onCellularLost = {
+                        dataSourceFactory?.attachCellularClient(null)
+                        com.suzu.downloader.sniffer.LocalZipStreamServer.attachDualNetwork(
+                            cellularClient = null,
+                            bufferedDurationMs = bufferedDurationMs,
+                        )
+                    },
+                )
                 if (networks != null) {
                     boundNetworks = networks
                     val cellularClient = NetworkClientProvider.buildBoundDownloadClient(networks.cellularNetwork)
@@ -602,17 +611,20 @@ fun VideoPlayerSlide(
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
     onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
 ) {
+    if (slides.isEmpty()) return
+
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val activity = remember(context) { context.findActivity() }
     var isLandscapeVideo by remember { mutableStateOf(false) }
 
-    val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+    val safeInitialIndex = initialIndex.coerceIn(0, slides.lastIndex)
     var currentSlideIndex by remember { mutableIntStateOf(safeInitialIndex) }
-    val currentSlide = slides.getOrElse(currentSlideIndex) { slides[0] }
+    val safeSlideIndex = currentSlideIndex.coerceIn(0, slides.lastIndex)
+    val currentSlide = slides[safeSlideIndex]
 
-    LaunchedEffect(currentSlideIndex) {
+    LaunchedEffect(safeSlideIndex, currentSlide.mediaUri) {
         onSlideChanged(currentSlide)
     }
 
@@ -788,6 +800,7 @@ fun VideoPlayerSlide(
     var autoNextCancelledForSlide by remember(currentSlideIndex, currentSlide.mediaUri) { mutableStateOf(false) }
     val skipSeconds = (skipDurationMs / 1000).toInt().coerceAtLeast(1)
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
+    var isSwitchingRarToDevice by remember { mutableStateOf(false) }
     var preferSoftwareDecoder by remember(slides) { mutableStateOf(false) }
     var resumeSlideIndexOnDecoderSwitch by remember(slides) { mutableIntStateOf(safeInitialIndex) }
     var resumePositionMsOnDecoderSwitch by remember(slides) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
@@ -993,7 +1006,6 @@ fun VideoPlayerSlide(
         if (isCurrentRarRolling &&
             rarInstantStartMkvEnabled &&
             isDone &&
-            !exoPlayer.isCurrentMediaItemSeekable &&
             unlockedRarSeekTokens.add(tok)
         ) {
             val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
@@ -1067,6 +1079,7 @@ fun VideoPlayerSlide(
                 isBuffering = false
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (isSwitchingRarToDevice) return
                 val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                 val activeIsRar = activeUri.contains("/rar-cache/") || isCurrentRarRolling
                 val activeToken = com.suzu.downloader.sniffer.LocalZipStreamServer.extractTokenFromLocalUri(activeUri)
@@ -1085,6 +1098,11 @@ fun VideoPlayerSlide(
                     resumePositionMsOnDecoderSwitch = exoPlayer.currentPosition.coerceAtLeast(0L)
                     playbackErrorMessage = null
                     isBuffering = true
+                    try {
+                        exoPlayer.stop()
+                        exoPlayer.clearMediaItems()
+                        exoPlayer.release()
+                    } catch (_: Exception) {}
                     preferSoftwareDecoder = true
                     return
                 }
@@ -1106,10 +1124,10 @@ fun VideoPlayerSlide(
                     com.suzu.downloader.sniffer.LocalZipStreamServer.resetRollingSessionIfFailed(activeToken)
                     playbackErrorMessage = null
                     isBuffering = true
-                    if (resumePos > 0L && exoPlayer.isCurrentMediaItemSeekable) {
+                    exoPlayer.prepare()
+                    if (resumePos > 0L) {
                         exoPlayer.seekTo(resumePos)
                     }
-                    exoPlayer.prepare()
                     exoPlayer.play()
                     return
                 }
@@ -1172,7 +1190,7 @@ fun VideoPlayerSlide(
         }
         exoPlayer.addListener(listener)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = initialPlayWhenReady
+        exoPlayer.playWhenReady = initialPlayWhenReady && activeCastRelay == null && savedCastHostPort.isNullOrBlank()
 
         val observer = LifecycleEventObserver { _, event ->
             val isActivityInPiP = activity?.isInPictureInPictureMode == true || isInPiP
@@ -1313,17 +1331,16 @@ fun VideoPlayerSlide(
                 false
             } else {
                 val maxIndexedMs = com.suzu.downloader.sniffer.LocalZipStreamServer.getMaxIndexedTimeMs(currentRarToken)
-                val bufPos = exoPlayer.bufferedPosition.coerceAtLeast(curPos)
-                val maxSafeForward = if (maxIndexedMs > 0L) {
-                    maxOf(bufPos, (maxIndexedMs - 2_000L).coerceAtLeast(0L))
+                val maxSafeForward = if (maxIndexedMs > 2_000L) {
+                    (maxIndexedMs - 1_500L).coerceAtLeast(0L)
                 } else {
-                    (bufPos - 2_000L).coerceAtLeast(curPos)
+                    -1L
                 }
 
-                if (clampedReq > maxSafeForward) {
+                if (maxSafeForward < 0L || clampedReq > maxSafeForward) {
                     showRarSeekBufferingNotice(if (maxIndexedMs > 0L) maxIndexedMs else -1L)
                     lastBurstSeekElapsedMs = 0L
-                    if (maxIndexedMs > 0L && maxSafeForward > curPos + 2_000L) {
+                    if (maxSafeForward > curPos + 2_000L) {
                         exoPlayer.setSeekParameters(seekParams)
                         exoPlayer.seekTo(maxSafeForward)
                         currentPositionMs = maxSafeForward
@@ -1473,6 +1490,7 @@ fun VideoPlayerSlide(
     }
 
     fun persistCastProgressToPhone(polled: RarRelayClient.CastStatus) {
+        if (slides.isEmpty()) return
         val targetIdx = if (polled.totalItems == slides.size && polled.currentIndex in slides.indices) {
             polled.currentIndex
         } else {
@@ -1492,6 +1510,7 @@ fun VideoPlayerSlide(
     }
 
     fun applyCastEndedOnPhone(polled: RarRelayClient.CastStatus) {
+        if (slides.isEmpty()) return
         val resumeMs = (polled.positionSec * 1000.0).toLong().coerceAtLeast(0L)
         val targetIdx = if (polled.totalItems == slides.size && polled.currentIndex in slides.indices) {
             polled.currentIndex
@@ -1557,6 +1576,7 @@ fun VideoPlayerSlide(
         val knownHostPort = activeCastRelay?.addressLabel ?: savedCastHostPort ?: return@LaunchedEffect
         val parsed = RarRelayClient.parseHostAndPort(knownHostPort) ?: return@LaunchedEffect
         val retryDelays = longArrayOf(0L, 800L, 1800L)
+        var synced = false
         for (waitMs in retryDelays) {
             if (waitMs > 0L) delay(waitMs)
             val relay = activeCastRelay ?: withContext(Dispatchers.IO) {
@@ -1567,17 +1587,24 @@ fun VideoPlayerSlide(
                 polled.currentIndex in slides.indices &&
                 (savedCastId.isNullOrBlank() || polled.castId == savedCastId || slides[polled.currentIndex].fileName == polled.title)
             if (polled.active && (activeCastRelay != null || matchesThisPlaylist)) {
+                exoPlayer.pause()
                 activeCastRelay = relay
                 castStatus = polled
                 if (polled.castId.isNotBlank()) savedCastId = polled.castId
                 persistCastProgressToPhone(polled)
+                synced = true
                 break
             } else if (!polled.active && (activeCastRelay != null || matchesThisPlaylist)) {
                 withContext(Dispatchers.IO) { LocalLanMediaServer.stop() }
                 applyCastEndedOnPhone(polled)
+                synced = true
                 break
             }
-            break
+        }
+        if (!synced && activeCastRelay == null && !savedCastHostPort.isNullOrBlank()) {
+            withContext(Dispatchers.IO) { LocalLanMediaServer.stop() }
+            savedCastHostPort = null
+            savedCastId = null
         }
     }
 
@@ -1745,6 +1772,9 @@ fun VideoPlayerSlide(
                 pv.resizeMode = aspectRatioMode.resizeMode
                 applyPlayerSubtitleAppearance(pv, subtitleStylePreset, subtitleSizePreset)
             },
+            onRelease = { pv ->
+                pv.player = null
+            },
         )
 
         if (!currentSlide.isVideo) {
@@ -1904,31 +1934,33 @@ fun VideoPlayerSlide(
 
         // Indikator progres background RAR (tetap terlihat saat menonton dengan kontrol tersembunyi,
         // dan otomatis hilang begitu mencapai 100%!)
-        var isSwitchingRarToDevice by remember { mutableStateOf(false) }
-
         val switchActiveRarToPhone: () -> Unit = {
             val tok = currentRarToken
             if (!isSwitchingRarToDevice && !tok.isNullOrBlank()) {
                 isSwitchingRarToDevice = true
                 val resumePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val slideIdx = currentSlideIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                exoPlayer.pause()
                 castScope.launch {
-                    val switched = withContext(Dispatchers.IO) {
-                        com.suzu.downloader.sniffer.LocalZipStreamServer.switchRollingSessionToDevice(tok)
+                    try {
+                        val switched = withContext(Dispatchers.IO) {
+                            com.suzu.downloader.sniffer.LocalZipStreamServer.switchRollingSessionToDevice(tok)
+                        }
+                        if (switched) {
+                            playbackErrorMessage = null
+                            isBuffering = true
+                            exoPlayer.prepare()
+                            exoPlayer.seekTo(slideIdx, resumePosMs)
+                            exoPlayer.play()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.rar_switched_to_phone),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    } finally {
+                        isSwitchingRarToDevice = false
                     }
-                    if (switched) {
-                        playbackErrorMessage = null
-                        isBuffering = true
-                        exoPlayer.seekTo(slideIdx, resumePosMs)
-                        exoPlayer.prepare()
-                        exoPlayer.play()
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.rar_switched_to_phone),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                    isSwitchingRarToDevice = false
                 }
             }
         }
@@ -1968,7 +2000,89 @@ fun VideoPlayerSlide(
             onSwitchRarToPhone = switchActiveRarToPhone,
         )
 
-        if (!isInPiP) {
+        val controlsCallbacks = remember(
+            exoPlayer,
+            currentSlide,
+            isLandscape,
+            isCurrentRarRolling,
+            currentRarToken,
+        ) {
+            VideoPlayerControlsCallbacks(
+                onShowOverflowMenuChange = { showOverflowMenu = it },
+                onBackPressed = onBackPressed,
+                onOpenEpisodeList = { showEpisodeListSheet = true },
+                onOpenDualBoostDialog = { showDualBoostDialog = true },
+                onOpenTracksSheet = { showTracksSheet = true },
+                onOpenCastSheet = { showCastSheet = true },
+                onCycleAspectRatio = {
+                    aspectRatioMode = when (aspectRatioMode) {
+                        VideoAspectRatio.FIT -> VideoAspectRatio.STRETCH
+                        VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
+                        VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
+                    }
+                    videoScale = 1f
+                    videoOffset = Offset.Zero
+                },
+                onToggleFullscreen = { toggleFullscreenOrientation() },
+                onOpenAudioMixer = { showAudioMixerSheet = true },
+                onOpenSpeedDialog = { showSpeedDialog = true },
+                onOpenSkipDurationDialog = { showSkipDurationDialog = true },
+                onOpenSleepTimer = { showSleepTimerSheet = true },
+                onPipRequested = onPipRequested,
+                onInfoRequested = { onInfoRequested(currentSlide) },
+                onShare = { onShare(currentSlide) },
+                onOpenExternal = { onOpenExternal(currentSlide) },
+                onResetZoom = {
+                    videoScale = 1f
+                    videoOffset = Offset.Zero
+                },
+                onPreviousEpisode = {
+                    controlsInteractionSeq++
+                    if (exoPlayer.hasPreviousMediaItem()) {
+                        exoPlayer.seekToPreviousMediaItem()
+                    }
+                },
+                onNextEpisode = {
+                    controlsInteractionSeq++
+                    if (exoPlayer.hasNextMediaItem()) {
+                        exoPlayer.seekToNextMediaItem()
+                    }
+                },
+                onSeekDelta = { delta ->
+                    controlsInteractionSeq++
+                    seekByDelta(delta)
+                },
+                onTogglePlayPause = {
+                    controlsInteractionSeq++
+                    if (exoPlayer.isPlaying) {
+                        exoPlayer.pause()
+                    } else {
+                        onPlayRequested()
+                        exoPlayer.play()
+                    }
+                },
+                onSkipIntro = {
+                    controlsInteractionSeq++
+                    if (seekByDelta(85_000L)) {
+                        doubleTapSeekBackwardSec = 0
+                        doubleTapSeekForwardSec = 85
+                        doubleTapSeekForwardSeq++
+                    }
+                },
+                onSliderChange = { newVal ->
+                    isDraggingSlider = true
+                    sliderPositionMs = newVal
+                },
+                onSliderChangeFinished = {
+                    lastBurstSeekElapsedMs = 0L
+                    safeSeekTo(sliderPositionMs.toLong(), SeekParameters.CLOSEST_SYNC)
+                    isDraggingSlider = false
+                    controlsInteractionSeq++
+                },
+            )
+        }
+
+        if (!isInPiP && (controlsVisibleState.currentState || controlsVisibleState.targetState)) {
             VideoPlayerControlsOverlay(
                 state = VideoPlayerControlsState(
                     controlsVisibleState = controlsVisibleState,
@@ -2009,79 +2123,7 @@ fun VideoPlayerSlide(
                     currentPositionMs = currentPositionMs,
                     durationMs = durationMs,
                 ),
-                callbacks = VideoPlayerControlsCallbacks(
-                    onShowOverflowMenuChange = { showOverflowMenu = it },
-                    onBackPressed = onBackPressed,
-                    onOpenEpisodeList = { showEpisodeListSheet = true },
-                    onOpenDualBoostDialog = { showDualBoostDialog = true },
-                    onOpenTracksSheet = { showTracksSheet = true },
-                    onOpenCastSheet = { showCastSheet = true },
-                    onCycleAspectRatio = {
-                        aspectRatioMode = when (aspectRatioMode) {
-                            VideoAspectRatio.FIT -> VideoAspectRatio.STRETCH
-                            VideoAspectRatio.STRETCH -> VideoAspectRatio.ZOOM
-                            VideoAspectRatio.ZOOM -> VideoAspectRatio.FIT
-                        }
-                        videoScale = 1f
-                        videoOffset = Offset.Zero
-                    },
-                    onToggleFullscreen = { toggleFullscreenOrientation() },
-                    onOpenAudioMixer = { showAudioMixerSheet = true },
-                    onOpenSpeedDialog = { showSpeedDialog = true },
-                    onOpenSkipDurationDialog = { showSkipDurationDialog = true },
-                    onOpenSleepTimer = { showSleepTimerSheet = true },
-                    onPipRequested = onPipRequested,
-                    onInfoRequested = { onInfoRequested(currentSlide) },
-                    onShare = { onShare(currentSlide) },
-                    onOpenExternal = { onOpenExternal(currentSlide) },
-                    onResetZoom = {
-                        videoScale = 1f
-                        videoOffset = Offset.Zero
-                    },
-                    onPreviousEpisode = {
-                        controlsInteractionSeq++
-                        if (exoPlayer.hasPreviousMediaItem()) {
-                            exoPlayer.seekToPreviousMediaItem()
-                        }
-                    },
-                    onNextEpisode = {
-                        controlsInteractionSeq++
-                        if (exoPlayer.hasNextMediaItem()) {
-                            exoPlayer.seekToNextMediaItem()
-                        }
-                    },
-                    onSeekDelta = { delta ->
-                        controlsInteractionSeq++
-                        seekByDelta(delta)
-                    },
-                    onTogglePlayPause = {
-                        controlsInteractionSeq++
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
-                            onPlayRequested()
-                            exoPlayer.play()
-                        }
-                    },
-                    onSkipIntro = {
-                        controlsInteractionSeq++
-                        if (seekByDelta(85_000L)) {
-                            doubleTapSeekBackwardSec = 0
-                            doubleTapSeekForwardSec = 85
-                            doubleTapSeekForwardSeq++
-                        }
-                    },
-                    onSliderChange = { newVal ->
-                        isDraggingSlider = true
-                        sliderPositionMs = newVal
-                    },
-                    onSliderChangeFinished = {
-                        lastBurstSeekElapsedMs = 0L
-                        safeSeekTo(sliderPositionMs.toLong(), SeekParameters.CLOSEST_SYNC)
-                        isDraggingSlider = false
-                        controlsInteractionSeq++
-                    },
-                ),
+                callbacks = controlsCallbacks,
             )
         }
 

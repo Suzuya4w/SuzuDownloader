@@ -32,10 +32,7 @@ class DualNetworkDataSourceFactory(
 ) : DataSource.Factory {
 
     private val perUrlHeaders = ConcurrentHashMap<String, Map<String, String>>(initialHeadersMap)
-    @Volatile
-    private var lastActiveHost: String = ""
-    @Volatile
-    private var lastActiveHeaders: Map<String, String> = emptyMap()
+    private val lastActiveState = java.util.concurrent.atomic.AtomicReference<Pair<String, Map<String, String>>>("" to emptyMap())
     val isBoostDisabled = AtomicBoolean(false)
 
     // Client khusus proxy lokal (127.0.0.1) terisolasi penuh (tanpa Proxy/DoH/RetryInterceptor dari wifiClient)
@@ -70,16 +67,16 @@ class DualNetworkDataSourceFactory(
         val targetHost = extractHost(url)
         val direct = findHeadersForUrl(url)
         if (direct.isNotEmpty()) {
-            lastActiveHost = targetHost
-            lastActiveHeaders = direct
+            lastActiveState.set(targetHost to direct)
             return direct
         }
         // Fallback lintas-host untuk segmen HLS/DASH, AES key, dan redirect CDN (302 ke edge node lain)
-        val fallback = lastActiveHeaders.ifEmpty {
+        val (snapHost, snapHeaders) = lastActiveState.get()
+        val fallback = snapHeaders.ifEmpty {
             perUrlHeaders.values.firstOrNull().orEmpty()
         }
         if (fallback.isEmpty()) return emptyMap()
-        val effectiveLastHost = lastActiveHost.ifBlank {
+        val effectiveLastHost = snapHost.ifBlank {
             perUrlHeaders.keys.firstOrNull()?.let { extractHost(it) }.orEmpty()
         }
         val sameSite = isSameSiteOrSubdomain(targetHost, effectiveLastHost)
@@ -91,6 +88,16 @@ class DualNetworkDataSourceFactory(
         }
     }
 
+    internal fun cacheRepairedHeaders(url: String, repaired: Map<String, String>) {
+        if (repaired.isNotEmpty()) {
+            perUrlHeaders[url] = repaired
+            val host = extractHost(url)
+            if (host.isNotBlank()) {
+                lastActiveState.set(host to repaired)
+            }
+        }
+    }
+
     override fun createDataSource(): DataSource {
         return DualNetworkDataSource(
             wifiClient = wifiClient,
@@ -99,6 +106,7 @@ class DualNetworkDataSourceFactory(
             bufferedDurationMs = bufferedDurationMs,
             isBoostDisabled = isBoostDisabled,
             findHeaders = ::resolvePlaybackHeaders,
+            onHeadersRepaired = ::cacheRepairedHeaders,
         )
     }
 
@@ -206,6 +214,7 @@ private class DualNetworkDataSource(
     private val bufferedDurationMs: AtomicLong,
     private val isBoostDisabled: AtomicBoolean,
     private val findHeaders: (String) -> Map<String, String>,
+    private val onHeadersRepaired: (String, Map<String, String>) -> Unit = { _, _ -> },
 ) : DataSource {
 
     private val transferListeners = mutableListOf<TransferListener>()
@@ -239,6 +248,7 @@ private class DualNetworkDataSource(
         val buffer = bufferedDurationMs.get()
         val cellClient = getCellularClient()
         val canBoost = cellClient != null && !isBoostDisabled.get() && buffer < 5000L
+        var cellularFailedWith403 = false
 
         if (canBoost) {
             val nonNullCellClient = cellClient!!
@@ -252,9 +262,14 @@ private class DualNetworkDataSource(
                 activeDelegate = cellSource
                 isUsingCellular = true
                 return bytes
-            } catch (_: Exception) {
-                // Graceful Fallback: Jika seluler gagal atau HTTP 403 (CDN IP-lock), matikan boost & fallback ke Wi-Fi
-                isBoostDisabled.set(true)
+            } catch (cellErr: Exception) {
+                // Jangan langsung matikan boost jika 403 disebabkan header Origin/Referer yang juga ditolak Wi-Fi
+                val isHttp403 = cellErr is HttpDataSource.InvalidResponseCodeException && cellErr.responseCode == 403
+                if (isHttp403 && customHeaders.isNotEmpty()) {
+                    cellularFailedWith403 = true
+                } else {
+                    isBoostDisabled.set(true)
+                }
                 try {
                     cellSource.close()
                 } catch (_: Exception) {}
@@ -279,7 +294,12 @@ private class DualNetworkDataSource(
         }
 
         return try {
-            openWithWifi(effectiveDataSpec)
+            val bytes = openWithWifi(effectiveDataSpec)
+            if (cellularFailedWith403) {
+                // Wi-Fi berhasil dengan header identik, artinya CDN mengunci token ke IP Wi-Fi
+                isBoostDisabled.set(true)
+            }
+            bytes
         } catch (firstErr: HttpDataSource.InvalidResponseCodeException) {
             if (firstErr.responseCode != 403 || customHeaders.isEmpty()) {
                 throw firstErr
@@ -289,7 +309,9 @@ private class DualNetworkDataSource(
             val hadOrigin = withoutOrigin.size != customHeaders.size
             if (hadOrigin) {
                 try {
-                    return openWithWifi(buildDataSpecWithHeaders(dataSpec, withoutOrigin))
+                    val bytes = openWithWifi(buildDataSpecWithHeaders(dataSpec, withoutOrigin))
+                    onHeadersRepaired(url, withoutOrigin)
+                    return bytes
                 } catch (_: HttpDataSource.InvalidResponseCodeException) {
                     // Lanjut ke retry #2
                 }
@@ -302,7 +324,9 @@ private class DualNetworkDataSource(
                     keys.removeAll { it.equals("Referer", ignoreCase = true) }
                     put("Referer", originOnlyReferer)
                 }
-                return openWithWifi(buildDataSpecWithHeaders(dataSpec, simplified))
+                val bytes = openWithWifi(buildDataSpecWithHeaders(dataSpec, simplified))
+                onHeadersRepaired(url, simplified)
+                return bytes
             }
             throw firstErr
         }

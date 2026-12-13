@@ -39,7 +39,7 @@ class MkvProgressiveClusterIndex {
     }
 
     fun isSupported(): Boolean = rwLock.read {
-        (!notMkv && (inSegment || timesUs.isNotEmpty())) || remoteSupported
+        !notMkv && timesUs.isNotEmpty()
     }
 
     fun clusterCount(): Int = rwLock.read { timesUs.size }

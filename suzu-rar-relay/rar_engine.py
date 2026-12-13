@@ -541,6 +541,8 @@ class SlidingWindowVirtualSource:
         for fut in list(self._futures.values()):
             fut.cancel()
         self._futures.clear()
+        if self.is_cancelled():
+            self.http.close_all()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 

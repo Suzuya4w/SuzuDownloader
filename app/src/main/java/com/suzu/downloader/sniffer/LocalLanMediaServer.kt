@@ -36,8 +36,18 @@ import java.util.concurrent.Executors
 object LocalLanMediaServer {
 
     private val lock = Any()
-    private val workerPool = Executors.newCachedThreadPool()
+    private val workerPool = java.util.concurrent.ThreadPoolExecutor(
+        2,
+        16,
+        30L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(64),
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
     private val random = SecureRandom()
+
+    @Volatile
+    private var lastActivityMs: Long = 0L
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -147,6 +157,7 @@ object LocalLanMediaServer {
 
     private fun ensureServerStartedLocked(context: Context): Int {
         appContext = context.applicationContext
+        lastActivityMs = System.currentTimeMillis()
         acquireLocksLocked(context)
         if (activeToken.isBlank()) {
             activeToken = generateToken()
@@ -161,7 +172,24 @@ object LocalLanMediaServer {
             serverSocket = sock
             boundPort = sock.localPort
             workerPool.execute { acceptLoop(sock) }
+            workerPool.execute { idleWatchdogLoop(sock) }
             boundPort
+        }
+    }
+
+    private fun idleWatchdogLoop(sock: ServerSocket) {
+        val maxIdleMs = 4L * 60L * 60L * 1000L
+        while (!sock.isClosed) {
+            try {
+                Thread.sleep(60_000L)
+            } catch (_: InterruptedException) {
+                break
+            }
+            if (sock.isClosed) break
+            if (System.currentTimeMillis() - lastActivityMs > maxIdleMs) {
+                stop()
+                break
+            }
         }
     }
 
@@ -241,6 +269,7 @@ object LocalLanMediaServer {
     }
 
     private fun handleClient(socket: Socket) {
+        lastActivityMs = System.currentTimeMillis()
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
