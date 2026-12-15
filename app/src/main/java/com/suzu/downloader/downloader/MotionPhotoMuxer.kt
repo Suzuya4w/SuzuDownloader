@@ -1,11 +1,16 @@
 package com.suzu.downloader.downloader
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 /**
  * Penggabung foto statis (`.jpg`/`.webp`/`.png`) + klip video gerak (`.mp4`) menjadi
@@ -17,6 +22,19 @@ object MotionPhotoMuxer {
 
     const val MOTION_VIDEO_URL_PREFIX = "motion_video:"
     private val XMP_HEADER_BYTES = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.US_ASCII)
+    private val FTYP_BYTES = byteArrayOf('f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())
+    private val SAMSUNG_MOTION_MARKER = "MotionPhoto_Data".toByteArray(Charsets.US_ASCII)
+    private val XMP_MICRO_VIDEO_OFFSET_REGEX = Regex("""GCamera:MicroVideoOffset\s*=\s*"(\d+)"""")
+    private val XMP_CONTAINER_MOTION_ITEM_REGEX = Regex(
+        """<Container:Item\b[^>]*Item:Semantic\s*=\s*"MotionPhoto"[^>]*Item:Length\s*=\s*"(\d+)"[^>]*/?>|<Container:Item\b[^>]*Item:Length\s*=\s*"(\d+)"[^>]*Item:Semantic\s*=\s*"MotionPhoto"[^>]*/?>""",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
+    private val XMP_CONTAINER_MP4_ITEM_REGEX = Regex(
+        """<Container:Item\b[^>]*Item:Mime\s*=\s*"video/mp4"[^>]*Item:Length\s*=\s*"(\d+)"[^>]*/?>|<Container:Item\b[^>]*Item:Length\s*=\s*"(\d+)"[^>]*Item:Mime\s*=\s*"video/mp4"[^>]*/?>""",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
+    private const val MAX_HEADER_SCAN_BYTES = 128 * 1024
+    private const val MAX_CACHED_PREVIEW_FILES = 6
 
     fun wrapMotionVideoUrl(videoUrl: String): String = "$MOTION_VIDEO_URL_PREFIX${videoUrl.trim()}"
 
@@ -184,5 +202,348 @@ object MotionPhotoMuxer {
             outputFile.delete()
             false
         }
+    }
+
+    /**
+     * Mem-parsing panjang video tertanam (dalam byte dari akhir berkas) dari payload XMP Motion Photo.
+     * Mendukung Google Motion Photo v1 (`GCamera:MicroVideoOffset`) dan v2 (`Container:Directory`).
+     */
+    fun parseVideoLengthFromXmp(xmpXml: String): Long? {
+        XMP_CONTAINER_MOTION_ITEM_REGEX.find(xmpXml)?.let { m ->
+            val raw = m.groupValues[1].ifBlank { m.groupValues[2] }
+            raw.toLongOrNull()?.takeIf { it > 16L }?.let { return it }
+        }
+        XMP_MICRO_VIDEO_OFFSET_REGEX.find(xmpXml)?.let { m ->
+            m.groupValues[1].toLongOrNull()?.takeIf { it > 16L }?.let { return it }
+        }
+        XMP_CONTAINER_MP4_ITEM_REGEX.find(xmpXml)?.let { m ->
+            val raw = m.groupValues[1].ifBlank { m.groupValues[2] }
+            raw.toLongOrNull()?.takeIf { it > 16L }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Mengekstrak string XML XMP dari segmen APP1 (`0xFF 0xE1`) pada byte awal JPEG.
+     */
+    fun extractXmpFromJpegHeader(headerBytes: ByteArray): String? {
+        if (!isJpegBytes(headerBytes)) return null
+        var pos = 2
+        while (pos + 4 <= headerBytes.size) {
+            if ((headerBytes[pos].toInt() and 0xFF) != 0xFF) break
+            while (pos < headerBytes.size && (headerBytes[pos].toInt() and 0xFF) == 0xFF) {
+                pos++
+            }
+            if (pos >= headerBytes.size) break
+            val marker = headerBytes[pos].toInt() and 0xFF
+            pos++
+            if (marker == 0xDA || marker == 0xD9) break // SOS / EOI
+            if (marker in 0xD0..0xD8 || marker == 0x01) continue
+            if (pos + 2 > headerBytes.size) break
+            val segLen = ((headerBytes[pos].toInt() and 0xFF) shl 8) or (headerBytes[pos + 1].toInt() and 0xFF)
+            if (segLen < 2) break
+            val payloadStart = pos + 2
+            val payloadEnd = minOf(pos + segLen, headerBytes.size)
+            if (marker == 0xE1 && payloadEnd - payloadStart > XMP_HEADER_BYTES.size) {
+                var matchesHeader = true
+                for (i in XMP_HEADER_BYTES.indices) {
+                    if (headerBytes[payloadStart + i] != XMP_HEADER_BYTES[i]) {
+                        matchesHeader = false
+                        break
+                    }
+                }
+                if (matchesHeader) {
+                    val xmlStart = payloadStart + XMP_HEADER_BYTES.size
+                    val xml = String(headerBytes, xmlStart, payloadEnd - xmlStart, Charsets.UTF_8)
+                    if (xml.contains("MotionPhoto") || xml.contains("MicroVideo")) {
+                        return xml
+                    }
+                }
+            }
+            pos += segLen
+        }
+        return null
+    }
+
+    /**
+     * Menemukan offset awal boks MP4 (`....ftyp`) tertanam pada byte penuh Motion Photo.
+     * Digunakan juga oleh unit test untuk memverifikasi round-trip mux ➔ extract.
+     */
+    fun findEmbeddedMp4OffsetInBytes(bytes: ByteArray): Int {
+        if (!isJpegBytes(bytes) || bytes.size < 64) return -1
+        val headerSlice = if (bytes.size > MAX_HEADER_SCAN_BYTES) bytes.copyOf(MAX_HEADER_SCAN_BYTES) else bytes
+        val xmp = extractXmpFromJpegHeader(headerSlice)
+        if (xmp != null) {
+            val videoLen = parseVideoLengthFromXmp(xmp)?.toInt()
+            if (videoLen != null && videoLen in 32 until bytes.size) {
+                val expectedStart = bytes.size - videoLen
+                val verified = findFtypBoxNear(bytes, expectedStart, windowBytes = 64)
+                if (verified >= 0) return verified
+            }
+        }
+        // Fallback untuk Samsung MotionPhoto_Data
+        val markerIdx = indexOfBytes(bytes, SAMSUNG_MOTION_MARKER, fromIndex = 32)
+        if (markerIdx >= 0) {
+            val afterMarker = markerIdx + SAMSUNG_MOTION_MARKER.size
+            val verified = findFtypBoxNear(bytes, afterMarker, windowBytes = 64)
+            if (verified >= 0) return verified
+        }
+        return -1
+    }
+
+    private fun findFtypBoxNear(bytes: ByteArray, expectedStart: Int, windowBytes: Int): Int {
+        val minStart = maxOf(0, expectedStart - windowBytes)
+        val maxStart = minOf(bytes.size - 8, expectedStart + windowBytes)
+        // Cek posisi persis terlebih dahulu
+        if (expectedStart in minStart..maxStart && isFtypBoxAt(bytes, expectedStart)) {
+            return expectedStart
+        }
+        for (idx in minStart..maxStart) {
+            if (isFtypBoxAt(bytes, idx)) return idx
+        }
+        return -1
+    }
+
+    private fun isFtypBoxAt(bytes: ByteArray, start: Int): Boolean {
+        if (start < 0 || start + 8 > bytes.size) return false
+        return bytes[start + 4] == FTYP_BYTES[0] &&
+            bytes[start + 5] == FTYP_BYTES[1] &&
+            bytes[start + 6] == FTYP_BYTES[2] &&
+            bytes[start + 7] == FTYP_BYTES[3]
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int = 0): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        val limit = haystack.size - needle.size
+        var i = fromIndex.coerceAtLeast(0)
+        while (i <= limit) {
+            var matched = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return i
+            i++
+        }
+        return -1
+    }
+
+    /**
+     * Mendeteksi dan mengekstrak klip video MP4 tertanam dari file/URI Android Motion Photo
+     * (`content://`, `file://`, atau path lokal) ke direktori cache sementara agar dapat diputar
+     * mulus oleh ExoPlayer di dalam penampil foto (`ImageCarouselSlide`).
+     *
+     * Mengembalikan `null` jika berkas bukan Motion Photo.
+     */
+    fun extractMotionVideoToCache(context: Context, mediaUri: String): File? {
+        if (mediaUri.isBlank()) return null
+        if (mediaUri.startsWith("http://", ignoreCase = true) ||
+            mediaUri.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+
+        val cacheDir = File(context.cacheDir, "motion_photo_preview").apply { mkdirs() }
+        val parsedUri = runCatching { Uri.parse(mediaUri) }.getOrNull() ?: return null
+
+        val localFile: File? = when {
+            mediaUri.startsWith("file://", ignoreCase = true) -> parsedUri.path?.let { File(it) }
+            mediaUri.startsWith("/") -> File(mediaUri)
+            else -> null
+        }
+
+        if (localFile != null && localFile.exists() && localFile.isFile) {
+            val fileLen = localFile.length()
+            if (fileLen < 64L) return null
+            val cacheKey = hashKey("${localFile.absolutePath}:$fileLen:${localFile.lastModified()}")
+            val cachedMp4 = File(cacheDir, "$cacheKey.mp4")
+            if (cachedMp4.exists() && cachedMp4.length() > 32L) {
+                cachedMp4.setLastModified(System.currentTimeMillis())
+                return cachedMp4
+            }
+            val mp4Start = findEmbeddedMp4OffsetInFile(localFile, fileLen) ?: return null
+            if (!copyFileTailToTarget(localFile, mp4Start, cachedMp4)) return null
+            pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
+            return cachedMp4
+        }
+
+        // content:// URI (MediaStore / SAF)
+        return try {
+            val resolver = context.contentResolver
+            val totalLen = resolver.openAssetFileDescriptor(parsedUri, "r")?.use { afd ->
+                afd.length.takeIf { it > 0L }
+            }
+            val headerBytes = resolver.openInputStream(parsedUri)?.use { readUpTo(it, MAX_HEADER_SCAN_BYTES) }
+                ?: return null
+            if (!isJpegBytes(headerBytes)) return null
+
+            val xmp = extractXmpFromJpegHeader(headerBytes)
+            val videoLen = xmp?.let { parseVideoLengthFromXmp(it) }
+
+            val cacheKey = hashKey("$mediaUri:${totalLen ?: -1L}:${videoLen ?: -1L}")
+            val cachedMp4 = File(cacheDir, "$cacheKey.mp4")
+            if (cachedMp4.exists() && cachedMp4.length() > 32L) {
+                cachedMp4.setLastModified(System.currentTimeMillis())
+                return cachedMp4
+            }
+
+            if (totalLen != null && videoLen != null && videoLen in 32L until totalLen) {
+                val expectedStart = totalLen - videoLen
+                val extracted = resolver.openInputStream(parsedUri)?.use { input ->
+                    copyStreamTailWithFtypCheck(input, expectedStart, cachedMp4)
+                } == true
+                if (extracted) {
+                    pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
+                    return cachedMp4
+                }
+            }
+
+            // Fallback untuk berkas Motion Photo tanpa length AFD atau format Samsung MotionPhoto_Data
+            // (batasi ukuran baca penuh <= 25 MB agar hemat memori)
+            if (totalLen == null || totalLen <= 25L * 1024L * 1024L) {
+                val hasMotionHint = xmp != null ||
+                    mediaUri.contains("_MP", ignoreCase = true) ||
+                    mediaUri.contains("MVIMG", ignoreCase = true)
+                if (!hasMotionHint) return null
+                val allBytes = resolver.openInputStream(parsedUri)?.use { it.readBytes() } ?: return null
+                val offset = findEmbeddedMp4OffsetInBytes(allBytes)
+                if (offset < 0 || offset >= allBytes.size - 16) return null
+                FileOutputStream(cachedMp4).use { fos ->
+                    fos.write(allBytes, offset, allBytes.size - offset)
+                    fos.flush()
+                }
+                if (cachedMp4.exists() && cachedMp4.length() > 32L) {
+                    pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
+                    return cachedMp4
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun findEmbeddedMp4OffsetInFile(file: File, fileLen: Long): Long? {
+        val headerLen = minOf(fileLen, MAX_HEADER_SCAN_BYTES.toLong()).toInt()
+        val header = ByteArray(headerLen)
+        RandomAccessFile(file, "r").use { raf ->
+            raf.readFully(header)
+            if (!isJpegBytes(header)) return null
+            val xmp = extractXmpFromJpegHeader(header)
+            val videoLen = xmp?.let { parseVideoLengthFromXmp(it) }
+            if (videoLen != null && videoLen in 32L until fileLen) {
+                val expectedStart = fileLen - videoLen
+                val probeStart = (expectedStart - 64L).coerceAtLeast(0L)
+                val probeLen = minOf(192L, fileLen - probeStart).toInt()
+                val probe = ByteArray(probeLen)
+                raf.seek(probeStart)
+                raf.readFully(probe)
+                val localOffset = findFtypBoxNear(probe, (expectedStart - probeStart).toInt(), windowBytes = 64)
+                if (localOffset >= 0) {
+                    return probeStart + localOffset
+                }
+            }
+        }
+        if (fileLen <= 25L * 1024L * 1024L) {
+            val allBytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+            val offset = findEmbeddedMp4OffsetInBytes(allBytes)
+            if (offset >= 0) return offset.toLong()
+        }
+        return null
+    }
+
+    private fun copyFileTailToTarget(sourceFile: File, startOffset: Long, targetFile: File): Boolean {
+        return try {
+            RandomAccessFile(sourceFile, "r").use { raf ->
+                raf.seek(startOffset)
+                FileOutputStream(targetFile).use { fos ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = raf.read(buf)
+                        if (read <= 0) break
+                        fos.write(buf, 0, read)
+                    }
+                    fos.flush()
+                }
+            }
+            targetFile.exists() && targetFile.length() > 32L
+        } catch (_: Exception) {
+            targetFile.delete()
+            false
+        }
+    }
+
+    private fun copyStreamTailWithFtypCheck(
+        input: InputStream,
+        expectedStart: Long,
+        targetFile: File,
+    ): Boolean {
+        return try {
+            val skipTarget = (expectedStart - 64L).coerceAtLeast(0L)
+            skipExact(input, skipTarget)
+            val probe = readUpTo(input, 192)
+            val relExpected = (expectedStart - skipTarget).toInt()
+            val ftypRel = findFtypBoxNear(probe, relExpected, windowBytes = 64)
+            if (ftypRel < 0) return false
+
+            FileOutputStream(targetFile).use { fos ->
+                fos.write(probe, ftypRel, probe.size - ftypRel)
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    fos.write(buf, 0, read)
+                }
+                fos.flush()
+            }
+            targetFile.exists() && targetFile.length() > 32L
+        } catch (_: Exception) {
+            targetFile.delete()
+            false
+        }
+    }
+
+    private fun skipExact(input: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val discard = ByteArray(16 * 1024)
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val read = input.read(discard, 0, minOf(discard.size.toLong(), remaining).toInt())
+                if (read <= 0) break
+                remaining -= read
+            }
+        }
+    }
+
+    private fun readUpTo(input: InputStream, maxBytes: Int): ByteArray {
+        val baos = ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - total)
+            val read = input.read(buf, 0, toRead)
+            if (read <= 0) break
+            baos.write(buf, 0, read)
+            total += read
+        }
+        return baos.toByteArray()
+    }
+
+    private fun pruneOldPreviewFiles(dir: File, keepFile: File) {
+        val files = dir.listFiles()?.filter { it.isFile && it.absolutePath != keepFile.absolutePath } ?: return
+        if (files.size < MAX_CACHED_PREVIEW_FILES) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(MAX_CACHED_PREVIEW_FILES - 1)
+            .forEach { runCatching { it.delete() } }
+    }
+
+    private fun hashKey(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
     }
 }

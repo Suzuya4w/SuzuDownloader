@@ -120,4 +120,42 @@ class MotionPhotoMuxerTest {
         assertNotNull(musicOpt)
         assertEquals("mp3", musicOpt!!.ext)
     }
+
+    @Test
+    fun findEmbeddedMp4OffsetInBytes_roundTripsMuxedMotionPhotoAndSamsungMarker() {
+        val minimalJpeg = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xE0.toByte(), 0x00, 0x04, 0x01, 0x02,
+            0xFF.toByte(), 0xD9.toByte(),
+        )
+        val fakeMp4 = ByteArray(48) { idx -> (0x30 + idx).toByte() }.apply {
+            this[0] = 0x00; this[1] = 0x00; this[2] = 0x00; this[3] = 0x18
+            this[4] = 'f'.code.toByte()
+            this[5] = 't'.code.toByte()
+            this[6] = 'y'.code.toByte()
+            this[7] = 'p'.code.toByte()
+        }
+
+        // 1. Round-trip Google Motion Photo v1+v2
+        val muxed = MotionPhotoMuxer.muxBytes(minimalJpeg, fakeMp4)!!
+        val xmp = MotionPhotoMuxer.extractXmpFromJpegHeader(muxed)
+        assertNotNull(xmp)
+        assertEquals(fakeMp4.size.toLong(), MotionPhotoMuxer.parseVideoLengthFromXmp(xmp!!))
+
+        val offset = MotionPhotoMuxer.findEmbeddedMp4OffsetInBytes(muxed)
+        assertEquals(muxed.size - fakeMp4.size, offset)
+        assertArrayEquals(fakeMp4, muxed.copyOfRange(offset, muxed.size))
+
+        // 2. Samsung MotionPhoto_Data fallback
+        val samsungBytes = ByteArray(40) { 0x11 }.apply {
+            this[0] = 0xFF.toByte()
+            this[1] = 0xD8.toByte()
+        } + "MotionPhoto_Data".toByteArray(Charsets.US_ASCII) + fakeMp4
+        val samsungOffset = MotionPhotoMuxer.findEmbeddedMp4OffsetInBytes(samsungBytes)
+        assertEquals(samsungBytes.size - fakeMp4.size, samsungOffset)
+        assertArrayEquals(fakeMp4, samsungBytes.copyOfRange(samsungOffset, samsungBytes.size))
+
+        // 3. Regular still JPEG returns -1
+        assertEquals(-1, MotionPhotoMuxer.findEmbeddedMp4OffsetInBytes(minimalJpeg))
+    }
 }

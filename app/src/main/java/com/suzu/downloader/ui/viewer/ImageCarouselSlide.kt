@@ -112,6 +112,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
@@ -185,6 +186,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MimeTypes
@@ -228,6 +230,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.downloader.MotionPhotoMuxer
+import java.io.File
 import com.suzu.downloader.sniffer.LocalLanMediaServer
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
@@ -261,26 +265,94 @@ fun ImageCarouselSlide(
     var isSlideshowActive by remember { mutableStateOf(false) }
     var isCurrentImageZoomed by remember { mutableStateOf(false) }
     var isSavingToVault by remember { mutableStateOf(false) }
+    var motionVideoFile by remember { mutableStateOf<File?>(null) }
+    var isPlayingMotion by remember { mutableStateOf(false) }
+    var hasRenderedMotionFrame by remember { mutableStateOf(false) }
     val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
     val canCopyToVault = !currentSlide.isVault &&
         (currentSlide.mediaUri.startsWith("content://", ignoreCase = true) ||
             currentSlide.mediaUri.startsWith("file://", ignoreCase = true))
 
-    // Reset status zoom setiap kali halaman berganti
-    LaunchedEffect(pagerState.currentPage) {
-        isCurrentImageZoomed = false
+    // Deteksi otomatis berkas Android Motion Photo (*_MP.jpg / Google / Samsung / Xiaomi)
+    LaunchedEffect(currentSlide.mediaUri) {
+        isPlayingMotion = false
+        hasRenderedMotionFrame = false
+        motionVideoFile = null
+        val extracted = withContext(Dispatchers.IO) {
+            MotionPhotoMuxer.extractMotionVideoToCache(context, currentSlide.mediaUri)
+        }
+        motionVideoFile = extracted
     }
 
-    // Hentikan slideshow otomatis jika user menyentuh/zoom gambar
+    // ExoPlayer ringan khusus pratinjau Motion Photo (hanya dibuat saat user memutar Motion)
+    val motionExoPlayer = remember(context) {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, false)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_OFF
+            }
+    }
+
+    DisposableEffect(motionExoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hasRenderedMotionFrame = true
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    isPlayingMotion = false
+                    hasRenderedMotionFrame = false
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isPlayingMotion = false
+                hasRenderedMotionFrame = false
+            }
+        }
+        motionExoPlayer.addListener(listener)
+        onDispose {
+            motionExoPlayer.removeListener(listener)
+            motionExoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isPlayingMotion, motionVideoFile) {
+        val file = motionVideoFile
+        if (isPlayingMotion && file != null && file.exists()) {
+            hasRenderedMotionFrame = false
+            motionExoPlayer.stop()
+            motionExoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            motionExoPlayer.prepare()
+            motionExoPlayer.seekTo(0L)
+            motionExoPlayer.playWhenReady = true
+        } else {
+            motionExoPlayer.pause()
+            motionExoPlayer.stop()
+            hasRenderedMotionFrame = false
+        }
+    }
+
+    // Reset status zoom & hentikan pratinjau Motion setiap kali halaman berganti
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentImageZoomed = false
+        isPlayingMotion = false
+    }
+
+    // Hentikan slideshow & pratinjau Motion otomatis jika user zoom gambar
     LaunchedEffect(isCurrentImageZoomed) {
-        if (isCurrentImageZoomed && isSlideshowActive) {
-            isSlideshowActive = false
+        if (isCurrentImageZoomed) {
+            if (isSlideshowActive) isSlideshowActive = false
+            if (isPlayingMotion) isPlayingMotion = false
         }
     }
 
     // Mode Slideshow foto (4 detik per slide, bisa berjalan bersamaan dengan musik latar PlaybackService)
     LaunchedEffect(isSlideshowActive, slides.size) {
         if (!isSlideshowActive || slides.size <= 1) return@LaunchedEffect
+        isPlayingMotion = false
         while (isSlideshowActive) {
             delay(4_000L)
             if (!isSlideshowActive || isCurrentImageZoomed || pagerState.isScrollInProgress) continue
@@ -298,22 +370,119 @@ fun ImageCarouselSlide(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val slide = slides[page]
-            ZoomableImage(
-                mediaUri = slide.mediaUri,
-                onTap = {
-                    if (isSlideshowActive) {
-                        isSlideshowActive = false
-                        showControls = true
+            Box(modifier = Modifier.fillMaxSize()) {
+                ZoomableImage(
+                    mediaUri = slide.mediaUri,
+                    onTap = {
+                        if (isPlayingMotion) {
+                            isPlayingMotion = false
+                        } else if (isSlideshowActive) {
+                            isSlideshowActive = false
+                            showControls = true
+                        } else {
+                            showControls = !showControls
+                        }
+                    },
+                    onLongPress = {
+                        if (page == pagerState.currentPage && motionVideoFile != null && !isCurrentImageZoomed) {
+                            isSlideshowActive = false
+                            isPlayingMotion = true
+                        }
+                    },
+                    onZoomChanged = { zoomed ->
+                        if (page == pagerState.currentPage) {
+                            isCurrentImageZoomed = zoomed
+                        }
+                    },
+                )
+
+                // Lapisan video Motion Photo tanpa kedipan hitam (tampil tepat saat frame pertama siap)
+                if (page == pagerState.currentPage && isPlayingMotion && motionVideoFile != null) {
+                    AndroidView(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(alpha = if (hasRenderedMotionFrame) 1f else 0f),
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                isClickable = false
+                                isFocusable = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                player = motionExoPlayer
+                            }
+                        },
+                        update = { pv ->
+                            pv.player = motionExoPlayer
+                        },
+                        onRelease = { pv ->
+                            pv.player = null
+                        },
+                    )
+                }
+            }
+        }
+
+        // Pill "Motion" ringkas (mirip Google Photos / Live Photo) untuk memutar/menghentikan foto bergerak
+        AnimatedVisibility(
+            visible = motionVideoFile != null && (showControls || isPlayingMotion) && !isCurrentImageZoomed,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                    )
+                )
+                .padding(start = 16.dp, bottom = if (slides.size > 1 && showControls) 64.dp else 24.dp),
+        ) {
+            Surface(
+                onClick = {
+                    if (isPlayingMotion) {
+                        isPlayingMotion = false
                     } else {
-                        showControls = !showControls
+                        isSlideshowActive = false
+                        isPlayingMotion = true
                     }
                 },
-                onZoomChanged = { zoomed ->
-                    if (page == pagerState.currentPage) {
-                        isCurrentImageZoomed = zoomed
-                    }
+                shape = RoundedCornerShape(50),
+                color = if (isPlayingMotion) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                } else {
+                    Color.Black.copy(alpha = 0.65f)
                 },
-            )
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isPlayingMotion) {
+                        Color.White.copy(alpha = 0.6f)
+                    } else {
+                        Color.White.copy(alpha = 0.25f)
+                    },
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
+                        contentDescription = stringResource(
+                            if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
+                        ),
+                        tint = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.photo_motion_badge),
+                        color = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
 
         // Badge ringkas saat Slideshow aktif dan kontrol sedang tersembunyi
@@ -407,7 +576,28 @@ fun ImageCarouselSlide(
                             overflow = TextOverflow.Ellipsis,
                         )
 
-                        if (slides.size > 1) {
+                        if (motionVideoFile != null) {
+                        IconButton(
+                            onClick = {
+                                if (isPlayingMotion) {
+                                    isPlayingMotion = false
+                                } else {
+                                    isSlideshowActive = false
+                                    isPlayingMotion = true
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
+                                contentDescription = stringResource(
+                                    if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
+                                ),
+                                tint = if (isPlayingMotion) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
+                    }
+
+                    if (slides.size > 1) {
                             Text(
                                 text = stringResource(
                                     R.string.carousel_slide_indicator,
@@ -417,6 +607,27 @@ fun ImageCarouselSlide(
                                 color = MaterialTheme.colorScheme.primary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    if (motionVideoFile != null) {
+                        IconButton(
+                            onClick = {
+                                if (isPlayingMotion) {
+                                    isPlayingMotion = false
+                                } else {
+                                    isSlideshowActive = false
+                                    isPlayingMotion = true
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
+                                contentDescription = stringResource(
+                                    if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
+                                ),
+                                tint = if (isPlayingMotion) MaterialTheme.colorScheme.primary else Color.White,
                             )
                         }
                     }
@@ -599,11 +810,14 @@ fun ImageCarouselSlide(
 fun ZoomableImage(
     mediaUri: String,
     onTap: () -> Unit,
+    onLongPress: () -> Unit = {},
     onZoomChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var scale by remember(mediaUri) { mutableFloatStateOf(1f) }
     var offset by remember(mediaUri) { mutableStateOf(Offset.Zero) }
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
 
     LaunchedEffect(scale) {
         onZoomChanged(scale > 1.05f)
@@ -627,7 +841,8 @@ fun ZoomableImage(
                             scale = 2.5f
                         }
                     },
-                    onTap = { onTap() },
+                    onLongPress = { latestOnLongPress() },
+                    onTap = { latestOnTap() },
                 )
             }
             .graphicsLayer(
