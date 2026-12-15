@@ -1,7 +1,9 @@
 package com.suzu.downloader.ui.components
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -17,13 +20,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.Button
@@ -31,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -53,22 +63,42 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.downloader.MotionPhotoMuxer
 import com.suzu.downloader.downloader.QuickConvertAction
 import com.suzu.downloader.downloader.QuickConvertMediaProbe
 import com.suzu.downloader.downloader.QuickConvertOptions
 import com.suzu.downloader.downloader.QuickConvertResult
 import com.suzu.downloader.downloader.QuickMediaConverter
 import com.suzu.downloader.ui.util.LocaleHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -211,6 +241,27 @@ fun QuickConvertBottomSheet(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
+                }
+
+                // Live Preview Box (video segmen berulang saat trim Motion/GIF, atau foto/Motion Photo)
+                if (currentProbe.isVideo) {
+                    val isRangeMode = selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO ||
+                        selectedAction == QuickConvertAction.VIDEO_TO_GIF
+                    QuickConvertVideoPreviewBox(
+                        mediaUri = target.mediaUri,
+                        totalDurationMs = currentProbe.durationMs,
+                        startMs = if (isRangeMode) startMs else 0L,
+                        clipDurationMs = if (isRangeMode) clipDurationSec * 1000L else currentProbe.durationMs,
+                        loopSegment = isRangeMode,
+                        defaultMuted = selectedAction == QuickConvertAction.VIDEO_TO_GIF,
+                        pausePreview = isConverting,
+                    )
+                } else if (currentProbe.isImage) {
+                    QuickConvertImagePreviewBox(
+                        mediaUri = target.mediaUri,
+                        isMotionPhoto = currentProbe.isMotionPhoto,
+                        pausePreview = isConverting,
+                    )
                 }
 
                 // Opsi konversi sesuai tipe media
@@ -495,6 +546,326 @@ fun QuickConvertBottomSheet(
                     ) {
                         Text(stringResource(R.string.convert_start_action))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickConvertVideoPreviewBox(
+    mediaUri: String,
+    totalDurationMs: Long,
+    startMs: Long,
+    clipDurationMs: Long,
+    loopSegment: Boolean,
+    defaultMuted: Boolean,
+    pausePreview: Boolean,
+) {
+    val context = LocalContext.current
+    var isMuted by remember(mediaUri, defaultMuted) { mutableStateOf(defaultMuted) }
+    var isPausedByUser by remember(mediaUri) { mutableStateOf(false) }
+    var loopFraction by remember { mutableFloatStateOf(0f) }
+
+    val previewPlayer = remember(context, mediaUri) {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(AudioAttributes.DEFAULT, false)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                setMediaItem(MediaItem.fromUri(Uri.parse(mediaUri)))
+                prepare()
+            }
+    }
+
+    DisposableEffect(previewPlayer) {
+        onDispose {
+            previewPlayer.release()
+        }
+    }
+
+    LaunchedEffect(previewPlayer, isMuted) {
+        previewPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(previewPlayer, pausePreview, isPausedByUser) {
+        previewPlayer.playWhenReady = !pausePreview && !isPausedByUser
+    }
+
+    val effectiveEndMs = remember(totalDurationMs, startMs, clipDurationMs, loopSegment) {
+        if (loopSegment && clipDurationMs > 0L) {
+            val rawEnd = startMs + clipDurationMs
+            if (totalDurationMs > 0L) minOf(rawEnd, totalDurationMs) else rawEnd
+        } else {
+            totalDurationMs
+        }
+    }
+
+    // Loncat langsung ke posisi startMs begitu user menggeser slider / mengubah durasi
+    LaunchedEffect(previewPlayer, startMs, clipDurationMs, loopSegment) {
+        previewPlayer.seekTo(startMs.coerceAtLeast(0L))
+        loopFraction = 0f
+    }
+
+    // Loop presisi di rentang [startMs .. effectiveEndMs] + progress bar mini
+    LaunchedEffect(previewPlayer, startMs, effectiveEndMs, loopSegment, pausePreview, isPausedByUser) {
+        if (pausePreview || isPausedByUser) return@LaunchedEffect
+        val segSpan = (effectiveEndMs - startMs).coerceAtLeast(500L)
+        while (true) {
+            val pos = previewPlayer.currentPosition.coerceAtLeast(0L)
+            if (loopSegment && effectiveEndMs > startMs + 300L && pos >= effectiveEndMs) {
+                previewPlayer.seekTo(startMs)
+                loopFraction = 0f
+            } else {
+                loopFraction = ((pos - startMs).toFloat() / segSpan.toFloat()).coerceIn(0f, 1f)
+            }
+            delay(80L)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(190.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black)
+            .clickable { isPausedByUser = !isPausedByUser },
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    isClickable = false
+                    isFocusable = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    player = previewPlayer
+                }
+            },
+            update = { pv -> pv.player = previewPlayer },
+            onRelease = { pv -> pv.player = null },
+        )
+
+        if (isPausedByUser) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.6f),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(28.dp),
+                )
+            }
+        }
+
+        // Badge rentang preview
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Color.Black.copy(alpha = 0.65f),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = 10.dp),
+        ) {
+            val rangeText = if (loopSegment && effectiveEndMs > startMs) {
+                "${stringResource(R.string.convert_preview_badge)} · ${DownloadFormatUtils.formatDuration(startMs)}–${
+                    DownloadFormatUtils.formatDuration(effectiveEndMs)
+                }"
+            } else {
+                stringResource(R.string.convert_preview_badge)
+            }
+            Text(
+                text = rangeText,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+        }
+
+        // Tombol Mute / Unmute
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.65f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 8.dp, bottom = 8.dp),
+        ) {
+            IconButton(
+                onClick = { isMuted = !isMuted },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = stringResource(
+                        if (isMuted) R.string.convert_preview_unmute else R.string.convert_preview_mute
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        // Progress bar mini segmen di tepi bawah
+        if (loopSegment) {
+            LinearProgressIndicator(
+                progress = { loopFraction },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                trackColor = Color.White.copy(alpha = 0.2f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickConvertImagePreviewBox(
+    mediaUri: String,
+    isMotionPhoto: Boolean,
+    pausePreview: Boolean,
+) {
+    val context = LocalContext.current
+    var motionFile by remember(mediaUri) { mutableStateOf<File?>(null) }
+    var isPlayingMotion by remember(mediaUri) { mutableStateOf(false) }
+    var hasRenderedFrame by remember(mediaUri) { mutableStateOf(false) }
+
+    LaunchedEffect(mediaUri, isMotionPhoto) {
+        motionFile = if (isMotionPhoto) {
+            withContext(Dispatchers.IO) {
+                MotionPhotoMuxer.extractMotionVideoToCache(context, mediaUri)
+            }
+        } else null
+    }
+
+    LaunchedEffect(pausePreview) {
+        if (pausePreview) isPlayingMotion = false
+    }
+
+    val motionPlayer = remember(context, mediaUri) {
+        if (isMotionPhoto) {
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(AudioAttributes.DEFAULT, false)
+                .build()
+                .apply { repeatMode = Player.REPEAT_MODE_OFF }
+        } else null
+    }
+
+    DisposableEffect(motionPlayer) {
+        if (motionPlayer == null) return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hasRenderedFrame = true
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    isPlayingMotion = false
+                    hasRenderedFrame = false
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                isPlayingMotion = false
+                hasRenderedFrame = false
+            }
+        }
+        motionPlayer.addListener(listener)
+        onDispose {
+            motionPlayer.removeListener(listener)
+            motionPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isPlayingMotion, motionFile, motionPlayer) {
+        val player = motionPlayer ?: return@LaunchedEffect
+        val file = motionFile
+        if (isPlayingMotion && file != null && file.exists()) {
+            hasRenderedFrame = false
+            player.stop()
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            player.prepare()
+            player.seekTo(0L)
+            player.playWhenReady = true
+        } else {
+            player.pause()
+            player.stop()
+            hasRenderedFrame = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(190.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(mediaUri)
+                .crossfade(true)
+                .build(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (isPlayingMotion && motionPlayer != null && motionFile != null) {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(alpha = if (hasRenderedFrame) 1f else 0f),
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        isClickable = false
+                        isFocusable = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        player = motionPlayer
+                    }
+                },
+                update = { pv -> pv.player = motionPlayer },
+                onRelease = { pv -> pv.player = null },
+            )
+        }
+
+        if (motionFile != null) {
+            Surface(
+                onClick = { isPlayingMotion = !isPlayingMotion },
+                shape = RoundedCornerShape(50),
+                color = if (isPlayingMotion) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                } else {
+                    Color.Black.copy(alpha = 0.65f)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
+                        contentDescription = null,
+                        tint = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.photo_motion_badge),
+                        color = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

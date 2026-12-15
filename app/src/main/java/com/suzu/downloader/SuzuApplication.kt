@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.network.NetworkClientProvider
@@ -146,6 +148,11 @@ class SuzuApplication : Application(), ImageLoaderFactory {
             .components {
                 add(com.suzu.downloader.ui.util.MediaStoreVideoThumbnailFetcher.Factory(this@SuzuApplication))
                 add(VideoFrameDecoder.Factory())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
             }
             .memoryCache {
                 coil.memory.MemoryCache.Builder(this)

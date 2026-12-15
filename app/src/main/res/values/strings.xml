@@ -1507,4 +1507,7 @@
     <string name="convert_error_not_motion_photo">This photo does not contain an embedded Motion Photo clip.</string>
     <string name="convert_error_save_failed">Failed to save converted file to storage.</string>
     <string name="convert_error_generic">Conversion failed. Please try another format or file.</string>
+    <string name="convert_preview_badge">Preview</string>
+    <string name="convert_preview_mute">Mute preview</string>
+    <string name="convert_preview_unmute">Unmute preview</string>
 </resources>

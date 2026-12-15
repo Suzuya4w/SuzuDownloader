@@ -1505,4 +1505,7 @@
     <string name="convert_error_not_motion_photo">Foto ini tidak memiliki klip Motion Photo tertanam.</string>
     <string name="convert_error_save_failed">Gagal menyimpan hasil konversi ke penyimpanan.</string>
     <string name="convert_error_generic">Konversi gagal. Silakan coba format atau berkas lain.</string>
+    <string name="convert_preview_badge">Pratinjau</string>
+    <string name="convert_preview_mute">Bisukan pratinjau</string>
+    <string name="convert_preview_unmute">Nyalakan suara pratinjau</string>
 </resources>
