@@ -77,6 +77,7 @@ fun DownloadHistoryCard(
     onRetryClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
     onRenameClick: (() -> Unit)? = null,
+    onConvertClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -279,6 +280,15 @@ fun DownloadHistoryCard(
                                             onClick = {
                                                 showMenu = false
                                                 onInfo()
+                                            },
+                                        )
+                                    }
+                                    onConvertClick?.let { onConvert ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_quick_convert)) },
+                                            onClick = {
+                                                showMenu = false
+                                                onConvert()
                                             },
                                         )
                                     }

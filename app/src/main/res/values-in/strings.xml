@@ -1475,4 +1475,34 @@
     <string name="live_photo_mode_video_desc">Klip video MP4 bergerak tanpa menempelkan musik latar postingan.</string>
     <string name="live_photo_mode_video_music">Klip Video Live + Musik (MP4)</string>
     <string name="live_photo_mode_video_music_desc">Klip video MP4 digabung dengan musik latar postingan (otomatis dipotong sesuai durasi klip).</string>
+
+    <!-- Quick Media Convert -->
+    <string name="action_quick_convert">Konversi…</string>
+    <string name="convert_sheet_title">Konversi Cepat</string>
+    <string name="convert_unsupported_media">Format berkas ini tidak didukung untuk konversi cepat.</string>
+    <string name="convert_badge_motion_photo">Motion Photo</string>
+    <string name="convert_badge_image">Foto</string>
+    <string name="convert_video_to_motion_title">Motion Photo (Foto Live · JPG)</string>
+    <string name="convert_video_to_motion_desc">Buat foto bergerak kompatibel dengan Google Photos, Galeri Samsung/Xiaomi, &amp; Suzu.</string>
+    <string name="convert_video_to_gif_title">GIF Bergerak (.gif)</string>
+    <string name="convert_video_to_gif_desc">Animasi GIF ringan siap kirim ke chat, meme, dan stiker.</string>
+    <string name="convert_video_to_audio_title">Ekstrak Audio (.m4a / .ogg)</string>
+    <string name="convert_video_to_audio_desc">Ambil trek audio asli dari video tanpa mengunduh ulang.</string>
+    <string name="convert_motion_to_mp4_title">Ekstrak ke Video (.mp4)</string>
+    <string name="convert_motion_to_mp4_desc">Simpan klip bergerak tertanam sebagai file video MP4 terpisah.</string>
+    <string name="convert_motion_to_still_title">Ekstrak Foto Statis (.jpg)</string>
+    <string name="convert_motion_to_still_desc">Buang klip video tertanam agar ukuran foto jauh lebih ringan.</string>
+    <string name="convert_image_format_section">Ubah Format Foto</string>
+    <string name="convert_clip_duration_label">Durasi Klip</string>
+    <string name="convert_clip_start_label">Posisi Mulai</string>
+    <string name="convert_gif_quality_label">Kualitas GIF</string>
+    <string name="convert_gif_quality_compact">Hemat (360p · 10 fps)</string>
+    <string name="convert_gif_quality_sharp">Tajam (480p · 12 fps)</string>
+    <string name="convert_in_progress">Mengonversi… %1$d%%</string>
+    <string name="convert_start_action">Konversi &amp; Simpan</string>
+    <string name="convert_success_toast">Berhasil dikonversi: %1$s</string>
+    <string name="convert_error_read_source">Gagal membaca berkas media sumber.</string>
+    <string name="convert_error_not_motion_photo">Foto ini tidak memiliki klip Motion Photo tertanam.</string>
+    <string name="convert_error_save_failed">Gagal menyimpan hasil konversi ke penyimpanan.</string>
+    <string name="convert_error_generic">Konversi gagal. Silakan coba format atau berkas lain.</string>
 </resources>

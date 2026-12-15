@@ -113,6 +113,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
@@ -235,6 +236,8 @@ import java.io.File
 import com.suzu.downloader.sniffer.LocalLanMediaServer
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.QuickConvertBottomSheet
+import com.suzu.downloader.ui.components.QuickConvertTarget
 import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
 import com.suzu.downloader.ui.components.PcCastRemoteOverlay
 import com.suzu.downloader.ui.components.launchPlaylistCastToPc
@@ -265,6 +268,7 @@ fun ImageCarouselSlide(
     var isSlideshowActive by remember { mutableStateOf(false) }
     var isCurrentImageZoomed by remember { mutableStateOf(false) }
     var isSavingToVault by remember { mutableStateOf(false) }
+    var showQuickConvertSheet by remember { mutableStateOf(false) }
     var motionVideoFile by remember { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember { mutableStateOf(false) }
     var hasRenderedMotionFrame by remember { mutableStateOf(false) }
@@ -731,6 +735,25 @@ fun ImageCarouselSlide(
                                 )
                             }
 
+                            if (canCopyToVault || currentSlide.isVault) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_quick_convert)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Transform,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        isPlayingMotion = false
+                                        isSlideshowActive = false
+                                        showQuickConvertSheet = true
+                                    },
+                                )
+                            }
+
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_file_info)) },
                                 leadingIcon = {
@@ -802,6 +825,19 @@ fun ImageCarouselSlide(
                     )
                 }
             }
+        }
+
+        if (showQuickConvertSheet) {
+            QuickConvertBottomSheet(
+                target = QuickConvertTarget(
+                    mediaUri = currentSlide.mediaUri,
+                    fileName = currentSlide.fileName,
+                    isVideo = false,
+                    platform = currentSlide.platform,
+                    sourceUrl = currentSlide.sourceUrl,
+                ),
+                onDismiss = { showQuickConvertSheet = false },
+            )
         }
     }
 }

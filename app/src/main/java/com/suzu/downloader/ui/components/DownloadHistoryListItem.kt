@@ -72,6 +72,7 @@ fun DownloadHistoryListItem(
     onRetryClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
     onRenameClick: (() -> Unit)? = null,
+    onConvertClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -368,6 +369,15 @@ fun DownloadHistoryListItem(
                                     onClick = {
                                         showMenu = false
                                         onInfo()
+                                    },
+                                )
+                            }
+                            onConvertClick?.let { onConvert ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_quick_convert)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onConvert()
                                     },
                                 )
                             }

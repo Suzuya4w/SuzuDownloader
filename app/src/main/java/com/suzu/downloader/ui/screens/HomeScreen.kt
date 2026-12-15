@@ -146,6 +146,8 @@ import com.suzu.downloader.ui.components.DownloadHistoryListItem
 import com.suzu.downloader.ui.components.DynamicIslandMiniPlayer
 import com.suzu.downloader.ui.components.EmptyHistoryState
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.QuickConvertBottomSheet
+import com.suzu.downloader.ui.components.QuickConvertTarget
 import com.suzu.downloader.ui.components.RenameFileDialog
 import com.suzu.downloader.ui.components.MediaPreviewBottomSheet
 import com.suzu.downloader.ui.components.PrivateVaultBottomSheet
@@ -442,6 +444,7 @@ fun HomeScreen(
     var itemsForDoubleConfirmBulkDelete by remember { mutableStateOf<List<DownloadHistoryItem>>(emptyList()) }
     var selectedItemForInfo by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var itemPendingRename by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var itemForQuickConvert by remember { mutableStateOf<QuickConvertTarget?>(null) }
 
     // Helper untuk mengekstrak list riwayat dari uiState
     val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
@@ -1595,6 +1598,21 @@ fun HomeScreen(
                                             onRenameClick = {
                                                 itemPendingRename = item
                                             },
+                                            onConvertClick = if (!item.isMissingPhysicalFile &&
+                                                item.status == "COMPLETED" &&
+                                                !item.mediaUri.isNullOrBlank() &&
+                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                            ) {
+                                                {
+                                                    itemForQuickConvert = QuickConvertTarget(
+                                                        mediaUri = item.mediaUri,
+                                                        fileName = item.fileName,
+                                                        isVideo = item.isVideo,
+                                                        platform = item.platform.displayName,
+                                                        sourceUrl = item.sourceUrl,
+                                                    )
+                                                }
+                                            } else null,
                                         )
                                     } else {
                                         DownloadHistoryListItem(
@@ -1634,6 +1652,21 @@ fun HomeScreen(
                                             onRenameClick = {
                                                 itemPendingRename = item
                                             },
+                                            onConvertClick = if (!item.isMissingPhysicalFile &&
+                                                item.status == "COMPLETED" &&
+                                                !item.mediaUri.isNullOrBlank() &&
+                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                            ) {
+                                                {
+                                                    itemForQuickConvert = QuickConvertTarget(
+                                                        mediaUri = item.mediaUri,
+                                                        fileName = item.fileName,
+                                                        isVideo = item.isVideo,
+                                                        platform = item.platform.displayName,
+                                                        sourceUrl = item.sourceUrl,
+                                                    )
+                                                }
+                                            } else null,
                                         )
                                     }
                                 }
@@ -1723,6 +1756,21 @@ fun HomeScreen(
                                                 onRenameClick = {
                                                     itemPendingRename = item
                                                 },
+                                                onConvertClick = if (!item.isMissingPhysicalFile &&
+                                                    item.status == "COMPLETED" &&
+                                                    !item.mediaUri.isNullOrBlank() &&
+                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                ) {
+                                                    {
+                                                        itemForQuickConvert = QuickConvertTarget(
+                                                            mediaUri = item.mediaUri,
+                                                            fileName = item.fileName,
+                                                            isVideo = item.isVideo,
+                                                            platform = item.platform.displayName,
+                                                            sourceUrl = item.sourceUrl,
+                                                        )
+                                                    }
+                                                } else null,
                                             )
                                         } else {
                                             DownloadHistoryListItem(
@@ -1762,6 +1810,21 @@ fun HomeScreen(
                                                 onRenameClick = {
                                                     itemPendingRename = item
                                                 },
+                                                onConvertClick = if (!item.isMissingPhysicalFile &&
+                                                    item.status == "COMPLETED" &&
+                                                    !item.mediaUri.isNullOrBlank() &&
+                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                ) {
+                                                    {
+                                                        itemForQuickConvert = QuickConvertTarget(
+                                                            mediaUri = item.mediaUri,
+                                                            fileName = item.fileName,
+                                                            isVideo = item.isVideo,
+                                                            platform = item.platform.displayName,
+                                                            sourceUrl = item.sourceUrl,
+                                                        )
+                                                    }
+                                                } else null,
                                             )
                                         }
                                     }
@@ -2225,6 +2288,13 @@ fun HomeScreen(
                 itemPendingRename = null
                 onRenameItem(item, newName)
             },
+        )
+    }
+
+    itemForQuickConvert?.let { convertTarget ->
+        QuickConvertBottomSheet(
+            target = convertTarget,
+            onDismiss = { itemForQuickConvert = null },
         )
     }
 

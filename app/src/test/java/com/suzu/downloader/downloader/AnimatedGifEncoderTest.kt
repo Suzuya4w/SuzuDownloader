@@ -1,0 +1,76 @@
+package com.suzu.downloader.downloader
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
+
+class AnimatedGifEncoderTest {
+
+    @Test
+    fun encodeMultiFrameGif_producesSpecValidDecodableGif89a() {
+        val width = 64
+        val height = 48
+        val baos = ByteArrayOutputStream()
+
+        val encoder = AnimatedGifEncoder(width, height, baos)
+        // Frame 1: red/blue gradient
+        val frame1 = IntArray(width * height) { i ->
+            val x = i % width
+            val y = i / width
+            val r = (x * 255) / (width - 1)
+            val b = (y * 255) / (height - 1)
+            (0xFF shl 24) or (r shl 16) or (0x40 shl 8) or b
+        }
+        // Frame 2: green/gray gradient (tests LZW across diverse patterns & dithering)
+        val frame2 = IntArray(width * height) { i ->
+            val x = i % width
+            val g = (x * 255) / (width - 1)
+            (0xFF shl 24) or (g shl 16) or (g shl 8) or g
+        }
+        // Frame 3: checkerboard (tests high-entropy LZW dictionary growth)
+        val frame3 = IntArray(width * height) { i ->
+            val x = i % width
+            val y = i / width
+            if (((x / 4) + (y / 4)) % 2 == 0) 0xFFFFFFFF.toInt() else 0xFF102030.toInt()
+        }
+
+        encoder.addFrame(frame1, delayMs = 100)
+        encoder.addFrame(frame2, delayMs = 100)
+        encoder.addFrame(frame3, delayMs = 100)
+        encoder.finish()
+
+        val bytes = baos.toByteArray()
+        assertTrue("Encoded GIF too small: ${bytes.size}", bytes.size > 900)
+
+        // 1. Valid GIF89a header + NETSCAPE2.0 loop + 0x3B trailer
+        val header = String(bytes, 0, 6, Charsets.US_ASCII)
+        assertEquals("GIF89a", header)
+        val ascii = String(bytes, Charsets.ISO_8859_1)
+        assertTrue(ascii.contains("NETSCAPE2.0"))
+        assertEquals(0x3B, bytes.last().toInt() and 0xFF)
+
+        // 2. Real JVM ImageIO GIF reader must decode all 3 frames cleanly with exact dimensions
+        val readers = ImageIO.getImageReadersByFormatName("gif")
+        assertTrue(readers.hasNext())
+        val reader = readers.next()
+        try {
+            ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { iis ->
+                reader.input = iis
+                val numFrames = reader.getNumImages(true)
+                assertEquals(3, numFrames)
+                for (f in 0 until numFrames) {
+                    val img = reader.read(f)
+                    assertNotNull(img)
+                    assertEquals(width, img.width)
+                    assertEquals(height, img.height)
+                }
+            }
+        } finally {
+            reader.dispose()
+        }
+    }
+}

@@ -1,0 +1,654 @@
+package com.suzu.downloader.downloader
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Build
+import com.suzu.downloader.R
+import com.suzu.downloader.data.local.AppDatabase
+import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
+import com.suzu.downloader.data.media.MediaStoreManager
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.ui.util.LocaleHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
+
+enum class QuickConvertAction {
+    VIDEO_TO_MOTION_PHOTO,
+    VIDEO_TO_GIF,
+    VIDEO_TO_AUDIO,
+    MOTION_PHOTO_TO_MP4,
+    MOTION_PHOTO_TO_STILL_JPG,
+    IMAGE_TO_JPG,
+    IMAGE_TO_PNG,
+    IMAGE_TO_WEBP,
+}
+
+data class QuickConvertMediaProbe(
+    val durationMs: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val isVideo: Boolean = false,
+    val isImage: Boolean = false,
+    val isMotionPhoto: Boolean = false,
+)
+
+data class QuickConvertOptions(
+    val startMs: Long = 0L,
+    val durationMs: Long = 3_000L,
+    val gifMaxDimension: Int = 360,
+    val gifFps: Int = 10,
+)
+
+data class QuickConvertResult(
+    val savedUri: Uri,
+    val fileName: String,
+    val isVideo: Boolean,
+    val fileSizeBytes: Long,
+)
+
+/**
+ * Mesin konversi media ringan lokal (0 MB library eksternal) menggunakan API native Android
+ * (`MediaExtractor`, `MediaMuxer`, `MediaMetadataRetriever`, `Bitmap`), [AudioExtractor],
+ * [MotionPhotoMuxer], dan [AnimatedGifEncoder].
+ */
+object QuickMediaConverter {
+
+    private const val MAX_GIF_DURATION_MS = 8_000L
+    private const val MIN_CLIP_DURATION_MS = 1_500L
+    private const val MAX_MOTION_DURATION_MS = 5_000L
+
+    /**
+     * Memeriksa metadata dasar media (durasi, dimensi, apakah Motion Photo) secara cepat di IO thread.
+     */
+    suspend fun probeMedia(
+        context: Context,
+        mediaUri: String,
+        fileName: String,
+        isVideoHint: Boolean,
+    ): QuickConvertMediaProbe = withContext(Dispatchers.IO) {
+        val mime = DownloadFormatUtils.resolveMimeType(fileName, isVideoHint)
+        val isAudio = !isVideoHint && mime.startsWith("audio/")
+        val isVideo = isVideoHint || mime.startsWith("video/")
+        val isImage = !isVideo && !isAudio
+
+        if (isVideo) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                setRetrieverDataSource(context, retriever, mediaUri)
+                val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                    ?.toIntOrNull() ?: 0
+                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                    ?.toIntOrNull() ?: 0
+                QuickConvertMediaProbe(
+                    durationMs = dur,
+                    width = w,
+                    height = h,
+                    isVideo = true,
+                    isImage = false,
+                    isMotionPhoto = false,
+                )
+            } catch (_: Exception) {
+                QuickConvertMediaProbe(isVideo = true)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        } else if (isImage) {
+            val motionFile = MotionPhotoMuxer.extractMotionVideoToCache(context, mediaUri)
+            var width = 0
+            var height = 0
+            runCatching {
+                openUriStream(context, mediaUri)?.use { stream ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                    width = bounds.outWidth.coerceAtLeast(0)
+                    height = bounds.outHeight.coerceAtLeast(0)
+                }
+            }
+            QuickConvertMediaProbe(
+                width = width,
+                height = height,
+                isVideo = false,
+                isImage = true,
+                isMotionPhoto = motionFile != null,
+            )
+        } else {
+            QuickConvertMediaProbe()
+        }
+    }
+
+    /**
+     * Menjalankan konversi sesuai [action], menyimpan hasil ke Galeri / folder SAF pengguna,
+     * dan mencatatnya ke Riwayat unduhan agar dapat langsung dibuka & dibagikan.
+     */
+    suspend fun convertAndSave(
+        context: Context,
+        sourceUri: String,
+        sourceFileName: String,
+        sourceUrl: String?,
+        platform: String?,
+        action: QuickConvertAction,
+        options: QuickConvertOptions = QuickConvertOptions(),
+        onProgress: (Float) -> Unit = {},
+    ): Result<QuickConvertResult> = withContext(Dispatchers.IO) {
+        val workDir = File(context.cacheDir, "quick_convert_${System.currentTimeMillis()}").apply { mkdirs() }
+        val locCtx = LocaleHelper.getLocalizedContext(context)
+        try {
+            onProgress(0.05f)
+            val baseStem = sourceFileName.substringBeforeLast('.')
+                .removeSuffix("_MP")
+                .ifBlank { "Suzu_Media" }
+            val timestampTag = (System.currentTimeMillis() / 1000L) % 100000L
+
+            val (outputFile, outputFileName, outputIsVideo, outputMime) = when (action) {
+                QuickConvertAction.VIDEO_TO_MOTION_PHOTO -> {
+                    val srcFile = stageSourceToFile(context, sourceUri, File(workDir, "src_video.mp4"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.20f)
+                    val outFile = File(workDir, "motion_out.jpg")
+                    convertVideoToMotionPhoto(
+                        sourceVideo = srcFile,
+                        outputFile = outFile,
+                        workDir = workDir,
+                        startMs = options.startMs.coerceAtLeast(0L),
+                        durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_MOTION_DURATION_MS),
+                        onProgress = { p -> onProgress(0.20f + p * 0.70f) },
+                    )
+                    Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
+                }
+
+                QuickConvertAction.VIDEO_TO_GIF -> {
+                    val outFile = File(workDir, "gif_out.gif")
+                    convertVideoToGif(
+                        context = context,
+                        sourceUri = sourceUri,
+                        outputFile = outFile,
+                        startMs = options.startMs.coerceAtLeast(0L),
+                        durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_GIF_DURATION_MS),
+                        maxDim = options.gifMaxDimension.coerceIn(240, 540),
+                        fps = options.gifFps.coerceIn(6, 15),
+                        onProgress = { p -> onProgress(0.10f + p * 0.80f) },
+                    )
+                    Quad(outFile, "${baseStem}_${timestampTag}.gif", false, "image/gif")
+                }
+
+                QuickConvertAction.VIDEO_TO_AUDIO -> {
+                    val srcFile = stageSourceToFile(context, sourceUri, File(workDir, "src_video.mp4"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.25f)
+                    val (_, fmt) = AudioExtractor.getAudioTrackInfo(srcFile)
+                    val audioMime = fmt?.getString(MediaFormat.KEY_MIME).orEmpty()
+                    val useOggOpus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        audioMime.equals(MediaFormat.MIMETYPE_AUDIO_OPUS, ignoreCase = true)
+                    val ext = if (useOggOpus) "ogg" else "m4a"
+                    val targetMime = if (useOggOpus) "audio/ogg" else "audio/mp4"
+                    val outFile = File(workDir, "audio_out.$ext")
+                    AudioExtractor.extractAudio(srcFile, outFile).getOrThrow()
+                    onProgress(0.90f)
+                    Quad(outFile, "${baseStem}_${timestampTag}.$ext", false, targetMime)
+                }
+
+                QuickConvertAction.MOTION_PHOTO_TO_MP4 -> {
+                    val cachedMp4 = MotionPhotoMuxer.extractMotionVideoToCache(context, sourceUri)
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_not_motion_photo))
+                    onProgress(0.50f)
+                    val outFile = File(workDir, "motion_clip.mp4")
+                    cachedMp4.copyTo(outFile, overwrite = true)
+                    onProgress(0.90f)
+                    Quad(outFile, "${baseStem}_Live_${timestampTag}.mp4", true, "video/mp4")
+                }
+
+                QuickConvertAction.MOTION_PHOTO_TO_STILL_JPG -> {
+                    val outFile = File(workDir, "still_photo.jpg")
+                    convertMotionPhotoToStillJpg(context, sourceUri, outFile)
+                    onProgress(0.90f)
+                    Quad(outFile, "${baseStem}_Still_${timestampTag}.jpg", false, "image/jpeg")
+                }
+
+                QuickConvertAction.IMAGE_TO_JPG,
+                QuickConvertAction.IMAGE_TO_PNG,
+                QuickConvertAction.IMAGE_TO_WEBP -> {
+                    val (ext, mime, format) = when (action) {
+                        QuickConvertAction.IMAGE_TO_PNG -> Triple("png", "image/png", Bitmap.CompressFormat.PNG)
+                        QuickConvertAction.IMAGE_TO_WEBP -> Triple(
+                            "webp",
+                            "image/webp",
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Bitmap.CompressFormat.WEBP_LOSSY
+                            } else {
+                                @Suppress("DEPRECATION")
+                                Bitmap.CompressFormat.WEBP
+                            },
+                        )
+                        else -> Triple("jpg", "image/jpeg", Bitmap.CompressFormat.JPEG)
+                    }
+                    val outFile = File(workDir, "img_out.$ext")
+                    convertImageFormat(context, sourceUri, outFile, format, quality = 92)
+                    onProgress(0.90f)
+                    Quad(outFile, "${baseStem}_${timestampTag}.$ext", false, mime)
+                }
+            }
+
+            if (!outputFile.exists() || outputFile.length() == 0L) {
+                throw IOException(locCtx.getString(R.string.convert_error_generic))
+            }
+
+            onProgress(0.95f)
+            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
+            val mediaStoreManager = MediaStoreManager(context)
+            val savedUri = mediaStoreManager.saveDownloadedMedia(
+                tempFile = outputFile,
+                displayName = outputFileName,
+                isVideo = outputIsVideo,
+                customFolderUri = customFolderUri,
+                customMimeType = outputMime,
+                platform = platform?.takeIf { it.isNotBlank() } ?: "Suzu",
+                sourceUrl = sourceUrl,
+            ) ?: throw IOException(locCtx.getString(R.string.convert_error_save_failed))
+
+            val sizeBytes = outputFile.length()
+            val entity = DownloadHistoryEntity(
+                fileName = outputFileName,
+                platform = platform?.takeIf { it.isNotBlank() } ?: "Lokal",
+                thumbnailUri = savedUri.toString(),
+                mediaUri = savedUri.toString(),
+                isVideo = outputIsVideo,
+                timestamp = System.currentTimeMillis(),
+                status = "COMPLETED",
+                sourceUrl = sourceUrl,
+                isAudioOnly = action == QuickConvertAction.VIDEO_TO_AUDIO,
+                downloadedBytes = sizeBytes,
+                totalBytes = sizeBytes,
+                isVault = false,
+            )
+            runCatching {
+                AppDatabase.getInstance(context).downloadHistoryDao().insert(entity)
+            }
+
+            onProgress(1f)
+            Result.success(
+                QuickConvertResult(
+                    savedUri = savedUri,
+                    fileName = outputFileName,
+                    isVideo = outputIsVideo,
+                    fileSizeBytes = sizeBytes,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    private suspend fun convertVideoToMotionPhoto(
+        sourceVideo: File,
+        outputFile: File,
+        workDir: File,
+        startMs: Long,
+        durationMs: Long,
+        onProgress: (Float) -> Unit,
+    ) {
+        coroutineContext.ensureActive()
+        val retriever = MediaMetadataRetriever()
+        val videoTotalDurMs: Long
+        val coverFile = File(workDir, "cover.jpg")
+        try {
+            retriever.setDataSource(sourceVideo.absolutePath)
+            videoTotalDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+
+            val frameTimeUs = (startMs.coerceIn(0L, (videoTotalDurMs - 100L).coerceAtLeast(0L))) * 1000L
+            val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: throw IOException("Unable to capture cover frame from video")
+            try {
+                FileOutputStream(coverFile).use { fos ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)) {
+                        throw IOException("Failed to encode cover JPEG")
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+
+        onProgress(0.35f)
+        coroutineContext.ensureActive()
+
+        val clipFile = File(workDir, "trimmed_clip.mp4")
+        val needsTrim = videoTotalDurMs <= 0L ||
+            startMs > 250L ||
+            videoTotalDurMs > (startMs + durationMs + 400L)
+        val mp4ToEmbed: File = if (needsTrim) {
+            val endMs = (startMs + durationMs).let {
+                if (videoTotalDurMs > 0L) minOf(it, videoTotalDurMs) else it
+            }
+            val trimmedOk = trimMp4Lossless(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
+            if (trimmedOk && clipFile.exists() && clipFile.length() > 1024L) clipFile else sourceVideo
+        } else {
+            sourceVideo
+        }
+
+        onProgress(0.75f)
+        coroutineContext.ensureActive()
+
+        val muxed = MotionPhotoMuxer.muxIntoMotionPhoto(
+            imageFile = coverFile,
+            videoFile = mp4ToEmbed,
+            outputFile = outputFile,
+        )
+        if (!muxed) {
+            throw IOException("Failed to mux Android Motion Photo")
+        }
+        onProgress(1f)
+    }
+
+    /**
+     * Memotong klip MP4 secara lossless (tanpa re-encode video/audio) menggunakan `MediaExtractor` + `MediaMuxer`.
+     */
+    private fun trimMp4Lossless(
+        sourceFile: File,
+        destFile: File,
+        startUs: Long,
+        endUs: Long,
+    ): Boolean {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        return try {
+            extractor.setDataSource(sourceFile.absolutePath)
+            muxer = MediaMuxer(destFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            // Pertahankan rotasi video jika ada
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(sourceFile.absolutePath)
+                val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                    ?.toIntOrNull()
+                if (rot != null && rot in setOf(0, 90, 180, 270)) {
+                    muxer.setOrientationHint(rot)
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val trackMap = mutableMapOf<Int, Int>()
+            var maxBufferSize = 512 * 1024
+            var hasVideoTrack = false
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                val supported = mime.startsWith("video/") ||
+                    (mime.startsWith("audio/") && AudioExtractor.isSupportedMp4AudioMime(mime))
+                if (supported) {
+                    val dstTrack = runCatching { muxer.addTrack(format) }.getOrNull() ?: continue
+                    trackMap[i] = dstTrack
+                    extractor.selectTrack(i)
+                    if (mime.startsWith("video/")) hasVideoTrack = true
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        runCatching {
+                            maxBufferSize = maxOf(maxBufferSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                        }
+                    }
+                }
+            }
+            if (!hasVideoTrack || trackMap.isEmpty()) return false
+
+            muxer.start()
+            if (startUs > 0L) {
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+            val buffer = ByteBuffer.allocate(maxBufferSize.coerceIn(256 * 1024, 4 * 1024 * 1024))
+            val info = MediaCodec.BufferInfo()
+            var basePtsUs = -1L
+            val lastPtsByTrack = mutableMapOf<Int, Long>()
+            var samplesWritten = 0
+
+            while (true) {
+                val trackIdx = extractor.sampleTrackIndex
+                if (trackIdx < 0) break
+                val dstTrack = trackMap[trackIdx]
+                if (dstTrack == null) {
+                    extractor.advance()
+                    continue
+                }
+                val ptsUs = extractor.sampleTime
+                if (ptsUs < 0L) break
+                if (endUs > 0L && ptsUs > endUs) {
+                    extractor.unselectTrack(trackIdx)
+                    trackMap.remove(trackIdx)
+                    if (trackMap.isEmpty()) break
+                    continue
+                }
+                info.offset = 0
+                info.size = extractor.readSampleData(buffer, 0)
+                if (info.size < 0) break
+                if (basePtsUs < 0L) basePtsUs = ptsUs
+                val shifted = (ptsUs - basePtsUs).coerceAtLeast(0L)
+                val prev = lastPtsByTrack[dstTrack] ?: -1L
+                val safePts = if (shifted <= prev) prev + 1L else shifted
+                lastPtsByTrack[dstTrack] = safePts
+                info.presentationTimeUs = safePts
+                info.flags = AudioExtractor.mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
+                muxer.writeSampleData(dstTrack, buffer, info)
+                samplesWritten++
+                extractor.advance()
+            }
+            muxer.stop()
+            samplesWritten > 0
+        } catch (_: Exception) {
+            destFile.delete()
+            false
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private suspend fun convertVideoToGif(
+        context: Context,
+        sourceUri: String,
+        outputFile: File,
+        startMs: Long,
+        durationMs: Long,
+        maxDim: Int,
+        fps: Int,
+        onProgress: (Float) -> Unit,
+    ) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            setRetrieverDataSource(context, retriever, sourceUri)
+            val totalDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val effectiveStartMs = if (totalDurMs > 0L) startMs.coerceIn(0L, (totalDurMs - 500L).coerceAtLeast(0L)) else startMs
+            val effectiveDurMs = if (totalDurMs > 0L) {
+                minOf(durationMs, (totalDurMs - effectiveStartMs).coerceAtLeast(500L))
+            } else {
+                durationMs
+            }
+
+            val stepMs = (1000.0 / fps).roundToInt().coerceAtLeast(66)
+            val totalFrames = (effectiveDurMs / stepMs).toInt().coerceIn(2, 120)
+
+            // Ambil frame pertama untuk menentukan dimensi output yang proporsional
+            val firstFrame = extractScaledFrame(retriever, effectiveStartMs * 1000L, maxDim)
+                ?: throw IOException("Unable to read frames from video")
+            val gifW = firstFrame.width
+            val gifH = firstFrame.height
+
+            FileOutputStream(outputFile).use { fos ->
+                val encoder = AnimatedGifEncoder(gifW, gifH, fos)
+                val pixelBuf = IntArray(gifW * gifH)
+                try {
+                    firstFrame.getPixels(pixelBuf, 0, gifW, 0, 0, gifW, gifH)
+                    encoder.addFrame(pixelBuf, stepMs)
+                } finally {
+                    firstFrame.recycle()
+                }
+                onProgress(1f / totalFrames.toFloat())
+
+                for (i in 1 until totalFrames) {
+                    coroutineContext.ensureActive()
+                    val tUs = (effectiveStartMs + i.toLong() * stepMs) * 1000L
+                    val frame = extractScaledFrame(retriever, tUs, maxDim, targetW = gifW, targetH = gifH)
+                    if (frame != null) {
+                        try {
+                            frame.getPixels(pixelBuf, 0, gifW, 0, 0, gifW, gifH)
+                            encoder.addFrame(pixelBuf, stepMs)
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                    onProgress((i + 1).toFloat() / totalFrames.toFloat())
+                }
+                encoder.finish()
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun extractScaledFrame(
+        retriever: MediaMetadataRetriever,
+        timeUs: Long,
+        maxDim: Int,
+        targetW: Int? = null,
+        targetH: Int? = null,
+    ): Bitmap? {
+        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && targetW != null && targetH != null) {
+            runCatching {
+                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, targetW, targetH)
+            }.getOrNull()
+        } else {
+            null
+        } ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: return null
+
+        val outW: Int
+        val outH: Int
+        if (targetW != null && targetH != null) {
+            outW = targetW
+            outH = targetH
+        } else {
+            val w = raw.width.coerceAtLeast(1)
+            val h = raw.height.coerceAtLeast(1)
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(w, h).toFloat())
+            outW = (w * scale).roundToInt().coerceAtLeast(16)
+            outH = (h * scale).roundToInt().coerceAtLeast(16)
+        }
+
+        if (raw.width == outW && raw.height == outH && raw.config == Bitmap.Config.ARGB_8888) {
+            return raw
+        }
+        val scaled = Bitmap.createScaledBitmap(raw, outW, outH, true)
+        if (scaled !== raw) raw.recycle()
+        return if (scaled.config == Bitmap.Config.ARGB_8888) {
+            scaled
+        } else {
+            val copy = scaled.copy(Bitmap.Config.ARGB_8888, false)
+            scaled.recycle()
+            copy
+        }
+    }
+
+    private fun convertMotionPhotoToStillJpg(
+        context: Context,
+        sourceUri: String,
+        outputFile: File,
+    ) {
+        // Re-encode bersih lewat BitmapFactory agar XMP Motion Photo & ekor MP4 terbuang sempurna
+        // dan galeri mengenali berkas sebagai foto statis ringan murni.
+        convertImageFormat(context, sourceUri, outputFile, Bitmap.CompressFormat.JPEG, quality = 95)
+    }
+
+    private fun convertImageFormat(
+        context: Context,
+        sourceUri: String,
+        outputFile: File,
+        format: Bitmap.CompressFormat,
+        quality: Int,
+    ) {
+        val bitmap = openUriStream(context, sourceUri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: throw IOException("Unable to decode source image")
+        try {
+            FileOutputStream(outputFile).use { fos ->
+                if (!bitmap.compress(format, quality, fos)) {
+                    throw IOException("Failed to encode image")
+                }
+                fos.flush()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun setRetrieverDataSource(
+        context: Context,
+        retriever: MediaMetadataRetriever,
+        mediaUri: String,
+    ) {
+        when {
+            mediaUri.startsWith("content://", ignoreCase = true) -> {
+                retriever.setDataSource(context, Uri.parse(mediaUri))
+            }
+            mediaUri.startsWith("file://", ignoreCase = true) -> {
+                val path = Uri.parse(mediaUri).path ?: throw IOException("Invalid file URI")
+                retriever.setDataSource(path)
+            }
+            else -> retriever.setDataSource(mediaUri)
+        }
+    }
+
+    private fun openUriStream(context: Context, mediaUri: String) = when {
+        mediaUri.startsWith("content://", ignoreCase = true) -> {
+            context.contentResolver.openInputStream(Uri.parse(mediaUri))
+        }
+        mediaUri.startsWith("file://", ignoreCase = true) -> {
+            Uri.parse(mediaUri).path?.let { File(it).takeIf(File::exists)?.inputStream() }
+        }
+        else -> File(mediaUri).takeIf(File::exists)?.inputStream()
+    }
+
+    private fun stageSourceToFile(context: Context, mediaUri: String, targetFile: File): File? {
+        if (mediaUri.startsWith("file://", ignoreCase = true)) {
+            val f = Uri.parse(mediaUri).path?.let { File(it) }
+            if (f != null && f.exists()) return f
+        } else if (mediaUri.startsWith("/")) {
+            val f = File(mediaUri)
+            if (f.exists()) return f
+        }
+        return try {
+            openUriStream(context, mediaUri)?.use { input ->
+                FileOutputStream(targetFile).use { fos ->
+                    input.copyTo(fos, bufferSize = 64 * 1024)
+                    fos.flush()
+                }
+            } ?: return null
+            targetFile.takeIf { it.exists() && it.length() > 0L }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+}

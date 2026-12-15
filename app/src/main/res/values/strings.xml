@@ -1477,4 +1477,34 @@
     <string name="live_photo_mode_video_desc">Raw moving MP4 clip without attaching the post\'s background music.</string>
     <string name="live_photo_mode_video_music">Live Video Clip + Music (MP4)</string>
     <string name="live_photo_mode_video_music_desc">Moving MP4 clip muxed with the post\'s background music (trimmed to clip length).</string>
+
+    <!-- Quick Media Convert -->
+    <string name="action_quick_convert">Convert…</string>
+    <string name="convert_sheet_title">Quick Convert</string>
+    <string name="convert_unsupported_media">This file format is not supported for quick conversion.</string>
+    <string name="convert_badge_motion_photo">Motion Photo</string>
+    <string name="convert_badge_image">Photo</string>
+    <string name="convert_video_to_motion_title">Motion Photo (Live Photo · JPG)</string>
+    <string name="convert_video_to_motion_desc">Create a moving JPG compatible with Google Photos, Samsung/Xiaomi Gallery, and Suzu.</string>
+    <string name="convert_video_to_gif_title">Animated GIF (.gif)</string>
+    <string name="convert_video_to_gif_desc">Lightweight looping GIF ready for chats, memes, and stickers.</string>
+    <string name="convert_video_to_audio_title">Extract Audio (.m4a / .ogg)</string>
+    <string name="convert_video_to_audio_desc">Extract the original audio track without re-downloading.</string>
+    <string name="convert_motion_to_mp4_title">Extract to Video (.mp4)</string>
+    <string name="convert_motion_to_mp4_desc">Save the embedded moving clip as a standalone MP4 video.</string>
+    <string name="convert_motion_to_still_title">Extract Still Photo (.jpg)</string>
+    <string name="convert_motion_to_still_desc">Strip the embedded video clip for a much smaller regular JPG.</string>
+    <string name="convert_image_format_section">Convert Image Format</string>
+    <string name="convert_clip_duration_label">Clip Duration</string>
+    <string name="convert_clip_start_label">Start Position</string>
+    <string name="convert_gif_quality_label">GIF Quality</string>
+    <string name="convert_gif_quality_compact">Compact (360p · 10 fps)</string>
+    <string name="convert_gif_quality_sharp">Sharp (480p · 12 fps)</string>
+    <string name="convert_in_progress">Converting… %1$d%%</string>
+    <string name="convert_start_action">Convert &amp; Save</string>
+    <string name="convert_success_toast">Converted: %1$s</string>
+    <string name="convert_error_read_source">Unable to read source media file.</string>
+    <string name="convert_error_not_motion_photo">This photo does not contain an embedded Motion Photo clip.</string>
+    <string name="convert_error_save_failed">Failed to save converted file to storage.</string>
+    <string name="convert_error_generic">Conversion failed. Please try another format or file.</string>
 </resources>
