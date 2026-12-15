@@ -231,7 +231,54 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Section 1: Background Service (Section 7.2)
+            // Section 1: Appearance (Theme & Language)
+            item {
+                SectionHeader(title = stringResource(R.string.section_appearance))
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.theme_title))
+                    },
+                    supportingContent = {
+                        Text(currentTheme.getLabel())
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.DarkMode,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showThemeDialog = true
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.language_title))
+                    },
+                    supportingContent = {
+                        Text(currentLanguage.getLabel())
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showLanguageDialog = true
+                    },
+                )
+            }
+
+            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+
+            // Section 2: Background Service (Section 7.2)
             item {
                 SectionHeader(title = stringResource(R.string.section_background_service))
             }
@@ -853,53 +900,6 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    },
-                )
-            }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-
-            // Section 3: Theme (Section 7.2)
-            item {
-                SectionHeader(title = stringResource(R.string.section_appearance))
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.theme_title))
-                    },
-                    supportingContent = {
-                        Text(currentTheme.getLabel())
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.DarkMode,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        showThemeDialog = true
-                    },
-                )
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.language_title))
-                    },
-                    supportingContent = {
-                        Text(currentLanguage.getLabel())
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Translate,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        showLanguageDialog = true
                     },
                 )
             }
