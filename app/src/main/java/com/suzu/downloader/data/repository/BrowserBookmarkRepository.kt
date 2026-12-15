@@ -213,6 +213,10 @@ object BrowserBookmarkRepository {
                 tempFile.copyTo(file, overwrite = true)
                 tempFile.delete()
             }
+            val ctx = appContext
+            if (ctx != null && _bookmarks.value.isNotEmpty()) {
+                com.suzu.downloader.data.backup.BrowserBookmarkBackupManager.scheduleAutoBackup(ctx)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Gagal menyimpan bookmark browser: ${e.message}")
         }

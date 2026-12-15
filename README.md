@@ -26,7 +26,7 @@
   - **YouTube:** On-device extraction via `NewPipeExtractor`, progressive vs DASH stream selection, and customizable **Cobalt** & **Invidious** fallback instances (including custom URL & API key in Settings).
   - **Social & Media:** Instagram, TikTok (no-watermark video & photo slideshows), X (Twitter), Facebook, Reddit (DASH video + galleries), Pinterest, Threads, Bluesky, SoundCloud, Bandcamp, Twitch, Dailymotion, Vimeo, plus Direct Links & File Hosters (such as Google Drive).
 - 🌐 **In-App Browser, Universal Media Sniffer & Brave Adblock Engine:**
-  - Multi-tab mini browser with a universal cross-tab media detector (*Universal Cross-Tab Sniffer* with synchronized delete/update).
+  - Multi-tab mini browser with a universal cross-tab media detector (*Universal Cross-Tab Sniffer* with synchronized delete/update) and **Browser Bookmarks Auto-Backup, 1-Tap Restore & JSON/HTML Export-Import** (`BrowserBookmarkBackupManager`, compatible with Chrome/Brave/Firefox Netscape Bookmark HTML).
   - **Hybrid Grouping & Instant Stream Playlist:** Automatic grouping (*By Series*, *By Page*, *Flat List*) and custom drag-and-drop groups, rename/merge/reset, and instant group playlist playback without polluting the Watch Queue.
   - High-performance Rust-based ad & cosmetic script blocking (`adblock` crate via `suzu-adblock-jni`) with parallel filter downloads and automatic background updates (EasyList, uBlock Filters, ABPindo).
 - ▶️ **In-App Media Player, Watch Queue, Video Resume, Sleep Timer, Lyrics & Smart Music Radio:**

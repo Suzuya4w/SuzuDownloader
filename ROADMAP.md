@@ -182,6 +182,8 @@ This document tracks the architecture gap analysis against [architecture.md](arc
   - Expanded local media picker (`OpenMultipleDocuments` + `OpenDocumentTree`) and `MediaViewerActivity` `ACTION_VIEW` intent filters to support local photos (`image/*` including `.heic`/`.avif`/`.webp`), multi-select photo galleries, and photo folders alongside videos and archives.
   - Upgraded `ImageCarouselSlide` with a 4-second **Slideshow Mode** (auto-pauses on tap/zoom, runs alongside `PlaybackService` audio), adaptive large-gallery counter pill, and 1-tap **Copy to Private Vault** (`VaultManager.copyUriToVault`).
   - Routed local audio files/folders straight into `PlaybackService.playQueue` + `MusicHubScreen` with instant filename-parsed playback, non-blocking background ID3 metadata enrichment (`PlaybackService.updateQueueItemsMetadata`), persistent **Linked Local Music Folders** (`LinkedLocalMusicFolder`), **Smart Radio seeded from local folders/tracks**, and 1-tap **Save Folder as Playlist**, verified via `LocalMediaScannerTest`.
+- [x] **20.7. Browser Bookmarks Auto-Backup, 1-Tap Restore & JSON/HTML Export-Import (`BrowserBookmarkBackupManager`, `BrowserBookmarkRepository`, `BrowserBookmarksSheet`):**
+  - Added debounced (800 ms) **Auto-Backup Snapshot** (`Download/SuzuDownloader/suzu_browser_bookmarks_auto.json` + custom SAF folder, enabled by default with empty-overwrite protection), 1-tap **Restore Now** banner when empty, and **JSON / Netscape Bookmark HTML** export plus auto-detected JSON/Full Backup/HTML/plain-text import with Merge/Replace dialog, verified via `BrowserBookmarkBackupManagerTest`.
 
 ---
 

@@ -129,6 +129,8 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_DYNAMIC_ISLAND_ENABLED = "music_dynamic_island_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP = "music_playlist_auto_backup_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS = "music_playlist_auto_backup_ts"
+        private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
+        private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
         private const val KEY_MUSIC_VOLUME = "music_player_volume"
@@ -662,6 +664,38 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putLong(KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS, timestampMs).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isBrowserBookmarkAutoBackupEnabledSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_BROWSER_BOOKMARK_AUTO_BACKUP, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveBrowserBookmarkAutoBackupEnabledSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_BROWSER_BOOKMARK_AUTO_BACKUP, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getBrowserBookmarkAutoBackupTsSync(context: Context): Long {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getLong(KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS, 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+
+        fun saveBrowserBookmarkAutoBackupTsSync(context: Context, timestampMs: Long) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS, timestampMs).apply()
             } catch (_: Exception) {}
         }
 

@@ -1433,4 +1433,24 @@
     <string name="music_local_playing_folder">Memutar \"%1$s\" (%2$d lagu)</string>
     <string name="music_local_refresh_folder">Segarkan Folder</string>
     <string name="music_local_unlink_folder">Hapus Tautan Folder</string>
+
+    <!-- Auto-Backup, Ekspor & Impor Bookmark Browser -->
+    <string name="browser_bookmark_backup_menu">Cadangan &amp; Ekspor</string>
+    <string name="browser_bookmark_export_json">Ekspor JSON (Cadangan Suzu)</string>
+    <string name="browser_bookmark_export_html">Ekspor HTML (Chrome / Brave / Firefox)</string>
+    <string name="browser_bookmark_export_empty">Belum ada bookmark untuk diekspor</string>
+    <string name="browser_bookmark_export_success">%1$d bookmark berhasil diekspor ke JSON</string>
+    <string name="browser_bookmark_export_html_success">%1$d bookmark berhasil diekspor ke HTML</string>
+    <string name="browser_bookmark_export_failed">Gagal mengekspor bookmark: %1$s</string>
+    <string name="browser_bookmark_import_empty">Tidak ada bookmark valid ditemukan di file ini.</string>
+    <string name="browser_bookmark_import_failed">Gagal mengimpor bookmark: %1$s</string>
+    <string name="browser_bookmark_import_success">%1$d bookmark berhasil diimpor</string>
+    <string name="browser_bookmark_import_no_changes">Semua bookmark di file ini sudah ada</string>
+    <string name="browser_bookmark_import_dialog_title">Impor Bookmark Browser</string>
+    <string name="browser_bookmark_import_dialog_desc">Ditemukan %1$d bookmark. Pilih Gabungkan untuk mempertahankan bookmark lama atau Ganti untuk menimpanya.</string>
+    <string name="browser_bookmark_auto_backup_toggle">Auto-Cadangan Bookmark</string>
+    <string name="browser_bookmark_auto_backup_saved">Snapshot auto-cadangan bookmark diperbarui</string>
+    <string name="browser_bookmark_auto_backup_failed">Gagal menyimpan snapshot cadangan bookmark</string>
+    <string name="browser_bookmark_auto_backup_found_title">Cadangan Bookmark Ditemukan</string>
+    <string name="browser_bookmark_auto_backup_found_desc">%1$d bookmark tersimpan siap dipulihkan.</string>
 </resources>
