@@ -103,7 +103,14 @@ object ZipExtractorHelper {
         collectFolderRecursive(context, treeUri, treeDocId, depth = 0, out = collected)
 
         val videos = collected.filter { it.isVideo }
-        val result = if (videos.isNotEmpty()) videos else collected
+        val audios = collected.filter { !it.isVideo && LocalMediaScanner.classifyMediaKind(it.fileName) == LocalMediaKind.AUDIO }
+        val images = collected.filter { !it.isVideo && LocalMediaScanner.classifyMediaKind(it.fileName) == LocalMediaKind.IMAGE }
+        val result = when {
+            videos.isNotEmpty() -> videos
+            audios.isNotEmpty() -> audios
+            images.isNotEmpty() -> images
+            else -> collected
+        }
         result.sortedWith(RemoteZipReader.naturalStringComparator { it.fileName })
     }
 
@@ -143,10 +150,9 @@ object ZipExtractorHelper {
                     continue
                 }
 
-                val ext = name.substringAfterLast('.', "").lowercase()
-                val isVid = mime.startsWith("video/", ignoreCase = true) || ext in VIDEO_EXTS
-                val isAud = mime.startsWith("audio/", ignoreCase = true) || ext in AUDIO_EXTS
-                if (!isVid && !isAud) continue
+                val kind = LocalMediaScanner.classifyMediaKind(name, mime)
+                if (kind == LocalMediaKind.UNKNOWN) continue
+                val isVid = kind == LocalMediaKind.VIDEO
 
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                 out.add(
@@ -155,7 +161,7 @@ object ZipExtractorHelper {
                         fileName = name,
                         mediaUri = docUri.toString(),
                         isVideo = isVid,
-                        thumbnailUri = if (isVid) docUri.toString() else null,
+                        thumbnailUri = if (isVid || kind == LocalMediaKind.IMAGE) docUri.toString() else null,
                         platform = "Lokal",
                         timestamp = modified,
                         fileSize = size,

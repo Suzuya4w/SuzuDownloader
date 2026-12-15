@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
 import com.suzu.downloader.data.model.AudioQueueItem
+import com.suzu.downloader.data.model.LinkedLocalMusicFolder
 import com.suzu.downloader.data.model.MusicArtistLink
 import com.suzu.downloader.data.model.RadioMood
 import com.suzu.downloader.data.model.SavedMusicPlaylist
@@ -42,6 +43,9 @@ object MusicRadioRepository {
 
     private val _likedSongs = MutableStateFlow<List<AudioQueueItem>>(emptyList())
     val likedSongs: StateFlow<List<AudioQueueItem>> = _likedSongs.asStateFlow()
+
+    private val _linkedLocalFolders = MutableStateFlow<List<LinkedLocalMusicFolder>>(emptyList())
+    val linkedLocalFolders: StateFlow<List<LinkedLocalMusicFolder>> = _linkedLocalFolders.asStateFlow()
 
     private val _radioMood = MutableStateFlow(RadioMood.NORMAL)
     val radioMood: StateFlow<RadioMood> = _radioMood.asStateFlow()
@@ -117,6 +121,30 @@ object MusicRadioRepository {
             _savedPlaylists.value = playlists
 
             _likedSongs.value = parseAudioQueueItems(root.optJSONArray("likedSongs"))
+
+            val foldersArr = root.optJSONArray("linkedLocalFolders")
+            if (foldersArr != null) {
+                val folders = mutableListOf<LinkedLocalMusicFolder>()
+                for (i in 0 until foldersArr.length()) {
+                    val fObj = foldersArr.optJSONObject(i) ?: continue
+                    val treeUri = fObj.optString("treeUri").trim()
+                    val name = fObj.optString("displayName").trim()
+                    if (treeUri.isBlank() || name.isBlank()) continue
+                    folders.add(
+                        LinkedLocalMusicFolder(
+                            id = fObj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            treeUri = treeUri,
+                            displayName = name,
+                            trackCount = fObj.optInt("trackCount", 0).coerceAtLeast(0),
+                            addedAt = fObj.optLong("addedAt", System.currentTimeMillis()),
+                            lastSyncedAt = fObj.optLong("lastSyncedAt", System.currentTimeMillis()),
+                        )
+                    )
+                }
+                _linkedLocalFolders.value = folders
+            } else {
+                _linkedLocalFolders.value = emptyList()
+            }
 
             val savedMoodName = root.optString("radioMood").trim()
             if (savedMoodName.isNotBlank()) {
@@ -220,6 +248,23 @@ object MusicRadioRepository {
                                     put("name", pl.name)
                                     put("createdAt", pl.createdAt)
                                     put("items", serializeAudioQueueItems(pl.items))
+                                }
+                            )
+                        }
+                    }
+                )
+                put(
+                    "linkedLocalFolders",
+                    JSONArray().apply {
+                        _linkedLocalFolders.value.forEach { folder ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", folder.id)
+                                    put("treeUri", folder.treeUri)
+                                    put("displayName", folder.displayName)
+                                    put("trackCount", folder.trackCount)
+                                    put("addedAt", folder.addedAt)
+                                    put("lastSyncedAt", folder.lastSyncedAt)
                                 }
                             )
                         }
@@ -717,11 +762,78 @@ object MusicRadioRepository {
     }
 
     @Synchronized
+    fun linkLocalFolder(
+        treeUri: String,
+        displayName: String,
+        trackCount: Int,
+    ): LinkedLocalMusicFolder {
+        val cleanUri = treeUri.trim()
+        val cleanName = displayName.trim().ifBlank { "Musik Lokal" }
+        val now = System.currentTimeMillis()
+        val existing = _linkedLocalFolders.value.firstOrNull { it.treeUri == cleanUri }
+        val updatedFolder = if (existing != null) {
+            existing.copy(
+                displayName = cleanName,
+                trackCount = trackCount.coerceAtLeast(0),
+                lastSyncedAt = now,
+            )
+        } else {
+            LinkedLocalMusicFolder(
+                treeUri = cleanUri,
+                displayName = cleanName,
+                trackCount = trackCount.coerceAtLeast(0),
+                addedAt = now,
+                lastSyncedAt = now,
+            )
+        }
+        val nextList = if (existing != null) {
+            _linkedLocalFolders.value.map { if (it.id == existing.id) updatedFolder else it }
+        } else {
+            listOf(updatedFolder) + _linkedLocalFolders.value
+        }
+        _linkedLocalFolders.value = nextList
+        saveToDisk()
+        return updatedFolder
+    }
+
+    @Synchronized
+    fun updateLinkedFolderTrackCount(
+        id: String,
+        trackCount: Int,
+        displayName: String? = null,
+    ) {
+        val current = _linkedLocalFolders.value
+        if (current.none { it.id == id }) return
+        val now = System.currentTimeMillis()
+        _linkedLocalFolders.value = current.map { folder ->
+            if (folder.id == id) {
+                folder.copy(
+                    displayName = displayName?.trim()?.takeIf { it.isNotBlank() } ?: folder.displayName,
+                    trackCount = trackCount.coerceAtLeast(0),
+                    lastSyncedAt = now,
+                )
+            } else {
+                folder
+            }
+        }
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun removeLinkedLocalFolder(id: String) {
+        val next = _linkedLocalFolders.value.filterNot { it.id == id }
+        if (next.size == _linkedLocalFolders.value.size) return
+        _linkedLocalFolders.value = next
+        saveToDisk()
+    }
+
+    @Synchronized
     internal fun resetForTesting() {
         _dislikedArtists.value = emptySet()
         _likedSeeds.value = emptyList()
         _savedPlaylists.value = emptyList()
         _likedSongs.value = emptyList()
+        _linkedLocalFolders.value = emptyList()
         _radioMood.value = RadioMood.NORMAL
     }
 }

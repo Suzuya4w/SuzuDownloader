@@ -202,6 +202,51 @@ object VaultManager {
     }
 
     /**
+     * Menyalin berkas lokal (foto/media dari `content://` atau `file://`) ke brankas rahasia
+     * tanpa menghapus berkas asli pengguna di galeri/penyimpanan publik.
+     */
+    fun copyUriToVault(
+        context: Context,
+        sourceUri: Uri,
+        desiredName: String,
+    ): File? {
+        val vaultDir = getVaultDir(context)
+        val safeName = sanitizeVaultFileName(desiredName) ?: "vault_${System.currentTimeMillis()}.jpg"
+        var targetFile = resolveSafeVaultChild(vaultDir, safeName) ?: return null
+        if (targetFile.exists()) {
+            val nameWithoutExt = safeName.substringBeforeLast('.')
+            val ext = safeName.substringAfterLast('.', "")
+            val extWithDot = if (ext.isNotEmpty()) ".$ext" else ""
+            var count = 1
+            while (targetFile.exists()) {
+                val candidateName = "$nameWithoutExt ($count)$extWithDot"
+                targetFile = resolveSafeVaultChild(vaultDir, candidateName) ?: return null
+                count++
+            }
+        }
+        return try {
+            val inputStream = if (sourceUri.scheme.equals("file", ignoreCase = true)) {
+                FileInputStream(File(sourceUri.path.orEmpty()))
+            } else {
+                context.contentResolver.openInputStream(sourceUri)
+            } ?: return null
+
+            inputStream.use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            if (targetFile.exists() && targetFile.length() > 0L) targetFile else {
+                targetFile.delete()
+                null
+            }
+        } catch (_: Exception) {
+            targetFile.delete()
+            null
+        }
+    }
+
+    /**
      * Mengubah nama berkas fisik di dalam brankas rahasia (beserta thumbnail internalnya jika ada).
      * Mengembalikan File baru jika berhasil, atau null jika gagal / bentrok nama.
      */

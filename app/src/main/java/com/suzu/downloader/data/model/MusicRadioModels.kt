@@ -220,6 +220,18 @@ data class SavedMusicPlaylist(
 )
 
 /**
+ * Folder musik lokal (SAF Tree URI persisten) yang ditautkan pengguna di tab Tersimpan Music Hub.
+ */
+data class LinkedLocalMusicFolder(
+    val id: String = UUID.randomUUID().toString(),
+    val treeUri: String,
+    val displayName: String,
+    val trackCount: Int = 0,
+    val addedAt: Long = System.currentTimeMillis(),
+    val lastSyncedAt: Long = System.currentTimeMillis(),
+)
+
+/**
  * Seed acuan lagu untuk Smart Radio / Generator Playlist.
  */
 data class MusicSeed(

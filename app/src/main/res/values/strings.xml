@@ -582,11 +582,11 @@
     <string name="error_gdrive_private_or_quota">Google Drive file is private or download quota exceeded. Make sure the link is public.</string>
     <string name="error_hoster_extraction_failed">Failed to extract file from %1$s</string>
     <string name="local_media_dialog_title">Open Local Media</string>
-    <string name="local_media_option_file">Pick File (Video / Audio / ZIP / RAR)</string>
-    <string name="local_media_option_file_desc">Play a single video/audio or stream episodes inside a local .zip or .rar</string>
-    <string name="local_media_option_folder">Watch Entire Folder</string>
-    <string name="local_media_option_folder_desc">Select a folder to play all videos sequentially</string>
-    <string name="local_folder_empty">No playable videos found in selected folder</string>
+    <string name="local_media_option_file">Pick Files (Video / Photo / Music / ZIP / RAR)</string>
+    <string name="local_media_option_file_desc">Open videos, photos, music queue, or local .zip / .rar archives (multi-select supported)</string>
+    <string name="local_media_option_folder">Open Entire Folder</string>
+    <string name="local_media_option_folder_desc">Select a folder to play videos, listen to a music playlist, or browse photos</string>
+    <string name="local_folder_empty">No supported video, music, or photo files found in selected folder</string>
     <string name="local_zip_empty">No playable videos found inside selected .zip file</string>
     <string name="local_rar_empty">No playable videos found inside selected .rar file</string>
     <string name="spotlight_eta_format">ETA ~%1$s</string>
@@ -1412,4 +1412,27 @@
     <string name="music_search_fallback_shazam">Google Sound Search unavailable, opening Shazam…</string>
     <string name="music_search_paused_notice">Play audio or video first to identify the song.</string>
     <string name="music_search_muted_notice">Audio volume is muted. Increase volume so the microphone can hear it.</string>
+
+    <!-- Local Photos (Slideshow & Vault) & Local Music Folders -->
+    <string name="photo_slideshow_start">Start Slideshow</string>
+    <string name="photo_slideshow_stop">Stop Slideshow</string>
+    <string name="photo_slideshow_active">Slideshow</string>
+    <string name="photo_copy_to_vault">Copy to Private Vault</string>
+    <string name="photo_copy_to_vault_success">Photo copied to Private Vault</string>
+    <string name="photo_copy_to_vault_failed">Failed to copy photo to Private Vault</string>
+
+    <string name="music_local_section_title">Local Music &amp; Linked Folders</string>
+    <string name="music_local_pick_files">Pick Songs</string>
+    <string name="music_local_link_folder">Link Folder</string>
+    <string name="music_local_empty_hint">Pick local audio files or link a music folder to play as a playlist, mix with Smart Radio, or save permanently.</string>
+    <string name="music_local_empty_folder">No audio files found in this folder</string>
+    <string name="music_local_folder_access_lost">Folder access expired or folder was removed. Re-link or remove it.</string>
+    <string name="music_local_folder_linked">Linked \"%1$s\" (%2$d tracks)</string>
+    <string name="music_local_folder_refreshed">Updated \"%1$s\" (%2$d tracks)</string>
+    <string name="music_local_folder_unlinked">Unlinked \"%1$s\"</string>
+    <string name="music_local_folder_save_playlist">Save Folder as Playlist</string>
+    <string name="music_local_folder_saved_playlist">Saved \"%1$s\" (%2$d tracks) as playlist</string>
+    <string name="music_local_playing_folder">Playing \"%1$s\" (%2$d tracks)</string>
+    <string name="music_local_refresh_folder">Refresh Folder</string>
+    <string name="music_local_unlink_folder">Unlink Folder</string>
 </resources>

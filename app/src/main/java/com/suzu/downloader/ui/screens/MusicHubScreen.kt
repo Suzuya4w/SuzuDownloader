@@ -91,6 +91,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Favorite
@@ -247,6 +248,7 @@ import kotlin.math.sin
 import com.suzu.downloader.ui.screens.music.AlbumDetailSection
 import com.suzu.downloader.ui.screens.music.ArtistProfileSection
 import com.suzu.downloader.ui.screens.music.ArtistSearchResultRow
+import com.suzu.downloader.ui.screens.music.LinkedLocalMusicFolderCard
 import com.suzu.downloader.ui.screens.music.NowPlayingCard
 import com.suzu.downloader.ui.screens.music.RepeatCountChipRow
 import com.suzu.downloader.ui.screens.music.SavedCollectionDetailSection
@@ -288,6 +290,7 @@ fun MusicHubScreen(
     val playbackState by PlaybackService.playbackState.collectAsState()
     val savedPlaylists by MusicRadioRepository.savedPlaylists.collectAsState()
     val likedSongs by MusicRadioRepository.likedSongs.collectAsState()
+    val linkedLocalFolders by MusicRadioRepository.linkedLocalFolders.collectAsState()
     val dislikedArtists by MusicRadioRepository.dislikedArtists.collectAsState()
     val radioMood by MusicRadioRepository.radioMood.collectAsState()
 
@@ -366,6 +369,7 @@ fun MusicHubScreen(
         mutableStateOf<MusicPlaylistBackupManager.AutoBackupSnapshot?>(null)
     }
     var isAutoBackupBusy by remember { mutableStateOf(false) }
+    var isLocalMusicBusy by remember { mutableStateOf(false) }
 
     var showBatteryWarningBanner by remember { mutableStateOf(false) }
     var batteryWarningDismissed by androidx.compose.runtime.saveable.rememberSaveable {
@@ -484,6 +488,59 @@ fun MusicHubScreen(
             }
         }
     }
+
+    val pickLocalAudioFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            isLocalMusicBusy = true
+            val items = com.suzu.downloader.util.LocalMediaScanner.buildLocalAudioQueueFromUris(
+                context = context,
+                uris = uris,
+            )
+            isLocalMusicBusy = false
+            if (items.isEmpty()) {
+                Toast.makeText(context, context.getString(R.string.music_local_empty_folder), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            PlaybackService.playQueue(context, items, 0)
+            selectedTab = 1
+            val enriched = com.suzu.downloader.util.LocalMediaScanner.enrichLocalAudioMetadata(context, items)
+            PlaybackService.updateQueueItemsMetadata(enriched)
+        }
+    }
+
+    val linkLocalMusicFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        com.suzu.downloader.util.LocalMediaScanner.tryTakePersistableReadPermission(context, treeUri)
+        scope.launch {
+            isLocalMusicBusy = true
+            val scan = com.suzu.downloader.util.LocalMediaScanner.scanLocalAudioFolder(context, treeUri)
+            isLocalMusicBusy = false
+            if (scan.isAccessDenied) {
+                Toast.makeText(context, context.getString(R.string.music_local_folder_access_lost), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (scan.items.isEmpty()) {
+                Toast.makeText(context, context.getString(R.string.music_local_empty_folder), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            MusicRadioRepository.linkLocalFolder(
+                treeUri = treeUri.toString(),
+                displayName = scan.folderName,
+                trackCount = scan.items.size,
+            )
+            Toast.makeText(
+                context,
+                context.getString(R.string.music_local_folder_linked, scan.folderName, scan.items.size),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     var playerStyle by remember {
         mutableStateOf(UserPreferencesRepository.getMusicPlayerStyleSync(context))
     }
@@ -3122,6 +3179,256 @@ fun MusicHubScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            item(key = "local_music_folders_header") {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider()
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.music_local_section_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    FilledTonalButton(
+                                        enabled = !isLocalMusicBusy,
+                                        onClick = {
+                                            pickLocalAudioFilesLauncher.launch(arrayOf("audio/*"))
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.height(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Audiotrack,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.music_local_pick_files),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        enabled = !isLocalMusicBusy,
+                                        onClick = {
+                                            linkLocalMusicFolderLauncher.launch(null)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.height(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.music_local_link_folder),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (linkedLocalFolders.isEmpty()) {
+                                item(key = "local_music_folders_empty") {
+                                    Text(
+                                        text = stringResource(R.string.music_local_empty_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                items(linkedLocalFolders, key = { "local_folder_${it.id}" }) { folder ->
+                                    LinkedLocalMusicFolderCard(
+                                        folder = folder,
+                                        isBusy = isLocalMusicBusy,
+                                        onPlayFolder = {
+                                            scope.launch {
+                                                isLocalMusicBusy = true
+                                                val scan = com.suzu.downloader.util.LocalMediaScanner.scanLocalAudioFolder(
+                                                    context = context,
+                                                    treeUri = android.net.Uri.parse(folder.treeUri),
+                                                )
+                                                isLocalMusicBusy = false
+                                                when {
+                                                    scan.isAccessDenied -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(R.string.music_local_folder_access_lost),
+                                                            Toast.LENGTH_LONG,
+                                                        ).show()
+                                                    }
+                                                    scan.items.isEmpty() -> {
+                                                        MusicRadioRepository.updateLinkedFolderTrackCount(folder.id, 0, scan.folderName)
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(R.string.music_local_empty_folder),
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                    else -> {
+                                                        MusicRadioRepository.updateLinkedFolderTrackCount(
+                                                            folder.id,
+                                                            scan.items.size,
+                                                            scan.folderName,
+                                                        )
+                                                        PlaybackService.playQueue(context, scan.items, 0)
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(
+                                                                R.string.music_local_playing_folder,
+                                                                scan.folderName,
+                                                                scan.items.size,
+                                                            ),
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                        selectedTab = 1
+                                                        val enriched = com.suzu.downloader.util.LocalMediaScanner
+                                                            .enrichLocalAudioMetadata(context, scan.items)
+                                                        PlaybackService.updateQueueItemsMetadata(enriched)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onStartRadioFromFolder = {
+                                            scope.launch {
+                                                isLocalMusicBusy = true
+                                                val scan = com.suzu.downloader.util.LocalMediaScanner.scanLocalAudioFolder(
+                                                    context = context,
+                                                    treeUri = android.net.Uri.parse(folder.treeUri),
+                                                )
+                                                if (scan.isAccessDenied) {
+                                                    isLocalMusicBusy = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.music_local_folder_access_lost),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                    return@launch
+                                                }
+                                                if (scan.items.isEmpty()) {
+                                                    isLocalMusicBusy = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.music_local_empty_folder),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                    return@launch
+                                                }
+                                                val sample = scan.items.take(5)
+                                                val enrichedMap = com.suzu.downloader.util.LocalMediaScanner
+                                                    .enrichLocalAudioMetadata(context, sample, maxItems = 5)
+                                                val enrichedSample = sample.map { enrichedMap[it.localUri] ?: it }
+                                                isLocalMusicBusy = false
+                                                val seeds = enrichedSample.take(3).map { it.displayTitle }
+                                                launchRadioFromSeeds(
+                                                    seeds = seeds,
+                                                    appendExistingItems = enrichedSample.take(3),
+                                                )
+                                            }
+                                        },
+                                        onSaveFolderAsPlaylist = {
+                                            scope.launch {
+                                                isLocalMusicBusy = true
+                                                val scan = com.suzu.downloader.util.LocalMediaScanner.scanLocalAudioFolder(
+                                                    context = context,
+                                                    treeUri = android.net.Uri.parse(folder.treeUri),
+                                                )
+                                                if (scan.isAccessDenied) {
+                                                    isLocalMusicBusy = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.music_local_folder_access_lost),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                    return@launch
+                                                }
+                                                if (scan.items.isEmpty()) {
+                                                    isLocalMusicBusy = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.music_local_empty_folder),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                    return@launch
+                                                }
+                                                val enrichedMap = com.suzu.downloader.util.LocalMediaScanner
+                                                    .enrichLocalAudioMetadata(context, scan.items)
+                                                val finalItems = scan.items.map { enrichedMap[it.localUri] ?: it }
+                                                MusicRadioRepository.savePlaylist(scan.folderName, finalItems)
+                                                MusicRadioRepository.updateLinkedFolderTrackCount(
+                                                    folder.id,
+                                                    finalItems.size,
+                                                    scan.folderName,
+                                                )
+                                                isLocalMusicBusy = false
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(
+                                                        R.string.music_local_folder_saved_playlist,
+                                                        scan.folderName,
+                                                        finalItems.size,
+                                                    ),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
+                                        onRefreshFolder = {
+                                            scope.launch {
+                                                isLocalMusicBusy = true
+                                                val scan = com.suzu.downloader.util.LocalMediaScanner.scanLocalAudioFolder(
+                                                    context = context,
+                                                    treeUri = android.net.Uri.parse(folder.treeUri),
+                                                )
+                                                isLocalMusicBusy = false
+                                                if (scan.isAccessDenied) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.music_local_folder_access_lost),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                } else {
+                                                    MusicRadioRepository.updateLinkedFolderTrackCount(
+                                                        folder.id,
+                                                        scan.items.size,
+                                                        scan.folderName,
+                                                    )
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(
+                                                            R.string.music_local_folder_refreshed,
+                                                            scan.folderName,
+                                                            scan.items.size,
+                                                        ),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        onUnlinkFolder = {
+                                            MusicRadioRepository.removeLinkedLocalFolder(folder.id)
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.music_local_folder_unlinked, folder.displayName),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                    )
                                 }
                             }
 

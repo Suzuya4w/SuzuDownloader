@@ -222,19 +222,23 @@ object MediaViewerHelper {
             } catch (_: Exception) {}
         }
 
+        val kind = com.suzu.downloader.util.LocalMediaScanner.classifyMediaKind(fileName, mimeType)
+
         if (fileName.isBlank()) {
             fileName = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                ?: if (isAudioMime) "Audio_Lokal" else "Video_Lokal"
+                ?: when (kind) {
+                    com.suzu.downloader.util.LocalMediaKind.AUDIO -> "Audio_Lokal"
+                    com.suzu.downloader.util.LocalMediaKind.IMAGE -> "Foto_Lokal.jpg"
+                    else -> "Video_Lokal"
+                }
         }
 
-        val isVideo = when {
-            isVideoMime -> true
-            isAudioMime -> false
-            else -> {
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val audioExts = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
-                ext !in audioExts
-            }
+        val resolvedKind = com.suzu.downloader.util.LocalMediaScanner.classifyMediaKind(fileName, mimeType)
+        val isVideo = when (resolvedKind) {
+            com.suzu.downloader.util.LocalMediaKind.VIDEO -> true
+            com.suzu.downloader.util.LocalMediaKind.AUDIO,
+            com.suzu.downloader.util.LocalMediaKind.IMAGE -> false
+            com.suzu.downloader.util.LocalMediaKind.UNKNOWN -> !isAudioMime && !mimeType.orEmpty().startsWith("image", ignoreCase = true)
         }
 
         val slide = MediaSlide(
@@ -242,7 +246,7 @@ object MediaViewerHelper {
             fileName = fileName,
             mediaUri = mediaUri,
             isVideo = isVideo,
-            thumbnailUri = null,
+            thumbnailUri = if (resolvedKind == com.suzu.downloader.util.LocalMediaKind.IMAGE) mediaUri else null,
             platform = sourcePlatform,
             sourceUrl = null,
             timestamp = timestamp,

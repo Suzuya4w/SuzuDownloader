@@ -563,7 +563,7 @@
     <string name="sniffer_confirm_clear_message">Semua %d media yang terdeteksi di tab ini akan dihapus dari daftar sniffer. Lanjutkan?</string>
     <string name="sniffer_confirm_clear_btn">Bersihkan Semua</string>
     <string name="player_open_with_label">Pemutar Video Suzu</string>
-    <string name="open_local_video">Buka Video Lokal</string>
+    <string name="open_local_video">Buka Media Lokal</string>
     <string name="sniffer_drag_reorder">Geser untuk mengurutkan</string>
     <string name="sniffer_scanning">Memindai info…</string>
     <string name="sniffer_scanning_btn">Memindai…</string>
@@ -580,11 +580,11 @@
     <string name="error_gdrive_private_or_quota">Berkas Google Drive bersifat privat atau kuota unduh terlampaui. Pastikan tautan bersifat publik.</string>
     <string name="error_hoster_extraction_failed">Gagal mengekstrak berkas dari %1$s</string>
     <string name="local_media_dialog_title">Buka Media Lokal</string>
-    <string name="local_media_option_file">Pilih Berkas (Video / Audio / ZIP / RAR)</string>
-    <string name="local_media_option_file_desc">Putar 1 video/audio atau putar episode di dalam arsip .zip / .rar lokal</string>
-    <string name="local_media_option_folder">Nonton 1 Folder</string>
-    <string name="local_media_option_folder_desc">Pilih folder untuk memutar seluruh video secara berurutan</string>
-    <string name="local_folder_empty">Tidak ada video yang dapat diputar di folder tersebut</string>
+    <string name="local_media_option_file">Pilih Berkas (Video / Foto / Musik / ZIP / RAR)</string>
+    <string name="local_media_option_file_desc">Buka video, foto, antrean musik, atau arsip .zip / .rar lokal (mendukung pilih banyak)</string>
+    <string name="local_media_option_folder">Buka 1 Folder</string>
+    <string name="local_media_option_folder_desc">Pilih folder untuk menonton video, memutar playlist musik, atau melihat galeri foto</string>
+    <string name="local_folder_empty">Tidak ada file video, musik, atau foto yang didukung di folder tersebut</string>
     <string name="local_zip_empty">Tidak ada video yang dapat diputar di dalam arsip .zip tersebut</string>
     <string name="local_rar_empty">Tidak ada video yang dapat diputar di dalam arsip .rar tersebut</string>
     <string name="spotlight_eta_format">Sisa ~%1$s</string>
@@ -1410,4 +1410,27 @@
     <string name="music_search_fallback_shazam">Google Sound Search tidak tersedia, membuka Shazam…</string>
     <string name="music_search_paused_notice">Putar audio atau video terlebih dahulu untuk mengenali lagu.</string>
     <string name="music_search_muted_notice">Volume audio sedang dibisukan. Naikkan volume agar mikrofon dapat menangkap suaranya.</string>
+
+    <!-- Foto Lokal (Slideshow & Vault) & Folder Musik Lokal -->
+    <string name="photo_slideshow_start">Mulai Slideshow</string>
+    <string name="photo_slideshow_stop">Hentikan Slideshow</string>
+    <string name="photo_slideshow_active">Slideshow</string>
+    <string name="photo_copy_to_vault">Salin ke Private Vault</string>
+    <string name="photo_copy_to_vault_success">Foto berhasil disalin ke Private Vault</string>
+    <string name="photo_copy_to_vault_failed">Gagal menyalin foto ke Private Vault</string>
+
+    <string name="music_local_section_title">Musik Lokal &amp; Folder Tersambung</string>
+    <string name="music_local_pick_files">Pilih Lagu</string>
+    <string name="music_local_link_folder">Tautkan Folder</string>
+    <string name="music_local_empty_hint">Pilih file audio lokal atau tautkan folder musik untuk diputar jadi playlist, disambungkan ke Smart Radio, atau disimpan permanen.</string>
+    <string name="music_local_empty_folder">Tidak ada file audio ditemukan di folder ini</string>
+    <string name="music_local_folder_access_lost">Akses folder kedaluwarsa atau folder telah dihapus. Tautkan ulang atau hapus tautan.</string>
+    <string name="music_local_folder_linked">Folder \"%1$s\" ditautkan (%2$d lagu)</string>
+    <string name="music_local_folder_refreshed">Folder \"%1$s\" diperbarui (%2$d lagu)</string>
+    <string name="music_local_folder_unlinked">Tautan \"%1$s\" dihapus</string>
+    <string name="music_local_folder_save_playlist">Simpan Folder jadi Playlist</string>
+    <string name="music_local_folder_saved_playlist">\"%1$s\" (%2$d lagu) disimpan sebagai playlist</string>
+    <string name="music_local_playing_folder">Memutar \"%1$s\" (%2$d lagu)</string>
+    <string name="music_local_refresh_folder">Segarkan Folder</string>
+    <string name="music_local_unlink_folder">Hapus Tautan Folder</string>
 </resources>

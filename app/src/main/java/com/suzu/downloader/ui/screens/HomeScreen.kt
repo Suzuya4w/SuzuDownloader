@@ -229,27 +229,14 @@ fun HomeScreen(
     var isStreamResolving by remember { mutableStateOf(false) }
 
     val openLocalMediaLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) {}
-
-            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
-            var displayName = uri.lastPathSegment.orEmpty()
-            try {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (c.moveToFirst() && idx != -1) {
-                        displayName = c.getString(idx).orEmpty()
-                    }
-                }
-            } catch (_: Exception) {}
-
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (uris.size == 1) {
+            val uri = uris.first()
+            com.suzu.downloader.util.LocalMediaScanner.tryTakePersistableReadPermission(context, uri)
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+            val (displayName, _) = com.suzu.downloader.util.LocalMediaScanner.resolveDisplayNameAndSize(context, uri)
             val isZip = mime.contains("zip") || displayName.endsWith(".zip", ignoreCase = true)
             val isRar = mime.contains("rar") || displayName.endsWith(".rar", ignoreCase = true)
             if (isZip) {
@@ -302,8 +289,50 @@ fun HomeScreen(
                         ).show()
                     }
                 }
+            } else if (com.suzu.downloader.util.LocalMediaScanner.classifyMediaKind(displayName, mime) ==
+                com.suzu.downloader.util.LocalMediaKind.AUDIO
+            ) {
+                val item = com.suzu.downloader.util.LocalMediaScanner.buildLocalAudioQueueItemFast(uri, displayName)
+                com.suzu.downloader.service.PlaybackService.playQueue(context, listOf(item), 0)
+                onOpenMusicHub(1, null)
+                coroutineScope.launch {
+                    val enriched = com.suzu.downloader.util.LocalMediaScanner.enrichLocalAudioMetadata(context, listOf(item))
+                    com.suzu.downloader.service.PlaybackService.updateQueueItemsMetadata(enriched)
+                }
             } else {
                 MediaViewerActivity.startExternal(context, uri)
+            }
+            return@rememberLauncherForActivityResult
+        }
+
+        // Multi-select: foto -> galeri carousel, audio -> playlist antrean Music Hub, video -> playlist video lokal
+        coroutineScope.launch {
+            isStreamResolving = true
+            val audioItems = com.suzu.downloader.util.LocalMediaScanner.buildLocalAudioQueueFromUris(context, uris)
+            val allSlides = com.suzu.downloader.util.LocalMediaScanner.buildLocalSlidesFromUris(context, uris)
+            val videoSlides = allSlides.filter { it.isVideo }
+            val imageSlides = allSlides.filter {
+                !it.isVideo && com.suzu.downloader.util.LocalMediaScanner.classifyMediaKind(it.fileName) ==
+                    com.suzu.downloader.util.LocalMediaKind.IMAGE
+            }
+            isStreamResolving = false
+
+            when {
+                videoSlides.isNotEmpty() -> {
+                    MediaViewerActivity.startLocalPlaylist(context, videoSlides, 0)
+                }
+                audioItems.isNotEmpty() -> {
+                    com.suzu.downloader.service.PlaybackService.playQueue(context, audioItems, 0)
+                    onOpenMusicHub(1, null)
+                    val enriched = com.suzu.downloader.util.LocalMediaScanner.enrichLocalAudioMetadata(context, audioItems)
+                    com.suzu.downloader.service.PlaybackService.updateQueueItemsMetadata(enriched)
+                }
+                imageSlides.isNotEmpty() -> {
+                    MediaViewerActivity.startLocalPlaylist(context, imageSlides, 0)
+                }
+                else -> {
+                    Toast.makeText(context, context.getString(R.string.local_folder_empty), Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -312,12 +341,7 @@ fun HomeScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri: Uri? ->
         if (treeUri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) {}
+            com.suzu.downloader.util.LocalMediaScanner.tryTakePersistableReadPermission(context, treeUri)
             coroutineScope.launch {
                 isStreamResolving = true
                 val slides = try {
@@ -325,8 +349,30 @@ fun HomeScreen(
                 } catch (_: Exception) {
                     emptyList()
                 }
+                val isAudioFolder = slides.isNotEmpty() && slides.all {
+                    !it.isVideo && com.suzu.downloader.util.LocalMediaScanner.classifyMediaKind(it.fileName) ==
+                        com.suzu.downloader.util.LocalMediaKind.AUDIO
+                }
                 isStreamResolving = false
-                if (slides.isNotEmpty()) {
+                if (isAudioFolder) {
+                    val folderName = com.suzu.downloader.util.LocalMediaScanner.extractFolderDisplayName(context, treeUri)
+                    val audioItems = slides.map { slide ->
+                        com.suzu.downloader.util.LocalMediaScanner.buildLocalAudioQueueItemFast(
+                            uri = Uri.parse(slide.mediaUri),
+                            displayName = slide.fileName,
+                            folderLabel = folderName,
+                        )
+                    }
+                    com.suzu.downloader.service.PlaybackService.playQueue(context, audioItems, 0)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.music_local_playing_folder, folderName, audioItems.size),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    onOpenMusicHub(1, null)
+                    val enriched = com.suzu.downloader.util.LocalMediaScanner.enrichLocalAudioMetadata(context, audioItems)
+                    com.suzu.downloader.service.PlaybackService.updateQueueItemsMetadata(enriched)
+                } else if (slides.isNotEmpty()) {
                     MediaViewerActivity.startLocalPlaylist(context, slides, 0)
                 } else {
                     Toast.makeText(context, context.getString(R.string.local_folder_empty), Toast.LENGTH_SHORT).show()
@@ -2251,7 +2297,7 @@ fun HomeScreen(
             onPickFile = {
                 showLocalMediaOptionsDialog = false
                 openLocalMediaLauncher.launch(
-                    arrayOf("video/*", "audio/*", "application/zip", "application/x-zip-compressed")
+                    arrayOf("video/*", "image/*", "audio/*", "application/zip", "application/x-zip-compressed")
                 )
             },
             onPickFolder = {

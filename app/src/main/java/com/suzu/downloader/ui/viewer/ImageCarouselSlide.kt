@@ -94,8 +94,10 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -109,6 +111,7 @@ import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
@@ -251,21 +254,109 @@ fun ImageCarouselSlide(
     onInfoRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showControls by remember { mutableStateOf(true) }
-    val currentSlide = slides[pagerState.currentPage]
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var isSlideshowActive by remember { mutableStateOf(false) }
+    var isCurrentImageZoomed by remember { mutableStateOf(false) }
+    var isSavingToVault by remember { mutableStateOf(false) }
+    val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
+    val canCopyToVault = !currentSlide.isVault &&
+        (currentSlide.mediaUri.startsWith("content://", ignoreCase = true) ||
+            currentSlide.mediaUri.startsWith("file://", ignoreCase = true))
+
+    // Reset status zoom setiap kali halaman berganti
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentImageZoomed = false
+    }
+
+    // Hentikan slideshow otomatis jika user menyentuh/zoom gambar
+    LaunchedEffect(isCurrentImageZoomed) {
+        if (isCurrentImageZoomed && isSlideshowActive) {
+            isSlideshowActive = false
+        }
+    }
+
+    // Mode Slideshow foto (4 detik per slide, bisa berjalan bersamaan dengan musik latar PlaybackService)
+    LaunchedEffect(isSlideshowActive, slides.size) {
+        if (!isSlideshowActive || slides.size <= 1) return@LaunchedEffect
+        while (isSlideshowActive) {
+            delay(4_000L)
+            if (!isSlideshowActive || isCurrentImageZoomed || pagerState.isScrollInProgress) continue
+            val nextPage = (pagerState.currentPage + 1) % slides.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
     ) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = !isCurrentImageZoomed,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val slide = slides[page]
             ZoomableImage(
                 mediaUri = slide.mediaUri,
-                onTap = { showControls = !showControls },
+                onTap = {
+                    if (isSlideshowActive) {
+                        isSlideshowActive = false
+                        showControls = true
+                    } else {
+                        showControls = !showControls
+                    }
+                },
+                onZoomChanged = { zoomed ->
+                    if (page == pagerState.currentPage) {
+                        isCurrentImageZoomed = zoomed
+                    }
+                },
             )
+        }
+
+        // Badge ringkas saat Slideshow aktif dan kontrol sedang tersembunyi
+        AnimatedVisibility(
+            visible = isSlideshowActive && !showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    )
+                )
+                .padding(top = 12.dp, end = 12.dp),
+        ) {
+            Surface(
+                onClick = {
+                    isSlideshowActive = false
+                    showControls = true
+                },
+                shape = RoundedCornerShape(50),
+                color = Color.Black.copy(alpha = 0.6f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Slideshow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.photo_slideshow_active),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
         }
 
         // Top App Bar
@@ -330,6 +421,24 @@ fun ImageCarouselSlide(
                         }
                     }
 
+                    if (slides.size > 1) {
+                        IconButton(
+                            onClick = {
+                                val next = !isSlideshowActive
+                                isSlideshowActive = next
+                                if (next) showControls = false
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isSlideshowActive) Icons.Default.PauseCircle else Icons.Default.Slideshow,
+                                contentDescription = stringResource(
+                                    if (isSlideshowActive) R.string.photo_slideshow_stop else R.string.photo_slideshow_start
+                                ),
+                                tint = if (isSlideshowActive) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
+                    }
+
                     IconButton(onClick = onShare) {
                         Icon(
                             imageVector = Icons.Default.Share,
@@ -338,26 +447,113 @@ fun ImageCarouselSlide(
                         )
                     }
 
-                    IconButton(onClick = onInfoRequested) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = stringResource(R.string.action_file_info),
-                            tint = Color.White,
-                        )
-                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.more_options),
+                                tint = Color.White,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                        ) {
+                            if (canCopyToVault) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.photo_copy_to_vault)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    },
+                                    enabled = !isSavingToVault,
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        isSavingToVault = true
+                                        val targetSlide = currentSlide
+                                        scope.launch {
+                                            val savedFile = withContext(Dispatchers.IO) {
+                                                val copied = com.suzu.downloader.data.vault.VaultManager.copyUriToVault(
+                                                    context = context,
+                                                    sourceUri = Uri.parse(targetSlide.mediaUri),
+                                                    desiredName = targetSlide.fileName,
+                                                )
+                                                if (copied != null) {
+                                                    val vaultUri = Uri.fromFile(copied).toString()
+                                                    val entity = com.suzu.downloader.data.local.entity.DownloadHistoryEntity(
+                                                        fileName = copied.name,
+                                                        platform = targetSlide.platform?.takeIf { it.isNotBlank() } ?: "Lokal",
+                                                        thumbnailUri = vaultUri,
+                                                        mediaUri = vaultUri,
+                                                        isVideo = false,
+                                                        timestamp = System.currentTimeMillis(),
+                                                        status = "COMPLETED",
+                                                        sourceUrl = targetSlide.sourceUrl,
+                                                        totalBytes = copied.length(),
+                                                        downloadedBytes = copied.length(),
+                                                        isVault = true,
+                                                    )
+                                                    runCatching {
+                                                        com.suzu.downloader.data.local.AppDatabase
+                                                            .getInstance(context)
+                                                            .downloadHistoryDao()
+                                                            .insert(entity)
+                                                    }
+                                                }
+                                                copied
+                                            }
+                                            isSavingToVault = false
+                                            val locCtx = com.suzu.downloader.ui.util.LocaleHelper.getLocalizedContext(context)
+                                            Toast.makeText(
+                                                context,
+                                                locCtx.getString(
+                                                    if (savedFile != null) R.string.photo_copy_to_vault_success
+                                                    else R.string.photo_copy_to_vault_failed
+                                                ),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                )
+                            }
 
-                    IconButton(onClick = onOpenExternal) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = stringResource(R.string.action_open_external),
-                            tint = Color.White,
-                        )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_file_info)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onInfoRequested()
+                                },
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_open_external)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenExternal()
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Bottom Dots Indicator (Jika terdapat lebih dari 1 slide carousel)
+        // Bottom Indicator (Dots untuk <= 12 slide, pill angka ringkas untuk > 12 slide agar tidak meluber)
         if (slides.size > 1 && showControls) {
             Row(
                 modifier = Modifier
@@ -368,21 +564,30 @@ fun ImageCarouselSlide(
                         )
                     )
                     .padding(bottom = 24.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                repeat(slides.size) { index ->
-                    val isSelected = pagerState.currentPage == index
-                    Box(
-                        modifier = Modifier
-                            .size(if (isSelected) 8.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary
-                                else Color.White.copy(alpha = 0.4f)
-                            ),
+                if (slides.size <= 12) {
+                    repeat(slides.size) { index ->
+                        val isSelected = pagerState.currentPage == index
+                        Box(
+                            modifier = Modifier
+                                .size(if (isSelected) 8.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.4f)
+                                ),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${slides.size}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -394,10 +599,15 @@ fun ImageCarouselSlide(
 fun ZoomableImage(
     mediaUri: String,
     onTap: () -> Unit,
+    onZoomChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(mediaUri) { mutableFloatStateOf(1f) }
+    var offset by remember(mediaUri) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(scale) {
+        onZoomChanged(scale > 1.05f)
+    }
 
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         scale = (scale * zoomChange).coerceIn(1f, 5f)

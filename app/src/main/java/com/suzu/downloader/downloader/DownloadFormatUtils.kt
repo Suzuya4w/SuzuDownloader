@@ -88,13 +88,19 @@ object DownloadFormatUtils {
                 lower.endsWith(".aac") ||
                 lower.endsWith(".ogg") ||
                 lower.endsWith(".flac") ||
-                lower.endsWith(".opus")
+                lower.endsWith(".opus") ||
+                lower.endsWith(".wma") ||
+                lower.endsWith(".amr")
 
         val isImage = lower.endsWith(".jpg") ||
                 lower.endsWith(".jpeg") ||
                 lower.endsWith(".png") ||
                 lower.endsWith(".webp") ||
-                lower.endsWith(".gif")
+                lower.endsWith(".gif") ||
+                lower.endsWith(".bmp") ||
+                lower.endsWith(".heic") ||
+                lower.endsWith(".heif") ||
+                lower.endsWith(".avif")
 
         return when {
             isAudio -> "audio/*"

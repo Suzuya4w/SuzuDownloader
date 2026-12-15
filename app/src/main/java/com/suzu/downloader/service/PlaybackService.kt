@@ -1039,6 +1039,49 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /**
+         * Memperbarui metadata ID3 (judul, artis, album, durasi) pada antrean audio lokal yang sedang
+         * aktif secara non-intrusif di background tanpa mengganggu pemutaran yang berjalan.
+         */
+        fun updateQueueItemsMetadata(enrichedByLocalUri: Map<String, AudioQueueItem>) {
+            if (enrichedByLocalUri.isEmpty()) return
+            val queue = _audioQueue.value
+            if (queue.isEmpty()) return
+            var changed = false
+            val updatedQueue = queue.map { item ->
+                val uriKey = item.localUri
+                val enriched = if (!uriKey.isNullOrBlank()) enrichedByLocalUri[uriKey] else null
+                if (enriched != null &&
+                    (enriched.title != item.title ||
+                        enriched.artist != item.artist ||
+                        enriched.album != item.album ||
+                        enriched.durationSec != item.durationSec)
+                ) {
+                    changed = true
+                    item.copy(
+                        title = enriched.title,
+                        artist = enriched.artist,
+                        album = enriched.album,
+                        durationSec = enriched.durationSec,
+                    )
+                } else {
+                    item
+                }
+            }
+            if (!changed) return
+            _audioQueue.value = updatedQueue
+            val idx = _currentQueueIndex.value
+            val currentItem = updatedQueue.getOrNull(idx)
+            if (currentItem != null) {
+                _playbackState.value = _playbackState.value.copy(
+                    title = currentItem.title.ifBlank { _playbackState.value.title },
+                    artist = currentItem.artist,
+                    durationHintMs = currentItem.durationSec?.takeIf { it > 0 }?.toLong()?.times(1000L)
+                        ?: _playbackState.value.durationHintMs,
+                )
+            }
+        }
+
         private fun refreshQueueStateMetadata() {
             val queue = _audioQueue.value
             val idx = _currentQueueIndex.value
