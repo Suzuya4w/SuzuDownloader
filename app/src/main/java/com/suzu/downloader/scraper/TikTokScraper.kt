@@ -546,35 +546,18 @@ class TikTokScraper(
             val formatOptions = mutableListOf<MediaFormatOption>()
             val hasLiveVideos = liveImageUrls.isNotEmpty()
             val motionPairCount = minOf(imageUrls.size, liveImageUrls.size)
+            val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
 
             // 1. Jika postingan Live Photo (memiliki stream MP4 gerak di `data.live_images`)
             if (hasLiveVideos) {
-                if (liveImageUrls.size > 1) {
-                    formatOptions.add(
-                        MediaFormatOption(
-                            id = "tiktok_all_live_videos",
-                            label = AppStrings.get(
-                                R.string.format_tiktok_all_live_videos,
-                                "All Live Photos (%d MP4 Videos)",
-                                liveImageUrls.size,
-                            ),
-                            downloadUrl = liveImageUrls.first(),
-                            isVideo = true,
-                            qualityLabel = "${liveImageUrls.size} Live MP4",
-                            ext = "mp4",
-                            batchUrls = liveImageUrls,
-                        )
-                    )
-                }
-
-                // Opsi Android Motion Photo (.jpg bergerak untuk Google Photos / Galeri Samsung & Xiaomi)
+                // Opsi Android Motion Photo (.jpg bergerak untuk Google Photos / Galeri Samsung & Xiaomi / Suzu)
                 if (motionPairCount > 1) {
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_all_motion_photos",
                             label = AppStrings.get(
                                 R.string.format_tiktok_all_motion_photos,
-                                "All Motion Photos (%d Moving JPGs)",
+                                "All Motion Photos (%d Live Photos · JPG)",
                                 motionPairCount,
                             ),
                             downloadUrl = imageUrls.first(),
@@ -587,13 +570,66 @@ class TikTokScraper(
                     )
                 }
 
+                if (liveImageUrls.size > 1) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_all_live_videos",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_all_live_videos,
+                                "All Live Clips (%d MP4 Videos)",
+                                liveImageUrls.size,
+                            ),
+                            downloadUrl = liveImageUrls.first(),
+                            isVideo = true,
+                            qualityLabel = "${liveImageUrls.size} Live MP4",
+                            ext = "mp4",
+                            batchUrls = liveImageUrls,
+                        )
+                    )
+                    if (musicUrl != null) {
+                        formatOptions.add(
+                            MediaFormatOption(
+                                id = "tiktok_all_live_videos_music",
+                                label = AppStrings.get(
+                                    R.string.format_tiktok_all_live_videos_music,
+                                    "All Live Clips + Music (%d MP4)",
+                                    liveImageUrls.size,
+                                ),
+                                downloadUrl = liveImageUrls.first(),
+                                isVideo = true,
+                                qualityLabel = "${liveImageUrls.size} MP4 + Musik",
+                                ext = "mp4",
+                                requiresAudioMux = true,
+                                batchUrls = liveImageUrls,
+                                batchCompanionUrls = List(liveImageUrls.size) { musicUrl },
+                            )
+                        )
+                    }
+                } else if (musicUrl != null) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_live_video_music_single",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_live_video_music_single,
+                                "Live Clip + Music (MP4)",
+                            ),
+                            downloadUrl = liveImageUrls.first(),
+                            isVideo = true,
+                            qualityLabel = "MP4 + Musik",
+                            ext = "mp4",
+                            requiresAudioMux = true,
+                            companionUrl = musicUrl,
+                        )
+                    )
+                }
+
                 liveImageUrls.forEachIndexed { idx, liveUrl ->
                     formatOptions.add(
                         MediaFormatOption(
                             id = "tiktok_live_video_${idx + 1}",
                             label = AppStrings.get(
                                 R.string.format_tiktok_live_video_index,
-                                "Live Photo %d of %d (MP4)",
+                                "Live Clip %d of %d (MP4 Video)",
                                 idx + 1,
                                 liveImageUrls.size,
                             ),
@@ -611,7 +647,7 @@ class TikTokScraper(
                             id = "tiktok_motion_photo_${idx + 1}",
                             label = AppStrings.get(
                                 R.string.format_tiktok_motion_photo_index,
-                                "Motion Photo %d of %d (Moving JPG)",
+                                "Motion Photo %d of %d (Live Photo · JPG)",
                                 idx + 1,
                                 motionPairCount,
                             ),
@@ -653,8 +689,6 @@ class TikTokScraper(
                     )
                 )
             }
-
-            val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
 
             // 4. Opsi Video Animasi / Dynamic Video Slideshow (hanya jika URL benar-benar video, bukan MP3 audio)
             val dynamicVideoUrl = data.optString("play").takeIf { it.isNotBlank() }

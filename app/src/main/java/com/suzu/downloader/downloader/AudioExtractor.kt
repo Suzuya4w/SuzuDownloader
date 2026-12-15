@@ -549,19 +549,35 @@ object AudioExtractor {
             }
             val videoBuffer = ByteBuffer.allocate(maxVideoBufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
+            var maxVideoPtsUs = 0L
 
             while (true) {
                 bufferInfo.offset = 0
                 bufferInfo.size = videoExtractor.readSampleData(videoBuffer, 0)
                 if (bufferInfo.size < 0) break
-                bufferInfo.presentationTimeUs = videoExtractor.sampleTime
+                val ptsUs = videoExtractor.sampleTime
+                if (ptsUs > maxVideoPtsUs) maxVideoPtsUs = ptsUs
+                bufferInfo.presentationTimeUs = ptsUs
                 bufferInfo.flags = mapExtractorFlagsToBufferFlags(videoExtractor.sampleFlags)
                 muxer.writeSampleData(muxerVideoTrack, videoBuffer, bufferInfo)
                 videoExtractor.advance()
             }
 
             // 2. Salin Sampel Audio (jika ada dan didukung)
+            // Jika trek audio jauh lebih panjang dari video (>2 detik, misal lagu TikTok 45s
+            // pada klip Live Photo 2.5s), potong audio mengikuti durasi video agar frame akhir tidak membeku.
             if (muxerAudioTrack != -1 && audioTrackIdx != -1 && audioFormat != null) {
+                val audioDurationUs = try {
+                    if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                        audioFormat.getLong(MediaFormat.KEY_DURATION)
+                    } else 0L
+                } catch (_: Exception) {
+                    0L
+                }
+                val shouldTrimAudioToVideo = maxVideoPtsUs > 0L &&
+                    (audioDurationUs == 0L || audioDurationUs > maxVideoPtsUs + 2_000_000L)
+                val maxAllowedAudioPtsUs = maxVideoPtsUs + 200_000L
+
                 audioExtractor.selectTrack(audioTrackIdx)
                 val maxAudioBufferSize = try {
                     if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
@@ -575,7 +591,11 @@ object AudioExtractor {
                     bufferInfo.offset = 0
                     bufferInfo.size = audioExtractor.readSampleData(audioBuffer, 0)
                     if (bufferInfo.size < 0) break
-                    bufferInfo.presentationTimeUs = audioExtractor.sampleTime
+                    val audioPtsUs = audioExtractor.sampleTime
+                    if (shouldTrimAudioToVideo && audioPtsUs > maxAllowedAudioPtsUs) {
+                        break
+                    }
+                    bufferInfo.presentationTimeUs = audioPtsUs
                     bufferInfo.flags = mapExtractorFlagsToBufferFlags(audioExtractor.sampleFlags)
                     muxer.writeSampleData(muxerAudioTrack, audioBuffer, bufferInfo)
                     audioExtractor.advance()

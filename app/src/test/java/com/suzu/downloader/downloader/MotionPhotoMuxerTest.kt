@@ -158,4 +158,65 @@ class MotionPhotoMuxerTest {
         // 3. Regular still JPEG returns -1
         assertEquals(-1, MotionPhotoMuxer.findEmbeddedMp4OffsetInBytes(minimalJpeg))
     }
+
+    @Test
+    fun applyLivePhotoDownloadMode_mapsAllThreeModesAcrossCarouselSlides() {
+        val sampleJson = """
+            {
+              "code": 0,
+              "msg": "success",
+              "data": {
+                "id": "7714938755471117586",
+                "cover": "https://cdn.example.com/cover.webp",
+                "music": "https://cdn.example.com/bg.mp3",
+                "play": "https://cdn.example.com/bg.mp3",
+                "images": [
+                  "https://cdn.example.com/slide1.jpeg",
+                  "https://cdn.example.com/slide2.jpeg"
+                ],
+                "live_images": [
+                  "https://cdn.example.com/live1.mp4?mime_type=video_mp4",
+                  "https://cdn.example.com/live2.mp4?mime_type=video_mp4"
+                ]
+              }
+            }
+        """.trimIndent()
+        val rawItem = TikTokScraper().parseTikWmJson(sampleJson, "https://vt.tiktok.com/ZSGPLbYQo/").getOrThrow()
+
+        // Preview also exposes batch MP4 + Music option
+        val allLiveMusicOpt = rawItem.formatOptions.firstOrNull { it.id == "tiktok_all_live_videos_music" }
+        assertNotNull(allLiveMusicOpt)
+        assertEquals(2, allLiveMusicOpt!!.batchUrls.size)
+        assertEquals(listOf("https://cdn.example.com/bg.mp3", "https://cdn.example.com/bg.mp3"), allLiveMusicOpt.batchCompanionUrls)
+
+        // 1. MOTION_PHOTO mode -> still JPGs + motion_video: companion for EVERY slide
+        val (motionItem, motionCompanions) = com.suzu.downloader.worker.DownloadPostProcessor.applyLivePhotoDownloadMode(
+            rawItem,
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.MOTION_PHOTO,
+        )
+        assertEquals(false, motionItem.isVideo)
+        assertTrue(motionItem.title.endsWith("_MP.jpg"))
+        assertEquals(listOf("https://cdn.example.com/slide1.jpeg", "https://cdn.example.com/slide2.jpeg"), motionItem.downloadUrls)
+        assertEquals(2, motionCompanions.size)
+        assertEquals("https://cdn.example.com/live1.mp4?mime_type=video_mp4", MotionPhotoMuxer.unwrapMotionVideoUrl(motionCompanions[0]))
+        assertEquals("https://cdn.example.com/live2.mp4?mime_type=video_mp4", MotionPhotoMuxer.unwrapMotionVideoUrl(motionCompanions[1]))
+
+        // 2. VIDEO_ONLY mode -> pure MP4 clips without background music
+        val (videoOnlyItem, videoOnlyCompanions) = com.suzu.downloader.worker.DownloadPostProcessor.applyLivePhotoDownloadMode(
+            rawItem,
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_ONLY,
+        )
+        assertTrue(videoOnlyItem.isVideo)
+        assertNull(videoOnlyItem.audioUrl)
+        assertTrue(videoOnlyCompanions.isEmpty())
+
+        // 3. VIDEO_WITH_MUSIC mode -> MP4 clips + bg music companion for EVERY slide
+        val (videoMusicItem, videoMusicCompanions) = com.suzu.downloader.worker.DownloadPostProcessor.applyLivePhotoDownloadMode(
+            rawItem,
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_WITH_MUSIC,
+        )
+        assertTrue(videoMusicItem.isVideo)
+        assertEquals("https://cdn.example.com/bg.mp3", videoMusicItem.audioUrl)
+        assertEquals(listOf("https://cdn.example.com/bg.mp3", "https://cdn.example.com/bg.mp3"), videoMusicCompanions)
+    }
 }

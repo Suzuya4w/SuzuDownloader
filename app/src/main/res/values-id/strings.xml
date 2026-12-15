@@ -1458,6 +1458,8 @@
 
     <!-- TikTok Live Photo & Android Motion Photo -->
     <string name="format_tiktok_all_live_videos">Semua Klip Video Live (%1$d MP4)</string>
+    <string name="format_tiktok_all_live_videos_music">Semua Klip Live + Musik (%1$d MP4)</string>
+    <string name="format_tiktok_live_video_music_single">Klip Live + Musik (MP4)</string>
     <string name="format_tiktok_live_video_index">Klip Video Live %1$d dari %2$d (MP4)</string>
     <string name="format_tiktok_all_motion_photos">Semua Motion Photo (%1$d Foto Live · JPG)</string>
     <string name="format_tiktok_motion_photo_index">Motion Photo %1$d dari %2$d (Foto Live · JPG)</string>
@@ -1465,4 +1467,12 @@
     <string name="photo_motion_play">Putar Foto Bergerak</string>
     <string name="photo_motion_stop">Hentikan Foto Bergerak</string>
     <string name="photo_motion_hold_hint">Ketuk Motion atau tahan foto</string>
+    <string name="live_photo_mode_title">Format Default Live Photo</string>
+    <string name="live_photo_mode_desc">Format yang digunakan saat membagikan atau mengunduh Live Photo TikTok secara langsung.</string>
+    <string name="live_photo_mode_motion">Motion Photo (Foto Live · JPG)</string>
+    <string name="live_photo_mode_motion_desc">Satu berkas JPG bergerak yang kompatibel dengan Google Photos, Galeri Samsung/Xiaomi, &amp; viewer Suzu.</string>
+    <string name="live_photo_mode_video">Klip Video Live (MP4 Murni)</string>
+    <string name="live_photo_mode_video_desc">Klip video MP4 bergerak tanpa menempelkan musik latar postingan.</string>
+    <string name="live_photo_mode_video_music">Klip Video Live + Musik (MP4)</string>
+    <string name="live_photo_mode_video_music_desc">Klip video MP4 digabung dengan musik latar postingan (otomatis dipotong sesuai durasi klip).</string>
 </resources>

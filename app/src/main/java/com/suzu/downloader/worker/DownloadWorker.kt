@@ -906,9 +906,19 @@ class DownloadWorker(
             isAudioOnly = isAudioOnly,
         )
 
+        val (livePhotoAdjustedMediaItem, liveCompanionAudioUrls) = if (directMediaUrl.isNullOrBlank() && !isAudioOnly) {
+            val liveMode = UserPreferencesRepository.getLivePhotoDownloadModeSync(applicationContext)
+            DownloadPostProcessor.applyLivePhotoDownloadMode(
+                mediaItem = processedMediaItem,
+                mode = liveMode,
+            )
+        } else {
+            processedMediaItem to emptyList()
+        }
+
         val namingTemplate = UserPreferencesRepository.getFileNameTemplateSync(applicationContext)
         val templateFormattedMediaItem = DownloadPostProcessor.applyNamingTemplate(
-            mediaItem = processedMediaItem,
+            mediaItem = livePhotoAdjustedMediaItem,
             customTitle = customTitle,
             isAudioOnly = isAudioOnly,
             platformDisplayName = platform.displayName,
@@ -917,7 +927,10 @@ class DownloadWorker(
         )
 
         val mediaItem = if (templateFormattedMediaItem.downloadUrls.size > 1 && directMediaUrl.isNullOrBlank()) {
-            val baseTitle = templateFormattedMediaItem.title.substringBeforeLast('.')
+            val rawBaseTitle = templateFormattedMediaItem.title.substringBeforeLast('.')
+            val isMotionBatch = rawBaseTitle.endsWith("_MP", ignoreCase = true) ||
+                liveCompanionAudioUrls.any { com.suzu.downloader.downloader.MotionPhotoMuxer.unwrapMotionVideoUrl(it) != null }
+            val baseTitle = rawBaseTitle.removeSuffix("_MP")
             val ext = templateFormattedMediaItem.title.substringAfterLast('.', if (templateFormattedMediaItem.isVideo) "mp4" else "jpg")
             val effectiveHeadersJson = if (!headersJson.isNullOrBlank()) {
                 headersJson
@@ -929,7 +942,8 @@ class DownloadWorker(
 
             for (i in 1 until templateFormattedMediaItem.downloadUrls.size) {
                 val slideUrl = templateFormattedMediaItem.downloadUrls[i]
-                val slideTitle = "${baseTitle}_${i + 1}.$ext"
+                val slideTitle = if (isMotionBatch) "${baseTitle}_${i + 1}_MP.$ext" else "${baseTitle}_${i + 1}.$ext"
+                val slideCompanionAudio = liveCompanionAudioUrls.getOrNull(i)
                 val childEntity = DownloadHistoryEntity(
                     fileName = slideTitle,
                     platform = platform.displayName,
@@ -941,6 +955,7 @@ class DownloadWorker(
                     sourceUrl = targetUrl,
                     isAudioOnly = isAudioOnly,
                     directMediaUrl = slideUrl,
+                    audioUrl = slideCompanionAudio,
                     customTitle = slideTitle,
                     parentTaskId = if (taskId > 0L) taskId else null,
                     preferredQuality = preferredQuality,
@@ -951,10 +966,11 @@ class DownloadWorker(
             }
             QueueOrchestrator.dispatchNext(applicationContext)
 
-            val firstTitle = "${baseTitle}_1.$ext"
+            val firstTitle = if (isMotionBatch) "${baseTitle}_1_MP.$ext" else "${baseTitle}_1.$ext"
             templateFormattedMediaItem.copy(
                 title = firstTitle,
                 downloadUrls = listOf(templateFormattedMediaItem.downloadUrls.first()),
+                audioUrl = liveCompanionAudioUrls.firstOrNull() ?: templateFormattedMediaItem.audioUrl,
             )
         } else {
             templateFormattedMediaItem

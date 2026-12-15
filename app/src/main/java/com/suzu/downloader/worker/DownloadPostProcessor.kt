@@ -291,4 +291,106 @@ object DownloadPostProcessor {
             else -> null
         }
     }
+
+    /**
+     * Menerapkan preferensi [LivePhotoDownloadMode] ketika pengguna membagikan / mengunduh
+     * postingan TikTok Live Photo secara langsung (tanpa memilih format manual di Preview).
+     *
+     * Mengembalikan pasangan `(adjustedMediaItem, perSlideCompanionAudioUrls)` agar seluruh
+     * slide carousel (slide 1 dan slide 2..N) terproses konsisten sesuai preferensi pengguna.
+     */
+    fun applyLivePhotoDownloadMode(
+        mediaItem: MediaItem,
+        mode: com.suzu.downloader.data.preferences.LivePhotoDownloadMode,
+    ): Pair<MediaItem, List<String?>> {
+        val opts = mediaItem.formatOptions
+        if (opts.isEmpty()) return mediaItem to emptyList()
+
+        val allMotionOpt = opts.firstOrNull { it.id == "tiktok_all_motion_photos" }
+        val singleMotionOpt = opts.firstOrNull { it.id == "tiktok_motion_photo_1" }
+        val allLiveOpt = opts.firstOrNull { it.id == "tiktok_all_live_videos" }
+        val singleLiveOpt = opts.firstOrNull { it.id == "tiktok_live_video_1" }
+        val isLivePhotoPost = allMotionOpt != null || singleMotionOpt != null || allLiveOpt != null || singleLiveOpt != null
+        if (!isLivePhotoPost) return mediaItem to emptyList()
+
+        val musicUrl = opts.firstOrNull { it.id == "tiktok_music" }?.downloadUrl?.takeIf { it.isNotBlank() }
+            ?: mediaItem.audioUrl?.takeIf {
+                com.suzu.downloader.downloader.MotionPhotoMuxer.unwrapMotionVideoUrl(it) == null && it.isNotBlank()
+            }
+
+        val liveVideoUrls: List<String> = when {
+            allLiveOpt != null && allLiveOpt.batchUrls.isNotEmpty() -> allLiveOpt.batchUrls
+            singleLiveOpt != null -> listOf(singleLiveOpt.downloadUrl)
+            else -> mediaItem.downloadUrls
+        }
+
+        val baseStem = mediaItem.title.substringBeforeLast('.')
+            .removeSuffix("_MP")
+            .ifBlank { "LivePhoto" }
+
+        return when (mode) {
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.MOTION_PHOTO -> {
+                val imageUrls = when {
+                    allMotionOpt != null && allMotionOpt.batchUrls.isNotEmpty() -> allMotionOpt.batchUrls
+                    singleMotionOpt != null -> listOf(singleMotionOpt.downloadUrl)
+                    else -> emptyList()
+                }
+                val companionVideos = when {
+                    allMotionOpt != null && allMotionOpt.batchCompanionUrls.isNotEmpty() -> allMotionOpt.batchCompanionUrls
+                    singleMotionOpt != null && !singleMotionOpt.companionUrl.isNullOrBlank() -> listOf(singleMotionOpt.companionUrl)
+                    else -> emptyList()
+                }
+                if (imageUrls.isNotEmpty() && companionVideos.size == imageUrls.size) {
+                    val wrapped = companionVideos.map {
+                        com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(it)
+                    }
+                    val adjusted = mediaItem.copy(
+                        title = "${baseStem}_MP.jpg",
+                        downloadUrls = imageUrls,
+                        isVideo = false,
+                        audioUrl = wrapped.firstOrNull(),
+                        isCarousel = imageUrls.size > 1,
+                    )
+                    adjusted to wrapped
+                } else {
+                    // Fallback ke video murni jika pasangan gambar+video tidak lengkap
+                    val adjusted = mediaItem.copy(
+                        title = "$baseStem.mp4",
+                        downloadUrls = liveVideoUrls,
+                        isVideo = true,
+                        audioUrl = null,
+                        isCarousel = liveVideoUrls.size > 1,
+                    )
+                    adjusted to emptyList()
+                }
+            }
+
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_ONLY -> {
+                val adjusted = mediaItem.copy(
+                    title = "$baseStem.mp4",
+                    downloadUrls = liveVideoUrls,
+                    isVideo = true,
+                    audioUrl = null,
+                    isCarousel = liveVideoUrls.size > 1,
+                )
+                adjusted to emptyList()
+            }
+
+            com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_WITH_MUSIC -> {
+                val perSlideMusic = if (!musicUrl.isNullOrBlank()) {
+                    List(liveVideoUrls.size) { musicUrl }
+                } else {
+                    emptyList()
+                }
+                val adjusted = mediaItem.copy(
+                    title = "$baseStem.mp4",
+                    downloadUrls = liveVideoUrls,
+                    isVideo = true,
+                    audioUrl = musicUrl,
+                    isCarousel = liveVideoUrls.size > 1,
+                )
+                adjusted to perSlideMusic
+            }
+        }
+    }
 }

@@ -1460,6 +1460,8 @@
 
     <!-- TikTok Live Photo & Android Motion Photo -->
     <string name="format_tiktok_all_live_videos">All Live Clips (%1$d MP4 Videos)</string>
+    <string name="format_tiktok_all_live_videos_music">All Live Clips + Music (%1$d MP4)</string>
+    <string name="format_tiktok_live_video_music_single">Live Clip + Music (MP4)</string>
     <string name="format_tiktok_live_video_index">Live Clip %1$d of %2$d (MP4 Video)</string>
     <string name="format_tiktok_all_motion_photos">All Motion Photos (%1$d Live Photos · JPG)</string>
     <string name="format_tiktok_motion_photo_index">Motion Photo %1$d of %2$d (Live Photo · JPG)</string>
@@ -1467,4 +1469,12 @@
     <string name="photo_motion_play">Play Motion Photo</string>
     <string name="photo_motion_stop">Stop Motion Photo</string>
     <string name="photo_motion_hold_hint">Tap Motion or hold photo</string>
+    <string name="live_photo_mode_title">Default Live Photo Format</string>
+    <string name="live_photo_mode_desc">Format used when sharing or downloading TikTok Live Photos directly.</string>
+    <string name="live_photo_mode_motion">Motion Photo (Live Photo · JPG)</string>
+    <string name="live_photo_mode_motion_desc">Single moving JPG file compatible with Google Photos, Samsung/Xiaomi Gallery, and Suzu viewer.</string>
+    <string name="live_photo_mode_video">Live Video Clip (MP4 Only)</string>
+    <string name="live_photo_mode_video_desc">Raw moving MP4 clip without attaching the post\'s background music.</string>
+    <string name="live_photo_mode_video_music">Live Video Clip + Music (MP4)</string>
+    <string name="live_photo_mode_video_music_desc">Moving MP4 clip muxed with the post\'s background music (trimmed to clip length).</string>
 </resources>

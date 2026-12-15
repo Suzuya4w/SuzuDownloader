@@ -53,6 +53,12 @@ enum class VideoResumeMode {
     OFF,
 }
 
+enum class LivePhotoDownloadMode {
+    MOTION_PHOTO,
+    VIDEO_ONLY,
+    VIDEO_WITH_MUSIC,
+}
+
 enum class SubtitleStylePreset {
     OUTLINE,
     DROP_SHADOW,
@@ -132,6 +138,7 @@ class UserPreferencesRepository(
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
+        private const val KEY_LIVE_PHOTO_DOWNLOAD_MODE = "live_photo_download_mode"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
         private const val KEY_MUSIC_VOLUME = "music_player_volume"
         private const val KEY_STREAM_VOLUME = "stream_player_volume"
@@ -354,6 +361,9 @@ class UserPreferencesRepository(
         private val _videoResumeModeFlow = MutableStateFlow(VideoResumeMode.ASK_PILL)
         @Volatile
         private var videoResumeModeInitialized = false
+        private val _livePhotoDownloadModeFlow = MutableStateFlow(LivePhotoDownloadMode.MOTION_PHOTO)
+        @Volatile
+        private var livePhotoDownloadModeInitialized = false
         private val _musicVolumeFlow = MutableStateFlow(DEFAULT_SPLIT_VOLUME)
         @Volatile
         private var musicVolumeInitialized = false
@@ -897,6 +907,37 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_VIDEO_RESUME_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getLivePhotoDownloadModeSync(context: Context): LivePhotoDownloadMode {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_LIVE_PHOTO_DOWNLOAD_MODE, LivePhotoDownloadMode.MOTION_PHOTO.name)
+                LivePhotoDownloadMode.entries.firstOrNull { it.name == raw } ?: LivePhotoDownloadMode.MOTION_PHOTO
+            } catch (_: Exception) {
+                LivePhotoDownloadMode.MOTION_PHOTO
+            }
+            if (!livePhotoDownloadModeInitialized) {
+                livePhotoDownloadModeInitialized = true
+                _livePhotoDownloadModeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeLivePhotoDownloadMode(context: Context): StateFlow<LivePhotoDownloadMode> {
+            if (!livePhotoDownloadModeInitialized) {
+                getLivePhotoDownloadModeSync(context)
+            }
+            return _livePhotoDownloadModeFlow.asStateFlow()
+        }
+
+        fun saveLivePhotoDownloadModeSync(context: Context, mode: LivePhotoDownloadMode) {
+            livePhotoDownloadModeInitialized = true
+            _livePhotoDownloadModeFlow.value = mode
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_LIVE_PHOTO_DOWNLOAD_MODE, mode.name).apply()
             } catch (_: Exception) {}
         }
 

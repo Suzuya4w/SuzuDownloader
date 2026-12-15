@@ -972,7 +972,26 @@ class HomeViewModel(
                             val selectedOption = if (isAudioOnly) {
                                 options.firstOrNull { isAudioFormatOption(it) } ?: options.firstOrNull()
                             } else {
-                                options.firstOrNull { it.isVideo } ?: options.firstOrNull()
+                                val hasLivePhotoOptions = options.any {
+                                    it.id == "tiktok_all_motion_photos" ||
+                                        it.id == "tiktok_motion_photo_1" ||
+                                        it.id == "tiktok_all_live_videos" ||
+                                        it.id == "tiktok_live_video_1"
+                                }
+                                val ctx = application
+                                if (hasLivePhotoOptions && ctx != null) {
+                                    when (UserPreferencesRepository.getLivePhotoDownloadModeSync(ctx)) {
+                                        com.suzu.downloader.data.preferences.LivePhotoDownloadMode.MOTION_PHOTO ->
+                                            options.firstOrNull { it.id == "tiktok_all_motion_photos" || it.id == "tiktok_motion_photo_1" }
+                                        com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_ONLY ->
+                                            options.firstOrNull { it.id == "tiktok_all_live_videos" || it.id == "tiktok_live_video_1" }
+                                        com.suzu.downloader.data.preferences.LivePhotoDownloadMode.VIDEO_WITH_MUSIC ->
+                                            options.firstOrNull { it.id == "tiktok_all_live_videos_music" || it.id == "tiktok_live_video_music_single" }
+                                                ?: options.firstOrNull { it.id == "tiktok_all_live_videos" || it.id == "tiktok_live_video_1" }
+                                    } ?: options.firstOrNull()
+                                } else {
+                                    options.firstOrNull { it.isVideo } ?: options.firstOrNull()
+                                }
                             }
 
                             listOf(
@@ -1205,6 +1224,7 @@ class HomeViewModel(
             opt.id == "tiktok_all_photos" ||
             opt.id == "instagram_all_photos" ||
             opt.id == "tiktok_all_live_videos" ||
+            opt.id == "tiktok_all_live_videos_music" ||
             opt.id == "tiktok_all_motion_photos"
     }
 
@@ -1218,10 +1238,15 @@ class HomeViewModel(
         val batchTitle = when (opt.id) {
             "tiktok_all_motion_photos" -> "${baseTitle}_Motion.$ext"
             "tiktok_all_live_videos" -> "${baseTitle}_Live.$ext"
+            "tiktok_all_live_videos_music" -> "${baseTitle}_LiveMusic.$ext"
             else -> "${baseTitle}.$ext"
         }
-        val companions = opt.batchCompanionUrls.map {
-            com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(it)
+        val companions = if (opt.isVideo) {
+            opt.batchCompanionUrls
+        } else {
+            opt.batchCompanionUrls.map {
+                com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(it)
+            }
         }
         val adjusted = mediaItem.copy(
             title = batchTitle,
@@ -1283,7 +1308,11 @@ class HomeViewModel(
         val directUrl = if (isDeferredOrError) null else opt?.downloadUrl
         val resolvedAudioUrl = when {
             !isDeferredOrError && !opt?.companionUrl.isNullOrBlank() -> {
-                com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(opt!!.companionUrl!!)
+                if (opt!!.isVideo) {
+                    opt.companionUrl
+                } else {
+                    com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(opt.companionUrl!!)
+                }
             }
             !isDeferredOrError && !isAudio && (opt?.id == "default_media" || opt?.requiresAudioMux == true) -> {
                 mediaItem?.audioUrl
@@ -1525,7 +1554,11 @@ class HomeViewModel(
 
             val resolvedAudioUrl = when {
                 !option.companionUrl.isNullOrBlank() -> {
-                    com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(option.companionUrl)
+                    if (option.isVideo) {
+                        option.companionUrl
+                    } else {
+                        com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(option.companionUrl)
+                    }
                 }
                 !isAudio && (option.id == "default_media" || option.requiresAudioMux) -> {
                     mediaItem.audioUrl

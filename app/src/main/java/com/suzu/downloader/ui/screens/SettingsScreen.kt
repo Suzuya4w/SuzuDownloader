@@ -106,6 +106,8 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
+import androidx.compose.material.icons.filled.SlowMotionVideo
+import com.suzu.downloader.data.preferences.LivePhotoDownloadMode
 import com.suzu.downloader.data.preferences.RarBufferingMode
 import com.suzu.downloader.data.preferences.RarStreamStrategy
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -204,6 +206,7 @@ fun SettingsScreen(
     var showFileNamingDialog by remember { mutableStateOf(false) }
     var showSkipDurationDialog by remember { mutableStateOf(false) }
     var showVideoResumeModeDialog by remember { mutableStateOf(false) }
+    var showLivePhotoModeDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
 
@@ -765,6 +768,47 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showFileNamingDialog = true
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val livePhotoMode by remember {
+                    UserPreferencesRepository.observeLivePhotoDownloadMode(context)
+                }.collectAsState()
+                val livePhotoModeLabel = when (livePhotoMode) {
+                    LivePhotoDownloadMode.MOTION_PHOTO -> stringResource(R.string.live_photo_mode_motion)
+                    LivePhotoDownloadMode.VIDEO_ONLY -> stringResource(R.string.live_photo_mode_video)
+                    LivePhotoDownloadMode.VIDEO_WITH_MUSIC -> stringResource(R.string.live_photo_mode_video_music)
+                }
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.live_photo_mode_title))
+                    },
+                    supportingContent = {
+                        Column(modifier = Modifier.padding(top = 2.dp)) {
+                            Text(
+                                text = livePhotoModeLabel,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.live_photo_mode_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            )
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.SlowMotionVideo,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showLivePhotoModeDialog = true
                     },
                 )
             }
@@ -2367,6 +2411,64 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showVideoResumeModeDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showLivePhotoModeDialog) {
+        val context = LocalContext.current
+        val currentMode by remember {
+            UserPreferencesRepository.observeLivePhotoDownloadMode(context)
+        }.collectAsState()
+        val modeOptions = listOf(
+            Triple(LivePhotoDownloadMode.MOTION_PHOTO, R.string.live_photo_mode_motion, R.string.live_photo_mode_motion_desc),
+            Triple(LivePhotoDownloadMode.VIDEO_ONLY, R.string.live_photo_mode_video, R.string.live_photo_mode_video_desc),
+            Triple(LivePhotoDownloadMode.VIDEO_WITH_MUSIC, R.string.live_photo_mode_video_music, R.string.live_photo_mode_video_music_desc),
+        )
+        AlertDialog(
+            onDismissRequest = { showLivePhotoModeDialog = false },
+            title = { Text(stringResource(R.string.live_photo_mode_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    modeOptions.forEach { (mode, titleRes, descRes) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    UserPreferencesRepository.saveLivePhotoDownloadModeSync(context, mode)
+                                    showLivePhotoModeDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = currentMode == mode,
+                                onClick = {
+                                    UserPreferencesRepository.saveLivePhotoDownloadModeSync(context, mode)
+                                    showLivePhotoModeDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(titleRes),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = stringResource(descRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLivePhotoModeDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
