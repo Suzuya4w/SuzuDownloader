@@ -429,6 +429,8 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         isNavigatingAwayFromViewer = false
+        com.suzu.downloader.util.MusicSearchHelper.stopActiveSession()
+        com.suzu.downloader.service.PlaybackService.setSearchingMusicMode(false)
         wasInPiP = false
         if (activeViewerSession != null) {
             PiPResumeStore.pendingRestoreSession = null
@@ -1232,6 +1234,7 @@ fun MainApp(
                             onPiPConfigChanged = { autoEnter, aspectRatio, sourceRect ->
                                 activity.updateViewerPiPConfig(autoEnter, aspectRatio, sourceRect)
                             },
+                            onNavigatingAway = { activity.isNavigatingAwayFromViewer = it },
                         )
                     }
                 }

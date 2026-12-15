@@ -96,6 +96,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.MoreVert
@@ -233,10 +234,12 @@ import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.FileInfoBottomSheet
+import com.suzu.downloader.ui.components.MusicSearchHeadsetWarningDialog
 import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
 import com.suzu.downloader.ui.components.PcCastRemoteOverlay
 import com.suzu.downloader.ui.components.launchPlaylistCastToPc
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
+import com.suzu.downloader.util.MusicSearchHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -299,7 +302,51 @@ fun AudioPlayerSlide(
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showMusicSearchHeadsetDialog by remember { mutableStateOf(false) }
     val repeatMode by PlaybackService.repeatMode.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && PlaybackService.isSearchingMusic.value) {
+                MusicSearchHelper.stopActiveSession()
+                PlaybackService.setSearchingMusicMode(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun triggerIdentifySong(bypassHeadsetCheck: Boolean = false) {
+        val player = PlaybackService.activePlayer
+        if (player == null || !player.isPlaying) {
+            MusicSearchHelper.showLocalizedToast(context, R.string.music_search_paused_notice)
+            return
+        }
+        if (player.volume <= 0.01f) {
+            MusicSearchHelper.showLocalizedToast(context, R.string.music_search_muted_notice)
+            return
+        }
+        MusicSearchHelper.launchMusicSearch(
+            context = context,
+            bypassHeadsetCheck = bypassHeadsetCheck,
+            onBeforeLaunch = {
+                PlaybackService.setSearchingMusicMode(true)
+            },
+            onSearchFinished = {
+                PlaybackService.setSearchingMusicMode(false)
+                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    PlaybackService.activePlayer?.pause()
+                }
+            },
+            onLaunchFailed = {
+                PlaybackService.setSearchingMusicMode(false)
+            },
+            onHeadsetBlocked = {
+                showMusicSearchHeadsetDialog = true
+            },
+        )
+    }
 
     val initialArtworkUrl = remember(slide.thumbnailUri, slide.sourceUrl) {
         val candidate = slide.thumbnailUri?.takeIf { uri ->
@@ -548,6 +595,20 @@ fun AudioPlayerSlide(
                         onClick = {
                             showOverflowMenu = false
                             showAudioMixerSheet = true
+                        },
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_identify_song)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            triggerIdentifySong(bypassHeadsetCheck = false)
                         },
                     )
 
@@ -972,6 +1033,16 @@ fun AudioPlayerSlide(
 
         if (showAudioMixerSheet) {
             AudioMixerBottomSheet(onDismiss = { showAudioMixerSheet = false })
+        }
+
+        if (showMusicSearchHeadsetDialog) {
+            MusicSearchHeadsetWarningDialog(
+                onDismiss = { showMusicSearchHeadsetDialog = false },
+                onContinueAnyway = {
+                    showMusicSearchHeadsetDialog = false
+                    triggerIdentifySong(bypassHeadsetCheck = true)
+                },
+            )
         }
 
         if (showSleepTimerSheet) {

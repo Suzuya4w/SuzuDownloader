@@ -27,6 +27,11 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
+        <intent>
+            <action android:name="com.google.android.googlequicksearchbox.MUSIC_SEARCH" />
+        </intent>
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.shazam.android" />
         <package android:name="com.brave.browser" />
         <package android:name="com.android.chrome" />
     </queries>

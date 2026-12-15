@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -527,6 +528,7 @@ internal class VideoPlayerControlsCallbacks(
     val onCycleAspectRatio: () -> Unit,
     val onToggleFullscreen: () -> Unit,
     val onOpenAudioMixer: () -> Unit,
+    val onIdentifySong: () -> Unit = {},
     val onOpenSpeedDialog: () -> Unit,
     val onOpenSkipDurationDialog: () -> Unit,
     val onOpenSleepTimer: () -> Unit,
@@ -601,6 +603,7 @@ internal fun VideoPlayerControlsOverlay(
     val onCycleAspectRatio = callbacks.onCycleAspectRatio
     val onToggleFullscreen = callbacks.onToggleFullscreen
     val onOpenAudioMixer = callbacks.onOpenAudioMixer
+    val onIdentifySong = callbacks.onIdentifySong
     val onOpenSpeedDialog = callbacks.onOpenSpeedDialog
     val onOpenSkipDurationDialog = callbacks.onOpenSkipDurationDialog
     val onOpenSleepTimer = callbacks.onOpenSleepTimer
@@ -809,6 +812,20 @@ internal fun VideoPlayerControlsOverlay(
                             onClick = {
                                 onShowOverflowMenuChange(false)
                                 onOpenAudioMixer()
+                            },
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_identify_song)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                onShowOverflowMenuChange(false)
+                                onIdentifySong()
                             },
                         )
 

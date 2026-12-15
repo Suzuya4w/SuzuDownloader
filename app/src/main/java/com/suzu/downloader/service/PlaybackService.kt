@@ -168,6 +168,11 @@ class PlaybackService : MediaSessionService() {
     private var spectrumLatencyOffsetMs: Long = 0L
     @Volatile
     private var isAudioActivelyPlaying: Boolean = false
+    private var mediaAudioAttributes: AudioAttributes? = null
+    @Volatile
+    private var currentAudioMixModeEnabled: Boolean = false
+    @Volatile
+    private var audioFocusBypassForMusicSearch: Boolean = false
 
     private var screenStateReceiver: BroadcastReceiver? = null
 
@@ -223,6 +228,21 @@ class PlaybackService : MediaSessionService() {
 
         private val _activeAutoSkippedSegment = MutableStateFlow<SponsorSegment?>(null)
         val activeAutoSkippedSegment: StateFlow<SponsorSegment?> = _activeAutoSkippedSegment.asStateFlow()
+
+        private val _isSearchingMusic = MutableStateFlow(false)
+        val isSearchingMusic: StateFlow<Boolean> = _isSearchingMusic.asStateFlow()
+
+        /**
+         * Menonaktifkan penanganan Audio Focus otomatis secara sementara saat Google Sound Search /
+         * Shazam dibuka, lalu mengembalikannya sesuai preferensi `AudioMixMode` pengguna.
+         */
+        fun setSearchingMusicMode(searching: Boolean) {
+            _isSearchingMusic.value = searching
+            activeInstance?.let { inst ->
+                inst.audioFocusBypassForMusicSearch = searching
+                inst.applyEffectiveAudioFocus()
+            }
+        }
 
         fun isSponsorSegmentHandled(uuid: String): Boolean {
             return activeInstance?.autoSkippedSponsorUuids?.contains(uuid) == true
@@ -1060,6 +1080,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
             .build()
+        mediaAudioAttributes = audioAttributes
 
         // Gunakan NetworkClientProvider (DoH/Proxy) + header per-URL untuk stream HTTP(S),
         // dibungkus DefaultDataSource.Factory agar URI lokal (file://, content://) tetap berjalan normal.
@@ -1131,12 +1152,14 @@ class PlaybackService : MediaSessionService() {
 
         val initialMusicVolume = UserPreferencesRepository.getMusicVolumeSync(this)
         val initialMixMode = UserPreferencesRepository.isAudioMixModeEnabledSync(this)
+        currentAudioMixModeEnabled = initialMixMode
+        audioFocusBypassForMusicSearch = _isSearchingMusic.value
         AudioEffectsController.init(this)
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, !initialMixMode)
+            .setAudioAttributes(audioAttributes, !initialMixMode && !audioFocusBypassForMusicSearch)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
@@ -1153,7 +1176,8 @@ class PlaybackService : MediaSessionService() {
         }
         serviceScope.launch {
             UserPreferencesRepository.observeAudioMixModeEnabled(this@PlaybackService).collect { mixEnabled ->
-                exoPlayer?.setAudioAttributes(audioAttributes, !mixEnabled)
+                currentAudioMixModeEnabled = mixEnabled
+                applyEffectiveAudioFocus()
             }
         }
 
@@ -2057,6 +2081,8 @@ class PlaybackService : MediaSessionService() {
             repeatTargetIds = emptySet(),
         )
         isAudioActivelyPlaying = false
+        audioFocusBypassForMusicSearch = false
+        _isSearchingMusic.value = false
         flushSpectrumPipeline()
         exoPlayer?.stop()
         stopForegroundCompat(removeNotification = true)
@@ -2200,6 +2226,8 @@ class PlaybackService : MediaSessionService() {
         audioDeviceCallback = null
         audioDeviceManager = null
         isAudioActivelyPlaying = false
+        audioFocusBypassForMusicSearch = false
+        _isSearchingMusic.value = false
         spectrumDelayQueue.clearAndBumpGeneration()
         spectrumWakeSignal.close()
         serviceScope.cancel()
@@ -2220,6 +2248,13 @@ class PlaybackService : MediaSessionService() {
         }
         exoPlayer = null
         super.onDestroy()
+    }
+
+    private fun applyEffectiveAudioFocus() {
+        val player = exoPlayer ?: return
+        val attrs = mediaAudioAttributes ?: player.audioAttributes
+        val shouldHandleFocus = !currentAudioMixModeEnabled && !audioFocusBypassForMusicSearch
+        player.setAudioAttributes(attrs, shouldHandleFocus)
     }
 
     private fun setupAudioLatencyMonitoring() {

@@ -489,6 +489,7 @@ class MediaViewerActivity : ComponentActivity() {
                             sourceRectHint = sourceRect,
                         )
                     },
+                    onNavigatingAway = { isNavigatingAway = it },
                 )
             }
         }
@@ -497,6 +498,8 @@ class MediaViewerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isNavigatingAway = false
+        com.suzu.downloader.util.MusicSearchHelper.stopActiveSession()
+        com.suzu.downloader.service.PlaybackService.setSearchingMusicMode(false)
         MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
     }
 

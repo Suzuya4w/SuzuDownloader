@@ -1400,4 +1400,14 @@
     <string name="sponsor_cat_preview">Pratinjau / Rekap</string>
     <string name="sponsor_cat_music_offtopic">Musik: Bagian Non-Musik</string>
     <string name="sponsor_cat_filler">Obrolan Selingan / Filler</string>
+
+    <!-- Identifikasi Lagu (Google Sound Search Intent) -->
+    <string name="action_identify_song">Kenali Lagu</string>
+    <string name="music_search_headset_title">Headset / Bluetooth Terdeteksi</string>
+    <string name="music_search_headset_warning">Lepas earphone atau putuskan TWS/Bluetooth agar mikrofon HP dapat menangkap suara speaker, lalu coba lagi.</string>
+    <string name="music_search_headset_continue">Tetap Lanjutkan</string>
+    <string name="music_search_app_unavailable">Google App (Sound Search) dan Shazam tidak tersedia di perangkat ini.</string>
+    <string name="music_search_fallback_shazam">Google Sound Search tidak tersedia, membuka Shazam…</string>
+    <string name="music_search_paused_notice">Putar audio atau video terlebih dahulu untuk mengenali lagu.</string>
+    <string name="music_search_muted_notice">Volume audio sedang dibisukan. Naikkan volume agar mikrofon dapat menangkap suaranya.</string>
 </resources>

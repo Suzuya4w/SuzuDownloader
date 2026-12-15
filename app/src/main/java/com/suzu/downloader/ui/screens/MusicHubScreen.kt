@@ -98,6 +98,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
@@ -224,6 +225,7 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
+import com.suzu.downloader.ui.components.MusicSearchHeadsetWarningDialog
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
@@ -379,8 +381,14 @@ fun MusicHubScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, batteryWarningDismissed) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !batteryWarningDismissed) {
-                showBatteryWarningBanner = BatteryOptimizationHelper.isBatteryOptimized(context)
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (PlaybackService.isSearchingMusic.value) {
+                    com.suzu.downloader.util.MusicSearchHelper.stopActiveSession()
+                    PlaybackService.setSearchingMusicMode(false)
+                }
+                if (!batteryWarningDismissed) {
+                    showBatteryWarningBanner = BatteryOptimizationHelper.isBatteryOptimized(context)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -494,6 +502,44 @@ fun MusicHubScreen(
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showAudioEqSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showMusicSearchHeadsetDialog by remember { mutableStateOf(false) }
+
+    fun triggerIdentifySong(bypassHeadsetCheck: Boolean = false) {
+        val player = PlaybackService.activePlayer
+        if (player == null || !player.isPlaying) {
+            com.suzu.downloader.util.MusicSearchHelper.showLocalizedToast(
+                context,
+                R.string.music_search_paused_notice,
+            )
+            return
+        }
+        if (player.volume <= 0.01f) {
+            com.suzu.downloader.util.MusicSearchHelper.showLocalizedToast(
+                context,
+                R.string.music_search_muted_notice,
+            )
+            return
+        }
+        com.suzu.downloader.util.MusicSearchHelper.launchMusicSearch(
+            context = context,
+            bypassHeadsetCheck = bypassHeadsetCheck,
+            onBeforeLaunch = {
+                PlaybackService.setSearchingMusicMode(true)
+            },
+            onSearchFinished = {
+                PlaybackService.setSearchingMusicMode(false)
+                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    PlaybackService.activePlayer?.pause()
+                }
+            },
+            onLaunchFailed = {
+                PlaybackService.setSearchingMusicMode(false)
+            },
+            onHeadsetBlocked = {
+                showMusicSearchHeadsetDialog = true
+            },
+        )
+    }
     val audioEqState by AudioEffectsController.state.collectAsState()
     val musicVolume by remember { UserPreferencesRepository.observeMusicVolume(context) }.collectAsState()
     val streamVolume by remember { UserPreferencesRepository.observeStreamVolume(context) }.collectAsState()
@@ -1075,6 +1121,16 @@ fun MusicHubScreen(
                                 },
                             )
                             if (playbackState.isActive) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_identify_song)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Default.Mic, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showStyleMenu = false
+                                        triggerIdentifySong(bypassHeadsetCheck = false)
+                                    },
+                                )
                                 MusicSleepTimerMenuItem(
                                     onClick = {
                                         showStyleMenu = false
@@ -3248,6 +3304,16 @@ fun MusicHubScreen(
 
     if (showAudioMixerSheet) {
         AudioMixerBottomSheet(onDismiss = { showAudioMixerSheet = false })
+    }
+
+    if (showMusicSearchHeadsetDialog) {
+        MusicSearchHeadsetWarningDialog(
+            onDismiss = { showMusicSearchHeadsetDialog = false },
+            onContinueAnyway = {
+                showMusicSearchHeadsetDialog = false
+                triggerIdentifySong(bypassHeadsetCheck = true)
+            },
+        )
     }
 
     if (showSleepTimerSheet) {

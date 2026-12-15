@@ -161,6 +161,7 @@ import com.suzu.downloader.service.AudioRepeatMode
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.MiniIslandEqualizer
+import com.suzu.downloader.ui.components.MusicSearchHeadsetWarningDialog
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsBottomSheet
@@ -236,6 +237,7 @@ import com.suzu.downloader.ui.components.PcCastPickerBottomSheet
 import com.suzu.downloader.ui.components.PcCastRemoteOverlay
 import com.suzu.downloader.ui.components.launchPlaylistCastToPc
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
+import com.suzu.downloader.util.MusicSearchHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -264,6 +266,7 @@ fun MediaViewerScreen(
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
     onActiveSlideIsVideoChanged: (Boolean) -> Unit = {},
     onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
+    onNavigatingAway: (Boolean) -> Unit = {},
 ) {
     if (slides.isEmpty()) {
         Box(
@@ -335,7 +338,11 @@ fun MediaViewerScreen(
         }
     }
 
-    if (isStreaming || (slides.size > 1 && slides.all { it.isVideo })) {
+    val isImageOnlySlides = slides.none { it.isVideo } && slides.none {
+        DownloadFormatUtils.resolveMimeType(it.fileName, it.isVideo).startsWith("audio")
+    }
+
+    if (!isImageOnlySlides && (isStreaming || (slides.size > 1 && slides.all { it.isVideo }))) {
         var showFileInfo by remember { mutableStateOf(false) }
         var forcePauseVideo by remember { mutableStateOf(false) }
         val safeInitialIndex = initialIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
@@ -391,6 +398,7 @@ fun MediaViewerScreen(
                 initialPlayWhenReady = initialPlayWhenReady,
                 onPlaybackSnapshot = onPlaybackSnapshot,
                 onPiPConfigChanged = onPiPConfigChanged,
+                onNavigatingAway = onNavigatingAway,
             )
 
             if (showFileInfo) {
@@ -481,6 +489,7 @@ fun MediaViewerScreen(
                 initialPlayWhenReady = initialPlayWhenReady,
                 onPlaybackSnapshot = { _, pos -> onPlaybackSnapshot(pagerState.currentPage, pos) },
                 onPiPConfigChanged = onPiPConfigChanged,
+                onNavigatingAway = onNavigatingAway,
             )
         } else if (isAudio) {
             AudioPlayerSlide(
@@ -565,6 +574,7 @@ fun VideoPlayerSlide(
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
     onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
+    onNavigatingAway: (Boolean) -> Unit = {},
 ) {
     VideoPlayerSlide(
         slides = listOf(slide),
@@ -586,6 +596,7 @@ fun VideoPlayerSlide(
         initialPlayWhenReady = initialPlayWhenReady,
         onPlaybackSnapshot = onPlaybackSnapshot,
         onPiPConfigChanged = onPiPConfigChanged,
+        onNavigatingAway = onNavigatingAway,
     )
 }
 
@@ -614,6 +625,7 @@ fun VideoPlayerSlide(
     initialPlayWhenReady: Boolean = true,
     onPlaybackSnapshot: (Int, Long) -> Unit = { _, _ -> },
     onPiPConfigChanged: (autoEnter: Boolean, aspectRatio: Rational, sourceRect: Rect?) -> Unit = { _, _, _ -> },
+    onNavigatingAway: (Boolean) -> Unit = {},
 ) {
     if (slides.isEmpty()) return
 
@@ -682,6 +694,8 @@ fun VideoPlayerSlide(
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var isSearchingMusic by remember { mutableStateOf(false) }
+    var showMusicSearchHeadsetDialog by remember { mutableStateOf(false) }
     var sleepTimerDeadlineElapsedMs by rememberSaveable { mutableStateOf<Long?>(null) }
     var sleepTimerRemainingMs by remember { mutableLongStateOf(0L) }
     var sleepTimerEndOfEpisode by rememberSaveable { mutableStateOf(false) }
@@ -1260,6 +1274,12 @@ fun VideoPlayerSlide(
         val observer = LifecycleEventObserver { _, event ->
             val isActivityInPiP = activity?.isInPictureInPictureMode == true || isInPiP
             if (event == Lifecycle.Event.ON_RESUME) {
+                if (isSearchingMusic) {
+                    isSearchingMusic = false
+                    MusicSearchHelper.stopActiveSession()
+                    PlaybackService.setSearchingMusicMode(false)
+                    onNavigatingAway(false)
+                }
                 // Segera sinkronkan status Cast dari PC begitu layar HP dibuka kembali dari sleep
                 if (activeCastRelay != null || !savedCastHostPort.isNullOrBlank()) {
                     castResumeSyncSeq += 1
@@ -1289,7 +1309,7 @@ fun VideoPlayerSlide(
                     VideoPlaybackPositionRepository.recordPosition(context, activeSlide, isStreaming, curPos, curDur)
                 }
             }
-            if (event == Lifecycle.Event.ON_STOP && !isActivityInPiP) {
+            if (event == Lifecycle.Event.ON_STOP && !isActivityInPiP && !isSearchingMusic) {
                 exoPlayer.pause()
             }
         }
@@ -1313,8 +1333,8 @@ fun VideoPlayerSlide(
     }
 
     // Sinkronkan konfigurasi PiP (termasuk autoEnterEnabled Android 12+ & sourceRectHint)
-    LaunchedEffect(isPlaying, currentSlide.isVideo, isStreaming, videoAspectRational, videoSourceRect, isInPiP) {
-        val allowAutoPiP = (currentSlide.isVideo || isStreaming) && isPlaying && !isInPiP
+    LaunchedEffect(isPlaying, currentSlide.isVideo, isStreaming, videoAspectRational, videoSourceRect, isInPiP, isSearchingMusic) {
+        val allowAutoPiP = (currentSlide.isVideo || isStreaming) && isPlaying && !isInPiP && !isSearchingMusic
         onPiPConfigChanged(allowAutoPiP, videoAspectRational, videoSourceRect)
     }
 
@@ -1323,14 +1343,20 @@ fun VideoPlayerSlide(
     DisposableEffect(Unit) {
         com.suzu.downloader.sniffer.LocalZipStreamServer.cancelDeferredRollingCleanup()
         onDispose {
+            if (isSearchingMusic) {
+                isSearchingMusic = false
+                MusicSearchHelper.stopActiveSession()
+                PlaybackService.setSearchingMusicMode(false)
+                onNavigatingAway(false)
+            }
             onPiPConfigChanged(false, Rational(16, 9), null)
             com.suzu.downloader.sniffer.LocalZipStreamServer.scheduleDeferredRollingCleanup()
         }
     }
 
     // Pastikan playback ikut terjeda jika PiP ditutup dari layar Home meski urutan callback OS berbeda
-    LaunchedEffect(isInPiP, lifecycleOwner) {
-        if (!isInPiP && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+    LaunchedEffect(isInPiP, lifecycleOwner, isSearchingMusic) {
+        if (!isInPiP && !isSearchingMusic && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             exoPlayer.pause()
         }
     }
@@ -1479,6 +1505,7 @@ fun VideoPlayerSlide(
         showAudioMixerSheet ||
         showSleepTimerSheet ||
         showCastSheet ||
+        showMusicSearchHeadsetDialog ||
         activeCastRelay != null
 
     LaunchedEffect(sleepTimerDeadlineElapsedMs, activeCastRelay) {
@@ -2081,6 +2108,54 @@ fun VideoPlayerSlide(
             onSwitchRarToPhone = switchActiveRarToPhone,
         )
 
+        fun triggerIdentifySong(bypassHeadsetCheck: Boolean = false) {
+            val isCasting = activeCastRelay != null
+            val videoWasPlaying = exoPlayer.isPlaying
+            val bgMusicWasPlaying = PlaybackService.activePlayer?.isPlaying == true
+            if (!isCasting) {
+                if (!videoWasPlaying && !bgMusicWasPlaying) {
+                    MusicSearchHelper.showLocalizedToast(context, R.string.music_search_paused_notice)
+                    return
+                }
+                if (videoWasPlaying && exoPlayer.volume <= 0.01f && !bgMusicWasPlaying) {
+                    MusicSearchHelper.showLocalizedToast(context, R.string.music_search_muted_notice)
+                    return
+                }
+            }
+            MusicSearchHelper.launchMusicSearch(
+                context = context,
+                bypassHeadsetCheck = bypassHeadsetCheck || isCasting,
+                onBeforeLaunch = {
+                    isSearchingMusic = true
+                    onNavigatingAway(true)
+                    exoPlayer.setAudioAttributes(exoPlayer.audioAttributes, false)
+                    PlaybackService.setSearchingMusicMode(true)
+                },
+                onSearchFinished = {
+                    isSearchingMusic = false
+                    onNavigatingAway(false)
+                    PlaybackService.setSearchingMusicMode(false)
+                    val isAppInBackground = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    if (isAppInBackground) {
+                        if (videoWasPlaying && activity?.isInPictureInPictureMode != true && !isInPiP) {
+                            exoPlayer.pause()
+                        }
+                        if (bgMusicWasPlaying) {
+                            PlaybackService.activePlayer?.pause()
+                        }
+                    }
+                },
+                onLaunchFailed = {
+                    isSearchingMusic = false
+                    onNavigatingAway(false)
+                    PlaybackService.setSearchingMusicMode(false)
+                },
+                onHeadsetBlocked = {
+                    showMusicSearchHeadsetDialog = true
+                },
+            )
+        }
+
         val controlsCallbacks = remember(
             exoPlayer,
             currentSlide,
@@ -2106,6 +2181,7 @@ fun VideoPlayerSlide(
                 },
                 onToggleFullscreen = { toggleFullscreenOrientation() },
                 onOpenAudioMixer = { showAudioMixerSheet = true },
+                onIdentifySong = { triggerIdentifySong(bypassHeadsetCheck = false) },
                 onOpenSpeedDialog = { showSpeedDialog = true },
                 onOpenSkipDurationDialog = { showSkipDurationDialog = true },
                 onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -2587,6 +2663,16 @@ fun VideoPlayerSlide(
                     UserPreferencesRepository.savePlayerSkipDurationMsSync(context, durationMs)
                 },
                 onDismissRequest = { showSkipDurationDialog = false },
+            )
+        }
+
+        if (showMusicSearchHeadsetDialog) {
+            MusicSearchHeadsetWarningDialog(
+                onDismiss = { showMusicSearchHeadsetDialog = false },
+                onContinueAnyway = {
+                    showMusicSearchHeadsetDialog = false
+                    triggerIdentifySong(bypassHeadsetCheck = true)
+                },
             )
         }
     }

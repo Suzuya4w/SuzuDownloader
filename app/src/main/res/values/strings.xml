@@ -1402,4 +1402,14 @@
     <string name="sponsor_cat_preview">Preview / Recap</string>
     <string name="sponsor_cat_music_offtopic">Music: Non-Music Section</string>
     <string name="sponsor_cat_filler">Filler Tangent / Jokes</string>
+
+    <!-- Song Identification (Google Sound Search Intent) -->
+    <string name="action_identify_song">Identify Song</string>
+    <string name="music_search_headset_title">Headset / Bluetooth Detected</string>
+    <string name="music_search_headset_warning">Unplug earphones or disconnect your Bluetooth headset so the phone microphone can hear the speaker, then try again.</string>
+    <string name="music_search_headset_continue">Continue Anyway</string>
+    <string name="music_search_app_unavailable">Google App (Sound Search) and Shazam are not available on this device.</string>
+    <string name="music_search_fallback_shazam">Google Sound Search unavailable, opening Shazam…</string>
+    <string name="music_search_paused_notice">Play audio or video first to identify the song.</string>
+    <string name="music_search_muted_notice">Audio volume is muted. Increase volume so the microphone can hear it.</string>
 </resources>

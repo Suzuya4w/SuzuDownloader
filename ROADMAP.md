@@ -175,6 +175,9 @@ This document tracks the architecture gap analysis against [architecture.md](arc
   - Export Extended **`.m3u8`**, **Share Tracklist (Text)**, **Copy Tracklist (Bulk-Ready)**, and auto-detected `.json`/`.m3u`/`.m3u8`/`.txt` import (resolving plain-text tracklists directly into a saved playlist via `SmartRadioEngine.resolveBulkQueries`).
   - Debounced **Auto-Backup Snapshot** (`suzu_music_playlists_auto.json`) to `Download/SuzuDownloader` (Scoped Storage `MediaStore.Downloads` / legacy) + custom SAF folder with empty-library overwrite protection, 1-tap **Restore Now** banner on empty library, and manual **Backup Now / Restore Snapshot** controls.
   - Automatic **offline `localUri` sync** (`syncLocalUrisWithHistory`) after 1-click playlist batch downloads + live offline counters (`X/Y offline` / `All offline`), verified via `MusicPlaylistBackupTest`.
+- [x] **20.5. Song Identification via Google Sound Search Intent (`MusicSearchHelper`, `MusicSearchHeadsetDialog`, `PlaybackService`, `MediaViewerScreen`, `AudioPlayerSlide`, `MusicHubScreen`):**
+  - Delegated **Identify Song** ("Kenali Lagu") action in Video Player, Audio Player Slide, and Music Hub overflow menus using `com.google.android.googlequicksearchbox.MUSIC_SEARCH` (without `FLAG_ACTIVITY_NEW_TASK`, API key, or `RECORD_AUDIO`) with Android 11+ `<queries>` visibility and automatic Shazam (`com.shazam.android`) fallback.
+  - Preserves `AudioMixMode` preference via `PlaybackService.setSearchingMusicMode()`, suppresses Auto-PiP & `ON_STOP` pauses while listening, detects active wired/USB/Bluetooth/BLE headsets (`getAudioDevicesForAttributes` on API 33+ with "Continue Anyway" dialog for Bluetooth speakers), and auto-pauses background playback once Google/Shazam releases the microphone (`AudioRecordingCallback` + 500 ms debounce + cross-ROM fallback timeout), verified via `MusicSearchHelperTest`.
 
 ---
 
