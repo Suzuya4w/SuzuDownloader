@@ -152,11 +152,32 @@
             android:excludeFromRecents="true"
             android:noHistory="true" />
 
+        <!-- Quick Settings Tile Identify Song Translucent Handler -->
+        <activity
+            android:name=".ui.MusicSearchTileHandlerActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
         <!-- Quick Settings Tile Service -->
         <service
             android:name=".service.QuickDownloadTileService"
             android:icon="@drawable/ic_quick_download_tile"
             android:label="@string/tile_quick_download_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings Tile Service: Identify Song -->
+        <service
+            android:name=".service.MusicSearchTileService"
+            android:icon="@drawable/ic_music_search_tile"
+            android:label="@string/tile_music_search_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
             <intent-filter>

@@ -355,6 +355,8 @@
     <string name="smart_clipboard_ignore">Abaikan</string>
 
     <string name="tile_quick_download_label">Tempel Link Unduhan</string>
+    <string name="tile_music_search_label">Kenali Lagu</string>
+    <string name="tile_music_search_subtitle">Sound Search</string>
     <string name="tile_no_link_found">Tidak ada tautan unduhan di papan klip</string>
     <string name="tile_downloading_batch">Mulai mengunduh %d tautan dari papan klip</string>
 
@@ -1453,4 +1455,10 @@
     <string name="browser_bookmark_auto_backup_failed">Gagal menyimpan snapshot cadangan bookmark</string>
     <string name="browser_bookmark_auto_backup_found_title">Cadangan Bookmark Ditemukan</string>
     <string name="browser_bookmark_auto_backup_found_desc">%1$d bookmark tersimpan siap dipulihkan.</string>
+
+    <!-- TikTok Live Photo & Android Motion Photo -->
+    <string name="format_tiktok_all_live_videos">Semua Live Photo (%1$d Video MP4)</string>
+    <string name="format_tiktok_live_video_index">Live Photo %1$d dari %2$d (MP4)</string>
+    <string name="format_tiktok_all_motion_photos">Semua Motion Photo (%1$d Foto Bergerak JPG)</string>
+    <string name="format_tiktok_motion_photo_index">Motion Photo %1$d dari %2$d (Foto Bergerak JPG)</string>
 </resources>

@@ -516,7 +516,17 @@ private fun UnifiedPreviewItemCard(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 val currentOpt = item.selectedFormat ?: item.formatOptions.first()
-                val isAudio = currentOpt.ext in listOf("mp3", "m4a", "ogg") || !currentOpt.isVideo
+                val currentExt = currentOpt.ext?.lowercase().orEmpty()
+                val currentUrlClean = currentOpt.downloadUrl.substringBefore('?').lowercase()
+                val isPhoto = !currentOpt.isVideo && (
+                    currentExt in listOf("jpg", "jpeg", "png", "webp", "gif") ||
+                        currentUrlClean.endsWith(".jpg") ||
+                        currentUrlClean.endsWith(".jpeg") ||
+                        currentUrlClean.endsWith(".webp") ||
+                        currentUrlClean.endsWith(".png") ||
+                        currentOpt.id.contains("photo", ignoreCase = true)
+                    )
+                val isAudio = !currentOpt.isVideo && !isPhoto
 
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Surface(
@@ -533,9 +543,17 @@ private fun UnifiedPreviewItemCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = if (isAudio) Icons.Default.Audiotrack else Icons.Default.Videocam,
+                                imageVector = when {
+                                    isPhoto -> Icons.Default.PhotoLibrary
+                                    isAudio -> Icons.Default.Audiotrack
+                                    else -> Icons.Default.Videocam
+                                },
                                 contentDescription = null,
-                                tint = if (isAudio) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                tint = when {
+                                    isPhoto -> MaterialTheme.colorScheme.secondary
+                                    isAudio -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.primary
+                                },
                                 modifier = Modifier.size(18.dp),
                             )
 
@@ -582,7 +600,17 @@ private fun UnifiedPreviewItemCard(
                         modifier = Modifier.background(MaterialTheme.colorScheme.surface),
                     ) {
                         for (opt in item.formatOptions) {
-                            val optIsAudio = opt.ext in listOf("mp3", "m4a", "ogg") || !opt.isVideo
+                            val optExt = opt.ext?.lowercase().orEmpty()
+                            val optUrlClean = opt.downloadUrl.substringBefore('?').lowercase()
+                            val optIsPhoto = !opt.isVideo && (
+                                optExt in listOf("jpg", "jpeg", "png", "webp", "gif") ||
+                                    optUrlClean.endsWith(".jpg") ||
+                                    optUrlClean.endsWith(".jpeg") ||
+                                    optUrlClean.endsWith(".webp") ||
+                                    optUrlClean.endsWith(".png") ||
+                                    opt.id.contains("photo", ignoreCase = true)
+                                )
+                            val optIsAudio = !opt.isVideo && !optIsPhoto
                             val isSelectedOption = opt.id == currentOpt.id
 
                             DropdownMenuItem(
@@ -597,9 +625,17 @@ private fun UnifiedPreviewItemCard(
                                             modifier = Modifier.weight(1f, fill = false),
                                         ) {
                                             Icon(
-                                                imageVector = if (optIsAudio) Icons.Default.Audiotrack else Icons.Default.Videocam,
+                                                imageVector = when {
+                                                    optIsPhoto -> Icons.Default.PhotoLibrary
+                                                    optIsAudio -> Icons.Default.Audiotrack
+                                                    else -> Icons.Default.Videocam
+                                                },
                                                 contentDescription = null,
-                                                tint = if (optIsAudio) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                                tint = when {
+                                                    optIsPhoto -> MaterialTheme.colorScheme.secondary
+                                                    optIsAudio -> MaterialTheme.colorScheme.tertiary
+                                                    else -> MaterialTheme.colorScheme.primary
+                                                },
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))

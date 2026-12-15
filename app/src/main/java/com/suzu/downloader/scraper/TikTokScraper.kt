@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.IOException
@@ -238,7 +239,16 @@ class TikTokScraper(
             // 1. Tier 1: Ekstraksi via API TikWM (mendukung video HD & slideshow foto tanpa watermark)
             val tikWmResult = extractViaTikWm(url)
             if (tikWmResult.isSuccess) {
-                return@runCatching tikWmResult.getOrThrow()
+                val item = tikWmResult.getOrThrow()
+                // Jika konten berupa Photo Mode / slideshow (isVideo == false), cek apakah halaman TikTok
+                // memiliki stream video gerak asli (Live Photo .mp4) per slide di imagePost.images[].video
+                if (!item.isVideo) {
+                    val livePhotoItem = extractLivePhotoFromHtml(url).getOrNull()
+                    if (livePhotoItem != null && livePhotoItem.isVideo) {
+                        return@runCatching livePhotoItem
+                    }
+                }
+                return@runCatching item
             }
 
             // 2. Tier 2: Fallback via SSSTik jika TikWM gagal (video & audio)
@@ -499,91 +509,217 @@ class TikTokScraper(
             ?: "${System.currentTimeMillis()}"
         val coverUrl = data.optString("cover").takeIf { it.isNotBlank() }
 
-        // A. Cek apakah konten berupa Slideshow / Photo Mode
+        // A. Cek apakah konten berupa Slideshow / Photo Mode / Live Photo
         val imagesArray = data.optJSONArray("images")
-        if (imagesArray != null && imagesArray.length() > 0) {
-            val imageUrls = mutableListOf<String>()
+        val liveImagesArray = data.optJSONArray("live_images")
+        val imageUrls = mutableListOf<String>()
+        if (imagesArray != null) {
             for (i in 0 until imagesArray.length()) {
-                val imgUrl = imagesArray.optString(i)
-                if (imgUrl.isNotBlank()) {
+                val imgUrl = imagesArray.optString(i).trim()
+                if (imgUrl.startsWith("http", ignoreCase = true)) {
                     imageUrls.add(imgUrl)
                 }
             }
-            if (imageUrls.isNotEmpty()) {
-                val title = "Suzu_TikTok_Photo_${videoId}_${System.currentTimeMillis()}.jpg"
-                val formatOptions = mutableListOf<MediaFormatOption>()
+        }
+        val liveImageUrls = mutableListOf<String>()
+        if (liveImagesArray != null) {
+            for (i in 0 until liveImagesArray.length()) {
+                val liveUrl = liveImagesArray.optString(i).trim()
+                if (liveUrl.startsWith("http", ignoreCase = true)) {
+                    liveImageUrls.add(liveUrl)
+                }
+            }
+        }
 
-                // 1. Opsi Unduh Semua Foto (jika lebih dari 1 gambar)
-                if (imageUrls.size > 1) {
+        if (imageUrls.isNotEmpty() || liveImageUrls.isNotEmpty()) {
+            fun inferImageExt(rawUrl: String): String {
+                val cleanPath = rawUrl.substringBefore('?').substringBefore('#').lowercase()
+                return when {
+                    cleanPath.endsWith(".webp") -> "webp"
+                    cleanPath.endsWith(".png") -> "png"
+                    cleanPath.endsWith(".gif") -> "gif"
+                    cleanPath.endsWith(".jpeg") -> "jpeg"
+                    else -> "jpg"
+                }
+            }
+
+            val formatOptions = mutableListOf<MediaFormatOption>()
+            val hasLiveVideos = liveImageUrls.isNotEmpty()
+            val motionPairCount = minOf(imageUrls.size, liveImageUrls.size)
+
+            // 1. Jika postingan Live Photo (memiliki stream MP4 gerak di `data.live_images`)
+            if (hasLiveVideos) {
+                if (liveImageUrls.size > 1) {
                     formatOptions.add(
                         MediaFormatOption(
-                            id = "tiktok_all_photos",
-                            label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", imageUrls.size),
+                            id = "tiktok_all_live_videos",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_all_live_videos,
+                                "All Live Photos (%d MP4 Videos)",
+                                liveImageUrls.size,
+                            ),
+                            downloadUrl = liveImageUrls.first(),
+                            isVideo = true,
+                            qualityLabel = "${liveImageUrls.size} Live MP4",
+                            ext = "mp4",
+                            batchUrls = liveImageUrls,
+                        )
+                    )
+                }
+
+                // Opsi Android Motion Photo (.jpg bergerak untuk Google Photos / Galeri Samsung & Xiaomi)
+                if (motionPairCount > 1) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_all_motion_photos",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_all_motion_photos,
+                                "All Motion Photos (%d Moving JPGs)",
+                                motionPairCount,
+                            ),
                             downloadUrl = imageUrls.first(),
                             isVideo = false,
-                            qualityLabel = "${imageUrls.size} Foto",
-                        )
-                    )
-                }
-
-                // 2. Opsi Unduh Perorangan / Individual Slide Foto
-                imageUrls.forEachIndexed { index, imgUrl ->
-                    formatOptions.add(
-                        MediaFormatOption(
-                            id = "tiktok_photo_${index + 1}",
-                            label = AppStrings.get(R.string.format_photo_index_of, "Photo %d of %d", index + 1, imageUrls.size),
-                            downloadUrl = imgUrl,
-                            isVideo = false,
-                            qualityLabel = "Foto ${index + 1}",
+                            qualityLabel = "$motionPairCount Motion JPG",
                             ext = "jpg",
+                            batchUrls = imageUrls.take(motionPairCount),
+                            batchCompanionUrls = liveImageUrls.take(motionPairCount),
                         )
                     )
                 }
 
-                // 3. Opsi Video Animasi / Dynamic Video Slideshow (jika didukung TikTok API)
-                val dynamicVideoUrl = data.optString("play").takeIf { it.isNotBlank() }
-                    ?: data.optString("wmplay").takeIf { it.isNotBlank() }
-                if (dynamicVideoUrl != null) {
+                liveImageUrls.forEachIndexed { idx, liveUrl ->
                     formatOptions.add(
                         MediaFormatOption(
-                            id = "tiktok_dynamic_video",
-                            label = AppStrings.get(R.string.format_video_slideshow_mp4, "Animated Slideshow Video (MP4)"),
-                            downloadUrl = dynamicVideoUrl,
+                            id = "tiktok_live_video_${idx + 1}",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_live_video_index,
+                                "Live Photo %d of %d (MP4)",
+                                idx + 1,
+                                liveImageUrls.size,
+                            ),
+                            downloadUrl = liveUrl,
                             isVideo = true,
-                            qualityLabel = "Video MP4",
+                            qualityLabel = "Live ${idx + 1}",
                             ext = "mp4",
                         )
                     )
                 }
 
-                // 4. Opsi Musik Pengiring Slideshow (jika ada)
-                val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
-                if (musicUrl != null) {
+                for (idx in 0 until motionPairCount) {
                     formatOptions.add(
                         MediaFormatOption(
-                            id = "tiktok_music",
-                            label = AppStrings.get(R.string.format_audio_background_mp3, "Background Music (MP3 Audio)"),
-                            downloadUrl = musicUrl,
+                            id = "tiktok_motion_photo_${idx + 1}",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_motion_photo_index,
+                                "Motion Photo %d of %d (Moving JPG)",
+                                idx + 1,
+                                motionPairCount,
+                            ),
+                            downloadUrl = imageUrls[idx],
                             isVideo = false,
-                            qualityLabel = "Audio",
-                            ext = "mp3",
+                            qualityLabel = "Motion ${idx + 1}",
+                            ext = "jpg",
+                            companionUrl = liveImageUrls[idx],
                         )
                     )
                 }
+            }
 
+            // 2. Opsi Unduh Semua Foto Statis HD (jika lebih dari 1 gambar)
+            if (imageUrls.size > 1) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_all_photos",
+                        label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", imageUrls.size),
+                        downloadUrl = imageUrls.first(),
+                        isVideo = false,
+                        qualityLabel = "${imageUrls.size} Foto",
+                        ext = inferImageExt(imageUrls.first()),
+                        batchUrls = imageUrls,
+                    )
+                )
+            }
+
+            // 3. Opsi Unduh Perorangan / Individual Slide Foto Statis
+            imageUrls.forEachIndexed { index, imgUrl ->
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_photo_${index + 1}",
+                        label = AppStrings.get(R.string.format_photo_index_of, "Photo %d of %d", index + 1, imageUrls.size),
+                        downloadUrl = imgUrl,
+                        isVideo = false,
+                        qualityLabel = "Foto ${index + 1}",
+                        ext = inferImageExt(imgUrl),
+                    )
+                )
+            }
+
+            val musicUrl = data.optString("music").takeIf { it.isNotBlank() }
+
+            // 4. Opsi Video Animasi / Dynamic Video Slideshow (hanya jika URL benar-benar video, bukan MP3 audio)
+            val dynamicVideoUrl = data.optString("play").takeIf { it.isNotBlank() }
+                ?: data.optString("wmplay").takeIf { it.isNotBlank() }
+            val isActualDynamicVideo = !hasLiveVideos &&
+                dynamicVideoUrl != null &&
+                dynamicVideoUrl != musicUrl &&
+                !dynamicVideoUrl.substringBefore('?').endsWith(".mp3", ignoreCase = true) &&
+                !dynamicVideoUrl.contains("mime_type=audio_", ignoreCase = true)
+            if (isActualDynamicVideo) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_dynamic_video",
+                        label = AppStrings.get(R.string.format_video_slideshow_mp4, "Animated Slideshow Video (MP4)"),
+                        downloadUrl = dynamicVideoUrl!!,
+                        isVideo = true,
+                        qualityLabel = "Video MP4",
+                        ext = "mp4",
+                    )
+                )
+            }
+
+            // 5. Opsi Musik Pengiring Slideshow (jika ada)
+            if (musicUrl != null) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_music",
+                        label = AppStrings.get(R.string.format_audio_background_mp3, "Background Music (MP3 Audio)"),
+                        downloadUrl = musicUrl,
+                        isVideo = false,
+                        qualityLabel = "Audio",
+                        ext = "mp3",
+                    )
+                )
+            }
+
+            if (hasLiveVideos) {
                 return Result.success(
                     MediaItem(
-                        title = title,
-                        downloadUrls = imageUrls,
-                        isVideo = false,
+                        title = "LivePhoto_${videoId}.mp4",
+                        downloadUrls = liveImageUrls,
+                        isVideo = true,
                         sourcePlatform = "TikTok",
                         thumbnailUri = coverUrl ?: imageUrls.firstOrNull(),
                         audioUrl = musicUrl,
                         formatOptions = formatOptions,
-                        isCarousel = imageUrls.size > 1,
+                        isCarousel = liveImageUrls.size > 1,
                     )
                 )
             }
+
+            val firstExt = inferImageExt(imageUrls.first())
+            val title = "Photo_${videoId}.$firstExt"
+            return Result.success(
+                MediaItem(
+                    title = title,
+                    downloadUrls = imageUrls,
+                    isVideo = false,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = coverUrl ?: imageUrls.firstOrNull(),
+                    audioUrl = musicUrl,
+                    formatOptions = formatOptions,
+                    isCarousel = imageUrls.size > 1,
+                )
+            )
         }
 
         // B. Konten Video Standar (Maksimal: Prioritaskan 'hdplay', lalu 'play', lalu 'wmplay')
@@ -652,7 +788,130 @@ class TikTokScraper(
     }
 
     /**
-     * Mem-parsing string HTML TikTok untuk ekstraksi video fallback.
+     * Mengambil stream video gerak asli (.mp4) dari struktur `imagePost.images[].video`
+     * pada halaman TikTok untuk postingan Live Photo.
+     */
+    private fun resolveActiveTikTokCookies(): String? {
+        val repoCookie = cookieProvider()?.takeIf { it.isNotBlank() }
+        val webViewCookie = runCatching {
+            android.webkit.CookieManager.getInstance()?.getCookie("https://www.tiktok.com")
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        return listOfNotNull(repoCookie, webViewCookie)
+            .distinct()
+            .joinToString("; ")
+            .takeIf { it.isNotBlank() }
+    }
+
+    private fun extractLivePhotoFromHtml(url: String): Result<MediaItem> {
+        return try {
+            val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            val savedCookies = resolveActiveTikTokCookies()
+
+            fun fetchAndParseLivePhoto(targetUrl: String): Pair<MediaItem?, String> {
+                val reqBuilder = Request.Builder()
+                    .url(targetUrl)
+                    .header("User-Agent", ua)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Referer", "https://www.tiktok.com/")
+                if (!savedCookies.isNullOrBlank()) {
+                    reqBuilder.header("Cookie", savedCookies)
+                }
+
+                return client.newCall(reqBuilder.build()).execute().use { response ->
+                    val finalUrl = response.request.url.toString()
+                    if (!response.isSuccessful) {
+                        return@use Pair(null, finalUrl)
+                    }
+                    val responseCookies = response.headers("Set-Cookie")
+                        .mapNotNull { it.substringBefore(';').trim().takeIf { kv -> kv.contains('=') } }
+                    val mergedCookies = listOfNotNull(
+                        savedCookies,
+                        responseCookies.joinToString("; ").takeIf { it.isNotBlank() },
+                    ).joinToString("; ")
+
+                    val mediaHeaders = buildMap {
+                        put("User-Agent", ua)
+                        put("Referer", "https://www.tiktok.com/")
+                        if (mergedCookies.isNotBlank()) {
+                            put("Cookie", mergedCookies)
+                        }
+                    }
+
+                    val html = response.body?.string().orEmpty()
+                    val doc = Jsoup.parse(html)
+                    val videoId = extractIdFromUrl(finalUrl)
+                        ?: extractIdFromUrl(targetUrl)
+                        ?: "${System.currentTimeMillis()}"
+                    val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")
+                    val rehydrationScript = doc.selectFirst("script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE")?.data().orEmpty()
+
+                    val parsed = parseLivePhotoFromRehydrationJson(
+                        jsonBlob = rehydrationScript,
+                        videoId = videoId,
+                        fallbackCover = ogImage,
+                        requestHeaders = mediaHeaders,
+                    )
+                    Pair(parsed, finalUrl)
+                }
+            }
+
+            val (firstItem, resolvedUrl) = fetchAndParseLivePhoto(url)
+            if (firstItem != null && firstItem.isVideo) {
+                return Result.success(firstItem)
+            }
+
+            val resolvedVideoId = extractIdFromUrl(resolvedUrl) ?: extractIdFromUrl(url)
+            if (!resolvedVideoId.isNullOrBlank()) {
+                val detailApiUrl = "https://www.tiktok.com/api/item/detail/?aid=1988&itemId=$resolvedVideoId"
+                val detailReq = Request.Builder()
+                    .url(detailApiUrl)
+                    .header("User-Agent", ua)
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Referer", "https://www.tiktok.com/")
+                    .apply {
+                        if (!savedCookies.isNullOrBlank()) header("Cookie", savedCookies)
+                    }
+                    .build()
+
+                val apiLiveItem = runCatching {
+                    client.newCall(detailReq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val body = resp.body?.string().orEmpty()
+                        val mediaHeaders = buildMap {
+                            put("User-Agent", ua)
+                            put("Referer", "https://www.tiktok.com/")
+                            if (!savedCookies.isNullOrBlank()) put("Cookie", savedCookies)
+                        }
+                        parseLivePhotoFromRehydrationJson(
+                            jsonBlob = body,
+                            videoId = resolvedVideoId,
+                            requestHeaders = mediaHeaders,
+                        )
+                    }
+                }.getOrNull()
+
+                if (apiLiveItem != null && apiLiveItem.isVideo) {
+                    return Result.success(apiLiveItem)
+                }
+            }
+
+            if (resolvedUrl.contains("/photo/", ignoreCase = true)) {
+                val videoRouteUrl = resolvedUrl.replaceFirst("/photo/", "/video/", ignoreCase = true)
+                val (videoRouteItem, _) = fetchAndParseLivePhoto(videoRouteUrl)
+                if (videoRouteItem != null && videoRouteItem.isVideo) {
+                    return Result.success(videoRouteItem)
+                }
+            }
+
+            Result.failure(IOException("Bukan postingan Live Photo dengan stream video"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mem-parsing string HTML TikTok untuk ekstraksi video / Live Photo fallback.
      */
     fun parseHtml(html: String, originalUrl: String): Result<MediaItem> {
         val doc = Jsoup.parse(html)
@@ -662,7 +921,7 @@ class TikTokScraper(
         val ogImage = doc.selectFirst("meta[property=og:image]")?.attr("content")
 
         if (!ogVideo.isNullOrBlank()) {
-            val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+            val title = "Video_${videoId}.mp4"
             return Result.success(
                 MediaItem(
                     title = title,
@@ -677,9 +936,19 @@ class TikTokScraper(
         // Fallback parsing dari script JSON TikTok (__UNIVERSAL_DATA_FOR_REHYDRATION__ / SIGI_STATE)
         val rehydrationScript = doc.selectFirst("script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE")?.data().orEmpty()
         if (rehydrationScript.isNotBlank()) {
+            val liveOrPhotoItem = parseLivePhotoFromRehydrationJson(
+                jsonBlob = rehydrationScript,
+                videoId = videoId,
+                fallbackCover = ogImage,
+                requestHeaders = mapOf("Referer" to "https://www.tiktok.com/"),
+            )
+            if (liveOrPhotoItem != null) {
+                return Result.success(liveOrPhotoItem)
+            }
+
             val playUrl = extractJsonVideoUrl(rehydrationScript)
             if (!playUrl.isNullOrBlank()) {
-                val title = "Suzu_TikTok_${videoId}_${System.currentTimeMillis()}.mp4"
+                val title = "Video_${videoId}.mp4"
                 return Result.success(
                     MediaItem(
                         title = title,
@@ -693,6 +962,263 @@ class TikTokScraper(
         }
 
         return Result.failure(IOException(AppStrings.get(R.string.err_tiktok_no_media, "No media found on this TikTok page.")))
+    }
+
+    internal fun parseLivePhotoFromRehydrationJson(
+        jsonBlob: String,
+        videoId: String,
+        fallbackCover: String? = null,
+        requestHeaders: Map<String, String> = emptyMap(),
+    ): MediaItem? {
+        if (jsonBlob.isBlank()) return null
+        return try {
+            val root = JSONObject(jsonBlob)
+            val defaultScope = root.optJSONObject("__DEFAULT_SCOPE__")
+            val itemStruct = root.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
+                ?: defaultScope?.optJSONObject("webapp.video-detail")
+                    ?.optJSONObject("itemInfo")
+                    ?.optJSONObject("itemStruct")
+                ?: defaultScope?.optJSONObject("webapp.reflow.video.detail")
+                    ?.optJSONObject("itemInfo")
+                    ?.optJSONObject("itemStruct")
+                ?: root.optJSONObject("ItemModule")?.let { itemModule ->
+                    itemModule.optJSONObject(videoId)
+                        ?: itemModule.keys().asSequence().firstOrNull()?.let { itemModule.optJSONObject(it) }
+                }
+                ?: return null
+
+            val imagePost = itemStruct.optJSONObject("imagePost") ?: return null
+            val images = imagePost.optJSONArray("images") ?: return null
+            if (images.length() == 0) return null
+
+            val liveVideoUrls = mutableListOf<String>()
+            val staticImageUrls = mutableListOf<String>()
+
+            for (i in 0 until images.length()) {
+                val slideObj = images.optJSONObject(i) ?: continue
+                val imgUrl = extractFirstHttpUrl(slideObj.optJSONObject("imageURL")?.optJSONArray("urlList"))
+                if (imgUrl != null) {
+                    staticImageUrls.add(imgUrl)
+                }
+
+                val liveVideoObj = slideObj.optJSONObject("video")
+                    ?: slideObj.optJSONObject("livePhoto")
+                    ?: slideObj.optJSONObject("live_photo")
+                val liveVidUrl = extractLiveSlideVideoUrl(liveVideoObj)
+                if (liveVidUrl != null) {
+                    liveVideoUrls.add(liveVidUrl)
+                }
+            }
+
+            if (liveVideoUrls.isEmpty() && staticImageUrls.isEmpty()) return null
+
+            val musicUrl = itemStruct.optJSONObject("music")
+                ?.optString("playUrl")
+                ?.replace("\\u002F", "/")
+                ?.replace("\\/", "/")
+                ?.takeIf { it.startsWith("http") }
+            val cover = itemStruct.optJSONObject("video")
+                ?.optString("cover")
+                ?.replace("\\u002F", "/")
+                ?.replace("\\/", "/")
+                ?.takeIf { it.startsWith("http") }
+                ?: fallbackCover
+                ?: staticImageUrls.firstOrNull()
+
+            fun inferImageExt(rawUrl: String): String {
+                val cleanPath = rawUrl.substringBefore('?').substringBefore('#').lowercase()
+                return when {
+                    cleanPath.endsWith(".webp") -> "webp"
+                    cleanPath.endsWith(".png") -> "png"
+                    cleanPath.endsWith(".gif") -> "gif"
+                    cleanPath.endsWith(".jpeg") -> "jpeg"
+                    else -> "jpg"
+                }
+            }
+
+            val formatOptions = mutableListOf<MediaFormatOption>()
+            val motionPairCount = minOf(staticImageUrls.size, liveVideoUrls.size)
+            if (liveVideoUrls.isNotEmpty()) {
+                if (liveVideoUrls.size > 1) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_all_live_videos",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_all_live_videos,
+                                "All Live Photos (%d MP4 Videos)",
+                                liveVideoUrls.size,
+                            ),
+                            downloadUrl = liveVideoUrls.first(),
+                            isVideo = true,
+                            qualityLabel = "${liveVideoUrls.size} Live MP4",
+                            ext = "mp4",
+                            batchUrls = liveVideoUrls,
+                        )
+                    )
+                }
+                if (motionPairCount > 1) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_all_motion_photos",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_all_motion_photos,
+                                "All Motion Photos (%d Moving JPGs)",
+                                motionPairCount,
+                            ),
+                            downloadUrl = staticImageUrls.first(),
+                            isVideo = false,
+                            qualityLabel = "$motionPairCount Motion JPG",
+                            ext = "jpg",
+                            batchUrls = staticImageUrls.take(motionPairCount),
+                            batchCompanionUrls = liveVideoUrls.take(motionPairCount),
+                        )
+                    )
+                }
+                liveVideoUrls.forEachIndexed { idx, vidUrl ->
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_live_video_${idx + 1}",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_live_video_index,
+                                "Live Photo %d of %d (MP4)",
+                                idx + 1,
+                                liveVideoUrls.size,
+                            ),
+                            downloadUrl = vidUrl,
+                            isVideo = true,
+                            qualityLabel = "Live ${idx + 1}",
+                            ext = "mp4",
+                        )
+                    )
+                }
+                for (idx in 0 until motionPairCount) {
+                    formatOptions.add(
+                        MediaFormatOption(
+                            id = "tiktok_motion_photo_${idx + 1}",
+                            label = AppStrings.get(
+                                R.string.format_tiktok_motion_photo_index,
+                                "Motion Photo %d of %d (Moving JPG)",
+                                idx + 1,
+                                motionPairCount,
+                            ),
+                            downloadUrl = staticImageUrls[idx],
+                            isVideo = false,
+                            qualityLabel = "Motion ${idx + 1}",
+                            ext = "jpg",
+                            companionUrl = liveVideoUrls[idx],
+                        )
+                    )
+                }
+            }
+
+            if (staticImageUrls.size > 1) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_all_photos",
+                        label = AppStrings.get(R.string.format_download_all_photos, "Download All Photos (%d Images)", staticImageUrls.size),
+                        downloadUrl = staticImageUrls.first(),
+                        isVideo = false,
+                        qualityLabel = "${staticImageUrls.size} Foto",
+                        ext = inferImageExt(staticImageUrls.first()),
+                        batchUrls = staticImageUrls,
+                    )
+                )
+            }
+
+            staticImageUrls.forEachIndexed { idx, imgUrl ->
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_photo_${idx + 1}",
+                        label = AppStrings.get(R.string.format_photo_index_of, "Photo %d of %d", idx + 1, staticImageUrls.size),
+                        downloadUrl = imgUrl,
+                        isVideo = false,
+                        qualityLabel = "Foto ${idx + 1}",
+                        ext = inferImageExt(imgUrl),
+                    )
+                )
+            }
+
+            if (musicUrl != null) {
+                formatOptions.add(
+                    MediaFormatOption(
+                        id = "tiktok_music",
+                        label = AppStrings.get(R.string.format_audio_background_mp3, "Background Music (MP3 Audio)"),
+                        downloadUrl = musicUrl,
+                        isVideo = false,
+                        qualityLabel = "Audio",
+                        ext = "mp3",
+                    )
+                )
+            }
+
+            if (liveVideoUrls.isNotEmpty()) {
+                MediaItem(
+                    title = "LivePhoto_${videoId}.mp4",
+                    downloadUrls = liveVideoUrls,
+                    isVideo = true,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = cover,
+                    audioUrl = musicUrl,
+                    formatOptions = formatOptions,
+                    isCarousel = liveVideoUrls.size > 1,
+                    customHeaders = requestHeaders,
+                )
+            } else {
+                val firstExt = inferImageExt(staticImageUrls.first())
+                MediaItem(
+                    title = "Photo_${videoId}.$firstExt",
+                    downloadUrls = staticImageUrls,
+                    isVideo = false,
+                    sourcePlatform = "TikTok",
+                    thumbnailUri = cover,
+                    audioUrl = musicUrl,
+                    formatOptions = formatOptions,
+                    isCarousel = staticImageUrls.size > 1,
+                    customHeaders = requestHeaders,
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractLiveSlideVideoUrl(videoObj: JSONObject?): String? {
+        if (videoObj == null) return null
+
+        fun readAddrField(fieldName: String): String? {
+            val raw = videoObj.opt(fieldName) ?: return null
+            return when (raw) {
+                is String -> raw.replace("\\u002F", "/").replace("\\/", "/").takeIf { it.startsWith("http") }
+                is JSONObject -> extractFirstHttpUrl(raw.optJSONArray("UrlList") ?: raw.optJSONArray("urlList"))
+                else -> null
+            }
+        }
+
+        readAddrField("playAddr")?.let { return it }
+        readAddrField("downloadAddr")?.let { return it }
+
+        val bitrateInfo = videoObj.optJSONArray("bitrateInfo")
+        if (bitrateInfo != null) {
+            for (i in 0 until bitrateInfo.length()) {
+                val brObj = bitrateInfo.optJSONObject(i) ?: continue
+                val playAddrObj = brObj.optJSONObject("PlayAddr") ?: brObj.optJSONObject("playAddr")
+                val url = extractFirstHttpUrl(playAddrObj?.optJSONArray("UrlList") ?: playAddrObj?.optJSONArray("urlList"))
+                if (url != null) return url
+            }
+        }
+        return null
+    }
+
+    private fun extractFirstHttpUrl(urlList: JSONArray?): String? {
+        if (urlList == null) return null
+        for (i in 0 until urlList.length()) {
+            val candidate = urlList.optString(i)
+                .replace("\\u002F", "/")
+                .replace("\\/", "/")
+                .trim()
+            if (candidate.startsWith("http")) return candidate
+        }
+        return null
     }
 
     private fun extractJsonVideoUrl(jsonBlob: String): String? {

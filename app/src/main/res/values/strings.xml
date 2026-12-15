@@ -355,6 +355,8 @@
     <string name="smart_clipboard_ignore">Ignore</string>
 
     <string name="tile_quick_download_label">Paste Download Link</string>
+    <string name="tile_music_search_label">Identify Song</string>
+    <string name="tile_music_search_subtitle">Sound Search</string>
     <string name="tile_no_link_found">No download link found on clipboard</string>
     <string name="tile_downloading_batch">Enqueued %d links from clipboard</string>
 
@@ -1455,4 +1457,10 @@
     <string name="browser_bookmark_auto_backup_failed">Failed to save bookmark backup snapshot</string>
     <string name="browser_bookmark_auto_backup_found_title">Bookmark Backup Found</string>
     <string name="browser_bookmark_auto_backup_found_desc">%1$d saved bookmark(s) ready to restore.</string>
+
+    <!-- TikTok Live Photo & Android Motion Photo -->
+    <string name="format_tiktok_all_live_videos">All Live Photos (%1$d MP4 Videos)</string>
+    <string name="format_tiktok_live_video_index">Live Photo %1$d of %2$d (MP4)</string>
+    <string name="format_tiktok_all_motion_photos">All Motion Photos (%1$d Moving JPGs)</string>
+    <string name="format_tiktok_motion_photo_index">Motion Photo %1$d of %2$d (Moving JPG)</string>
 </resources>

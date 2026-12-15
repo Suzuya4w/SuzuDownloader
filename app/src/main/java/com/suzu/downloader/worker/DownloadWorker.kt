@@ -534,8 +534,24 @@ class DownloadWorker(
                 finalDisplayName.endsWith(".exe", ignoreCase = true) ||
                 DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, finalDisplayName)
 
-            var finalIsVideo = mediaItem.isVideo && !isArchiveOrDoc
-            if (!finalDisplayName.contains('.') || finalDisplayName.substringAfterLast('.').length > 5) {
+            val detectedImageExt = if (!isAudioOnly && !isArchiveOrDoc) {
+                detectImageMagicExtension(tempFile)
+            } else {
+                null
+            }
+            var finalIsVideo = mediaItem.isVideo && !isArchiveOrDoc && detectedImageExt == null
+            if (detectedImageExt != null) {
+                val strippedName = finalDisplayName.replace(
+                    Regex("\\.(?:jpg|jpeg|png|webp|gif)\\.mp4$", RegexOption.IGNORE_CASE),
+                    "",
+                )
+                val stem = if (strippedName.contains('.')) {
+                    strippedName.substringBeforeLast('.')
+                } else {
+                    strippedName
+                }
+                finalDisplayName = "$stem.$detectedImageExt"
+            } else if (!finalDisplayName.contains('.') || finalDisplayName.substringAfterLast('.').length > 5) {
                 val defaultExt = if (finalIsVideo) "mp4" else if (isAudioOnly) "m4a" else "bin"
                 finalDisplayName = "$finalDisplayName.$defaultExt"
             }
@@ -558,14 +574,68 @@ class DownloadWorker(
                 finalIsVideo = processed.third
             }
 
+            // Jika konten berupa Android Motion Photo (foto statis + klip gerak MP4 via `motion_video:`)
+            val motionVideoUrl = com.suzu.downloader.downloader.MotionPhotoMuxer.unwrapMotionVideoUrl(mediaItem.audioUrl)
+            if (!isAudioOnly && !finalIsVideo && !motionVideoUrl.isNullOrBlank()) {
+                val motionClipTemp = mediaStoreManager.createStagingTempFile(
+                    "motion_clip_${taskId}_${index}.mp4",
+                    taskId,
+                )
+                val motionMuxedTemp = mediaStoreManager.createStagingTempFile(
+                    "motion_muxed_${taskId}_${index}.jpg",
+                    taskId,
+                )
+                try {
+                    DownloadNotificationManager.showActiveNotification(
+                        context = applicationContext,
+                        notificationId = activeNotificationId,
+                        title = finalDisplayName,
+                        progress = 92,
+                        isIndeterminate = true,
+                        cancelWorkId = id.toString(),
+                    )
+                    downloadEngine.download(
+                        url = motionVideoUrl,
+                        destinationFile = motionClipTemp,
+                        maxDirectThreads = 2,
+                        headers = requestHeaders,
+                        onProgress = { _, _, _ -> },
+                    )
+                    val muxedOk = com.suzu.downloader.downloader.MotionPhotoMuxer.muxIntoMotionPhoto(
+                        imageFile = fileToSave,
+                        videoFile = motionClipTemp,
+                        outputFile = motionMuxedTemp,
+                    )
+                    if (muxedOk) {
+                        if (fileToSave != motionMuxedTemp) fileToSave.delete()
+                        fileToSave = motionMuxedTemp
+                        val stem = finalDisplayName.substringBeforeLast('.')
+                        finalDisplayName = if (stem.endsWith("_MP", ignoreCase = true)) {
+                            "$stem.jpg"
+                        } else {
+                            "${stem}_MP.jpg"
+                        }
+                    } else {
+                        motionMuxedTemp.delete()
+                    }
+                } catch (_: Exception) {
+                    motionMuxedTemp.delete()
+                } finally {
+                    motionClipTemp.delete()
+                    MultiThreadDownloadEngine.cleanupResumeMeta(motionClipTemp)
+                }
+            }
+
             // Jika konten berupa Video DASH/video-only yang memerlukan audio terpisah (seperti YouTube 1080p/720p)
             // Pastikan video belum memiliki track audio agar tidak redundan pada stream progressive.
-            val videoAlreadyHasAudio = if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank()) {
+            val hasSeparateDashAudio = !mediaItem.audioUrl.isNullOrBlank() &&
+                com.suzu.downloader.downloader.MotionPhotoMuxer.unwrapMotionVideoUrl(mediaItem.audioUrl) == null
+            val videoAlreadyHasAudio = if (!isAudioOnly && finalIsVideo && hasSeparateDashAudio) {
                 com.suzu.downloader.downloader.AudioExtractor.getAudioTrackInfo(fileToSave).first != -1
             } else {
                 false
             }
-            if (!isAudioOnly && finalIsVideo && !mediaItem.audioUrl.isNullOrBlank() && !videoAlreadyHasAudio) {
+            if (!isAudioOnly && finalIsVideo && hasSeparateDashAudio && !videoAlreadyHasAudio) {
                 val muxedFile = downloadAndMuxSeparateAudio(
                     audioUrlToMux = mediaItem.audioUrl!!,
                     videoFile = fileToSave,
@@ -763,6 +833,7 @@ class DownloadWorker(
             }
         }
 
+        val existingTask = if (taskId > 0L) repository.getById(taskId) else null
         val rawMediaItem = if (!directMediaUrl.isNullOrBlank()) {
             val title = customTitle?.takeIf { it.isNotBlank() }
                 ?: (targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
@@ -772,10 +843,16 @@ class DownloadWorker(
                 title.endsWith(".pdf", ignoreCase = true) ||
                 title.endsWith(".apk", ignoreCase = true) ||
                 DownloadPostProcessor.isExplicitHtmlTarget(directMediaUrl, title)
+            val isExplicitImage = isImageNameOrUrl(title) || isImageNameOrUrl(directMediaUrl)
+            val resolvedIsVideo = when {
+                isAudioOnly || isNonMediaArchiveOrDoc || isExplicitImage -> false
+                existingTask != null -> existingTask.isVideo
+                else -> true
+            }
             com.suzu.downloader.data.model.MediaItem(
                 title = title,
                 downloadUrls = listOf(directMediaUrl),
-                isVideo = !isAudioOnly && !isNonMediaArchiveOrDoc,
+                isVideo = resolvedIsVideo,
                 sourcePlatform = platform.displayName,
                 thumbnailUri = inputThumbnailUrl,
                 audioUrl = inputAudioUrl,
@@ -842,6 +919,13 @@ class DownloadWorker(
         val mediaItem = if (templateFormattedMediaItem.downloadUrls.size > 1 && directMediaUrl.isNullOrBlank()) {
             val baseTitle = templateFormattedMediaItem.title.substringBeforeLast('.')
             val ext = templateFormattedMediaItem.title.substringAfterLast('.', if (templateFormattedMediaItem.isVideo) "mp4" else "jpg")
+            val effectiveHeadersJson = if (!headersJson.isNullOrBlank()) {
+                headersJson
+            } else if (!requestHeaders.isNullOrEmpty()) {
+                org.json.JSONObject(requestHeaders).toString()
+            } else {
+                null
+            }
 
             for (i in 1 until templateFormattedMediaItem.downloadUrls.size) {
                 val slideUrl = templateFormattedMediaItem.downloadUrls[i]
@@ -861,7 +945,7 @@ class DownloadWorker(
                     parentTaskId = if (taskId > 0L) taskId else null,
                     preferredQuality = preferredQuality,
                     isVault = isVault,
-                    headersJson = headersJson,
+                    headersJson = effectiveHeadersJson,
                 )
                 repository.insert(childEntity)
             }
@@ -1324,6 +1408,42 @@ class DownloadWorker(
             )
         } catch (_: Exception) {}
         QueueOrchestrator.dispatchNext(applicationContext)
+    }
+
+    private fun isImageNameOrUrl(value: String?): Boolean {
+        if (value.isNullOrBlank()) return false
+        val clean = value.substringBefore('?').substringBefore('#').lowercase()
+        return clean.endsWith(".jpg") ||
+            clean.endsWith(".jpeg") ||
+            clean.endsWith(".png") ||
+            clean.endsWith(".webp") ||
+            clean.endsWith(".gif")
+    }
+
+    private fun detectImageMagicExtension(file: File): String? {
+        if (!file.exists() || file.length() < 12L) return null
+        return try {
+            val header = ByteArray(12)
+            val read = file.inputStream().use { it.read(header) }
+            if (read < 12) return null
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            val b2 = header[2].toInt() and 0xFF
+            val b3 = header[3].toInt() and 0xFF
+            when {
+                b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF -> "jpg"
+                b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 -> "png"
+                b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38 -> "gif"
+                b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
+                    (header[8].toInt() and 0xFF) == 0x57 &&
+                    (header[9].toInt() and 0xFF) == 0x45 &&
+                    (header[10].toInt() and 0xFF) == 0x42 &&
+                    (header[11].toInt() and 0xFF) == 0x50 -> "webp"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun showToast(message: String) {

@@ -1,0 +1,123 @@
+package com.suzu.downloader.downloader
+
+import com.suzu.downloader.scraper.TikTokScraper
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MotionPhotoMuxerTest {
+
+    @Test
+    fun muxBytes_injectsValidXmpAfterApp0AndAppendsMp4Payload() {
+        // Minimal JPEG: SOI (FF D8) + APP0 JFIF (FF E0, len=00 04, payload=01 02) + EOI (FF D9)
+        val minimalJpeg = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xE0.toByte(), 0x00, 0x04, 0x01, 0x02,
+            0xFF.toByte(), 0xD9.toByte(),
+        )
+        // Minimal fake MP4 box (ftyp...)
+        val fakeMp4 = ByteArray(24) { idx -> (0x20 + idx).toByte() }.apply {
+            this[4] = 'f'.code.toByte()
+            this[5] = 't'.code.toByte()
+            this[6] = 'y'.code.toByte()
+            this[7] = 'p'.code.toByte()
+        }
+
+        val muxed = MotionPhotoMuxer.muxBytes(minimalJpeg, fakeMp4)
+        assertNotNull(muxed)
+        val bytes = muxed!!
+
+        // 1. Starts with SOI + APP0 preserved at index 0..7
+        assertEquals(0xFF, bytes[0].toInt() and 0xFF)
+        assertEquals(0xD8, bytes[1].toInt() and 0xFF)
+        assertEquals(0xFF, bytes[2].toInt() and 0xFF)
+        assertEquals(0xE0, bytes[3].toInt() and 0xFF)
+
+        // 2. APP1 XMP segment inserted immediately after APP0 at offset 8
+        assertEquals(0xFF, bytes[8].toInt() and 0xFF)
+        assertEquals(0xE1, bytes[9].toInt() and 0xFF)
+
+        val ascii = String(bytes, Charsets.ISO_8859_1)
+        assertTrue(ascii.contains("http://ns.adobe.com/xap/1.0/\u0000"))
+        assertTrue(ascii.contains("GCamera:MotionPhoto=\"1\""))
+        assertTrue(ascii.contains("GCamera:MicroVideoOffset=\"${fakeMp4.size}\""))
+        assertTrue(ascii.contains("Item:Length=\"${fakeMp4.size}\""))
+
+        // 3. Exact MP4 bytes appended at the end of the file
+        val trailing = bytes.copyOfRange(bytes.size - fakeMp4.size, bytes.size)
+        assertArrayEquals(fakeMp4, trailing)
+
+        // 4. Rejects non-JPEG input
+        assertNull(MotionPhotoMuxer.muxBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47), fakeMp4))
+    }
+
+    @Test
+    fun wrapAndUnwrapMotionVideoUrl_roundTripsSafely() {
+        val raw = "https://v16m.tiktokcdn-us.com/test/video.mp4"
+        val wrapped = MotionPhotoMuxer.wrapMotionVideoUrl(raw)
+        assertEquals(raw, MotionPhotoMuxer.unwrapMotionVideoUrl(wrapped))
+        assertNull(MotionPhotoMuxer.unwrapMotionVideoUrl("https://normal-audio.com/song.mp3"))
+        assertNull(MotionPhotoMuxer.unwrapMotionVideoUrl(null))
+    }
+
+    @Test
+    fun tikTokParseTikWmJson_extractsLiveImagesAndMotionPhotoOptions() {
+        val sampleJson = """
+            {
+              "code": 0,
+              "msg": "success",
+              "data": {
+                "id": "7714938755471117586",
+                "cover": "https://cdn.example.com/cover.webp",
+                "music": "https://cdn.example.com/bg.mp3",
+                "play": "https://cdn.example.com/bg.mp3",
+                "images": [
+                  "https://cdn.example.com/slide1.jpeg",
+                  "https://cdn.example.com/slide2.jpeg"
+                ],
+                "live_images": [
+                  "https://cdn.example.com/live1.mp4?mime_type=video_mp4",
+                  "https://cdn.example.com/live2.mp4?mime_type=video_mp4"
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val result = TikTokScraper().parseTikWmJson(sampleJson, "https://vt.tiktok.com/ZSGfK5wcB/")
+        assertTrue(result.isSuccess)
+        val item = result.getOrThrow()
+
+        assertTrue(item.isVideo)
+        assertTrue(item.isCarousel)
+        assertEquals(2, item.downloadUrls.size)
+        assertEquals("https://cdn.example.com/live1.mp4?mime_type=video_mp4", item.downloadUrls[0])
+
+        val allLiveOpt = item.formatOptions.firstOrNull { it.id == "tiktok_all_live_videos" }
+        assertNotNull(allLiveOpt)
+        assertTrue(allLiveOpt!!.isVideo)
+        assertEquals(2, allLiveOpt.batchUrls.size)
+
+        val allMotionOpt = item.formatOptions.firstOrNull { it.id == "tiktok_all_motion_photos" }
+        assertNotNull(allMotionOpt)
+        assertEquals(false, allMotionOpt!!.isVideo)
+        assertEquals("jpg", allMotionOpt.ext)
+        assertEquals(2, allMotionOpt.batchUrls.size)
+        assertEquals(2, allMotionOpt.batchCompanionUrls.size)
+
+        val singleMotion1 = item.formatOptions.firstOrNull { it.id == "tiktok_motion_photo_1" }
+        assertNotNull(singleMotion1)
+        assertEquals("https://cdn.example.com/slide1.jpeg", singleMotion1!!.downloadUrl)
+        assertEquals("https://cdn.example.com/live1.mp4?mime_type=video_mp4", singleMotion1.companionUrl)
+
+        val allPhotosOpt = item.formatOptions.firstOrNull { it.id == "tiktok_all_photos" }
+        assertNotNull(allPhotosOpt)
+        assertEquals(2, allPhotosOpt!!.batchUrls.size)
+
+        val musicOpt = item.formatOptions.firstOrNull { it.id == "tiktok_music" }
+        assertNotNull(musicOpt)
+        assertEquals("mp3", musicOpt!!.ext)
+    }
+}

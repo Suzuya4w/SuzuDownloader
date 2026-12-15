@@ -970,7 +970,7 @@ class HomeViewModel(
                             }
 
                             val selectedOption = if (isAudioOnly) {
-                                options.firstOrNull { !it.isVideo } ?: options.firstOrNull()
+                                options.firstOrNull { isAudioFormatOption(it) } ?: options.firstOrNull()
                             } else {
                                 options.firstOrNull { it.isVideo } ?: options.firstOrNull()
                             }
@@ -986,7 +986,7 @@ class HomeViewModel(
                                     carouselCount = mediaItem.downloadUrls.size,
                                     formatOptions = options,
                                     selectedFormat = selectedOption,
-                                    isAudioOnly = isAudioOnly || (selectedOption?.isVideo == false),
+                                    isAudioOnly = isAudioOnly || isAudioFormatOption(selectedOption),
                                     mediaItem = mediaItem,
                                 )
                             )
@@ -1177,17 +1177,59 @@ class HomeViewModel(
 
     fun selectPreviewItemFormat(itemId: String, format: MediaFormatOption) {
         val current = _unifiedPreviewState.value ?: return
-        val isAudio = format.ext.lowercase() in setOf("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac") || !format.isVideo
+        val isAudio = isAudioFormatOption(format)
         val updated = current.items.map {
             if (it.id == itemId) {
                 it.copy(
                     selectedFormat = format,
                     isAudioOnly = isAudio,
-                    isVideo = !isAudio,
+                    isVideo = format.isVideo,
                 )
             } else it
         }
         _unifiedPreviewState.value = current.copy(items = updated)
+    }
+
+    private fun isAudioFormatOption(opt: MediaFormatOption?): Boolean {
+        if (opt == null || opt.isVideo) return false
+        val ext = opt.ext.lowercase()
+        if (ext in setOf("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac")) return true
+        if (ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "avif")) return false
+        if (opt.id.contains("photo", ignoreCase = true) || opt.id.contains("image", ignoreCase = true)) return false
+        return opt.id.contains("audio", ignoreCase = true) || opt.id.contains("music", ignoreCase = true)
+    }
+
+    private fun isBatchFormatOption(opt: MediaFormatOption?): Boolean {
+        if (opt == null) return false
+        return opt.batchUrls.isNotEmpty() ||
+            opt.id == "tiktok_all_photos" ||
+            opt.id == "instagram_all_photos" ||
+            opt.id == "tiktok_all_live_videos" ||
+            opt.id == "tiktok_all_motion_photos"
+    }
+
+    private fun buildBatchCarouselMediaItem(
+        mediaItem: MediaItem,
+        opt: MediaFormatOption,
+    ): Pair<MediaItem, List<String?>> {
+        val urls = opt.batchUrls.ifEmpty { mediaItem.downloadUrls }
+        val baseTitle = mediaItem.title.substringBeforeLast('.')
+        val ext = opt.ext.ifBlank { if (opt.isVideo) "mp4" else "jpg" }
+        val batchTitle = when (opt.id) {
+            "tiktok_all_motion_photos" -> "${baseTitle}_Motion.$ext"
+            "tiktok_all_live_videos" -> "${baseTitle}_Live.$ext"
+            else -> "${baseTitle}.$ext"
+        }
+        val companions = opt.batchCompanionUrls.map {
+            com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(it)
+        }
+        val adjusted = mediaItem.copy(
+            title = batchTitle,
+            downloadUrls = urls,
+            isVideo = opt.isVideo,
+            isCarousel = urls.size > 1,
+        )
+        return adjusted to companions
     }
 
     fun toggleSaveToVault(isVault: Boolean) {
@@ -1206,24 +1248,29 @@ class HomeViewModel(
     private fun resolveEnqueueParams(item: PreviewItemState): ResolvedEnqueueParams {
         val mediaItem = item.mediaItem
         val opt = item.selectedFormat
-        val isAudio = item.isAudioOnly || (opt?.isVideo == false)
+        val isAudio = if (opt != null) isAudioFormatOption(opt) else item.isAudioOnly
 
         val ext = if (opt != null && opt.ext.isNotBlank()) ".${opt.ext}" else if (isAudio) ".m4a" else ".mp4"
         val cleanTitle = DirectLinkScraper.sanitizeFileName(item.title).ifBlank { "Download" }
         val suffixAfterDot = cleanTitle.substringAfterLast('.', "")
         val hasKnownExt = cleanTitle.contains('.') && suffixAfterDot.length in 1..5 && suffixAfterDot.all { it.isLetterOrDigit() }
+        val baseTitle = if (hasKnownExt) cleanTitle.substringBeforeLast('.') else cleanTitle
 
         val resolvedTitle = when {
-            opt?.id == "tiktok_dynamic_video" -> {
-                val base = if (hasKnownExt) cleanTitle.substringBeforeLast('.') else cleanTitle
-                "${base}_dynamic$ext"
+            opt?.id == "tiktok_dynamic_video" -> "${baseTitle}_dynamic$ext"
+            opt?.id?.startsWith("tiktok_live_video_") == true -> {
+                val idx = opt.id.substringAfter("tiktok_live_video_")
+                "${baseTitle}_live_$idx$ext"
+            }
+            opt?.id?.startsWith("tiktok_motion_photo_") == true -> {
+                val idx = opt.id.substringAfter("tiktok_motion_photo_")
+                "${baseTitle}_motion_${idx}_MP.jpg"
             }
             opt?.id?.startsWith("tiktok_photo_") == true -> {
                 val idx = opt.id.substringAfter("tiktok_photo_")
-                val base = if (hasKnownExt) cleanTitle.substringBeforeLast('.') else cleanTitle
-                "${base}_slide_$idx$ext"
+                "${baseTitle}_slide_$idx$ext"
             }
-            hasKnownExt -> cleanTitle.substringBeforeLast('.') + ext
+            hasKnownExt -> "$baseTitle$ext"
             else -> "$cleanTitle$ext"
         }
 
@@ -1234,10 +1281,14 @@ class HomeViewModel(
             item.errorMessage != null
 
         val directUrl = if (isDeferredOrError) null else opt?.downloadUrl
-        val resolvedAudioUrl = if (!isDeferredOrError && !isAudio && (opt?.id == "default_media" || opt?.requiresAudioMux == true)) {
-            mediaItem?.audioUrl
-        } else {
-            null
+        val resolvedAudioUrl = when {
+            !isDeferredOrError && !opt?.companionUrl.isNullOrBlank() -> {
+                com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(opt!!.companionUrl!!)
+            }
+            !isDeferredOrError && !isAudio && (opt?.id == "default_media" || opt?.requiresAudioMux == true) -> {
+                mediaItem?.audioUrl
+            }
+            else -> null
         }
         val preferredQuality = when {
             opt == null || opt.id == "deferred_auto" || opt.id.startsWith("default_") -> null
@@ -1265,12 +1316,21 @@ class HomeViewModel(
             for (item in selectedItems) {
                 val mediaItem = item.mediaItem
                 val opt = item.selectedFormat
-                if (mediaItem != null && (opt?.id == "tiktok_all_photos" || opt?.id == "instagram_all_photos")) {
-                    QueueOrchestrator.enqueueCarousel(app, mediaItem, isVault = current.isSaveToVault)
+                if (mediaItem != null && opt != null && isBatchFormatOption(opt)) {
+                    val (batchItem, companions) = buildBatchCarouselMediaItem(mediaItem, opt)
+                    QueueOrchestrator.enqueueCarousel(
+                        context = app,
+                        mediaItem = batchItem,
+                        isVault = current.isSaveToVault,
+                        companionAudioUrls = companions,
+                    )
                     continue
                 }
 
                 val params = resolveEnqueueParams(item)
+                val headersJson = mediaItem?.customHeaders
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { org.json.JSONObject(it).toString() }
                 QueueOrchestrator.enqueue(
                     context = app,
                     url = item.sourceUrl,
@@ -1281,6 +1341,7 @@ class HomeViewModel(
                     audioUrl = params.audioUrl,
                     preferredQuality = params.preferredQuality,
                     isVault = current.isSaveToVault,
+                    headersJson = headersJson,
                 )
             }
 
@@ -1424,39 +1485,56 @@ class HomeViewModel(
         sizeProbeJob?.cancel()
         _previewMediaItem.value = null
         if (application == null) return
-        if (option.id == "tiktok_all_photos" || option.id == "instagram_all_photos") {
-            confirmDownloadAllCarousel(mediaItem)
+        if (isBatchFormatOption(option)) {
+            viewModelScope.launch {
+                val (batchItem, companions) = buildBatchCarouselMediaItem(mediaItem, option)
+                QueueOrchestrator.enqueueCarousel(
+                    context = application,
+                    mediaItem = batchItem,
+                    companionAudioUrls = companions,
+                )
+                val locContext = LocaleHelper.getLocalizedContext(application)
+                _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.batch_download_enqueued, batchItem.downloadUrls.size)))
+            }
             return
         }
         viewModelScope.launch {
-            val isAudio = option.ext.lowercase() in setOf("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac") || !option.isVideo
+            val isAudio = isAudioFormatOption(option)
             val ext = if (option.ext.isNotBlank()) ".${option.ext}" else if (isAudio) ".m4a" else ".mp4"
+            val base = mediaItem.title.substringBeforeLast('.')
             val title = when {
-                option.id == "tiktok_dynamic_video" -> {
-                    val base = mediaItem.title.substringBeforeLast('.')
-                    "${base}_dynamic$ext"
+                option.id == "tiktok_dynamic_video" -> "${base}_dynamic$ext"
+                option.id.startsWith("tiktok_live_video_") -> {
+                    val idx = option.id.substringAfter("tiktok_live_video_")
+                    "${base}_live_$idx$ext"
+                }
+                option.id.startsWith("tiktok_motion_photo_") -> {
+                    val idx = option.id.substringAfter("tiktok_motion_photo_")
+                    "${base}_motion_${idx}_MP.jpg"
                 }
                 option.id.startsWith("tiktok_photo_") -> {
                     val idx = option.id.substringAfter("tiktok_photo_")
-                    val base = mediaItem.title.substringBeforeLast('.')
                     "${base}_slide_$idx$ext"
                 }
-                mediaItem.title.contains('.') -> {
-                    mediaItem.title.substringBeforeLast('.') + ext
-                }
-                else -> {
-                    "${mediaItem.title}$ext"
-                }
+                mediaItem.title.contains('.') -> "$base$ext"
+                else -> "${mediaItem.title}$ext"
             }
             val originalUrl = mediaItem.sourceUrl?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: option.downloadUrl
 
-            val resolvedAudioUrl = if (!isAudio && (option.id == "default_media" || option.requiresAudioMux)) {
-                mediaItem.audioUrl
-            } else {
-                null
+            val resolvedAudioUrl = when {
+                !option.companionUrl.isNullOrBlank() -> {
+                    com.suzu.downloader.downloader.MotionPhotoMuxer.wrapMotionVideoUrl(option.companionUrl)
+                }
+                !isAudio && (option.id == "default_media" || option.requiresAudioMux) -> {
+                    mediaItem.audioUrl
+                }
+                else -> null
             }
+            val headersJson = mediaItem.customHeaders
+                .takeIf { it.isNotEmpty() }
+                ?.let { org.json.JSONObject(it).toString() }
 
             QueueOrchestrator.enqueue(
                 context = application,
@@ -1466,6 +1544,7 @@ class HomeViewModel(
                 directMediaUrl = option.downloadUrl,
                 thumbnailUri = mediaItem.thumbnailUri,
                 audioUrl = resolvedAudioUrl,
+                headersJson = headersJson,
             )
             val locContext = LocaleHelper.getLocalizedContext(application)
             _uiEvent.emit(HomeUiEvent.ShowToast(locContext.getString(R.string.status_starting_download)))

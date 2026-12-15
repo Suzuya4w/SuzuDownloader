@@ -96,12 +96,19 @@ object QueueOrchestrator {
         val title = customTitle?.takeIf { it.isNotBlank() }
             ?: (trimmedUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() } ?: "Download")
 
+        val lowerTitle = title.substringBefore('?').lowercase()
+        val lowerDirect = trimmedDirect?.substringBefore('?')?.lowercase().orEmpty()
+        val isExplicitImage = lowerTitle.endsWith(".jpg") || lowerTitle.endsWith(".jpeg") ||
+            lowerTitle.endsWith(".png") || lowerTitle.endsWith(".webp") || lowerTitle.endsWith(".gif") ||
+            lowerDirect.endsWith(".jpg") || lowerDirect.endsWith(".jpeg") ||
+            lowerDirect.endsWith(".png") || lowerDirect.endsWith(".webp") || lowerDirect.endsWith(".gif")
+
         val entity = DownloadHistoryEntity(
             fileName = title,
             platform = platform,
             thumbnailUri = thumbnailUri,
             mediaUri = "",
-            isVideo = !isAudioOnly,
+            isVideo = !isAudioOnly && !isExplicitImage,
             timestamp = System.currentTimeMillis(),
             status = initialStatus,
             sourceUrl = trimmedUrl,
@@ -202,6 +209,7 @@ object QueueOrchestrator {
         context: Context,
         mediaItem: MediaItem,
         isVault: Boolean = false,
+        companionAudioUrls: List<String?> = emptyList(),
     ): List<Long> {
         val database = AppDatabase.getInstance(context)
         val dao = database.downloadHistoryDao()
@@ -209,6 +217,9 @@ object QueueOrchestrator {
 
         val baseTitle = mediaItem.title.substringBeforeLast('.')
         val ext = mediaItem.title.substringAfterLast('.', if (mediaItem.isVideo) "mp4" else "jpg")
+        val headersJson = mediaItem.customHeaders
+            .takeIf { it.isNotEmpty() }
+            ?.let { org.json.JSONObject(it).toString() }
 
         for ((index, directUrl) in mediaItem.downloadUrls.withIndex()) {
             val slideTitle = "${baseTitle}_${index + 1}.$ext"
@@ -224,7 +235,9 @@ object QueueOrchestrator {
                 isAudioOnly = false,
                 directMediaUrl = directUrl,
                 customTitle = slideTitle,
+                audioUrl = companionAudioUrls.getOrNull(index),
                 isVault = isVault,
+                headersJson = headersJson,
             )
             insertedIds.add(dao.insert(entity))
         }

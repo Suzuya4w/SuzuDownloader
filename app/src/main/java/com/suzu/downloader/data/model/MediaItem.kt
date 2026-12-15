@@ -13,6 +13,9 @@ data class MediaFormatOption(
     val ext: String = "mp4",
     val requiresAudioMux: Boolean = false,
     val itag: Int? = null,
+    val companionUrl: String? = null,
+    val batchUrls: List<String> = emptyList(),
+    val batchCompanionUrls: List<String> = emptyList(),
 )
 
 /**

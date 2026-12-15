@@ -813,7 +813,12 @@ class MediaStoreManager(private val context: Context) {
                 else -> "audio/mp4"
             }
             StorageCategory.VIDEO -> "video/mp4"
-            StorageCategory.IMAGE -> "image/jpeg"
+            StorageCategory.IMAGE -> when {
+                lower.endsWith(".png") -> "image/png"
+                lower.endsWith(".webp") -> "image/webp"
+                lower.endsWith(".gif") -> "image/gif"
+                else -> "image/jpeg"
+            }
             StorageCategory.DOWNLOAD -> when {
                 lower.endsWith(".pdf") -> "application/pdf"
                 lower.endsWith(".zip") -> "application/zip"
