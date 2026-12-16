@@ -14,7 +14,11 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
+import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.scraper.DirectLinkScraper
+import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -32,9 +36,11 @@ enum class QuickConvertAction {
     VIDEO_TO_AUDIO,
     MOTION_PHOTO_TO_MP4,
     MOTION_PHOTO_TO_STILL_JPG,
+    IMAGE_WITH_MUSIC_TO_MP4,
     IMAGE_TO_JPG,
     IMAGE_TO_PNG,
     IMAGE_TO_WEBP,
+    AUDIO_TRIM,
 }
 
 data class QuickConvertMediaProbe(
@@ -43,6 +49,7 @@ data class QuickConvertMediaProbe(
     val height: Int = 0,
     val isVideo: Boolean = false,
     val isImage: Boolean = false,
+    val isAudio: Boolean = false,
     val isMotionPhoto: Boolean = false,
 )
 
@@ -51,6 +58,17 @@ data class QuickConvertOptions(
     val durationMs: Long = 3_000L,
     val gifMaxDimension: Int = 360,
     val gifFps: Int = 10,
+    val audioUri: String? = null,
+    val audioStartMs: Long = 0L,
+    val audioDurationMs: Long = 15_000L,
+)
+
+data class SavedAudioPickItem(
+    val mediaUri: String,
+    val title: String,
+    val durationMs: Long = 0L,
+    val sourceUrl: String? = null,
+    val thumbnailUri: String? = null,
 )
 
 data class QuickConvertResult(
@@ -125,10 +143,188 @@ object QuickMediaConverter {
                 height = height,
                 isVideo = false,
                 isImage = true,
+                isAudio = false,
                 isMotionPhoto = motionFile != null,
+            )
+        } else if (isAudio) {
+            val dur = probeAudioDurationMs(context, mediaUri)
+            QuickConvertMediaProbe(
+                durationMs = dur,
+                isVideo = false,
+                isImage = false,
+                isAudio = true,
+                isMotionPhoto = false,
             )
         } else {
             QuickConvertMediaProbe()
+        }
+    }
+
+    suspend fun probeAudioDurationMs(context: Context, audioUri: String): Long = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            setRetrieverDataSource(context, retriever, audioUri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun loadSavedAudioItems(context: Context): List<SavedAudioPickItem> = withContext(Dispatchers.IO) {
+        val all = runCatching {
+            AppDatabase.getInstance(context).downloadHistoryDao().getAllHistoryList()
+        }.getOrDefault(emptyList())
+        all.asSequence()
+            .filter { entity ->
+                entity.status == "COMPLETED" &&
+                    entity.mediaUri.isNotBlank() &&
+                    (entity.isAudioOnly || DownloadFormatUtils.resolveMimeType(entity.fileName, entity.isVideo).startsWith("audio/"))
+            }
+            .take(50)
+            .map { entity ->
+                SavedAudioPickItem(
+                    mediaUri = entity.mediaUri,
+                    title = entity.fileName.substringBeforeLast('.').ifBlank { entity.fileName },
+                    durationMs = 0L,
+                    sourceUrl = entity.sourceUrl,
+                    thumbnailUri = entity.thumbnailUri,
+                )
+            }
+            .toList()
+    }
+
+    /**
+     * Mengunduh lagu hasil pencarian YouTube Music menjadi berkas audio offline di `Music/SuzuDownloader`
+     * + mencatatnya di Riwayat, atau langsung memakai berkas offline yang sudah ada jika pernah diunduh.
+     */
+    suspend fun downloadOnlineTrackForConvert(
+        context: Context,
+        track: MusicSearchResult,
+        onProgress: (Float) -> Unit = {},
+    ): Result<SavedAudioPickItem> = withContext(Dispatchers.IO) {
+        val locCtx = LocaleHelper.getLocalizedContext(context)
+        val workDir = File(context.cacheDir, "quick_music_dl_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            onProgress(0.05f)
+            // 1. Cek apakah lagu ini sudah tersedia offline di Riwayat SuzuDownloader
+            if (track.videoId.isNotBlank()) {
+                val existing = loadSavedAudioItems(context).firstOrNull { item ->
+                    item.sourceUrl?.contains(track.videoId, ignoreCase = true) == true
+                }
+                if (existing != null && openUriStream(context, existing.mediaUri)?.use { true } == true) {
+                    val dur = probeAudioDurationMs(context, existing.mediaUri)
+                    onProgress(1f)
+                    return@withContext Result.success(existing.copy(durationMs = dur))
+                }
+            }
+
+            // 2. Ekstrak stream audio YouTube Music
+            val watchUrl = track.watchUrl.ifBlank { "https://music.youtube.com/watch?v=${track.videoId}" }
+            val extracted = YouTubeScraper().extract(watchUrl).getOrThrow()
+            val audioStreamUrl = extracted.audioUrl?.takeIf { it.isNotBlank() }
+                ?: extracted.formatOptions.firstOrNull { !it.isVideo && it.downloadUrl.isNotBlank() }?.downloadUrl
+                ?: extracted.downloadUrls.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: throw IOException(locCtx.getString(R.string.convert_music_download_failed))
+
+            onProgress(0.15f)
+            coroutineContext.ensureActive()
+
+            val rawTemp = File(workDir, "raw_audio.tmp")
+            val engine = MultiThreadDownloadEngine(NetworkClientProvider.defaultClient)
+            engine.download(
+                url = audioStreamUrl,
+                destinationFile = rawTemp,
+                maxDirectThreads = 4,
+                headers = extracted.customHeaders.takeIf { it.isNotEmpty() },
+                onProgress = { downloaded, total, _ ->
+                    if (total > 0L) {
+                        val frac = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        onProgress(0.15f + frac * 0.65f)
+                    }
+                },
+            )
+            if (!rawTemp.exists() || rawTemp.length() < 1024L) {
+                throw IOException(locCtx.getString(R.string.convert_music_download_failed))
+            }
+
+            coroutineContext.ensureActive()
+            onProgress(0.82f)
+
+            // 3. Normalisasi ke .m4a (AAC) agar kompatibel penuh saat dipotong & digabung ke MP4
+            val (_, fmt) = AudioExtractor.getAudioTrackInfo(rawTemp)
+            val mime = fmt?.getString(MediaFormat.KEY_MIME).orEmpty()
+            val finalAudioFile: File
+            val finalExt: String
+            val finalMime: String
+            if (AudioExtractor.isSupportedMp4AudioMime(mime)) {
+                finalAudioFile = rawTemp
+                finalExt = "m4a"
+                finalMime = "audio/mp4"
+            } else {
+                val m4aOut = File(workDir, "normalized_audio.m4a")
+                AudioExtractor.extractAudio(rawTemp, m4aOut).getOrThrow()
+                finalAudioFile = m4aOut
+                finalExt = "m4a"
+                finalMime = "audio/mp4"
+            }
+
+            val rawLabel = if (track.artist.isNotBlank() && !track.title.contains(track.artist, ignoreCase = true)) {
+                "${track.artist} - ${track.title}"
+            } else {
+                track.title
+            }
+            val safeName = DirectLinkScraper.sanitizeFileName(rawLabel).ifBlank { "Suzu_Music_${track.videoId}" }
+            val displayName = "${safeName.take(80)}.$finalExt"
+            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
+            val savedUri = MediaStoreManager(context).saveDownloadedMedia(
+                tempFile = finalAudioFile,
+                displayName = displayName,
+                isVideo = false,
+                customFolderUri = customFolderUri,
+                customMimeType = finalMime,
+                platform = "YouTube",
+                sourceUrl = watchUrl,
+            ) ?: throw IOException(locCtx.getString(R.string.convert_error_save_failed))
+
+            val sizeBytes = finalAudioFile.length()
+            val durMs = probeAudioDurationMs(context, savedUri.toString())
+                .takeIf { it > 0L } ?: ((track.durationSec ?: 0) * 1000L)
+
+            val entity = DownloadHistoryEntity(
+                fileName = displayName,
+                platform = "YouTube",
+                thumbnailUri = track.thumbnailUrl ?: savedUri.toString(),
+                mediaUri = savedUri.toString(),
+                isVideo = false,
+                timestamp = System.currentTimeMillis(),
+                status = "COMPLETED",
+                sourceUrl = watchUrl,
+                isAudioOnly = true,
+                downloadedBytes = sizeBytes,
+                totalBytes = sizeBytes,
+                isVault = false,
+            )
+            runCatching {
+                AppDatabase.getInstance(context).downloadHistoryDao().insert(entity)
+            }
+
+            onProgress(1f)
+            Result.success(
+                SavedAudioPickItem(
+                    mediaUri = savedUri.toString(),
+                    title = rawLabel,
+                    durationMs = durMs,
+                    sourceUrl = watchUrl,
+                    thumbnailUri = track.thumbnailUrl,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { workDir.deleteRecursively() }
         }
     }
 
@@ -220,6 +416,42 @@ object QuickMediaConverter {
                     Quad(outFile, "${baseStem}_Still_${timestampTag}.jpg", false, "image/jpeg")
                 }
 
+                QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 -> {
+                    val audioUri = options.audioUri?.takeIf { it.isNotBlank() }
+                        ?: throw IOException(locCtx.getString(R.string.convert_music_required))
+                    val stagedImg = stageSourceToFile(context, sourceUri, File(workDir, "src_photo.img"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    val stagedAudio = stageSourceToFile(context, audioUri, File(workDir, "src_audio.bin"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.15f)
+                    val outFile = File(workDir, "photo_music_out.mp4")
+                    PhotoMusicVideoEncoder.composePhotoAndAudioToMp4(
+                        imageFile = stagedImg,
+                        sourceAudio = stagedAudio,
+                        outputMp4 = outFile,
+                        workDir = workDir,
+                        audioStartMs = options.audioStartMs.coerceAtLeast(0L),
+                        durationMs = options.audioDurationMs.coerceIn(2_000L, 180_000L),
+                        onProgress = { p -> onProgress(0.15f + p * 0.78f) },
+                    ).getOrThrow()
+                    Quad(outFile, "${baseStem}_Music_${timestampTag}.mp4", true, "video/mp4")
+                }
+
+                QuickConvertAction.AUDIO_TRIM -> {
+                    val stagedAudio = stageSourceToFile(context, sourceUri, File(workDir, "src_audio_trim.bin"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.15f)
+                    val outFile = File(workDir, "trimmed_audio.m4a")
+                    PhotoMusicVideoEncoder.trimAudioToM4a(
+                        sourceAudio = stagedAudio,
+                        outputM4a = outFile,
+                        startMs = options.startMs.coerceAtLeast(0L),
+                        durationMs = options.durationMs.coerceIn(2_000L, 600_000L),
+                        onProgress = { p -> onProgress(0.15f + p * 0.78f) },
+                    ).getOrThrow()
+                    Quad(outFile, "${baseStem}_Trim_${timestampTag}.m4a", false, "audio/mp4")
+                }
+
                 QuickConvertAction.IMAGE_TO_JPG,
                 QuickConvertAction.IMAGE_TO_PNG,
                 QuickConvertAction.IMAGE_TO_WEBP -> {
@@ -271,7 +503,7 @@ object QuickMediaConverter {
                 timestamp = System.currentTimeMillis(),
                 status = "COMPLETED",
                 sourceUrl = sourceUrl,
-                isAudioOnly = action == QuickConvertAction.VIDEO_TO_AUDIO,
+                isAudioOnly = action == QuickConvertAction.VIDEO_TO_AUDIO || action == QuickConvertAction.AUDIO_TRIM,
                 downloadedBytes = sizeBytes,
                 totalBytes = sizeBytes,
                 isVault = false,

@@ -1601,7 +1601,7 @@ fun HomeScreen(
                                             onConvertClick = if (!item.isMissingPhysicalFile &&
                                                 item.status == "COMPLETED" &&
                                                 !item.mediaUri.isNullOrBlank() &&
-                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE, MediaTypeCategory.AUDIO)
                                             ) {
                                                 {
                                                     itemForQuickConvert = QuickConvertTarget(
@@ -1655,7 +1655,7 @@ fun HomeScreen(
                                             onConvertClick = if (!item.isMissingPhysicalFile &&
                                                 item.status == "COMPLETED" &&
                                                 !item.mediaUri.isNullOrBlank() &&
-                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE, MediaTypeCategory.AUDIO)
                                             ) {
                                                 {
                                                     itemForQuickConvert = QuickConvertTarget(
@@ -1759,7 +1759,7 @@ fun HomeScreen(
                                                 onConvertClick = if (!item.isMissingPhysicalFile &&
                                                     item.status == "COMPLETED" &&
                                                     !item.mediaUri.isNullOrBlank() &&
-                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE, MediaTypeCategory.AUDIO)
                                                 ) {
                                                     {
                                                         itemForQuickConvert = QuickConvertTarget(
@@ -1813,7 +1813,7 @@ fun HomeScreen(
                                                 onConvertClick = if (!item.isMissingPhysicalFile &&
                                                     item.status == "COMPLETED" &&
                                                     !item.mediaUri.isNullOrBlank() &&
-                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE)
+                                                    item.mediaTypeCategory in setOf(MediaTypeCategory.VIDEO, MediaTypeCategory.IMAGE, MediaTypeCategory.AUDIO)
                                                 ) {
                                                     {
                                                         itemForQuickConvert = QuickConvertTarget(

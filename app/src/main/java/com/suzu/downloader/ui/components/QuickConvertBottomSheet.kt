@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
@@ -92,6 +93,7 @@ import com.suzu.downloader.downloader.QuickConvertMediaProbe
 import com.suzu.downloader.downloader.QuickConvertOptions
 import com.suzu.downloader.downloader.QuickConvertResult
 import com.suzu.downloader.downloader.QuickMediaConverter
+import com.suzu.downloader.downloader.SavedAudioPickItem
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,6 +128,11 @@ fun QuickConvertBottomSheet(
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
+    var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
+    var audioStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
+    var audioDurationSec by remember(target.mediaUri) { mutableIntStateOf(15) }
+    var useFullAudio by remember(target.mediaUri) { mutableStateOf(false) }
+    var audioTrimDurationSec by remember(target.mediaUri) { mutableIntStateOf(15) }
 
     var isConverting by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -148,8 +155,9 @@ fun QuickConvertBottomSheet(
         probe = result
         selectedAction = when {
             result.isVideo -> QuickConvertAction.VIDEO_TO_MOTION_PHOTO
+            result.isAudio -> QuickConvertAction.AUDIO_TRIM
             result.isMotionPhoto -> QuickConvertAction.MOTION_PHOTO_TO_MP4
-            result.isImage -> QuickConvertAction.IMAGE_TO_JPG
+            result.isImage -> QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4
             else -> null
         }
     }
@@ -205,7 +213,7 @@ fun QuickConvertBottomSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(28.dp))
                 }
-            } else if (!currentProbe.isVideo && !currentProbe.isImage) {
+            } else if (!currentProbe.isVideo && !currentProbe.isImage && !currentProbe.isAudio) {
                 Text(
                     text = stringResource(R.string.convert_unsupported_media),
                     style = MaterialTheme.typography.bodyMedium,
@@ -217,6 +225,11 @@ fun QuickConvertBottomSheet(
                 val metaParts = buildList {
                     if (currentProbe.isVideo) {
                         add("Video")
+                        if (currentProbe.durationMs > 0L) {
+                            add(DownloadFormatUtils.formatDuration(currentProbe.durationMs))
+                        }
+                    } else if (currentProbe.isAudio) {
+                        add("Audio")
                         if (currentProbe.durationMs > 0L) {
                             add(DownloadFormatUtils.formatDuration(currentProbe.durationMs))
                         }
@@ -394,8 +407,70 @@ fun QuickConvertBottomSheet(
                             }
                         }
                     }
+                } else if (currentProbe.isAudio) {
+                    // Potong Audio (.m4a)
+                    ConvertOptionCard(
+                        title = stringResource(R.string.convert_audio_trim_title),
+                        subtitle = stringResource(R.string.convert_audio_trim_desc),
+                        icon = Icons.Default.Audiotrack,
+                        selected = selectedAction == QuickConvertAction.AUDIO_TRIM,
+                        enabled = !isConverting,
+                        onClick = {
+                            selectedAction = QuickConvertAction.AUDIO_TRIM
+                            errorMsg = null
+                        },
+                    )
+                    QuickConvertAudioTrimPanel(
+                        audioUri = target.mediaUri,
+                        fileName = target.fileName,
+                        totalDurationMs = currentProbe.durationMs,
+                        startMs = startMs,
+                        durationSec = audioTrimDurationSec,
+                        enabled = !isConverting,
+                        pausePreview = isConverting,
+                        onStartMsChanged = { startMs = it },
+                        onDurationSecChanged = { audioTrimDurationSec = it },
+                    )
                 } else {
                     // Foto (Motion Photo maupun foto statis)
+                    ConvertOptionCard(
+                        title = stringResource(R.string.convert_photo_music_title),
+                        subtitle = stringResource(R.string.convert_photo_music_desc),
+                        icon = Icons.Default.LibraryMusic,
+                        selected = selectedAction == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4,
+                        enabled = !isConverting,
+                        onClick = {
+                            selectedAction = QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4
+                            errorMsg = null
+                        },
+                    )
+
+                    if (selectedAction == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
+                        QuickConvertPhotoMusicPanel(
+                            selectedAudio = selectedAudio,
+                            audioStartMs = audioStartMs,
+                            audioDurationSec = audioDurationSec,
+                            useFullAudio = useFullAudio,
+                            enabled = !isConverting,
+                            pausePreview = isConverting,
+                            onAudioSelected = { picked ->
+                                selectedAudio = picked
+                                audioStartMs = 0L
+                                useFullAudio = false
+                                errorMsg = null
+                            },
+                            onClearAudio = {
+                                selectedAudio = null
+                                audioStartMs = 0L
+                            },
+                            onStartMsChanged = { audioStartMs = it },
+                            onDurationSecChanged = { sec, full ->
+                                audioDurationSec = sec
+                                useFullAudio = full
+                            },
+                        )
+                    }
+
                     if (currentProbe.isMotionPhoto) {
                         ConvertOptionCard(
                             title = stringResource(R.string.convert_motion_to_mp4_title),
@@ -501,13 +576,29 @@ fun QuickConvertBottomSheet(
                     ) {
                         Text(stringResource(R.string.cancel))
                     }
+                    val canStartConvert = !isConverting &&
+                        selectedAction != null &&
+                        (selectedAction != QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 || selectedAudio != null)
                     Button(
-                        enabled = !isConverting && selectedAction != null,
+                        enabled = canStartConvert,
                         onClick = {
                             val act = selectedAction ?: return@Button
                             isConverting = true
                             progress = 0.05f
                             errorMsg = null
+                            val resolvedAudioDurMs = when {
+                                act == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 -> {
+                                    val tot = selectedAudio?.durationMs ?: 0L
+                                    if (useFullAudio && tot > 0L) minOf(tot, 180_000L)
+                                    else audioDurationSec * 1000L
+                                }
+                                else -> clipDurationSec * 1000L
+                            }
+                            val resolvedClipDurMs = if (act == QuickConvertAction.AUDIO_TRIM) {
+                                audioTrimDurationSec * 1000L
+                            } else {
+                                clipDurationSec * 1000L
+                            }
                             activeJob = scope.launch {
                                 val res = QuickMediaConverter.convertAndSave(
                                     context = context,
@@ -518,9 +609,12 @@ fun QuickConvertBottomSheet(
                                     action = act,
                                     options = QuickConvertOptions(
                                         startMs = startMs,
-                                        durationMs = clipDurationSec * 1000L,
+                                        durationMs = resolvedClipDurMs,
                                         gifMaxDimension = if (gifHighQuality) 480 else 360,
                                         gifFps = if (gifHighQuality) 12 else 10,
+                                        audioUri = selectedAudio?.mediaUri,
+                                        audioStartMs = audioStartMs,
+                                        audioDurationMs = resolvedAudioDurMs,
                                     ),
                                     onProgress = { p -> progress = p },
                                 )

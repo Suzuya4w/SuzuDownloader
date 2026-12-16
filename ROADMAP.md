@@ -196,6 +196,9 @@ This document tracks the architecture gap analysis against [architecture.md](arc
   - Added `coil-gif` (`ImageDecoderDecoder` on API 28+ / `GifDecoder` fallback on API 26–27) in `SuzuApplication.newImageLoader()` and narrowed `MediaStoreVideoThumbnailFetcher` strictly to video URIs so Animated GIF & Animated WebP play smoothly and full-resolution photos stay sharp across `ImageCarouselSlide`, Quick Convert preview, and History thumbnails.
 - [x] **20.11. Selectable In-App Browser Search Engine (`BrowserSearchEngine`, `UserPreferencesRepository`, `BrowserActivity`, `SettingsScreen`):**
   - Added selectable **Browser Search Engine** (`DuckDuckGo` default, `Brave Search`, `Startpage`, `Bing`, `Google`) accessible via a 1-tap search icon in the Browser address bar and in Settings, automatically updating homepage, new tabs, and omnibox queries without hitting Google WebView sign-in walls.
+- [x] **20.12. Photo + Music to MP4 (with YouTube Music Search & Download) & Audio Trimmer (`PhotoMusicVideoEncoder`, `QuickConvertMusicPicker`, `QuickMediaConverter`, `QuickConvertBottomSheet`, `HomeScreen`):**
+  - Built native `MediaCodec` (`COLOR_FormatSurface` + EXIF-oriented `Canvas` + deterministic PTS) + `MediaMuxer` H.264/AAC encoder (`PhotoMusicVideoEncoder`) combining static photos with trimmed song segments into social-ready `.mp4` videos, plus lossless/transcoded **Audio Trimmer (`.m4a`)** for all audio files in History.
+  - Added a 3-source music picker (`QuickConvertMusicPicker`) inside Quick Convert: **Search Song (YouTube Music Studio)** with 1-tap **Download & Use** (persisting to `Music/SuzuDownloader` + History and auto-detecting already-downloaded offline songs), **Saved Audio**, and **Device Audio File**, paired with a live looping audio preview bar and clip range sliders.
 
 ---
 

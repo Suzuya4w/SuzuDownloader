@@ -1519,4 +1519,28 @@
     <string name="browser_search_engine_startpage_desc">Google results proxied privately without account login.</string>
     <string name="browser_search_engine_bing_desc">Microsoft Bing web &amp; video search.</string>
     <string name="browser_search_engine_google_desc">Google Search (may ask for account sign-in in WebView).</string>
+
+    <!-- Photo + Music to MP4 & Audio Trimmer -->
+    <string name="convert_photo_music_title">Photo + Music to Video (.mp4)</string>
+    <string name="convert_photo_music_desc">Combine this photo with a trimmed song from YouTube Music or your device.</string>
+    <string name="convert_audio_trim_title">Trim Audio Clip (.m4a)</string>
+    <string name="convert_audio_trim_desc">Cut a clean highlight segment with live audio preview.</string>
+    <string name="convert_music_pick_title">Choose Music</string>
+    <string name="convert_music_selected_label">Selected Song</string>
+    <string name="convert_music_change">Change</string>
+    <string name="convert_music_tab_search">Search Song</string>
+    <string name="convert_music_tab_saved">Saved Audio</string>
+    <string name="convert_music_tab_device">Device File</string>
+    <string name="convert_music_search_hint">Search song or artist (YT Music)…</string>
+    <string name="convert_music_search_empty">No songs found. Try another keyword.</string>
+    <string name="convert_music_download_and_use">Download &amp; Use</string>
+    <string name="convert_music_use_offline">Use (Offline)</string>
+    <string name="convert_music_downloading">Downloading song… %1$d%%</string>
+    <string name="convert_music_download_failed">Failed to download song. Please try again.</string>
+    <string name="convert_music_saved_empty">No audio files in Suzu history yet.</string>
+    <string name="convert_music_pick_device_button">Pick Audio File from Device</string>
+    <string name="convert_music_required">Please choose a song first.</string>
+    <string name="convert_audio_start_label">Song Start Position</string>
+    <string name="convert_duration_full">Full</string>
+    <string name="convert_trim_custom_duration">Custom Length</string>
 </resources>

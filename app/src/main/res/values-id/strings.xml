@@ -1517,4 +1517,28 @@
     <string name="browser_search_engine_startpage_desc">Hasil pencarian Google secara privat tanpa perlu login akun.</string>
     <string name="browser_search_engine_bing_desc">Pencarian web &amp; video dari Microsoft Bing.</string>
     <string name="browser_search_engine_google_desc">Google Search (sering meminta login akun di WebView).</string>
+
+    <!-- Photo + Music to MP4 & Audio Trimmer -->
+    <string name="convert_photo_music_title">Foto + Musik ke Video (.mp4)</string>
+    <string name="convert_photo_music_desc">Gabungkan foto dengan potongan lagu dari YouTube Music atau memori HP.</string>
+    <string name="convert_audio_trim_title">Potong Klip Audio (.m4a)</string>
+    <string name="convert_audio_trim_desc">Potong bagian favorit lagu dengan pratinjau suara langsung.</string>
+    <string name="convert_music_pick_title">Pilih Musik</string>
+    <string name="convert_music_selected_label">Lagu Terpilih</string>
+    <string name="convert_music_change">Ganti</string>
+    <string name="convert_music_tab_search">Cari Lagu</string>
+    <string name="convert_music_tab_saved">Riwayat Audio</string>
+    <string name="convert_music_tab_device">File HP</string>
+    <string name="convert_music_search_hint">Cari judul lagu atau artis (YT Music)…</string>
+    <string name="convert_music_search_empty">Lagu tidak ditemukan. Coba kata kunci lain.</string>
+    <string name="convert_music_download_and_use">Unduh &amp; Pakai</string>
+    <string name="convert_music_use_offline">Pakai (Offline)</string>
+    <string name="convert_music_downloading">Mengunduh lagu… %1$d%%</string>
+    <string name="convert_music_download_failed">Gagal mengunduh lagu. Silakan coba lagi.</string>
+    <string name="convert_music_saved_empty">Belum ada file audio di riwayat Suzu.</string>
+    <string name="convert_music_pick_device_button">Pilih File Audio dari HP</string>
+    <string name="convert_music_required">Silakan pilih lagu terlebih dahulu.</string>
+    <string name="convert_audio_start_label">Posisi Mulai Lagu</string>
+    <string name="convert_duration_full">Penuh</string>
+    <string name="convert_trim_custom_duration">Durasi Kustom</string>
 </resources>

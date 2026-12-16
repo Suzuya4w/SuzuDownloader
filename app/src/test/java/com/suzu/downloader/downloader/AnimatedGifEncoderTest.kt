@@ -89,4 +89,24 @@ class AnimatedGifEncoderTest {
         org.junit.Assert.assertFalse(fn("content", "content://media/external/audio/media/55", "/external/audio/media/55", "audio/mpeg"))
         org.junit.Assert.assertFalse(fn("file", "file:///storage/emulated/0/Pictures/anim.gif", "/storage/emulated/0/Pictures/anim.gif", null))
     }
+
+    @Test
+    fun photoMusicVideoEncoder_computes16AlignedAspectPreservingDimensions() {
+        val (w1, h1) = PhotoMusicVideoEncoder.computeEvenVideoDimensions(4300, 2416, maxLongEdge = 1080)
+        assertEquals(0, w1 % 16)
+        assertEquals(0, h1 % 16)
+        assertTrue(w1 <= 1080 && h1 <= 1080)
+        assertTrue(w1 > h1)
+
+        // Portrait 9:16 photo
+        val (w2, h2) = PhotoMusicVideoEncoder.computeEvenVideoDimensions(1080, 1920, maxLongEdge = 1080)
+        assertEquals(0, w2 % 16)
+        assertEquals(0, h2 % 16)
+        assertTrue(h2 > w2)
+
+        // Small image stays >= 64 and 16-aligned
+        val (w3, h3) = PhotoMusicVideoEncoder.computeEvenVideoDimensions(40, 30, maxLongEdge = 1080)
+        assertEquals(64, w3)
+        assertEquals(64, h3)
+    }
 }
