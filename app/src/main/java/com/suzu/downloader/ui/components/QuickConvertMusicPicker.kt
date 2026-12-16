@@ -236,37 +236,72 @@ internal fun QuickConvertAudioLoopPreviewBar(
 }
 
 /**
- * Kontrol presisi titik mulai audio: tombol geser halus (`-5s`, `-1s`, `+1s`, `+5s`)
- * serta pill stempel waktu yang dapat ditekan untuk langsung menuju detik tertentu (`mm:ss` / detik).
+ * Kontrol presisi waktu serbaguna untuk seluruh slider konversi (titik mulai, durasi kustom,
+ * maupun posisi frame sampul): menyediakan tombol geser cepat (`-5s`/`-1s`/`+1s`/`+5s` atau
+ * `-0.5s`/`-0.1s`/`+0.1s`/`+0.5s`) serta tombol nilai yang dapat ditekan untuk langsung mengetik
+ * detik / stempel waktu (`mm:ss` atau angka detik).
  */
 @Composable
-private fun AudioStartPrecisionControls(
-    startMs: Long,
-    maxStartMs: Long,
+internal fun TimePrecisionControlBar(
+    currentMs: Long,
+    minMs: Long,
+    maxMs: Long,
     enabled: Boolean,
-    onStartMsChanged: (Long) -> Unit,
+    dialogTitle: String,
+    buttonPrefix: String,
+    stepSmallMs: Long = 1_000L,
+    stepLargeMs: Long = 5_000L,
+    showSubSecond: Boolean = false,
+    onValueMsChanged: (Long) -> Unit,
 ) {
     var showJumpDialog by remember { mutableStateOf(false) }
     var jumpInput by remember { mutableStateOf("") }
     var jumpInvalid by remember { mutableStateOf(false) }
+
+    val safeMin = minMs.coerceAtLeast(0L)
+    val safeMax = maxMs.coerceAtLeast(safeMin)
+    val clamped = currentMs.coerceIn(safeMin, safeMax)
+    val span = safeMax - safeMin
+    val showLargeSteps = stepLargeMs > stepSmallMs && span >= stepLargeMs * 2L
+
+    fun formatValue(ms: Long): String {
+        return if (showSubSecond) {
+            String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
+        } else {
+            DownloadFormatUtils.formatDuration(ms)
+        }
+    }
+
+    fun formatStepLabel(deltaMs: Long): String {
+        val sign = if (deltaMs < 0L) "-" else "+"
+        val absMs = kotlin.math.abs(deltaMs)
+        return if (absMs % 1000L == 0L) {
+            "${sign}${absMs / 1000L}s"
+        } else {
+            String.format(java.util.Locale.US, "%s%.1fs", sign, absMs / 1000.0)
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val nudgeButtons = listOf(-5_000L to "-5s", -1_000L to "-1s")
-        nudgeButtons.forEach { (delta, label) ->
+        val leftSteps = buildList {
+            if (showLargeSteps) add(-stepLargeMs)
+            add(-stepSmallMs)
+        }
+        leftSteps.forEach { delta ->
             Surface(
                 onClick = {
-                    if (enabled) onStartMsChanged((startMs + delta).coerceIn(0L, maxStartMs))
+                    if (enabled) onValueMsChanged((clamped + delta).coerceIn(safeMin, safeMax))
                 },
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             ) {
                 Text(
-                    text = label,
+                    text = formatStepLabel(delta),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -277,7 +312,11 @@ private fun AudioStartPrecisionControls(
         Surface(
             onClick = {
                 if (enabled) {
-                    jumpInput = DownloadFormatUtils.formatDuration(startMs)
+                    jumpInput = if (showSubSecond) {
+                        String.format(java.util.Locale.US, "%.1f", clamped / 1000.0)
+                    } else {
+                        DownloadFormatUtils.formatDuration(clamped)
+                    }
                     jumpInvalid = false
                     showJumpDialog = true
                 }
@@ -300,7 +339,7 @@ private fun AudioStartPrecisionControls(
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = "${stringResource(R.string.convert_jump_to_time_short)} ${DownloadFormatUtils.formatDuration(startMs)}",
+                    text = "$buttonPrefix ${formatValue(clamped)}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
@@ -310,17 +349,21 @@ private fun AudioStartPrecisionControls(
             }
         }
 
-        listOf(1_000L to "+1s", 5_000L to "+5s").forEach { (delta, label) ->
+        val rightSteps = buildList {
+            add(stepSmallMs)
+            if (showLargeSteps) add(stepLargeMs)
+        }
+        rightSteps.forEach { delta ->
             Surface(
                 onClick = {
-                    if (enabled) onStartMsChanged((startMs + delta).coerceIn(0L, maxStartMs))
+                    if (enabled) onValueMsChanged((clamped + delta).coerceIn(safeMin, safeMax))
                 },
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             ) {
                 Text(
-                    text = label,
+                    text = formatStepLabel(delta),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -335,19 +378,20 @@ private fun AudioStartPrecisionControls(
             if (parsed == null) {
                 jumpInvalid = true
             } else {
-                onStartMsChanged(parsed.coerceIn(0L, maxStartMs))
+                onValueMsChanged(parsed.coerceIn(safeMin, safeMax))
                 showJumpDialog = false
             }
         }
         AlertDialog(
             onDismissRequest = { showJumpDialog = false },
-            title = { Text(stringResource(R.string.convert_jump_to_time_title)) },
+            title = { Text(dialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(
-                            R.string.convert_jump_to_time_desc,
-                            DownloadFormatUtils.formatDuration(maxStartMs),
+                            R.string.convert_jump_to_range_desc,
+                            formatValue(safeMin),
+                            formatValue(safeMax),
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -683,6 +727,17 @@ internal fun QuickConvertPhotoMusicPanel(
                         valueRange = 3f..maxClipSec.toFloat(),
                         enabled = enabled,
                     )
+                    TimePrecisionControlBar(
+                        currentMs = displayedDurMs,
+                        minMs = 3_000L,
+                        maxMs = maxClipSec * 1000L,
+                        enabled = enabled,
+                        dialogTitle = stringResource(R.string.convert_set_duration_title),
+                        buttonPrefix = stringResource(R.string.convert_set_duration_short),
+                        onValueMsChanged = { ms ->
+                            onDurationSecChanged((ms / 1000L).toInt().coerceIn(3, maxClipSec), false)
+                        },
+                    )
                 }
 
                 if (!useFullAudio && totalDurMs > effectiveDurMs + 500L) {
@@ -710,11 +765,14 @@ internal fun QuickConvertPhotoMusicPanel(
                         valueRange = 0f..maxStartMs.toFloat().coerceAtLeast(1f),
                         enabled = enabled,
                     )
-                    AudioStartPrecisionControls(
-                        startMs = safeStartMs,
-                        maxStartMs = maxStartMs,
+                    TimePrecisionControlBar(
+                        currentMs = safeStartMs,
+                        minMs = 0L,
+                        maxMs = maxStartMs,
                         enabled = enabled,
-                        onStartMsChanged = onStartMsChanged,
+                        dialogTitle = stringResource(R.string.convert_jump_to_time_title),
+                        buttonPrefix = stringResource(R.string.convert_jump_to_time_short),
+                        onValueMsChanged = onStartMsChanged,
                     )
                 }
             } else {
@@ -1520,7 +1578,7 @@ internal fun QuickConvertAudioTrimPanel(
                     }
                 }
 
-                if (maxClipSec > 5) {
+                if (maxClipSec > 3) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1542,6 +1600,17 @@ internal fun QuickConvertAudioTrimPanel(
                         onValueChange = { onDurationSecChanged(it.roundToInt().coerceIn(3, maxClipSec)) },
                         valueRange = 3f..maxClipSec.toFloat(),
                         enabled = enabled,
+                    )
+                    TimePrecisionControlBar(
+                        currentMs = clipDurMs,
+                        minMs = 3_000L,
+                        maxMs = maxClipSec * 1000L,
+                        enabled = enabled,
+                        dialogTitle = stringResource(R.string.convert_set_duration_title),
+                        buttonPrefix = stringResource(R.string.convert_set_duration_short),
+                        onValueMsChanged = { ms ->
+                            onDurationSecChanged((ms / 1000L).toInt().coerceIn(3, maxClipSec))
+                        },
                     )
                 }
 
@@ -1570,11 +1639,14 @@ internal fun QuickConvertAudioTrimPanel(
                         valueRange = 0f..maxStartMs.toFloat().coerceAtLeast(1f),
                         enabled = enabled,
                     )
-                    AudioStartPrecisionControls(
-                        startMs = safeStartMs,
-                        maxStartMs = maxStartMs,
+                    TimePrecisionControlBar(
+                        currentMs = safeStartMs,
+                        minMs = 0L,
+                        maxMs = maxStartMs,
                         enabled = enabled,
-                        onStartMsChanged = onStartMsChanged,
+                        dialogTitle = stringResource(R.string.convert_jump_to_time_title),
+                        buttonPrefix = stringResource(R.string.convert_jump_to_time_short),
+                        onValueMsChanged = onStartMsChanged,
                     )
                 }
             }

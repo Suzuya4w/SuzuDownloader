@@ -1570,4 +1570,8 @@
     <string name="convert_music_preview_play">Play preview</string>
     <string name="convert_music_preview_stop">Stop preview</string>
     <string name="convert_music_preview_failed">Could not play audio preview.</string>
+    <string name="convert_jump_to_range_desc">Enter a value between %1$s and %2$s (e.g. 1:23, 45, or 1.5).</string>
+    <string name="convert_set_duration_title">Set Custom Duration</string>
+    <string name="convert_set_duration_short">Length</string>
+    <string name="convert_jump_cover_title">Jump to Cover Frame</string>
 </resources>

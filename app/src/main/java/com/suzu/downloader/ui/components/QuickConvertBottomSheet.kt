@@ -421,6 +421,17 @@ fun QuickConvertBottomSheet(
                                         valueRange = 2f..maxAllowedSec.toFloat(),
                                         enabled = !isConverting,
                                     )
+                                    TimePrecisionControlBar(
+                                        currentMs = clipDurationSec * 1000L,
+                                        minMs = 2_000L,
+                                        maxMs = maxAllowedSec * 1000L,
+                                        enabled = !isConverting,
+                                        dialogTitle = stringResource(R.string.convert_set_duration_title),
+                                        buttonPrefix = stringResource(R.string.convert_set_duration_short),
+                                        onValueMsChanged = { ms ->
+                                            clipDurationSec = (ms / 1000L).toInt().coerceIn(2, maxAllowedSec)
+                                        },
+                                    )
                                 }
 
                                 if (totalDurMs > clipDurationSec * 1000L + 500L) {
@@ -449,6 +460,15 @@ fun QuickConvertBottomSheet(
                                         onValueChange = { startMs = it.roundToLong() },
                                         valueRange = 0f..maxStartMs.toFloat().coerceAtLeast(1f),
                                         enabled = !isConverting,
+                                    )
+                                    TimePrecisionControlBar(
+                                        currentMs = startMs,
+                                        minMs = 0L,
+                                        maxMs = maxStartMs,
+                                        enabled = !isConverting,
+                                        dialogTitle = stringResource(R.string.convert_jump_to_time_title),
+                                        buttonPrefix = stringResource(R.string.convert_jump_to_time_short),
+                                        onValueMsChanged = { ms -> startMs = ms.coerceIn(0L, maxStartMs) },
                                     )
                                 }
 
@@ -577,6 +597,22 @@ fun QuickConvertBottomSheet(
                                                     )
                                                 }
                                             }
+                                            TimePrecisionControlBar(
+                                                currentMs = customCoverOffsetMs,
+                                                minMs = 0L,
+                                                maxMs = clipSpanMs,
+                                                enabled = !isConverting,
+                                                dialogTitle = stringResource(R.string.convert_jump_cover_title),
+                                                buttonPrefix = stringResource(R.string.convert_jump_to_time_short),
+                                                stepSmallMs = 100L,
+                                                stepLargeMs = 500L,
+                                                showSubSecond = true,
+                                                onValueMsChanged = { ms ->
+                                                    motionKeyPhotoFraction = if (clipSpanMs > 0L) {
+                                                        (ms.toFloat() / clipSpanMs.toFloat()).coerceIn(0f, 1f)
+                                                    } else 0f
+                                                },
+                                            )
                                         }
                                     }
                                 }

@@ -1568,4 +1568,8 @@
     <string name="convert_music_preview_play">Putar pratinjau</string>
     <string name="convert_music_preview_stop">Hentikan pratinjau</string>
     <string name="convert_music_preview_failed">Gagal memutar pratinjau audio.</string>
+    <string name="convert_jump_to_range_desc">Masukkan waktu antara %1$s hingga %2$s (contoh: 1:23, 45, atau 1.5).</string>
+    <string name="convert_set_duration_title">Atur Durasi Kustom</string>
+    <string name="convert_set_duration_short">Durasi</string>
+    <string name="convert_jump_cover_title">Menuju Detik Sampul</string>
 </resources>
