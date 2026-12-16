@@ -1549,4 +1549,7 @@
     <string name="convert_motion_key_start">Start</string>
     <string name="convert_motion_key_middle">Middle (Live Photo)</string>
     <string name="convert_motion_key_end">End</string>
+    <string name="convert_motion_fade_hold_title">Static Photo Ending (Fade &amp; Hold)</string>
+    <string name="convert_motion_fade_hold_desc">Smoothly fade to the static photo at the end and pause briefly (great for TikTok loops)</string>
+    <string name="convert_motion_hold_duration_label">Static Photo Hold Duration</string>
 </resources>

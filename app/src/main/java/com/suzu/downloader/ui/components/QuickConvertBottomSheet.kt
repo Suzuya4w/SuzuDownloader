@@ -94,6 +94,7 @@ import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.MotionKeyPhotoPosition
+import com.suzu.downloader.downloader.MotionPhotoFadeEncoder
 import com.suzu.downloader.downloader.MotionPhotoMuxer
 import com.suzu.downloader.downloader.QuickConvertAction
 import com.suzu.downloader.downloader.QuickConvertMediaProbe
@@ -136,6 +137,10 @@ fun QuickConvertBottomSheet(
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
     var useKeyPhotoMode by remember(target.mediaUri) { mutableStateOf(false) }
     var motionKeyPhotoPosition by remember(target.mediaUri) { mutableStateOf(MotionKeyPhotoPosition.MIDDLE) }
+    var useFadeAndHoldEnding by remember(target.mediaUri) { mutableStateOf(false) }
+    var motionHoldDurationMs by remember(target.mediaUri) {
+        mutableLongStateOf(MotionPhotoFadeEncoder.DEFAULT_HOLD_DURATION_MS)
+    }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
     var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
     var audioStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
@@ -502,6 +507,57 @@ fun QuickConvertBottomSheet(
                                             }
                                         }
                                     }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_fade_hold_title),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_fade_hold_desc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = useFadeAndHoldEnding,
+                                            enabled = !isConverting,
+                                            onCheckedChange = { useFadeAndHoldEnding = it },
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = useFadeAndHoldEnding) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_hold_duration_label),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            val holdChoices = listOf(
+                                                500L to "0.5s",
+                                                1_000L to "1s",
+                                                1_500L to "1.5s",
+                                                2_000L to "2s",
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                holdChoices.forEach { (ms, label) ->
+                                                    FilterChip(
+                                                        selected = motionHoldDurationMs == ms,
+                                                        enabled = !isConverting,
+                                                        onClick = { motionHoldDurationMs = ms },
+                                                        label = { Text(label) },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 if (isGif) {
@@ -743,6 +799,8 @@ fun QuickConvertBottomSheet(
                                         } else {
                                             MotionKeyPhotoPosition.START
                                         },
+                                        motionFadeAndHoldEnding = useFadeAndHoldEnding,
+                                        motionHoldDurationMs = motionHoldDurationMs,
                                     ),
                                     onProgress = { p -> progress = p },
                                 )

@@ -1547,4 +1547,7 @@
     <string name="convert_motion_key_start">Awal Klip</string>
     <string name="convert_motion_key_middle">Tengah (Live Photo)</string>
     <string name="convert_motion_key_end">Akhir Klip</string>
+    <string name="convert_motion_fade_hold_title">Akhiran Foto Statis (Fade &amp; Tahan)</string>
+    <string name="convert_motion_fade_hold_desc">Fade halus ke foto utama di akhir klip lalu diam sejenak (cocok untuk loop TikTok)</string>
+    <string name="convert_motion_hold_duration_label">Durasi Tahan Foto Statis</string>
 </resources>
