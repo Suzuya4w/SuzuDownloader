@@ -291,7 +291,7 @@ fun QuickConvertBottomSheet(
                         enabled = !isConverting,
                         onClick = {
                             selectedAction = QuickConvertAction.VIDEO_TO_MOTION_PHOTO
-                            clipDurationSec = clipDurationSec.coerceIn(2, 5)
+                            clipDurationSec = clipDurationSec.coerceIn(2, 30)
                             errorMsg = null
                         },
                     )
@@ -324,8 +324,11 @@ fun QuickConvertBottomSheet(
                         selectedAction == QuickConvertAction.VIDEO_TO_GIF
                     if (needsClipRange) {
                         val isGif = selectedAction == QuickConvertAction.VIDEO_TO_GIF
-                        val durationChoices = if (isGif) listOf(2, 4, 6, 8) else listOf(2, 3, 4, 5)
                         val totalDurMs = currentProbe.durationMs
+                        val durationChoices = if (isGif) listOf(2, 4, 6, 8) else listOf(3, 5, 10, 15)
+                        val maxFullMotionSec = if (!isGif && totalDurMs in 2_000L..30_000L) {
+                            ((totalDurMs + 500L) / 1000L).toInt().coerceIn(2, 30)
+                        } else null
                         val maxStartMs = (totalDurMs - clipDurationSec * 1000L).coerceAtLeast(0L)
                         if (startMs > maxStartMs) startMs = maxStartMs
 
@@ -347,11 +350,31 @@ fun QuickConvertBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     durationChoices.forEach { sec ->
+                                        val fits = totalDurMs <= 0L || totalDurMs >= (sec * 1000L - 800L)
+                                        if (fits || sec == durationChoices.first()) {
+                                            FilterChip(
+                                                selected = clipDurationSec == sec,
+                                                enabled = !isConverting,
+                                                onClick = { clipDurationSec = sec },
+                                                label = { Text("${sec}s") },
+                                            )
+                                        }
+                                    }
+                                    if (maxFullMotionSec != null && maxFullMotionSec !in durationChoices) {
                                         FilterChip(
-                                            selected = clipDurationSec == sec,
+                                            selected = clipDurationSec == maxFullMotionSec,
                                             enabled = !isConverting,
-                                            onClick = { clipDurationSec = sec },
-                                            label = { Text("${sec}s") },
+                                            onClick = {
+                                                clipDurationSec = maxFullMotionSec
+                                                startMs = 0L
+                                            },
+                                            label = {
+                                                Text(
+                                                    "${stringResource(R.string.convert_duration_full)} (${
+                                                        DownloadFormatUtils.formatDuration(totalDurMs)
+                                                    })"
+                                                )
+                                            },
                                         )
                                     }
                                 }

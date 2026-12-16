@@ -194,14 +194,15 @@ object PhotoMusicVideoEncoder {
 
             while (true) {
                 coroutineContext.ensureActive()
+                if (extractor.sampleTrackIndex < 0) break
                 info.offset = 0
                 info.size = extractor.readSampleData(buffer, 0)
                 if (info.size < 0) break
                 val rawPtsUs = extractor.sampleTime
-                if (rawPtsUs < 0L) break
-                if (rawPtsUs > endUs) break
-                if (basePtsUs < 0L) basePtsUs = rawPtsUs
-                val shifted = (rawPtsUs - basePtsUs).coerceAtLeast(0L)
+                val ptsUs = if (rawPtsUs < 0L) 0L else rawPtsUs
+                if (ptsUs > endUs) break
+                if (basePtsUs < 0L) basePtsUs = ptsUs
+                val shifted = (ptsUs - basePtsUs).coerceAtLeast(0L)
                 val safePts = if (lastPtsUs >= 0L && shifted <= lastPtsUs) lastPtsUs + 1L else shifted
                 lastPtsUs = safePts
                 info.presentationTimeUs = safePts
@@ -211,7 +212,7 @@ object PhotoMusicVideoEncoder {
                 if (written % 32 == 0) {
                     onProgress((safePts.toFloat() / totalSpanUs.toFloat()).coerceIn(0f, 0.98f))
                 }
-                extractor.advance()
+                if (!extractor.advance()) break
             }
             muxer.stop()
             if (written == 0) {

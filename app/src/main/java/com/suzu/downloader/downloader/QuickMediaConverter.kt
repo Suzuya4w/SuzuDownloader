@@ -94,7 +94,7 @@ object QuickMediaConverter {
 
     private const val MAX_GIF_DURATION_MS = 8_000L
     private const val MIN_CLIP_DURATION_MS = 1_500L
-    private const val MAX_MOTION_DURATION_MS = 5_000L
+    private const val MAX_MOTION_DURATION_MS = 30_000L
 
     /**
      * Memeriksa metadata dasar media (durasi, dimensi, apakah Motion Photo) secara cepat di IO thread.
@@ -647,18 +647,21 @@ object QuickMediaConverter {
             }
 
             val trackMap = mutableMapOf<Int, Int>()
+            val isVideoTrackBySrc = mutableMapOf<Int, Boolean>()
             var maxBufferSize = 512 * 1024
             var hasVideoTrack = false
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                val supported = mime.startsWith("video/") ||
+                val isVid = mime.startsWith("video/")
+                val supported = isVid ||
                     (mime.startsWith("audio/") && AudioExtractor.isSupportedMp4AudioMime(mime))
                 if (supported) {
                     val dstTrack = runCatching { muxer.addTrack(format) }.getOrNull() ?: continue
                     trackMap[i] = dstTrack
+                    isVideoTrackBySrc[i] = isVid
                     extractor.selectTrack(i)
-                    if (mime.startsWith("video/")) hasVideoTrack = true
+                    if (isVid) hasVideoTrack = true
                     if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                         runCatching {
                             maxBufferSize = maxOf(maxBufferSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
@@ -674,39 +677,47 @@ object QuickMediaConverter {
             }
             val buffer = ByteBuffer.allocate(maxBufferSize.coerceIn(256 * 1024, 4 * 1024 * 1024))
             val info = MediaCodec.BufferInfo()
-            var basePtsUs = -1L
-            val lastPtsByTrack = mutableMapOf<Int, Long>()
+            var basePtsUs: Long? = null
+            val lastAudioPtsByTrack = mutableMapOf<Int, Long>()
+            val finishedTracks = mutableSetOf<Int>()
             var samplesWritten = 0
 
             while (true) {
                 val trackIdx = extractor.sampleTrackIndex
                 if (trackIdx < 0) break
                 val dstTrack = trackMap[trackIdx]
-                if (dstTrack == null) {
-                    extractor.advance()
+                if (dstTrack == null || trackIdx in finishedTracks) {
+                    if (!extractor.advance()) break
                     continue
                 }
-                val ptsUs = extractor.sampleTime
-                if (ptsUs < 0L) break
+                val rawPtsUs = extractor.sampleTime
+                // Jangan break pada PTS negatif (AAC priming/edit-list MP4 TikTok/IG sering -21ms!)
+                val ptsUs = if (rawPtsUs < 0L) 0L else rawPtsUs
                 if (endUs > 0L && ptsUs > endUs) {
-                    extractor.unselectTrack(trackIdx)
-                    trackMap.remove(trackIdx)
-                    if (trackMap.isEmpty()) break
+                    finishedTracks.add(trackIdx)
+                    if (finishedTracks.size >= trackMap.size) break
+                    if (!extractor.advance()) break
                     continue
                 }
                 info.offset = 0
                 info.size = extractor.readSampleData(buffer, 0)
                 if (info.size < 0) break
-                if (basePtsUs < 0L) basePtsUs = ptsUs
+                if (basePtsUs == null) basePtsUs = ptsUs
                 val shifted = (ptsUs - basePtsUs).coerceAtLeast(0L)
-                val prev = lastPtsByTrack[dstTrack] ?: -1L
-                val safePts = if (shifted <= prev) prev + 1L else shifted
-                lastPtsByTrack[dstTrack] = safePts
+                val safePts = if (isVideoTrackBySrc[trackIdx] == true) {
+                    // Pertahankan PTS asli (termasuk urutan B-frame video)
+                    shifted
+                } else {
+                    val prev = lastAudioPtsByTrack[dstTrack] ?: -1L
+                    val mono = if (shifted <= prev) prev + 1L else shifted
+                    lastAudioPtsByTrack[dstTrack] = mono
+                    mono
+                }
                 info.presentationTimeUs = safePts
                 info.flags = AudioExtractor.mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
                 muxer.writeSampleData(dstTrack, buffer, info)
                 samplesWritten++
-                extractor.advance()
+                if (!extractor.advance()) break
             }
             muxer.stop()
             samplesWritten > 0
