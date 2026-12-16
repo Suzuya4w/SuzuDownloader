@@ -54,8 +54,12 @@ object MotionPhotoMuxer {
      * Membangun payload XMP hibrida Google Motion Photo v1 (`MicroVideo`) + v2 (`Container:Directory`)
      * agar kompatibel seluas mungkin dengan galeri Android modern maupun versi lama.
      */
-    fun buildMotionPhotoXmp(videoLengthBytes: Long): String {
+    fun buildMotionPhotoXmp(
+        videoLengthBytes: Long,
+        presentationTimestampUs: Long = 0L,
+    ): String {
         val len = videoLengthBytes.coerceAtLeast(1L)
+        val ts = presentationTimestampUs.coerceAtLeast(0L)
         return """
 <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 5.1.0-jc003">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -65,11 +69,11 @@ object MotionPhotoMuxer {
       xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
       GCamera:MotionPhoto="1"
       GCamera:MotionPhotoVersion="1"
-      GCamera:MotionPhotoPresentationTimestampUs="0"
+      GCamera:MotionPhotoPresentationTimestampUs="$ts"
       GCamera:MicroVideo="1"
       GCamera:MicroVideoVersion="1"
       GCamera:MicroVideoOffset="$len"
-      GCamera:MicroVideoPresentationTimestampUs="0">
+      GCamera:MicroVideoPresentationTimestampUs="$ts">
       <Container:Directory>
         <rdf:Seq>
           <rdf:li rdf:parseType="Resource">
@@ -134,12 +138,16 @@ object MotionPhotoMuxer {
     /**
      * Menggabungkan byte JPEG + byte MP4 di memori (juga digunakan langsung oleh unit test).
      */
-    fun muxBytes(jpegBytes: ByteArray, mp4Bytes: ByteArray): ByteArray? {
+    fun muxBytes(
+        jpegBytes: ByteArray,
+        mp4Bytes: ByteArray,
+        presentationTimestampUs: Long = 0L,
+    ): ByteArray? {
         if (!isJpegBytes(jpegBytes) || mp4Bytes.size < 16) return null
         val insertOffset = findXmpInsertionOffset(jpegBytes)
         if (insertOffset < 2) return null
 
-        val app1Segment = buildApp1XmpSegment(buildMotionPhotoXmp(mp4Bytes.size.toLong()))
+        val app1Segment = buildApp1XmpSegment(buildMotionPhotoXmp(mp4Bytes.size.toLong(), presentationTimestampUs))
         val out = ByteArrayOutputStream(jpegBytes.size + app1Segment.size + mp4Bytes.size)
         out.write(jpegBytes, 0, insertOffset)
         out.write(app1Segment)
@@ -156,6 +164,7 @@ object MotionPhotoMuxer {
         imageFile: File,
         videoFile: File,
         outputFile: File,
+        presentationTimestampUs: Long = 0L,
     ): Boolean {
         if (!imageFile.exists() || imageFile.length() < 16L) return false
         if (!videoFile.exists() || videoFile.length() < 16L) return false
@@ -180,7 +189,7 @@ object MotionPhotoMuxer {
         val insertOffset = findXmpInsertionOffset(jpegBytes)
         if (insertOffset < 2) return false
         val videoLength = videoFile.length()
-        val app1Segment = buildApp1XmpSegment(buildMotionPhotoXmp(videoLength))
+        val app1Segment = buildApp1XmpSegment(buildMotionPhotoXmp(videoLength, presentationTimestampUs))
 
         return try {
             FileOutputStream(outputFile).use { fos ->

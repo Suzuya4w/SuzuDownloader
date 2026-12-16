@@ -53,6 +53,12 @@ data class QuickConvertMediaProbe(
     val isMotionPhoto: Boolean = false,
 )
 
+enum class MotionKeyPhotoPosition {
+    START,
+    MIDDLE,
+    END,
+}
+
 data class QuickConvertOptions(
     val startMs: Long = 0L,
     val durationMs: Long = 3_000L,
@@ -61,6 +67,7 @@ data class QuickConvertOptions(
     val audioUri: String? = null,
     val audioStartMs: Long = 0L,
     val audioDurationMs: Long = 15_000L,
+    val motionKeyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
 )
 
 data class SavedAudioPickItem(
@@ -363,6 +370,7 @@ object QuickMediaConverter {
                         workDir = workDir,
                         startMs = options.startMs.coerceAtLeast(0L),
                         durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_MOTION_DURATION_MS),
+                        keyPhotoPosition = options.motionKeyPhotoPosition,
                         onProgress = { p -> onProgress(0.20f + p * 0.70f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
@@ -534,19 +542,34 @@ object QuickMediaConverter {
         workDir: File,
         startMs: Long,
         durationMs: Long,
+        keyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
         onProgress: (Float) -> Unit,
     ) {
         coroutineContext.ensureActive()
         val retriever = MediaMetadataRetriever()
         val videoTotalDurMs: Long
+        val coverOffsetInClipMs: Long
         val coverFile = File(workDir, "cover.jpg")
         try {
             retriever.setDataSource(sourceVideo.absolutePath)
             videoTotalDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
 
-            val frameTimeUs = (startMs.coerceIn(0L, (videoTotalDurMs - 100L).coerceAtLeast(0L))) * 1000L
-            val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val effectiveClipDurMs = if (videoTotalDurMs > 0L) {
+                minOf(durationMs, (videoTotalDurMs - startMs).coerceAtLeast(500L))
+            } else {
+                durationMs
+            }
+            coverOffsetInClipMs = when (keyPhotoPosition) {
+                MotionKeyPhotoPosition.START -> 0L
+                MotionKeyPhotoPosition.MIDDLE -> (effectiveClipDurMs / 2L).coerceAtLeast(0L)
+                MotionKeyPhotoPosition.END -> (effectiveClipDurMs - 120L).coerceAtLeast(0L)
+            }
+            val absoluteCoverMs = (startMs + coverOffsetInClipMs)
+                .let { if (videoTotalDurMs > 0L) it.coerceIn(0L, (videoTotalDurMs - 80L).coerceAtLeast(0L)) else it }
+            val frameTimeUs = absoluteCoverMs * 1000L
+            val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: throw IOException("Unable to capture cover frame from video")
             try {
@@ -586,6 +609,7 @@ object QuickMediaConverter {
             imageFile = coverFile,
             videoFile = mp4ToEmbed,
             outputFile = outputFile,
+            presentationTimestampUs = coverOffsetInClipMs * 1000L,
         )
         if (!muxed) {
             throw IOException("Failed to mux Android Motion Photo")

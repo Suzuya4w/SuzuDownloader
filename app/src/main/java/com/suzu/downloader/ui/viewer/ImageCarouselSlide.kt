@@ -30,6 +30,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -272,6 +273,11 @@ fun ImageCarouselSlide(
     var motionVideoFile by remember { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember { mutableStateOf(false) }
     var hasRenderedMotionFrame by remember { mutableStateOf(false) }
+    val motionOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPlayingMotion && hasRenderedMotionFrame) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isPlayingMotion) 200 else 340),
+        label = "viewer_motion_photo_alpha",
+    )
     val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
     val canCopyToVault = !currentSlide.isVault &&
         (currentSlide.mediaUri.startsWith("content://", ignoreCase = true) ||
@@ -334,8 +340,11 @@ fun ImageCarouselSlide(
             motionExoPlayer.playWhenReady = true
         } else {
             motionExoPlayer.pause()
-            motionExoPlayer.stop()
-            hasRenderedMotionFrame = false
+            delay(360L)
+            if (!isPlayingMotion) {
+                motionExoPlayer.stop()
+                hasRenderedMotionFrame = false
+            }
         }
     }
 
@@ -400,12 +409,12 @@ fun ImageCarouselSlide(
                     },
                 )
 
-                // Lapisan video Motion Photo tanpa kedipan hitam (tampil tepat saat frame pertama siap)
-                if (page == pagerState.currentPage && isPlayingMotion && motionVideoFile != null) {
+                // Lapisan video Motion Photo dengan transisi crossfade halus masuk & kembali ke Key Photo
+                if (page == pagerState.currentPage && (isPlayingMotion || motionOverlayAlpha > 0.01f) && motionVideoFile != null) {
                     AndroidView(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer(alpha = if (hasRenderedMotionFrame) 1f else 0f),
+                            .graphicsLayer(alpha = motionOverlayAlpha),
                         factory = { ctx ->
                             PlayerView(ctx).apply {
                                 useController = false

@@ -136,11 +136,13 @@ class MotionPhotoMuxerTest {
             this[7] = 'p'.code.toByte()
         }
 
-        // 1. Round-trip Google Motion Photo v1+v2
-        val muxed = MotionPhotoMuxer.muxBytes(minimalJpeg, fakeMp4)!!
+        // 1. Round-trip Google Motion Photo v1+v2 (including custom Key Photo presentationTimestampUs)
+        val muxed = MotionPhotoMuxer.muxBytes(minimalJpeg, fakeMp4, presentationTimestampUs = 1_500_000L)!!
         val xmp = MotionPhotoMuxer.extractXmpFromJpegHeader(muxed)
         assertNotNull(xmp)
-        assertEquals(fakeMp4.size.toLong(), MotionPhotoMuxer.parseVideoLengthFromXmp(xmp!!))
+        assertTrue(xmp!!.contains("GCamera:MotionPhotoPresentationTimestampUs=\"1500000\""))
+        assertTrue(xmp.contains("GCamera:MicroVideoPresentationTimestampUs=\"1500000\""))
+        assertEquals(fakeMp4.size.toLong(), MotionPhotoMuxer.parseVideoLengthFromXmp(xmp))
 
         val offset = MotionPhotoMuxer.findEmbeddedMp4OffsetInBytes(muxed)
         assertEquals(muxed.size - fakeMp4.size, offset)

@@ -2,6 +2,8 @@ package com.suzu.downloader.ui.components
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -87,6 +89,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.downloader.MotionKeyPhotoPosition
 import com.suzu.downloader.downloader.MotionPhotoMuxer
 import com.suzu.downloader.downloader.QuickConvertAction
 import com.suzu.downloader.downloader.QuickConvertMediaProbe
@@ -127,6 +130,7 @@ fun QuickConvertBottomSheet(
     var selectedAction by remember(target.mediaUri) { mutableStateOf<QuickConvertAction?>(null) }
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
+    var motionKeyPhotoPosition by remember(target.mediaUri) { mutableStateOf(MotionKeyPhotoPosition.MIDDLE) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
     var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
     var audioStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
@@ -381,6 +385,36 @@ fun QuickConvertBottomSheet(
                                     )
                                 }
 
+                                if (!isGif) {
+                                    Text(
+                                        text = stringResource(R.string.convert_motion_key_photo_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.START,
+                                            enabled = !isConverting,
+                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.START },
+                                            label = { Text(stringResource(R.string.convert_motion_key_start)) },
+                                        )
+                                        FilterChip(
+                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.MIDDLE,
+                                            enabled = !isConverting,
+                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE },
+                                            label = { Text(stringResource(R.string.convert_motion_key_middle)) },
+                                        )
+                                        FilterChip(
+                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.END,
+                                            enabled = !isConverting,
+                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.END },
+                                            label = { Text(stringResource(R.string.convert_motion_key_end)) },
+                                        )
+                                    }
+                                }
+
                                 if (isGif) {
                                     Text(
                                         text = stringResource(R.string.convert_gif_quality_label),
@@ -615,6 +649,7 @@ fun QuickConvertBottomSheet(
                                         audioUri = selectedAudio?.mediaUri,
                                         audioStartMs = audioStartMs,
                                         audioDurationMs = resolvedAudioDurMs,
+                                        motionKeyPhotoPosition = motionKeyPhotoPosition,
                                     ),
                                     onProgress = { p -> progress = p },
                                 )
@@ -828,6 +863,11 @@ private fun QuickConvertImagePreviewBox(
     var motionFile by remember(mediaUri) { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember(mediaUri) { mutableStateOf(false) }
     var hasRenderedFrame by remember(mediaUri) { mutableStateOf(false) }
+    val motionOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPlayingMotion && hasRenderedFrame) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isPlayingMotion) 200 else 320),
+        label = "quick_convert_motion_alpha",
+    )
 
     LaunchedEffect(mediaUri, isMotionPhoto) {
         motionFile = if (isMotionPhoto) {
@@ -886,8 +926,11 @@ private fun QuickConvertImagePreviewBox(
             player.playWhenReady = true
         } else {
             player.pause()
-            player.stop()
-            hasRenderedFrame = false
+            delay(340L)
+            if (!isPlayingMotion) {
+                player.stop()
+                hasRenderedFrame = false
+            }
         }
     }
 
@@ -909,11 +952,11 @@ private fun QuickConvertImagePreviewBox(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (isPlayingMotion && motionPlayer != null && motionFile != null) {
+        if ((isPlayingMotion || motionOverlayAlpha > 0.01f) && motionPlayer != null && motionFile != null) {
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer(alpha = if (hasRenderedFrame) 1f else 0f),
+                    .graphicsLayer(alpha = motionOverlayAlpha),
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
