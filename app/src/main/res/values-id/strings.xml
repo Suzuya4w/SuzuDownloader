@@ -1547,4 +1547,21 @@
     <string name="convert_motion_key_start">Awal Klip</string>
     <string name="convert_motion_key_middle">Tengah (Live Photo)</string>
     <string name="convert_motion_key_end">Akhir Klip</string>
+    <string name="convert_jump_to_time_short">Ke</string>
+    <string name="convert_jump_to_time_title">Menuju Detik Tertentu</string>
+    <string name="convert_jump_to_time_desc">Masukkan waktu mulai maksimal %1$s (contoh: 1:23 atau 83 untuk detik ke-83).</string>
+    <string name="convert_jump_to_time_hint">mm:ss atau detik (cth. 0:45)</string>
+    <string name="convert_jump_to_time_invalid">Format tidak valid. Gunakan mm:ss (cth. 1:20) atau angka detik (cth. 45).</string>
+    <string name="convert_jump_to_time_action">Lompat</string>
+    <string name="convert_music_tab_smart_radio">Disukai &amp; Playlist</string>
+    <string name="convert_music_scope_ytm">YT Music</string>
+    <string name="convert_music_scope_yt_general">YouTube Umum</string>
+    <string name="convert_music_scope_tiktok">Sound TikTok</string>
+    <string name="convert_music_search_hint_yt_general">Cari di YouTube (cover, slowed, sped up, OST…)</string>
+    <string name="convert_music_search_hint_tiktok">Tempel link TikTok atau cari sound viral…</string>
+    <string name="convert_music_tiktok_extract_failed">Gagal mengambil audio dari tautan TikTok tersebut.</string>
+    <string name="convert_music_tiktok_search_full">Cari versi full di YT: %1$s</string>
+    <string name="convert_music_liked_chip">Disukai</string>
+    <string name="convert_music_filter_library_hint">Saring lagu di daftar ini…</string>
+    <string name="convert_music_smart_radio_empty">Belum ada lagu di daftar Smart Radio ini.</string>
 </resources>

@@ -1549,4 +1549,21 @@
     <string name="convert_motion_key_start">Start</string>
     <string name="convert_motion_key_middle">Middle (Live Photo)</string>
     <string name="convert_motion_key_end">End</string>
+    <string name="convert_jump_to_time_short">Go to</string>
+    <string name="convert_jump_to_time_title">Jump to Timestamp</string>
+    <string name="convert_jump_to_time_desc">Enter a start time up to %1$s (e.g. 1:23 or 83 for 83 seconds).</string>
+    <string name="convert_jump_to_time_hint">mm:ss or seconds (e.g. 0:45)</string>
+    <string name="convert_jump_to_time_invalid">Invalid format. Use mm:ss (e.g. 1:20) or seconds (e.g. 45).</string>
+    <string name="convert_jump_to_time_action">Jump</string>
+    <string name="convert_music_tab_smart_radio">Liked &amp; Playlists</string>
+    <string name="convert_music_scope_ytm">YT Music</string>
+    <string name="convert_music_scope_yt_general">YouTube General</string>
+    <string name="convert_music_scope_tiktok">TikTok Sound</string>
+    <string name="convert_music_search_hint_yt_general">Search YouTube (covers, slowed, sped up, OST…)</string>
+    <string name="convert_music_search_hint_tiktok">Paste TikTok link or search trending sound…</string>
+    <string name="convert_music_tiktok_extract_failed">Could not extract audio from this TikTok link.</string>
+    <string name="convert_music_tiktok_search_full">Search full song on YT: %1$s</string>
+    <string name="convert_music_liked_chip">Liked</string>
+    <string name="convert_music_filter_library_hint">Filter songs in this list…</string>
+    <string name="convert_music_smart_radio_empty">No songs in this Smart Radio list yet.</string>
 </resources>

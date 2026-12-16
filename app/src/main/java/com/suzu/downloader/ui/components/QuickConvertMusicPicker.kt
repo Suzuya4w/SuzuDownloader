@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,11 +27,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -47,9 +53,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +69,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.AudioAttributes
@@ -72,12 +79,15 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.QuickMediaConverter
 import com.suzu.downloader.downloader.SavedAudioPickItem
 import com.suzu.downloader.music.MusicSearchClient
 import com.suzu.downloader.music.MusicSearchMode
+import com.suzu.downloader.scraper.TikTokScraper
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.ui.viewer.PlayerTrackHelper
 import kotlinx.coroutines.delay
@@ -87,8 +97,15 @@ import kotlin.math.roundToLong
 
 private enum class MusicSourceTab {
     SEARCH_ONLINE,
+    SMART_RADIO,
     SAVED_AUDIO,
     DEVICE_FILE,
+}
+
+private enum class OnlineMusicSearchScope {
+    YOUTUBE_MUSIC,
+    YOUTUBE_GENERAL,
+    TIKTOK_SOUND,
 }
 
 @Composable
@@ -208,6 +225,162 @@ internal fun QuickConvertAudioLoopPreviewBar(
     }
 }
 
+/**
+ * Kontrol presisi titik mulai audio: tombol geser halus (`-5s`, `-1s`, `+1s`, `+5s`)
+ * serta pill stempel waktu yang dapat ditekan untuk langsung menuju detik tertentu (`mm:ss` / detik).
+ */
+@Composable
+private fun AudioStartPrecisionControls(
+    startMs: Long,
+    maxStartMs: Long,
+    enabled: Boolean,
+    onStartMsChanged: (Long) -> Unit,
+) {
+    var showJumpDialog by remember { mutableStateOf(false) }
+    var jumpInput by remember { mutableStateOf("") }
+    var jumpInvalid by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val nudgeButtons = listOf(-5_000L to "-5s", -1_000L to "-1s")
+        nudgeButtons.forEach { (delta, label) ->
+            Surface(
+                onClick = {
+                    if (enabled) onStartMsChanged((startMs + delta).coerceIn(0L, maxStartMs))
+                },
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        Surface(
+            onClick = {
+                if (enabled) {
+                    jumpInput = DownloadFormatUtils.formatDuration(startMs)
+                    jumpInvalid = false
+                    showJumpDialog = true
+                }
+            },
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier.weight(1f),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "${stringResource(R.string.convert_jump_to_time_short)} ${DownloadFormatUtils.formatDuration(startMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        listOf(1_000L to "+1s", 5_000L to "+5s").forEach { (delta, label) ->
+            Surface(
+                onClick = {
+                    if (enabled) onStartMsChanged((startMs + delta).coerceIn(0L, maxStartMs))
+                },
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+
+    if (showJumpDialog) {
+        val confirmJump = {
+            val parsed = QuickMediaConverter.parseTimestampInputToMs(jumpInput)
+            if (parsed == null) {
+                jumpInvalid = true
+            } else {
+                onStartMsChanged(parsed.coerceIn(0L, maxStartMs))
+                showJumpDialog = false
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showJumpDialog = false },
+            title = { Text(stringResource(R.string.convert_jump_to_time_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.convert_jump_to_time_desc,
+                            DownloadFormatUtils.formatDuration(maxStartMs),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = jumpInput,
+                        onValueChange = {
+                            jumpInput = it
+                            jumpInvalid = false
+                        },
+                        placeholder = { Text(stringResource(R.string.convert_jump_to_time_hint)) },
+                        singleLine = true,
+                        isError = jumpInvalid,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { confirmJump() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (jumpInvalid) {
+                        Text(
+                            text = stringResource(R.string.convert_jump_to_time_invalid),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = confirmJump) {
+                    Text(stringResource(R.string.convert_jump_to_time_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJumpDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickConvertPhotoMusicPanel(
@@ -227,12 +400,23 @@ internal fun QuickConvertPhotoMusicPanel(
     val focusManager = LocalFocusManager.current
     val searchClient = remember { MusicSearchClient() }
 
+    LaunchedEffect(context) {
+        MusicRadioRepository.init(context)
+    }
+    val likedSongs by MusicRadioRepository.likedSongs.collectAsState()
+    val savedPlaylists by MusicRadioRepository.savedPlaylists.collectAsState()
+
     var activeTab by remember { mutableStateOf(MusicSourceTab.SEARCH_ONLINE) }
+    var searchScope by remember { mutableStateOf(OnlineMusicSearchScope.YOUTUBE_MUSIC) }
+    var selectedSmartRadioCollectionId by remember { mutableStateOf("LIKED") }
+    var smartRadioFilter by remember { mutableStateOf("") }
+
     var savedItems by remember { mutableStateOf<List<SavedAudioPickItem>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MusicSearchResult>>(emptyList()) }
+    var tiktokSoundResult by remember { mutableStateOf<TikTokScraper.TikTokAudioMetadata?>(null) }
     var isSearching by remember { mutableStateOf(false) }
-    var downloadingVideoId by remember { mutableStateOf<String?>(null) }
+    var downloadingKey by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var pickerError by remember { mutableStateOf<String?>(null) }
 
@@ -274,10 +458,19 @@ internal fun QuickConvertPhotoMusicPanel(
         ) {
             if (selectedAudio != null) {
                 val totalDurMs = selectedAudio.durationMs
+                val maxClipSec = if (totalDurMs > 0L) {
+                    (totalDurMs / 1000L).toInt().coerceIn(3, 180)
+                } else {
+                    60
+                }
+                val safeDurSec = audioDurationSec.coerceIn(3, maxClipSec)
+                if (!useFullAudio && safeDurSec != audioDurationSec) {
+                    onDurationSecChanged(safeDurSec, false)
+                }
                 val effectiveDurMs = if (useFullAudio && totalDurMs > 0L) {
                     minOf(totalDurMs, 180_000L)
                 } else {
-                    val requested = audioDurationSec * 1000L
+                    val requested = safeDurSec * 1000L
                     if (totalDurMs > 0L) minOf(requested, totalDurMs) else requested
                 }
                 val maxStartMs = (totalDurMs - effectiveDurMs).coerceAtLeast(0L)
@@ -323,9 +516,9 @@ internal fun QuickConvertPhotoMusicPanel(
                         val fits = totalDurMs <= 0L || totalDurMs >= (sec * 1000L - 1000L)
                         if (fits || sec == 10) {
                             FilterChip(
-                                selected = !useFullAudio && audioDurationSec == sec,
+                                selected = !useFullAudio && safeDurSec == sec,
                                 enabled = enabled,
-                                onClick = { onDurationSecChanged(sec, false) },
+                                onClick = { onDurationSecChanged(sec.coerceAtMost(maxClipSec), false) },
                                 label = { Text("${sec}s") },
                             )
                         }
@@ -334,7 +527,7 @@ internal fun QuickConvertPhotoMusicPanel(
                         FilterChip(
                             selected = useFullAudio,
                             enabled = enabled,
-                            onClick = { onDurationSecChanged((totalDurMs / 1000L).toInt().coerceAtLeast(2), true) },
+                            onClick = { onDurationSecChanged((totalDurMs / 1000L).toInt().coerceAtLeast(3), true) },
                             label = {
                                 Text(
                                     "${stringResource(R.string.convert_duration_full)} (${
@@ -344,6 +537,33 @@ internal fun QuickConvertPhotoMusicPanel(
                             },
                         )
                     }
+                }
+
+                // Slider durasi kustom (3s .. maxClipSec)
+                if (maxClipSec > 3) {
+                    val displayedDurMs = if (useFullAudio) effectiveDurMs else safeDurSec * 1000L
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.convert_trim_custom_duration),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = DownloadFormatUtils.formatDuration(displayedDurMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = (displayedDurMs / 1000L).toFloat().coerceIn(3f, maxClipSec.toFloat()),
+                        onValueChange = { onDurationSecChanged(it.roundToInt().coerceIn(3, maxClipSec), false) },
+                        valueRange = 3f..maxClipSec.toFloat(),
+                        enabled = enabled,
+                    )
                 }
 
                 if (!useFullAudio && totalDurMs > effectiveDurMs + 500L) {
@@ -371,6 +591,12 @@ internal fun QuickConvertPhotoMusicPanel(
                         valueRange = 0f..maxStartMs.toFloat().coerceAtLeast(1f),
                         enabled = enabled,
                     )
+                    AudioStartPrecisionControls(
+                        startMs = safeStartMs,
+                        maxStartMs = maxStartMs,
+                        enabled = enabled,
+                        onStartMsChanged = onStartMsChanged,
+                    )
                 }
             } else {
                 Text(
@@ -382,45 +608,119 @@ internal fun QuickConvertPhotoMusicPanel(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = activeTab == MusicSourceTab.SEARCH_ONLINE,
-                        enabled = enabled && downloadingVideoId == null,
+                        enabled = enabled && downloadingKey == null,
                         onClick = { activeTab = MusicSourceTab.SEARCH_ONLINE },
                         leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) },
                         label = { Text(stringResource(R.string.convert_music_tab_search)) },
                     )
                     FilterChip(
+                        selected = activeTab == MusicSourceTab.SMART_RADIO,
+                        enabled = enabled && downloadingKey == null,
+                        onClick = { activeTab = MusicSourceTab.SMART_RADIO },
+                        leadingIcon = { Icon(Icons.Default.Favorite, null, Modifier.size(16.dp)) },
+                        label = { Text(stringResource(R.string.convert_music_tab_smart_radio)) },
+                    )
+                    FilterChip(
                         selected = activeTab == MusicSourceTab.SAVED_AUDIO,
-                        enabled = enabled && downloadingVideoId == null,
+                        enabled = enabled && downloadingKey == null,
                         onClick = { activeTab = MusicSourceTab.SAVED_AUDIO },
                         leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) },
                         label = { Text(stringResource(R.string.convert_music_tab_saved)) },
                     )
                     FilterChip(
                         selected = activeTab == MusicSourceTab.DEVICE_FILE,
-                        enabled = enabled && downloadingVideoId == null,
+                        enabled = enabled && downloadingKey == null,
                         onClick = { activeTab = MusicSourceTab.DEVICE_FILE },
                         leadingIcon = { Icon(Icons.Default.FolderOpen, null, Modifier.size(16.dp)) },
                         label = { Text(stringResource(R.string.convert_music_tab_device)) },
                     )
                 }
 
+                if (downloadingKey != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.convert_music_downloading,
+                                (downloadProgress * 100f).roundToInt(),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
                 when (activeTab) {
                     MusicSourceTab.SEARCH_ONLINE -> {
-                        val triggerSearch = {
-                            val q = searchQuery.trim()
+                        // Sub-mode pencarian: YT Music, YouTube Umum, atau Sound TikTok
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = searchScope == OnlineMusicSearchScope.YOUTUBE_MUSIC,
+                                enabled = enabled && downloadingKey == null,
+                                onClick = { searchScope = OnlineMusicSearchScope.YOUTUBE_MUSIC },
+                                label = { Text(stringResource(R.string.convert_music_scope_ytm)) },
+                            )
+                            FilterChip(
+                                selected = searchScope == OnlineMusicSearchScope.YOUTUBE_GENERAL,
+                                enabled = enabled && downloadingKey == null,
+                                onClick = { searchScope = OnlineMusicSearchScope.YOUTUBE_GENERAL },
+                                label = { Text(stringResource(R.string.convert_music_scope_yt_general)) },
+                            )
+                            FilterChip(
+                                selected = searchScope == OnlineMusicSearchScope.TIKTOK_SOUND,
+                                enabled = enabled && downloadingKey == null,
+                                onClick = { searchScope = OnlineMusicSearchScope.TIKTOK_SOUND },
+                                leadingIcon = { Icon(Icons.Default.MusicNote, null, Modifier.size(14.dp)) },
+                                label = { Text(stringResource(R.string.convert_music_scope_tiktok)) },
+                            )
+                        }
+
+                        val triggerSearch: (String?, OnlineMusicSearchScope?) -> Unit = { overrideQuery, overrideScope ->
+                            val q = (overrideQuery ?: searchQuery).trim()
+                            val activeScope = overrideScope ?: searchScope
                             if (q.isNotBlank() && !isSearching) {
                                 focusManager.clearFocus()
                                 isSearching = true
                                 pickerError = null
+                                tiktokSoundResult = null
                                 scope.launch {
                                     try {
-                                        searchResults = searchClient.searchSongs(
-                                            query = q,
-                                            limit = 8,
-                                            mode = MusicSearchMode.YOUTUBE_MUSIC,
-                                        )
-                                        if (searchResults.isEmpty()) {
-                                            pickerError = LocaleHelper.getLocalizedContext(context)
-                                                .getString(R.string.convert_music_search_empty)
+                                        val tikTokUrl = QuickMediaConverter.extractFirstTikTokUrl(q)
+                                        if (tikTokUrl != null) {
+                                            searchResults = emptyList()
+                                            val metaRes = TikTokScraper().extractAudioMetadata(tikTokUrl)
+                                            if (metaRes.isSuccess) {
+                                                tiktokSoundResult = metaRes.getOrThrow()
+                                            } else {
+                                                pickerError = metaRes.exceptionOrNull()?.localizedMessage
+                                                    ?: LocaleHelper.getLocalizedContext(context)
+                                                        .getString(R.string.convert_music_tiktok_extract_failed)
+                                            }
+                                        } else {
+                                            val (effectiveQuery, ytMode) = when (activeScope) {
+                                                OnlineMusicSearchScope.YOUTUBE_MUSIC -> q to MusicSearchMode.YOUTUBE_MUSIC
+                                                OnlineMusicSearchScope.YOUTUBE_GENERAL -> q to MusicSearchMode.YOUTUBE_GENERAL
+                                                OnlineMusicSearchScope.TIKTOK_SOUND -> {
+                                                    val withSuffix = if (q.contains("tiktok", ignoreCase = true)) {
+                                                        q
+                                                    } else {
+                                                        "$q tiktok sound"
+                                                    }
+                                                    withSuffix to MusicSearchMode.YOUTUBE_GENERAL
+                                                }
+                                            }
+                                            searchResults = searchClient.searchSongs(
+                                                query = effectiveQuery,
+                                                limit = 8,
+                                                mode = ytMode,
+                                            )
+                                            if (searchResults.isEmpty()) {
+                                                pickerError = LocaleHelper.getLocalizedContext(context)
+                                                    .getString(R.string.convert_music_search_empty)
+                                            }
                                         }
                                     } catch (e: Exception) {
                                         pickerError = e.localizedMessage
@@ -433,6 +733,12 @@ internal fun QuickConvertPhotoMusicPanel(
                             }
                         }
 
+                        val searchPlaceholderRes = when (searchScope) {
+                            OnlineMusicSearchScope.TIKTOK_SOUND -> R.string.convert_music_search_hint_tiktok
+                            OnlineMusicSearchScope.YOUTUBE_GENERAL -> R.string.convert_music_search_hint_yt_general
+                            OnlineMusicSearchScope.YOUTUBE_MUSIC -> R.string.convert_music_search_hint
+                        }
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -440,16 +746,16 @@ internal fun QuickConvertPhotoMusicPanel(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text(stringResource(R.string.convert_music_search_hint)) },
+                                placeholder = { Text(stringResource(searchPlaceholderRes)) },
                                 singleLine = true,
-                                enabled = enabled && downloadingVideoId == null,
+                                enabled = enabled && downloadingKey == null,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                                keyboardActions = KeyboardActions(onSearch = { triggerSearch(null, null) }),
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { triggerSearch() },
-                                enabled = enabled && !isSearching && downloadingVideoId == null && searchQuery.isNotBlank(),
+                                onClick = { triggerSearch(null, null) },
+                                enabled = enabled && !isSearching && downloadingKey == null && searchQuery.isNotBlank(),
                             ) {
                                 if (isSearching) {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -459,20 +765,148 @@ internal fun QuickConvertPhotoMusicPanel(
                             }
                         }
 
-                        if (downloadingVideoId != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LinearProgressIndicator(
-                                    progress = { downloadProgress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.convert_music_downloading,
-                                        (downloadProgress * 100f).roundToInt(),
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                        // Kartu hasil ekstraksi Sound TikTok langsung dari tautan
+                        val ttMeta = tiktokSoundResult
+                        if (ttMeta != null) {
+                            val offlineTtMatch = savedItems.firstOrNull { item ->
+                                val u = item.sourceUrl.orEmpty()
+                                u.equals(ttMeta.sourceUrl, ignoreCase = true) ||
+                                    (!ttMeta.soundId.isNullOrBlank() && u.contains(ttMeta.soundId, ignoreCase = true))
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (!ttMeta.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(ttMeta.thumbnailUrl)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(8.dp)),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.size(44.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ttMeta.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val sub = buildList {
+                                                add("TikTok Sound")
+                                                if (ttMeta.artist.isNotBlank() && !ttMeta.artist.equals("TikTok", ignoreCase = true)) {
+                                                    add(ttMeta.artist)
+                                                }
+                                                ttMeta.durationSec?.takeIf { it > 0 }?.let {
+                                                    add(DownloadFormatUtils.formatDuration(it * 1000L))
+                                                }
+                                            }.joinToString(" · ")
+                                            Text(
+                                                text = sub,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            enabled = enabled && downloadingKey == null,
+                                            onClick = {
+                                                pickerError = null
+                                                if (offlineTtMatch != null) {
+                                                    scope.launch {
+                                                        val dur = QuickMediaConverter.probeAudioDurationMs(context, offlineTtMatch.mediaUri)
+                                                        onAudioSelected(offlineTtMatch.copy(durationMs = dur))
+                                                    }
+                                                } else {
+                                                    downloadingKey = ttMeta.sourceUrl
+                                                    downloadProgress = 0.05f
+                                                    scope.launch {
+                                                        val dlRes = QuickMediaConverter.downloadTikTokAudioForConvert(
+                                                            context = context,
+                                                            meta = ttMeta,
+                                                            onProgress = { p -> downloadProgress = p },
+                                                        )
+                                                        downloadingKey = null
+                                                        if (dlRes.isSuccess) {
+                                                            val picked = dlRes.getOrThrow()
+                                                            savedItems = listOf(picked) + savedItems.filterNot { it.mediaUri == picked.mediaUri }
+                                                            onAudioSelected(picked)
+                                                        } else {
+                                                            pickerError = dlRes.exceptionOrNull()?.localizedMessage
+                                                                ?: LocaleHelper.getLocalizedContext(context)
+                                                                    .getString(R.string.convert_music_download_failed)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (offlineTtMatch != null) Icons.Default.CheckCircle else Icons.Default.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    if (offlineTtMatch != null) R.string.convert_music_use_offline
+                                                    else R.string.convert_music_download_and_use
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+
+                                    val fullQuery = ttMeta.fullTrackQuery
+                                    if (!fullQuery.isNullOrBlank()) {
+                                        TextButton(
+                                            enabled = enabled && downloadingKey == null && !isSearching,
+                                            onClick = {
+                                                searchQuery = fullQuery
+                                                searchScope = OnlineMusicSearchScope.YOUTUBE_MUSIC
+                                                triggerSearch(fullQuery, OnlineMusicSearchScope.YOUTUBE_MUSIC)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Icon(Icons.Default.Search, null, Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(R.string.convert_music_tiktok_search_full, fullQuery),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -527,7 +961,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                         }
                                     }
                                     FilledTonalButton(
-                                        enabled = enabled && downloadingVideoId == null,
+                                        enabled = enabled && downloadingKey == null,
                                         onClick = {
                                             pickerError = null
                                             if (offlineMatch != null) {
@@ -536,7 +970,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                                     onAudioSelected(offlineMatch.copy(durationMs = dur))
                                                 }
                                             } else {
-                                                downloadingVideoId = track.videoId
+                                                downloadingKey = track.videoId
                                                 downloadProgress = 0.05f
                                                 scope.launch {
                                                     val dlRes = QuickMediaConverter.downloadOnlineTrackForConvert(
@@ -544,7 +978,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                                         track = track,
                                                         onProgress = { p -> downloadProgress = p },
                                                     )
-                                                    downloadingVideoId = null
+                                                    downloadingKey = null
                                                     if (dlRes.isSuccess) {
                                                         val picked = dlRes.getOrThrow()
                                                         savedItems = listOf(picked) + savedItems.filterNot { it.mediaUri == picked.mediaUri }
@@ -557,10 +991,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                                 }
                                             }
                                         },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                            horizontal = 10.dp,
-                                            vertical = 6.dp,
-                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     ) {
                                         Icon(
                                             imageVector = if (offlineMatch != null) Icons.Default.CheckCircle else Icons.Default.Download,
@@ -581,6 +1012,191 @@ internal fun QuickConvertPhotoMusicPanel(
                         }
                     }
 
+                    MusicSourceTab.SMART_RADIO -> {
+                        val validSelectedId = if (selectedSmartRadioCollectionId == "LIKED" ||
+                            savedPlaylists.any { it.id == selectedSmartRadioCollectionId }
+                        ) {
+                            selectedSmartRadioCollectionId
+                        } else {
+                            "LIKED"
+                        }
+
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = validSelectedId == "LIKED",
+                                enabled = enabled && downloadingKey == null,
+                                onClick = { selectedSmartRadioCollectionId = "LIKED" },
+                                leadingIcon = { Icon(Icons.Default.Favorite, null, Modifier.size(14.dp)) },
+                                label = {
+                                    Text("${stringResource(R.string.convert_music_liked_chip)} (${likedSongs.size})")
+                                },
+                            )
+                            savedPlaylists.forEach { pl ->
+                                FilterChip(
+                                    selected = validSelectedId == pl.id,
+                                    enabled = enabled && downloadingKey == null,
+                                    onClick = { selectedSmartRadioCollectionId = pl.id },
+                                    leadingIcon = { Icon(Icons.Default.LibraryMusic, null, Modifier.size(14.dp)) },
+                                    label = { Text("${pl.name} (${pl.items.size})") },
+                                )
+                            }
+                        }
+
+                        val rawTracks: List<AudioQueueItem> = if (validSelectedId == "LIKED") {
+                            likedSongs
+                        } else {
+                            savedPlaylists.firstOrNull { it.id == validSelectedId }?.items.orEmpty()
+                        }
+
+                        if (rawTracks.size > 6) {
+                            OutlinedTextField(
+                                value = smartRadioFilter,
+                                onValueChange = { smartRadioFilter = it },
+                                placeholder = { Text(stringResource(R.string.convert_music_filter_library_hint)) },
+                                singleLine = true,
+                                enabled = enabled && downloadingKey == null,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        val filteredTracks = remember(rawTracks, smartRadioFilter) {
+                            val q = smartRadioFilter.trim()
+                            if (q.isEmpty()) rawTracks else rawTracks.filter {
+                                it.title.contains(q, ignoreCase = true) ||
+                                    it.artist.contains(q, ignoreCase = true)
+                            }
+                        }
+
+                        if (filteredTracks.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.convert_music_smart_radio_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            filteredTracks.take(15).forEach { queueItem ->
+                                val ytId = QuickMediaConverter.extractYouTubeVideoId(queueItem.sourceUrl)
+                                val offlineMatch = if (queueItem.isLocalAvailable) {
+                                    SavedAudioPickItem(
+                                        mediaUri = queueItem.localUri!!,
+                                        title = queueItem.displayTitle,
+                                        durationMs = (queueItem.durationSec ?: 0) * 1000L,
+                                        sourceUrl = queueItem.sourceUrl,
+                                        thumbnailUri = queueItem.thumbnailUrl,
+                                    )
+                                } else {
+                                    savedItems.firstOrNull { saved ->
+                                        val sUrl = saved.sourceUrl.orEmpty()
+                                        (ytId != null && sUrl.contains(ytId, ignoreCase = true)) ||
+                                            (queueItem.sourceUrl.isNotBlank() && sUrl.equals(queueItem.sourceUrl, ignoreCase = true))
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (!queueItem.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(queueItem.thumbnailUrl)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(RoundedCornerShape(8.dp)),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Audiotrack,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = queueItem.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val sub = buildList {
+                                                if (queueItem.artist.isNotBlank()) add(queueItem.artist)
+                                                queueItem.durationSec?.takeIf { it > 0 }?.let {
+                                                    add(DownloadFormatUtils.formatDuration(it * 1000L))
+                                                }
+                                            }.joinToString(" · ")
+                                            if (sub.isNotBlank()) {
+                                                Text(
+                                                    text = sub,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        FilledTonalButton(
+                                            enabled = enabled && downloadingKey == null,
+                                            onClick = {
+                                                pickerError = null
+                                                downloadingKey = queueItem.id
+                                                downloadProgress = 0.05f
+                                                scope.launch {
+                                                    val res = if (offlineMatch != null && !queueItem.isLocalAvailable) {
+                                                        val dur = QuickMediaConverter.probeAudioDurationMs(context, offlineMatch.mediaUri)
+                                                        Result.success(offlineMatch.copy(durationMs = dur))
+                                                    } else {
+                                                        QuickMediaConverter.downloadAudioQueueItemForConvert(
+                                                            context = context,
+                                                            item = queueItem,
+                                                            onProgress = { p -> downloadProgress = p },
+                                                        )
+                                                    }
+                                                    downloadingKey = null
+                                                    if (res.isSuccess) {
+                                                        val picked = res.getOrThrow()
+                                                        savedItems = listOf(picked) + savedItems.filterNot { it.mediaUri == picked.mediaUri }
+                                                        onAudioSelected(picked)
+                                                    } else {
+                                                        pickerError = res.exceptionOrNull()?.localizedMessage
+                                                            ?: LocaleHelper.getLocalizedContext(context)
+                                                                .getString(R.string.convert_music_download_failed)
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (offlineMatch != null) Icons.Default.CheckCircle else Icons.Default.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    if (offlineMatch != null) R.string.convert_music_use_offline
+                                                    else R.string.convert_music_download_and_use
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     MusicSourceTab.SAVED_AUDIO -> {
                         if (savedItems.isEmpty()) {
                             Text(
@@ -589,7 +1205,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            savedItems.take(10).forEach { item ->
+                            savedItems.take(12).forEach { item ->
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
@@ -767,6 +1383,12 @@ internal fun QuickConvertAudioTrimPanel(
                         onValueChange = { onStartMsChanged(it.roundToLong()) },
                         valueRange = 0f..maxStartMs.toFloat().coerceAtLeast(1f),
                         enabled = enabled,
+                    )
+                    AudioStartPrecisionControls(
+                        startMs = safeStartMs,
+                        maxStartMs = maxStartMs,
+                        enabled = enabled,
+                        onStartMsChanged = onStartMsChanged,
                     )
                 }
             }

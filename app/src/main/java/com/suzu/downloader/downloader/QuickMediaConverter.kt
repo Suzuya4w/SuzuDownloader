@@ -14,10 +14,12 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
+import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSearchResult
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.scraper.DirectLinkScraper
+import com.suzu.downloader.scraper.TikTokScraper
 import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +97,60 @@ object QuickMediaConverter {
     private const val MAX_GIF_DURATION_MS = 10_000L
     private const val MIN_CLIP_DURATION_MS = 1_500L
     private const val MAX_MOTION_DURATION_MS = 60_000L
+    private val TIKTOK_URL_REGEX = Regex(
+        """https?://(?:www\.|m\.|vt\.|vm\.)?tiktok\.com/[^\s"'<>]+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val YOUTUBE_ID_REGEX = Regex(
+        """(?:youtube\.com/watch\?[^#\s]*v=|youtu\.be/|music\.youtube\.com/watch\?[^#\s]*v=)([A-Za-z0-9_-]{11})""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Mengekstrak tautan TikTok pertama dari teks/input pengguna (mendukung teks bagikan TikTok). */
+    fun extractFirstTikTokUrl(rawInput: String): String? {
+        return TIKTOK_URL_REGEX.find(rawInput.trim())?.value
+            ?.trimEnd('.', ',', ')', ']', '>', '"', '\'')
+    }
+
+    /** Mengekstrak 11-karakter YouTube video ID dari URL YouTube / YouTube Music. */
+    fun extractYouTubeVideoId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return YOUTUBE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+    }
+
+    /**
+     * Mem-parsing input waktu menuju detik tertentu menjadi milidetik:
+     * - `"45"` atau `"45.5"` -> `45_000L` / `45_500L`
+     * - `"1:23"` atau `"01:23"` -> `83_000L`
+     * - `"1:02:03"` -> `3_723_000L`
+     */
+    fun parseTimestampInputToMs(rawInput: String): Long? {
+        val cleaned = rawInput.trim()
+        if (cleaned.isEmpty()) return null
+        if (!cleaned.contains(':')) {
+            val sec = cleaned.replace(',', '.').toDoubleOrNull() ?: return null
+            if (sec.isNaN() || sec.isInfinite() || sec < 0.0) return null
+            return (sec * 1000.0).toLong()
+        }
+        val parts = cleaned.split(':')
+        if (parts.size !in 2..3) return null
+        return try {
+            if (parts.size == 2) {
+                val mins = parts[0].trim().toLong()
+                val secs = parts[1].trim().replace(',', '.').toDouble()
+                if (mins < 0L || secs < 0.0 || secs >= 60.0) return null
+                mins * 60_000L + (secs * 1000.0).toLong()
+            } else {
+                val hours = parts[0].trim().toLong()
+                val mins = parts[1].trim().toLong()
+                val secs = parts[2].trim().replace(',', '.').toDouble()
+                if (hours < 0L || mins !in 0L..59L || secs < 0.0 || secs >= 60.0) return null
+                hours * 3_600_000L + mins * 60_000L + (secs * 1000.0).toLong()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Memeriksa metadata dasar media (durasi, dimensi, apakah Motion Photo) secara cepat di IO thread.
@@ -332,6 +388,194 @@ object QuickMediaConverter {
             Result.failure(e)
         } finally {
             runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Mengunduh audio/sound dari tautan TikTok (video, foto, atau halaman `/music/`) menjadi
+     * berkas audio offline di `Music/SuzuDownloader` + Riwayat agar siap digabung ke foto.
+     */
+    suspend fun downloadTikTokAudioForConvert(
+        context: Context,
+        meta: TikTokScraper.TikTokAudioMetadata,
+        onProgress: (Float) -> Unit = {},
+    ): Result<SavedAudioPickItem> = withContext(Dispatchers.IO) {
+        val locCtx = LocaleHelper.getLocalizedContext(context)
+        val workDir = File(context.cacheDir, "quick_tiktok_audio_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            onProgress(0.05f)
+            val savedList = loadSavedAudioItems(context)
+            val existing = savedList.firstOrNull { item ->
+                val url = item.sourceUrl.orEmpty()
+                url.equals(meta.sourceUrl, ignoreCase = true) ||
+                    (!meta.soundId.isNullOrBlank() && url.contains(meta.soundId, ignoreCase = true))
+            }
+            if (existing != null && openUriStream(context, existing.mediaUri)?.use { true } == true) {
+                val dur = probeAudioDurationMs(context, existing.mediaUri)
+                onProgress(1f)
+                return@withContext Result.success(existing.copy(durationMs = dur))
+            }
+
+            val streamUrl = meta.audioStreamUrl?.takeIf { it.isNotBlank() }
+                ?: TikTokScraper().extractAudioMetadata(meta.sourceUrl).getOrNull()?.audioStreamUrl
+                ?: throw IOException(locCtx.getString(R.string.convert_music_download_failed))
+
+            onProgress(0.15f)
+            coroutineContext.ensureActive()
+
+            val rawTemp = File(workDir, "tiktok_audio.tmp")
+            val engine = MultiThreadDownloadEngine(NetworkClientProvider.defaultClient)
+            engine.download(
+                url = streamUrl,
+                destinationFile = rawTemp,
+                maxDirectThreads = 4,
+                headers = mapOf(
+                    "Referer" to "https://www.tiktok.com/",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                ),
+                onProgress = { downloaded, total, _ ->
+                    if (total > 0L) {
+                        val frac = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        onProgress(0.15f + frac * 0.65f)
+                    }
+                },
+            )
+            if (!rawTemp.exists() || rawTemp.length() < 1024L) {
+                throw IOException(locCtx.getString(R.string.convert_music_download_failed))
+            }
+
+            coroutineContext.ensureActive()
+            onProgress(0.82f)
+
+            val (_, fmt) = AudioExtractor.getAudioTrackInfo(rawTemp)
+            val mime = fmt?.getString(MediaFormat.KEY_MIME).orEmpty()
+            val finalAudioFile: File
+            val finalExt: String
+            val finalMime: String
+            if (AudioExtractor.isSupportedMp4AudioMime(mime)) {
+                finalAudioFile = rawTemp
+                finalExt = "m4a"
+                finalMime = "audio/mp4"
+            } else {
+                val m4aOut = File(workDir, "normalized_tiktok.m4a")
+                val normOk = AudioExtractor.extractAudio(rawTemp, m4aOut).isSuccess &&
+                    m4aOut.exists() && m4aOut.length() > 1024L
+                if (normOk) {
+                    finalAudioFile = m4aOut
+                    finalExt = "m4a"
+                    finalMime = "audio/mp4"
+                } else {
+                    finalAudioFile = rawTemp
+                    finalExt = "mp3"
+                    finalMime = "audio/mpeg"
+                }
+            }
+
+            val rawLabel = if (meta.artist.isNotBlank() &&
+                !meta.artist.equals("TikTok", ignoreCase = true) &&
+                !meta.title.contains(meta.artist, ignoreCase = true)
+            ) {
+                "${meta.artist} - ${meta.title}"
+            } else {
+                meta.title.ifBlank { "TikTok Sound" }
+            }
+            val safeName = DirectLinkScraper.sanitizeFileName(rawLabel).ifBlank { "Suzu_TikTok_Sound" }
+            val displayName = "${safeName.take(80)}.$finalExt"
+            val customFolderUri = UserPreferencesRepository.getCustomDownloadFolderUriSync(context)
+            val savedUri = MediaStoreManager(context).saveDownloadedMedia(
+                tempFile = finalAudioFile,
+                displayName = displayName,
+                isVideo = false,
+                customFolderUri = customFolderUri,
+                customMimeType = finalMime,
+                platform = "TikTok",
+                sourceUrl = meta.sourceUrl,
+            ) ?: throw IOException(locCtx.getString(R.string.convert_error_save_failed))
+
+            val sizeBytes = finalAudioFile.length()
+            val durMs = probeAudioDurationMs(context, savedUri.toString())
+                .takeIf { it > 0L } ?: ((meta.durationSec ?: 0) * 1000L)
+
+            val entity = DownloadHistoryEntity(
+                fileName = displayName,
+                platform = "TikTok",
+                thumbnailUri = meta.thumbnailUrl ?: savedUri.toString(),
+                mediaUri = savedUri.toString(),
+                isVideo = false,
+                timestamp = System.currentTimeMillis(),
+                status = "COMPLETED",
+                sourceUrl = meta.sourceUrl,
+                isAudioOnly = true,
+                downloadedBytes = sizeBytes,
+                totalBytes = sizeBytes,
+                isVault = false,
+            )
+            runCatching {
+                AppDatabase.getInstance(context).downloadHistoryDao().insert(entity)
+            }
+
+            onProgress(1f)
+            Result.success(
+                SavedAudioPickItem(
+                    mediaUri = savedUri.toString(),
+                    title = rawLabel,
+                    durationMs = durMs,
+                    sourceUrl = meta.sourceUrl,
+                    thumbnailUri = meta.thumbnailUrl,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Menggunakan lagu dari Smart Radio (Disukai / Playlist Tersimpan): langsung memakai file lokal
+     * jika sudah tersedia offline, atau mengunduhnya dulu (YouTube / TikTok) jika masih online.
+     */
+    suspend fun downloadAudioQueueItemForConvert(
+        context: Context,
+        item: AudioQueueItem,
+        onProgress: (Float) -> Unit = {},
+    ): Result<SavedAudioPickItem> = withContext(Dispatchers.IO) {
+        try {
+            val local = item.localUri?.takeIf { it.isNotBlank() }
+            if (local != null && openUriStream(context, local)?.use { true } == true) {
+                val dur = probeAudioDurationMs(context, local)
+                    .takeIf { it > 0L } ?: ((item.durationSec ?: 0) * 1000L)
+                onProgress(1f)
+                return@withContext Result.success(
+                    SavedAudioPickItem(
+                        mediaUri = local,
+                        title = item.displayTitle,
+                        durationMs = dur,
+                        sourceUrl = item.sourceUrl,
+                        thumbnailUri = item.thumbnailUrl,
+                    )
+                )
+            }
+
+            val tiktokUrl = extractFirstTikTokUrl(item.sourceUrl)
+            if (tiktokUrl != null) {
+                onProgress(0.08f)
+                val meta = TikTokScraper().extractAudioMetadata(tiktokUrl).getOrThrow()
+                return@withContext downloadTikTokAudioForConvert(context, meta, onProgress)
+            }
+
+            val ytId = extractYouTubeVideoId(item.sourceUrl).orEmpty()
+            val track = MusicSearchResult(
+                videoId = ytId,
+                title = item.title,
+                artist = item.artist,
+                durationSec = item.durationSec,
+                thumbnailUrl = item.thumbnailUrl,
+                watchUrl = item.sourceUrl,
+            )
+            downloadOnlineTrackForConvert(context, track, onProgress)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
