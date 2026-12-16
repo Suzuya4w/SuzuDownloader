@@ -59,6 +59,23 @@ enum class LivePhotoDownloadMode {
     VIDEO_WITH_MUSIC,
 }
 
+enum class BrowserSearchEngine(
+    val displayName: String,
+    val homeUrl: String,
+    val searchUrlPrefix: String,
+) {
+    DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com", "https://duckduckgo.com/?q="),
+    BRAVE("Brave Search", "https://search.brave.com", "https://search.brave.com/search?q="),
+    STARTPAGE("Startpage", "https://www.startpage.com", "https://www.startpage.com/do/search?q="),
+    BING("Bing", "https://www.bing.com", "https://www.bing.com/search?q="),
+    GOOGLE("Google", "https://www.google.com", "https://www.google.com/search?q=");
+
+    fun buildSearchUrl(query: String): String {
+        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        return "$searchUrlPrefix$encoded"
+    }
+}
+
 enum class SubtitleStylePreset {
     OUTLINE,
     DROP_SHADOW,
@@ -139,6 +156,7 @@ class UserPreferencesRepository(
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_LIVE_PHOTO_DOWNLOAD_MODE = "live_photo_download_mode"
+        private const val KEY_BROWSER_SEARCH_ENGINE = "browser_search_engine"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
         private const val KEY_MUSIC_VOLUME = "music_player_volume"
         private const val KEY_STREAM_VOLUME = "stream_player_volume"
@@ -364,6 +382,9 @@ class UserPreferencesRepository(
         private val _livePhotoDownloadModeFlow = MutableStateFlow(LivePhotoDownloadMode.MOTION_PHOTO)
         @Volatile
         private var livePhotoDownloadModeInitialized = false
+        private val _browserSearchEngineFlow = MutableStateFlow(BrowserSearchEngine.DUCKDUCKGO)
+        @Volatile
+        private var browserSearchEngineInitialized = false
         private val _musicVolumeFlow = MutableStateFlow(DEFAULT_SPLIT_VOLUME)
         @Volatile
         private var musicVolumeInitialized = false
@@ -938,6 +959,37 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_LIVE_PHOTO_DOWNLOAD_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getBrowserSearchEngineSync(context: Context): BrowserSearchEngine {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_BROWSER_SEARCH_ENGINE, BrowserSearchEngine.DUCKDUCKGO.name)
+                BrowserSearchEngine.entries.firstOrNull { it.name == raw } ?: BrowserSearchEngine.DUCKDUCKGO
+            } catch (_: Exception) {
+                BrowserSearchEngine.DUCKDUCKGO
+            }
+            if (!browserSearchEngineInitialized) {
+                browserSearchEngineInitialized = true
+                _browserSearchEngineFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeBrowserSearchEngine(context: Context): StateFlow<BrowserSearchEngine> {
+            if (!browserSearchEngineInitialized) {
+                getBrowserSearchEngineSync(context)
+            }
+            return _browserSearchEngineFlow.asStateFlow()
+        }
+
+        fun saveBrowserSearchEngineSync(context: Context, engine: BrowserSearchEngine) {
+            browserSearchEngineInitialized = true
+            _browserSearchEngineFlow.value = engine
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_BROWSER_SEARCH_ENGINE, engine.name).apply()
             } catch (_: Exception) {}
         }
 

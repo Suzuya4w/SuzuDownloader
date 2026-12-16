@@ -31,6 +31,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,6 +123,8 @@ import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.network.LocalDohProxyServer
 import com.suzu.downloader.data.network.NetworkClientProvider
+import com.suzu.downloader.data.preferences.BrowserSearchEngine
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.data.repository.SnifferCacheRepository
 import com.suzu.downloader.orchestrator.QueueOrchestrator
@@ -196,7 +200,8 @@ class BrowserActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val initialUrl = normalizeInitialUrl(intent.getStringExtra(EXTRA_INITIAL_URL)) ?: DEFAULT_HOME_URL
+        val defaultHomeUrl = UserPreferencesRepository.getBrowserSearchEngineSync(this).homeUrl
+        val initialUrl = normalizeInitialUrl(intent.getStringExtra(EXTRA_INITIAL_URL)) ?: defaultHomeUrl
 
         setContent {
             SuzuActivityTheme {
@@ -239,6 +244,8 @@ fun BrowserScreen(
     }
     val cachedSnifferItems by SnifferCacheRepository.cachedItems.collectAsState()
     val browserBookmarks by BrowserBookmarkRepository.bookmarks.collectAsState()
+    val searchEngine by remember { UserPreferencesRepository.observeBrowserSearchEngine(context) }.collectAsState()
+    var showSearchEngineDialog by remember { mutableStateOf(false) }
     val adblockManager = remember {
         (context.applicationContext as? com.suzu.downloader.SuzuApplication)?.container?.adblockManager
             ?: BraveAdblockManager.getInstance(context)
@@ -250,7 +257,7 @@ fun BrowserScreen(
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
     var rendererRecoveryVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val resolvedTab = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
-    val activeTab = resolvedTab ?: remember { BrowserTab(initialUrl = BrowserActivity.DEFAULT_HOME_URL) }
+    val activeTab = resolvedTab ?: remember { BrowserTab(initialUrl = searchEngine.homeUrl) }
     val activeTabRef = remember { java.util.concurrent.atomic.AtomicReference(activeTab) }
     androidx.compose.runtime.SideEffect {
         activeTabRef.set(activeTab)
@@ -616,7 +623,7 @@ fun BrowserScreen(
     }
 
     fun openNewTab(
-        url: String = BrowserActivity.DEFAULT_HOME_URL,
+        url: String = searchEngine.homeUrl,
         switchToTab: Boolean = true,
         openerTabId: String? = null,
         openerUrl: String? = null,
@@ -1412,7 +1419,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                     val recoveryUrl = tab.activeUrlRef.get()
                         ?.takeIf { it.isNotBlank() }
-                        ?: tab.url.ifBlank { BrowserActivity.DEFAULT_HOME_URL }
+                        ?: tab.url.ifBlank { searchEngine.homeUrl }
 
                     fun cleanupCrashedWebView() {
                         if (liveWebViews[tab.id] === view) {
@@ -1611,13 +1618,26 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                                     val targetUrl = when {
                                         trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
                                         trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
-                                        else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
+                                        else -> searchEngine.buildSearchUrl(trimmed)
                                     }
                                     activeTab.isAutoOpenedPopup = false
                                     activeTab.url = targetUrl
                                     liveWebViews[activeTab.id]?.loadUrl(targetUrl)
                                 }
                             ),
+                            leadingIcon = {
+                                IconButton(
+                                    onClick = { showSearchEngineDialog = true },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Default.Search,
+                                        contentDescription = stringResource(R.string.browser_search_engine_title),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            },
                             trailingIcon = {
                                 if (inputUrlText.isNotBlank()) {
                                     IconButton(onClick = { inputUrlText = "" }) {
@@ -1747,9 +1767,10 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
 
                     IconButton(
                         onClick = {
-                            inputUrlText = BrowserActivity.DEFAULT_HOME_URL
-                            activeTab.url = BrowserActivity.DEFAULT_HOME_URL
-                            liveWebViews[activeTab.id]?.loadUrl(BrowserActivity.DEFAULT_HOME_URL)
+                            val home = searchEngine.homeUrl
+                            inputUrlText = home
+                            activeTab.url = home
+                            liveWebViews[activeTab.id]?.loadUrl(home)
                         }
                     ) {
                         Icon(
@@ -2393,6 +2414,74 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 }
             },
             onDismiss = { showShieldsDialog = false },
+        )
+    }
+
+    if (showSearchEngineDialog) {
+        val engineDescriptions = mapOf(
+            BrowserSearchEngine.DUCKDUCKGO to R.string.browser_search_engine_ddg_desc,
+            BrowserSearchEngine.BRAVE to R.string.browser_search_engine_brave_desc,
+            BrowserSearchEngine.STARTPAGE to R.string.browser_search_engine_startpage_desc,
+            BrowserSearchEngine.BING to R.string.browser_search_engine_bing_desc,
+            BrowserSearchEngine.GOOGLE to R.string.browser_search_engine_google_desc,
+        )
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSearchEngineDialog = false },
+            title = { Text(stringResource(R.string.browser_search_engine_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BrowserSearchEngine.entries.forEach { engine ->
+                        val selectEngine = {
+                            UserPreferencesRepository.saveBrowserSearchEngineSync(context, engine)
+                            showSearchEngineDialog = false
+                            val curUrl = activeTab.url.lowercase()
+                            val isOnSearchPage = curUrl.isBlank() ||
+                                curUrl.contains("google.") ||
+                                curUrl.contains("duckduckgo.com") ||
+                                curUrl.contains("search.brave.com") ||
+                                curUrl.contains("startpage.com") ||
+                                curUrl.contains("bing.com")
+                            if (isOnSearchPage) {
+                                inputUrlText = engine.homeUrl
+                                activeTab.url = engine.homeUrl
+                                liveWebViews[activeTab.id]?.loadUrl(engine.homeUrl)
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectEngine() }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = searchEngine == engine,
+                                onClick = { selectEngine() },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = engine.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                engineDescriptions[engine]?.let { descRes ->
+                                    Text(
+                                        text = stringResource(descRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showSearchEngineDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 

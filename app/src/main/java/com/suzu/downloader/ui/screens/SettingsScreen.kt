@@ -106,7 +106,9 @@ import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
 import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import com.suzu.downloader.data.preferences.BrowserSearchEngine
 import com.suzu.downloader.data.preferences.LivePhotoDownloadMode
 import com.suzu.downloader.data.preferences.RarBufferingMode
 import com.suzu.downloader.data.preferences.RarStreamStrategy
@@ -207,6 +209,7 @@ fun SettingsScreen(
     var showSkipDurationDialog by remember { mutableStateOf(false) }
     var showVideoResumeModeDialog by remember { mutableStateOf(false) }
     var showLivePhotoModeDialog by remember { mutableStateOf(false) }
+    var showSearchEngineDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
 
@@ -511,6 +514,42 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         showDohDialog = true
+                    },
+                )
+            }
+            item {
+                val context = LocalContext.current
+                val searchEngine by remember {
+                    UserPreferencesRepository.observeBrowserSearchEngine(context)
+                }.collectAsState()
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.browser_search_engine_title))
+                    },
+                    supportingContent = {
+                        Column(modifier = Modifier.padding(top = 2.dp)) {
+                            Text(
+                                text = searchEngine.displayName,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.browser_search_engine_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            )
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        showSearchEngineDialog = true
                     },
                 )
             }
@@ -2469,6 +2508,68 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showLivePhotoModeDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showSearchEngineDialog) {
+        val context = LocalContext.current
+        val currentEngine by remember {
+            UserPreferencesRepository.observeBrowserSearchEngine(context)
+        }.collectAsState()
+        val engineDescriptions = mapOf(
+            BrowserSearchEngine.DUCKDUCKGO to R.string.browser_search_engine_ddg_desc,
+            BrowserSearchEngine.BRAVE to R.string.browser_search_engine_brave_desc,
+            BrowserSearchEngine.STARTPAGE to R.string.browser_search_engine_startpage_desc,
+            BrowserSearchEngine.BING to R.string.browser_search_engine_bing_desc,
+            BrowserSearchEngine.GOOGLE to R.string.browser_search_engine_google_desc,
+        )
+        AlertDialog(
+            onDismissRequest = { showSearchEngineDialog = false },
+            title = { Text(stringResource(R.string.browser_search_engine_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BrowserSearchEngine.entries.forEach { engine ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    UserPreferencesRepository.saveBrowserSearchEngineSync(context, engine)
+                                    showSearchEngineDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = currentEngine == engine,
+                                onClick = {
+                                    UserPreferencesRepository.saveBrowserSearchEngineSync(context, engine)
+                                    showSearchEngineDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = engine.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                engineDescriptions[engine]?.let { descRes ->
+                                    Text(
+                                        text = stringResource(descRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSearchEngineDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

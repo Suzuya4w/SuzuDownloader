@@ -1508,4 +1508,13 @@
     <string name="convert_preview_badge">Pratinjau</string>
     <string name="convert_preview_mute">Bisukan pratinjau</string>
     <string name="convert_preview_unmute">Nyalakan suara pratinjau</string>
+
+    <!-- Browser Search Engine -->
+    <string name="browser_search_engine_title">Mesin Pencari Browser</string>
+    <string name="browser_search_engine_desc">Beranda dan mesin pencari bawaan untuk browser dalam aplikasi.</string>
+    <string name="browser_search_engine_ddg_desc">Ramah privasi, lancar di WebView tanpa layar login (Disarankan).</string>
+    <string name="browser_search_engine_brave_desc">Indeks pencarian independen dan jarang memicu verifikasi.</string>
+    <string name="browser_search_engine_startpage_desc">Hasil pencarian Google secara privat tanpa perlu login akun.</string>
+    <string name="browser_search_engine_bing_desc">Pencarian web &amp; video dari Microsoft Bing.</string>
+    <string name="browser_search_engine_google_desc">Google Search (sering meminta login akun di WebView).</string>
 </resources>

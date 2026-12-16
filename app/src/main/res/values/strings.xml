@@ -1510,4 +1510,13 @@
     <string name="convert_preview_badge">Preview</string>
     <string name="convert_preview_mute">Mute preview</string>
     <string name="convert_preview_unmute">Unmute preview</string>
+
+    <!-- Browser Search Engine -->
+    <string name="browser_search_engine_title">Browser Search Engine</string>
+    <string name="browser_search_engine_desc">Default homepage and search engine for the in-app browser.</string>
+    <string name="browser_search_engine_ddg_desc">Privacy-focused, no login wall on WebView (Recommended).</string>
+    <string name="browser_search_engine_brave_desc">Independent search index with low CAPTCHA friction.</string>
+    <string name="browser_search_engine_startpage_desc">Google results proxied privately without account login.</string>
+    <string name="browser_search_engine_bing_desc">Microsoft Bing web &amp; video search.</string>
+    <string name="browser_search_engine_google_desc">Google Search (may ask for account sign-in in WebView).</string>
 </resources>
