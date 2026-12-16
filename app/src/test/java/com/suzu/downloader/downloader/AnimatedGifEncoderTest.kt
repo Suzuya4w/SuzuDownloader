@@ -73,4 +73,20 @@ class AnimatedGifEncoderTest {
             reader.dispose()
         }
     }
+
+    @Test
+    fun mediaStoreVideoThumbnailFetcher_doesNotHijackMediaStoreImagesOrGifs() {
+        val fn = com.suzu.downloader.ui.util.MediaStoreVideoThumbnailFetcher::isVideoUriPathOrMime
+        // Video URIs MUST still be handled
+        assertTrue(fn("content", "content://media/external/video/media/42", "/external/video/media/42", null))
+        assertTrue(fn("content", "content://com.android.externalstorage.documents/document/clip.mp4", "/document/clip.mp4", "video/mp4"))
+        assertTrue(fn("file", "file:///storage/emulated/0/Movies/test.mp4", "/storage/emulated/0/Movies/test.mp4", null))
+
+        // Image / GIF / Motion Photo / Audio URIs MUST NOT be hijacked (must reach coil-gif & full-res decoder!)
+        org.junit.Assert.assertFalse(fn("content", "content://media/external/images/media/99", "/external/images/media/99", "image/gif"))
+        org.junit.Assert.assertFalse(fn("content", "content://media/external/images/media/100", "/external/images/media/100", null))
+        org.junit.Assert.assertFalse(fn("content", "content://com.android.externalstorage.documents/document/anim.gif", "/document/anim.gif", "image/gif"))
+        org.junit.Assert.assertFalse(fn("content", "content://media/external/audio/media/55", "/external/audio/media/55", "audio/mpeg"))
+        org.junit.Assert.assertFalse(fn("file", "file:///storage/emulated/0/Pictures/anim.gif", "/storage/emulated/0/Pictures/anim.gif", null))
+    }
 }

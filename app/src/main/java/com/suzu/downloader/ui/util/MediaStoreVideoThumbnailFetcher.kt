@@ -100,20 +100,50 @@ class MediaStoreVideoThumbnailFetcher(
         return null
     }
 
+    companion object {
+        internal fun isVideoUriPathOrMime(
+            scheme: String?,
+            uriText: String,
+            path: String?,
+            mimeType: String?,
+        ): Boolean {
+            if (scheme == "content") {
+                if (uriText.contains("/video/", ignoreCase = true)) return true
+                if (uriText.contains("/images/", ignoreCase = true) ||
+                    uriText.contains("/audio/", ignoreCase = true)
+                ) {
+                    return false
+                }
+                return mimeType?.startsWith("video/", ignoreCase = true) == true
+            }
+            if (scheme == "file" || scheme == null) {
+                val lowerPath = path?.lowercase() ?: ""
+                return lowerPath.endsWith(".mp4") ||
+                    lowerPath.endsWith(".mkv") ||
+                    lowerPath.endsWith(".webm") ||
+                    lowerPath.endsWith(".mov") ||
+                    lowerPath.endsWith(".3gp") ||
+                    lowerPath.endsWith(".avi")
+            }
+            return false
+        }
+    }
+
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
             val scheme = data.scheme
-            val isContentMedia = scheme == "content" && (
-                data.authority?.contains("media", ignoreCase = true) == true ||
-                data.toString().contains("video", ignoreCase = true)
-            )
-            val path = data.path?.lowercase() ?: ""
-            val isVideoFile = (scheme == "file" || scheme == null) && (
-                path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".webm") ||
-                path.endsWith(".mov") || path.endsWith(".3gp") || path.endsWith(".avi")
-            )
+            val uriText = data.toString()
+            val needsMimeProbe = scheme == "content" &&
+                !uriText.contains("/video/", ignoreCase = true) &&
+                !uriText.contains("/images/", ignoreCase = true) &&
+                !uriText.contains("/audio/", ignoreCase = true)
+            val mimeType = if (needsMimeProbe) {
+                runCatching { context.contentResolver.getType(data) }.getOrNull()
+            } else {
+                null
+            }
 
-            if (isContentMedia || isVideoFile) {
+            if (isVideoUriPathOrMime(scheme, uriText, data.path, mimeType)) {
                 return MediaStoreVideoThumbnailFetcher(context, data, options)
             }
             return null
