@@ -621,11 +621,27 @@ object MotionPhotoFadeEncoder {
     }
 
     private fun decodeScaledCoverBitmap(coverFile: File, targetW: Int, targetH: Int): Bitmap? {
-        val raw = BitmapFactory.decodeFile(coverFile.absolutePath) ?: return null
-        if (raw.width == targetW && raw.height == targetH) return raw
-        val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
-        if (scaled !== raw) raw.recycle()
-        return scaled
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val raw = BitmapFactory.decodeFile(coverFile.absolutePath, opts) ?: return null
+        val argbRaw = if (raw.config == Bitmap.Config.ARGB_8888) {
+            raw
+        } else {
+            val converted = raw.copy(Bitmap.Config.ARGB_8888, false)
+            raw.recycle()
+            converted ?: return null
+        }
+        if (argbRaw.width == targetW && argbRaw.height == targetH) return argbRaw
+        val scaled = Bitmap.createScaledBitmap(argbRaw, targetW, targetH, true)
+        if (scaled !== argbRaw) argbRaw.recycle()
+        return if (scaled.config == Bitmap.Config.ARGB_8888) {
+            scaled
+        } else {
+            val finalArgb = scaled.copy(Bitmap.Config.ARGB_8888, false)
+            scaled.recycle()
+            finalArgb
+        }
     }
 
     /**
@@ -887,9 +903,10 @@ object MotionPhotoFadeEncoder {
     }
 
     /**
-     * Konteks EGL14 + OpenGL ES 2.0 khusus yang menggabungkan `GL_TEXTURE_EXTERNAL_OES` (frame
-     * video dari `MediaCodec` decoder) dan `GL_TEXTURE_2D` (Key Photo) langsung ke `InputSurface`
-     * milik `MediaCodec` encoder.
+     * Konteks EGL14 + OpenGL ES 2.0 khusus yang menggambar video (`GL_TEXTURE_EXTERNAL_OES`) dan
+     * Key Photo (`GL_TEXTURE_2D`) lewat **2 pass shader terpisah (single-sampler per shader)**
+     * dengan alpha-blending `GL_BLEND` agar 100% bebas bug driver Adreno/Mali saat menggabungkan
+     * sampler OES + 2D dalam satu fragment shader.
      */
     private class GlFadeSurfaceRenderer(
         encoderSurface: Surface,
@@ -901,17 +918,22 @@ object MotionPhotoFadeEncoder {
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
-        private var programId: Int = 0
+        private var videoProgramId: Int = 0
+        private var photoProgramId: Int = 0
         private var videoTextureId: Int = 0
         private var photoTextureId: Int = 0
 
-        private var aPositionLoc = -1
-        private var aVideoTexCoordLoc = -1
-        private var aPhotoTexCoordLoc = -1
-        private var uStMatrixLoc = -1
-        private var uVideoTexLoc = -1
-        private var uPhotoTexLoc = -1
-        private var uBlendLoc = -1
+        // Locations untuk Pass 1 (Video OES)
+        private var vPosLoc = -1
+        private var vTexCoordLoc = -1
+        private var vStMatrixLoc = -1
+        private var vTexLoc = -1
+
+        // Locations untuk Pass 2 (Key Photo 2D + Alpha)
+        private var pPosLoc = -1
+        private var pTexCoordLoc = -1
+        private var pTexLoc = -1
+        private var pAlphaLoc = -1
 
         private val stMatrix = FloatArray(16)
         private val posBuffer: FloatBuffer
@@ -1012,50 +1034,64 @@ object MotionPhotoFadeEncoder {
             }
         }
 
-        private fun setupGl(coverBitmap: Bitmap) {
-            val vs = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
-            val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
-            programId = GLES20.glCreateProgram()
-            GLES20.glAttachShader(programId, vs)
-            GLES20.glAttachShader(programId, fs)
-            GLES20.glLinkProgram(programId)
+        private fun linkProgram(vertexSrc: String, fragmentSrc: String): Int {
+            val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertexSrc)
+            val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentSrc)
+            val prog = GLES20.glCreateProgram()
+            GLES20.glAttachShader(prog, vs)
+            GLES20.glAttachShader(prog, fs)
+            GLES20.glLinkProgram(prog)
             val linkStatus = IntArray(1)
-            GLES20.glGetProgramiv(programId, GLES20.GL_LINK_STATUS, linkStatus, 0)
-            if (linkStatus[0] != GLES20.GL_TRUE) {
-                val log = GLES20.glGetProgramInfoLog(programId)
-                GLES20.glDeleteProgram(programId)
-                throw IOException("GL link error: $log")
-            }
+            GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linkStatus, 0)
             GLES20.glDeleteShader(vs)
             GLES20.glDeleteShader(fs)
+            if (linkStatus[0] != GLES20.GL_TRUE) {
+                val log = GLES20.glGetProgramInfoLog(prog)
+                GLES20.glDeleteProgram(prog)
+                throw IOException("GL link error: $log")
+            }
+            return prog
+        }
 
-            aPositionLoc = GLES20.glGetAttribLocation(programId, "aPosition")
-            aVideoTexCoordLoc = GLES20.glGetAttribLocation(programId, "aVideoTexCoord")
-            aPhotoTexCoordLoc = GLES20.glGetAttribLocation(programId, "aPhotoTexCoord")
-            uStMatrixLoc = GLES20.glGetUniformLocation(programId, "uSTMatrix")
-            uVideoTexLoc = GLES20.glGetUniformLocation(programId, "uVideoTexture")
-            uPhotoTexLoc = GLES20.glGetUniformLocation(programId, "uPhotoTexture")
-            uBlendLoc = GLES20.glGetUniformLocation(programId, "uBlend")
+        private fun setupGl(coverBitmap: Bitmap) {
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+
+            videoProgramId = linkProgram(VIDEO_VERTEX_SHADER, VIDEO_FRAGMENT_SHADER)
+            vPosLoc = GLES20.glGetAttribLocation(videoProgramId, "aPosition")
+            vTexCoordLoc = GLES20.glGetAttribLocation(videoProgramId, "aTexCoord")
+            vStMatrixLoc = GLES20.glGetUniformLocation(videoProgramId, "uSTMatrix")
+            vTexLoc = GLES20.glGetUniformLocation(videoProgramId, "uTexture")
+
+            photoProgramId = linkProgram(PHOTO_VERTEX_SHADER, PHOTO_FRAGMENT_SHADER)
+            pPosLoc = GLES20.glGetAttribLocation(photoProgramId, "aPosition")
+            pTexCoordLoc = GLES20.glGetAttribLocation(photoProgramId, "aTexCoord")
+            pTexLoc = GLES20.glGetUniformLocation(photoProgramId, "uTexture")
+            pAlphaLoc = GLES20.glGetUniformLocation(photoProgramId, "uAlpha")
 
             val textures = IntArray(2)
             GLES20.glGenTextures(2, textures, 0)
             videoTextureId = textures[0]
             photoTextureId = textures[1]
 
-            // Tekstur 0: External OES untuk output MediaCodec decoder
+            // Setup tekstur 0: External OES untuk output MediaCodec decoder
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTextureId)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
 
-            // Tekstur 1: 2D untuk Key Photo statis
+            // Setup tekstur 1: 2D RGBA untuk Key Photo statis (unbind OES dulu agar bersih di semua GPU)
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoTextureId)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, coverBitmap, 0)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, coverBitmap, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         }
 
         private fun compileShader(type: Int, src: String): Int {
@@ -1070,6 +1106,14 @@ object MotionPhotoFadeEncoder {
                 throw IOException("GL shader compile error: $log")
             }
             return shader
+        }
+
+        private fun ensureEglCurrent() {
+            if (EGL14.eglGetCurrentContext() != eglContext ||
+                EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) != eglSurface
+            ) {
+                EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+            }
         }
 
         fun prepareWaitForFrame() {
@@ -1092,42 +1136,78 @@ object MotionPhotoFadeEncoder {
                 }
                 frameAvailable = false
             }
+            ensureEglCurrent()
             surfaceTexture.updateTexImage()
             surfaceTexture.getTransformMatrix(stMatrix)
             return true
         }
 
         fun drawFrame(blend: Float, ptsUs: Long) {
+            ensureEglCurrent()
+            val clampedBlend = blend.coerceIn(0f, 1f)
+
             GLES20.glViewport(0, 0, outWidth, outHeight)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-            GLES20.glUseProgram(programId)
+            // Pass 1: Gambar frame video OES secara penuh (selama belum 100% foto statis)
+            if (clampedBlend < 0.999f) {
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glUseProgram(videoProgramId)
 
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTextureId)
-            GLES20.glUniform1i(uVideoTexLoc, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTextureId)
+                GLES20.glUniform1i(vTexLoc, 0)
+                GLES20.glUniformMatrix4fv(vStMatrixLoc, 1, false, stMatrix, 0)
 
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoTextureId)
-            GLES20.glUniform1i(uPhotoTexLoc, 1)
+                posBuffer.position(0)
+                GLES20.glEnableVertexAttribArray(vPosLoc)
+                GLES20.glVertexAttribPointer(vPosLoc, 2, GLES20.GL_FLOAT, false, 0, posBuffer)
 
-            GLES20.glUniformMatrix4fv(uStMatrixLoc, 1, false, stMatrix, 0)
-            GLES20.glUniform1f(uBlendLoc, blend.coerceIn(0f, 1f))
+                videoUvBuffer.position(0)
+                GLES20.glEnableVertexAttribArray(vTexCoordLoc)
+                GLES20.glVertexAttribPointer(vTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, videoUvBuffer)
 
-            posBuffer.position(0)
-            GLES20.glEnableVertexAttribArray(aPositionLoc)
-            GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, posBuffer)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            videoUvBuffer.position(0)
-            GLES20.glEnableVertexAttribArray(aVideoTexCoordLoc)
-            GLES20.glVertexAttribPointer(aVideoTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, videoUvBuffer)
+                GLES20.glDisableVertexAttribArray(vPosLoc)
+                GLES20.glDisableVertexAttribArray(vTexCoordLoc)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+            }
 
-            photoUvBuffer.position(0)
-            GLES20.glEnableVertexAttribArray(aPhotoTexCoordLoc)
-            GLES20.glVertexAttribPointer(aPhotoTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, photoUvBuffer)
+            // Pass 2: Overlay Key Photo 2D dengan alpha = clampedBlend (dissolve mulus ke foto)
+            if (clampedBlend > 0.001f) {
+                if (clampedBlend < 0.999f) {
+                    GLES20.glEnable(GLES20.GL_BLEND)
+                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                } else {
+                    GLES20.glDisable(GLES20.GL_BLEND)
+                }
 
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glUseProgram(photoProgramId)
+
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoTextureId)
+                GLES20.glUniform1i(pTexLoc, 0)
+                GLES20.glUniform1f(pAlphaLoc, clampedBlend)
+
+                posBuffer.position(0)
+                GLES20.glEnableVertexAttribArray(pPosLoc)
+                GLES20.glVertexAttribPointer(pPosLoc, 2, GLES20.GL_FLOAT, false, 0, posBuffer)
+
+                photoUvBuffer.position(0)
+                GLES20.glEnableVertexAttribArray(pTexCoordLoc)
+                GLES20.glVertexAttribPointer(pTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, photoUvBuffer)
+
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+                GLES20.glDisableVertexAttribArray(pPosLoc)
+                GLES20.glDisableVertexAttribArray(pTexCoordLoc)
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            }
 
             EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsUs * 1000L)
             EGL14.eglSwapBuffers(eglDisplay, eglSurface)
@@ -1151,32 +1231,46 @@ object MotionPhotoFadeEncoder {
         }
 
         companion object {
-            private const val VERTEX_SHADER = """
+            private const val VIDEO_VERTEX_SHADER = """
                 uniform mat4 uSTMatrix;
                 attribute vec4 aPosition;
-                attribute vec4 aVideoTexCoord;
-                attribute vec2 aPhotoTexCoord;
-                varying vec2 vVideoTexCoord;
-                varying vec2 vPhotoTexCoord;
+                attribute vec4 aTexCoord;
+                varying vec2 vTexCoord;
                 void main() {
                     gl_Position = aPosition;
-                    vVideoTexCoord = (uSTMatrix * aVideoTexCoord).xy;
-                    vPhotoTexCoord = aPhotoTexCoord;
+                    vTexCoord = (uSTMatrix * aTexCoord).xy;
                 }
             """
 
-            private const val FRAGMENT_SHADER = """
+            private const val VIDEO_FRAGMENT_SHADER = """
                 #extension GL_OES_EGL_image_external : require
                 precision mediump float;
-                uniform samplerExternalOES uVideoTexture;
-                uniform sampler2D uPhotoTexture;
-                uniform float uBlend;
-                varying vec2 vVideoTexCoord;
-                varying vec2 vPhotoTexCoord;
+                uniform samplerExternalOES uTexture;
+                varying vec2 vTexCoord;
                 void main() {
-                    vec4 videoCol = texture2D(uVideoTexture, vVideoTexCoord);
-                    vec4 photoCol = texture2D(uPhotoTexture, vPhotoTexCoord);
-                    gl_FragColor = mix(videoCol, photoCol, uBlend);
+                    vec4 col = texture2D(uTexture, vTexCoord);
+                    gl_FragColor = vec4(col.rgb, 1.0);
+                }
+            """
+
+            private const val PHOTO_VERTEX_SHADER = """
+                attribute vec4 aPosition;
+                attribute vec2 aTexCoord;
+                varying vec2 vTexCoord;
+                void main() {
+                    gl_Position = aPosition;
+                    vTexCoord = aTexCoord;
+                }
+            """
+
+            private const val PHOTO_FRAGMENT_SHADER = """
+                precision mediump float;
+                uniform sampler2D uTexture;
+                uniform float uAlpha;
+                varying vec2 vTexCoord;
+                void main() {
+                    vec4 col = texture2D(uTexture, vTexCoord);
+                    gl_FragColor = vec4(col.rgb, uAlpha);
                 }
             """
         }
