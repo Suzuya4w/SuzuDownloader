@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Rational
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -273,10 +275,17 @@ fun ImageCarouselSlide(
     var motionVideoFile by remember { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember { mutableStateOf(false) }
     var hasRenderedMotionFrame by remember { mutableStateOf(false) }
+    var isMotionFadingOut by remember { mutableStateOf(false) }
+    val showMotionVideo = isPlayingMotion && hasRenderedMotionFrame && !isMotionFadingOut
     val motionOverlayAlpha by animateFloatAsState(
-        targetValue = if (isPlayingMotion && hasRenderedMotionFrame) 1f else 0f,
-        animationSpec = tween(durationMillis = if (isPlayingMotion) 200 else 340),
+        targetValue = if (showMotionVideo) 1f else 0f,
+        animationSpec = tween(durationMillis = if (showMotionVideo) 220 else 420),
         label = "viewer_motion_photo_alpha",
+    )
+    val motionOverlayScale by animateFloatAsState(
+        targetValue = if (showMotionVideo) 1.015f else 1f,
+        animationSpec = tween(durationMillis = if (showMotionVideo) 260 else 420),
+        label = "viewer_motion_photo_scale",
     )
     val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
     val canCopyToVault = !currentSlide.isVault &&
@@ -287,6 +296,7 @@ fun ImageCarouselSlide(
     LaunchedEffect(currentSlide.mediaUri) {
         isPlayingMotion = false
         hasRenderedMotionFrame = false
+        isMotionFadingOut = false
         motionVideoFile = null
         val extracted = withContext(Dispatchers.IO) {
             MotionPhotoMuxer.extractMotionVideoToCache(context, currentSlide.mediaUri)
@@ -313,12 +323,12 @@ fun ImageCarouselSlide(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     isPlayingMotion = false
-                    hasRenderedMotionFrame = false
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 isPlayingMotion = false
+                isMotionFadingOut = false
                 hasRenderedMotionFrame = false
             }
         }
@@ -329,10 +339,25 @@ fun ImageCarouselSlide(
         }
     }
 
+    // Mulai crossfade halus kembali ke Key Photo pada ~420 ms terakhir agar transisi terasa mulus seperti Live Photo
+    LaunchedEffect(isPlayingMotion, hasRenderedMotionFrame) {
+        if (!isPlayingMotion || !hasRenderedMotionFrame) return@LaunchedEffect
+        while (isPlayingMotion) {
+            val dur = motionExoPlayer.duration
+            val pos = motionExoPlayer.currentPosition
+            if (dur > 900L && pos >= dur - 420L) {
+                isMotionFadingOut = true
+                break
+            }
+            delay(40L)
+        }
+    }
+
     LaunchedEffect(isPlayingMotion, motionVideoFile) {
         val file = motionVideoFile
         if (isPlayingMotion && file != null && file.exists()) {
             hasRenderedMotionFrame = false
+            isMotionFadingOut = false
             motionExoPlayer.stop()
             motionExoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             motionExoPlayer.prepare()
@@ -340,10 +365,11 @@ fun ImageCarouselSlide(
             motionExoPlayer.playWhenReady = true
         } else {
             motionExoPlayer.pause()
-            delay(360L)
+            delay(450L)
             if (!isPlayingMotion) {
                 motionExoPlayer.stop()
                 hasRenderedMotionFrame = false
+                isMotionFadingOut = false
             }
         }
     }
@@ -409,20 +435,24 @@ fun ImageCarouselSlide(
                     },
                 )
 
-                // Lapisan video Motion Photo dengan transisi crossfade halus masuk & kembali ke Key Photo
+                // Lapisan video Motion Photo berbasis TextureView agar crossfade alpha benar-benar halus
                 if (page == pagerState.currentPage && (isPlayingMotion || motionOverlayAlpha > 0.01f) && motionVideoFile != null) {
                     AndroidView(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer(alpha = motionOverlayAlpha),
+                            .graphicsLayer {
+                                alpha = motionOverlayAlpha
+                                scaleX = motionOverlayScale
+                                scaleY = motionOverlayScale
+                            },
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
+                            (LayoutInflater.from(ctx).inflate(R.layout.view_motion_texture_player, null) as PlayerView).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
                                 isClickable = false
                                 isFocusable = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 player = motionExoPlayer
                             }
                         },

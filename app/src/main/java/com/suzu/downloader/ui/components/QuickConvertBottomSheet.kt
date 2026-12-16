@@ -1,7 +1,10 @@
 package com.suzu.downloader.ui.components
 
 import android.net.Uri
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -51,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -130,6 +134,7 @@ fun QuickConvertBottomSheet(
     var selectedAction by remember(target.mediaUri) { mutableStateOf<QuickConvertAction?>(null) }
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
+    var useKeyPhotoMode by remember(target.mediaUri) { mutableStateOf(false) }
     var motionKeyPhotoPosition by remember(target.mediaUri) { mutableStateOf(MotionKeyPhotoPosition.MIDDLE) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
     var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
@@ -443,32 +448,59 @@ fun QuickConvertBottomSheet(
                                 }
 
                                 if (!isGif) {
-                                    Text(
-                                        text = stringResource(R.string.convert_motion_key_photo_label),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        FilterChip(
-                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.START,
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_key_photo_mode_title),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_key_photo_mode_desc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = useKeyPhotoMode,
                                             enabled = !isConverting,
-                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.START },
-                                            label = { Text(stringResource(R.string.convert_motion_key_start)) },
+                                            onCheckedChange = { useKeyPhotoMode = it },
                                         )
-                                        FilterChip(
-                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.MIDDLE,
-                                            enabled = !isConverting,
-                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE },
-                                            label = { Text(stringResource(R.string.convert_motion_key_middle)) },
-                                        )
-                                        FilterChip(
-                                            selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.END,
-                                            enabled = !isConverting,
-                                            onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.END },
-                                            label = { Text(stringResource(R.string.convert_motion_key_end)) },
-                                        )
+                                    }
+                                    AnimatedVisibility(visible = useKeyPhotoMode) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_key_photo_label),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                FilterChip(
+                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.START,
+                                                    enabled = !isConverting,
+                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.START },
+                                                    label = { Text(stringResource(R.string.convert_motion_key_start)) },
+                                                )
+                                                FilterChip(
+                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.MIDDLE,
+                                                    enabled = !isConverting,
+                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE },
+                                                    label = { Text(stringResource(R.string.convert_motion_key_middle)) },
+                                                )
+                                                FilterChip(
+                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.END,
+                                                    enabled = !isConverting,
+                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.END },
+                                                    label = { Text(stringResource(R.string.convert_motion_key_end)) },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -706,7 +738,11 @@ fun QuickConvertBottomSheet(
                                         audioUri = selectedAudio?.mediaUri,
                                         audioStartMs = audioStartMs,
                                         audioDurationMs = resolvedAudioDurMs,
-                                        motionKeyPhotoPosition = motionKeyPhotoPosition,
+                                        motionKeyPhotoPosition = if (useKeyPhotoMode) {
+                                            motionKeyPhotoPosition
+                                        } else {
+                                            MotionKeyPhotoPosition.START
+                                        },
                                     ),
                                     onProgress = { p -> progress = p },
                                 )
@@ -920,13 +956,23 @@ private fun QuickConvertImagePreviewBox(
     var motionFile by remember(mediaUri) { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember(mediaUri) { mutableStateOf(false) }
     var hasRenderedFrame by remember(mediaUri) { mutableStateOf(false) }
+    var isFadingOut by remember(mediaUri) { mutableStateOf(false) }
+    val showMotionVideo = isPlayingMotion && hasRenderedFrame && !isFadingOut
     val motionOverlayAlpha by animateFloatAsState(
-        targetValue = if (isPlayingMotion && hasRenderedFrame) 1f else 0f,
-        animationSpec = tween(durationMillis = if (isPlayingMotion) 200 else 320),
+        targetValue = if (showMotionVideo) 1f else 0f,
+        animationSpec = tween(durationMillis = if (showMotionVideo) 220 else 420),
         label = "quick_convert_motion_alpha",
+    )
+    val motionOverlayScale by animateFloatAsState(
+        targetValue = if (showMotionVideo) 1.015f else 1f,
+        animationSpec = tween(durationMillis = if (showMotionVideo) 260 else 420),
+        label = "quick_convert_motion_scale",
     )
 
     LaunchedEffect(mediaUri, isMotionPhoto) {
+        isPlayingMotion = false
+        hasRenderedFrame = false
+        isFadingOut = false
         motionFile = if (isMotionPhoto) {
             withContext(Dispatchers.IO) {
                 MotionPhotoMuxer.extractMotionVideoToCache(context, mediaUri)
@@ -956,11 +1002,11 @@ private fun QuickConvertImagePreviewBox(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     isPlayingMotion = false
-                    hasRenderedFrame = false
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
                 isPlayingMotion = false
+                isFadingOut = false
                 hasRenderedFrame = false
             }
         }
@@ -971,11 +1017,26 @@ private fun QuickConvertImagePreviewBox(
         }
     }
 
+    LaunchedEffect(isPlayingMotion, hasRenderedFrame, motionPlayer) {
+        val player = motionPlayer ?: return@LaunchedEffect
+        if (!isPlayingMotion || !hasRenderedFrame) return@LaunchedEffect
+        while (isPlayingMotion) {
+            val dur = player.duration
+            val pos = player.currentPosition
+            if (dur > 900L && pos >= dur - 420L) {
+                isFadingOut = true
+                break
+            }
+            delay(40L)
+        }
+    }
+
     LaunchedEffect(isPlayingMotion, motionFile, motionPlayer) {
         val player = motionPlayer ?: return@LaunchedEffect
         val file = motionFile
         if (isPlayingMotion && file != null && file.exists()) {
             hasRenderedFrame = false
+            isFadingOut = false
             player.stop()
             player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             player.prepare()
@@ -983,10 +1044,11 @@ private fun QuickConvertImagePreviewBox(
             player.playWhenReady = true
         } else {
             player.pause()
-            delay(340L)
+            delay(450L)
             if (!isPlayingMotion) {
                 player.stop()
                 hasRenderedFrame = false
+                isFadingOut = false
             }
         }
     }
@@ -1013,15 +1075,19 @@ private fun QuickConvertImagePreviewBox(
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer(alpha = motionOverlayAlpha),
+                    .graphicsLayer {
+                        alpha = motionOverlayAlpha
+                        scaleX = motionOverlayScale
+                        scaleY = motionOverlayScale
+                    },
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
+                    (LayoutInflater.from(ctx).inflate(R.layout.view_motion_texture_player, null) as PlayerView).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         isClickable = false
                         isFocusable = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         player = motionPlayer
                     }
                 },

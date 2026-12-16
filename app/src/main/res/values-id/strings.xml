@@ -1541,6 +1541,8 @@
     <string name="convert_audio_start_label">Posisi Mulai Lagu</string>
     <string name="convert_duration_full">Penuh</string>
     <string name="convert_trim_custom_duration">Durasi Kustom</string>
+    <string name="convert_motion_key_photo_mode_title">Mode Key Photo</string>
+    <string name="convert_motion_key_photo_mode_desc">Pilih posisi foto utama (Awal/Tengah/Akhir) alih-alih frame awal standar</string>
     <string name="convert_motion_key_photo_label">Foto Utama (Key Photo)</string>
     <string name="convert_motion_key_start">Awal Klip</string>
     <string name="convert_motion_key_middle">Tengah (Live Photo)</string>

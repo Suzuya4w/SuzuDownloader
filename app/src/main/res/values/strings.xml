@@ -1543,6 +1543,8 @@
     <string name="convert_audio_start_label">Song Start Position</string>
     <string name="convert_duration_full">Full</string>
     <string name="convert_trim_custom_duration">Custom Length</string>
+    <string name="convert_motion_key_photo_mode_title">Key Photo Mode</string>
+    <string name="convert_motion_key_photo_mode_desc">Choose a custom cover frame (Start/Middle/End) instead of the default opening frame</string>
     <string name="convert_motion_key_photo_label">Key Photo (Still Cover Frame)</string>
     <string name="convert_motion_key_start">Start</string>
     <string name="convert_motion_key_middle">Middle (Live Photo)</string>
