@@ -291,7 +291,7 @@ fun QuickConvertBottomSheet(
                         enabled = !isConverting,
                         onClick = {
                             selectedAction = QuickConvertAction.VIDEO_TO_MOTION_PHOTO
-                            clipDurationSec = clipDurationSec.coerceIn(2, 30)
+                            clipDurationSec = clipDurationSec.coerceIn(2, 60)
                             errorMsg = null
                         },
                     )
@@ -303,7 +303,7 @@ fun QuickConvertBottomSheet(
                         enabled = !isConverting,
                         onClick = {
                             selectedAction = QuickConvertAction.VIDEO_TO_GIF
-                            clipDurationSec = clipDurationSec.coerceIn(2, 8)
+                            clipDurationSec = clipDurationSec.coerceIn(2, 10)
                             errorMsg = null
                         },
                     )
@@ -325,9 +325,18 @@ fun QuickConvertBottomSheet(
                     if (needsClipRange) {
                         val isGif = selectedAction == QuickConvertAction.VIDEO_TO_GIF
                         val totalDurMs = currentProbe.durationMs
-                        val durationChoices = if (isGif) listOf(2, 4, 6, 8) else listOf(3, 5, 10, 15)
-                        val maxFullMotionSec = if (!isGif && totalDurMs in 2_000L..30_000L) {
-                            ((totalDurMs + 500L) / 1000L).toInt().coerceIn(2, 30)
+                        val capSec = if (isGif) 10 else 60
+                        val maxAllowedSec = if (totalDurMs > 0L) {
+                            ((totalDurMs + 500L) / 1000L).toInt().coerceIn(2, capSec)
+                        } else {
+                            capSec
+                        }
+                        if (clipDurationSec > maxAllowedSec) clipDurationSec = maxAllowedSec
+                        if (clipDurationSec < 2) clipDurationSec = 2
+
+                        val durationChoices = if (isGif) listOf(2, 4, 6, 8) else listOf(3, 5, 10, 15, 30)
+                        val maxFullMotionSec = if (!isGif && totalDurMs in 2_000L..60_000L) {
+                            ((totalDurMs + 500L) / 1000L).toInt().coerceIn(2, 60)
                         } else null
                         val maxStartMs = (totalDurMs - clipDurationSec * 1000L).coerceAtLeast(0L)
                         if (startMs > maxStartMs) startMs = maxStartMs
@@ -355,7 +364,7 @@ fun QuickConvertBottomSheet(
                                             FilterChip(
                                                 selected = clipDurationSec == sec,
                                                 enabled = !isConverting,
-                                                onClick = { clipDurationSec = sec },
+                                                onClick = { clipDurationSec = sec.coerceAtMost(maxAllowedSec) },
                                                 label = { Text("${sec}s") },
                                             )
                                         }
@@ -377,6 +386,31 @@ fun QuickConvertBottomSheet(
                                             },
                                         )
                                     }
+                                }
+
+                                if (maxAllowedSec > 2) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.convert_trim_custom_duration),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = DownloadFormatUtils.formatDuration(clipDurationSec * 1000L),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Slider(
+                                        value = clipDurationSec.toFloat(),
+                                        onValueChange = { clipDurationSec = it.roundToInt().coerceIn(2, maxAllowedSec) },
+                                        valueRange = 2f..maxAllowedSec.toFloat(),
+                                        enabled = !isConverting,
+                                    )
                                 }
 
                                 if (totalDurMs > clipDurationSec * 1000L + 500L) {

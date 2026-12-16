@@ -92,9 +92,9 @@ data class QuickConvertResult(
  */
 object QuickMediaConverter {
 
-    private const val MAX_GIF_DURATION_MS = 8_000L
+    private const val MAX_GIF_DURATION_MS = 10_000L
     private const val MIN_CLIP_DURATION_MS = 1_500L
-    private const val MAX_MOTION_DURATION_MS = 30_000L
+    private const val MAX_MOTION_DURATION_MS = 60_000L
 
     /**
      * Memeriksa metadata dasar media (durasi, dimensi, apakah Motion Photo) secara cepat di IO thread.
