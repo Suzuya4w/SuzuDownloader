@@ -70,6 +70,7 @@ data class QuickConvertOptions(
     val audioStartMs: Long = 0L,
     val audioDurationMs: Long = 15_000L,
     val motionKeyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
+    val motionKeyPhotoOffsetMs: Long? = null,
 )
 
 data class SavedAudioPickItem(
@@ -220,6 +221,87 @@ object QuickMediaConverter {
             )
         } else {
             QuickConvertMediaProbe()
+        }
+    }
+
+    /**
+     * Mengekstrak thumbnail kecil (hemat RAM) pada stempel waktu [timeMs] untuk pratinjau langsung
+     * saat pengguna menggeser slider Foto Sampul Kustom (Key Photo).
+     */
+    suspend fun extractVideoFramePreview(
+        context: Context,
+        mediaUri: String,
+        timeMs: Long,
+        maxDim: Int = 280,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            setRetrieverDataSource(context, retriever, mediaUri)
+            val timeUs = timeMs.coerceAtLeast(0L) * 1000L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST,
+                    maxDim,
+                    maxDim,
+                ) ?: retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    maxDim,
+                    maxDim,
+                )
+            } else {
+                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return@withContext null
+                val longEdge = maxOf(raw.width, raw.height).coerceAtLeast(1)
+                if (longEdge <= maxDim) {
+                    raw
+                } else {
+                    val scale = maxDim.toFloat() / longEdge.toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).roundToInt().coerceAtLeast(16),
+                        (raw.height * scale).roundToInt().coerceAtLeast(16),
+                        true,
+                    )
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * Memecahkan URL stream audio langsung (YouTube / YouTube Music / TikTok) untuk pratinjau
+     * dengar sebelum pengguna memutuskan mengunduh lagu.
+     */
+    suspend fun resolveOnlineAudioStreamUrl(
+        sourceUrl: String,
+        isTikTok: Boolean = false,
+    ): Result<Pair<String, Map<String, String>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ttUrl = if (isTikTok) sourceUrl else extractFirstTikTokUrl(sourceUrl)
+            if (ttUrl != null) {
+                val meta = TikTokScraper().extractAudioMetadata(ttUrl).getOrThrow()
+                val stream = meta.audioStreamUrl?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("TikTok audio stream unavailable")
+                stream to mapOf(
+                    "Referer" to "https://www.tiktok.com/",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                )
+            } else {
+                val extracted = YouTubeScraper().extract(sourceUrl).getOrThrow()
+                val stream = extracted.audioUrl?.takeIf { it.isNotBlank() }
+                    ?: extracted.formatOptions.firstOrNull { !it.isVideo && it.downloadUrl.isNotBlank() }?.downloadUrl
+                    ?: extracted.downloadUrls.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Audio stream unavailable")
+                stream to extracted.customHeaders
+            }
         }
     }
 
@@ -615,6 +697,7 @@ object QuickMediaConverter {
                         startMs = options.startMs.coerceAtLeast(0L),
                         durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_MOTION_DURATION_MS),
                         keyPhotoPosition = options.motionKeyPhotoPosition,
+                        keyPhotoOffsetMs = options.motionKeyPhotoOffsetMs,
                         onProgress = { p -> onProgress(0.20f + p * 0.70f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
@@ -787,6 +870,7 @@ object QuickMediaConverter {
         startMs: Long,
         durationMs: Long,
         keyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
+        keyPhotoOffsetMs: Long? = null,
         onProgress: (Float) -> Unit,
     ) {
         coroutineContext.ensureActive()
@@ -804,10 +888,14 @@ object QuickMediaConverter {
             } else {
                 durationMs
             }
-            coverOffsetInClipMs = when (keyPhotoPosition) {
-                MotionKeyPhotoPosition.START -> 0L
-                MotionKeyPhotoPosition.MIDDLE -> (effectiveClipDurMs / 2L).coerceAtLeast(0L)
-                MotionKeyPhotoPosition.END -> (effectiveClipDurMs - 120L).coerceAtLeast(0L)
+            coverOffsetInClipMs = if (keyPhotoOffsetMs != null) {
+                keyPhotoOffsetMs.coerceIn(0L, (effectiveClipDurMs - 80L).coerceAtLeast(0L))
+            } else {
+                when (keyPhotoPosition) {
+                    MotionKeyPhotoPosition.START -> 0L
+                    MotionKeyPhotoPosition.MIDDLE -> (effectiveClipDurMs / 2L).coerceAtLeast(0L)
+                    MotionKeyPhotoPosition.END -> (effectiveClipDurMs - 120L).coerceAtLeast(0L)
+                }
             }
             val absoluteCoverMs = (startMs + coverOffsetInClipMs)
                 .let { if (videoTotalDurMs > 0L) it.coerceIn(0L, (videoTotalDurMs - 80L).coerceAtLeast(0L)) else it }

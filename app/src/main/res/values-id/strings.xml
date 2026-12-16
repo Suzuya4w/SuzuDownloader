@@ -1541,8 +1541,9 @@
     <string name="convert_audio_start_label">Posisi Mulai Lagu</string>
     <string name="convert_duration_full">Penuh</string>
     <string name="convert_trim_custom_duration">Durasi Kustom</string>
-    <string name="convert_motion_key_photo_mode_title">Mode Key Photo</string>
-    <string name="convert_motion_key_photo_mode_desc">Pilih posisi foto utama (Awal/Tengah/Akhir) alih-alih frame awal standar</string>
+    <string name="convert_motion_key_photo_mode_title">Pilih Foto Sampul Kustom</string>
+    <string name="convert_motion_key_photo_mode_desc">Pilih frame tertentu sebagai thumbnail/foto diam alih-alih frame awal standar</string>
+    <string name="convert_motion_key_custom_frame">Posisi Frame Sampul</string>
     <string name="convert_motion_key_photo_label">Foto Utama (Key Photo)</string>
     <string name="convert_motion_key_start">Awal Klip</string>
     <string name="convert_motion_key_middle">Tengah (Live Photo)</string>
@@ -1564,4 +1565,7 @@
     <string name="convert_music_liked_chip">Disukai</string>
     <string name="convert_music_filter_library_hint">Saring lagu di daftar ini…</string>
     <string name="convert_music_smart_radio_empty">Belum ada lagu di daftar Smart Radio ini.</string>
+    <string name="convert_music_preview_play">Putar pratinjau</string>
+    <string name="convert_music_preview_stop">Hentikan pratinjau</string>
+    <string name="convert_music_preview_failed">Gagal memutar pratinjau audio.</string>
 </resources>

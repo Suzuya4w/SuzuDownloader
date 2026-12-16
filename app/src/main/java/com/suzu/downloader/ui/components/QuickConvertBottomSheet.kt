@@ -1,5 +1,6 @@
 package com.suzu.downloader.ui.components
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -8,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -83,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -135,7 +139,8 @@ fun QuickConvertBottomSheet(
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
     var useKeyPhotoMode by remember(target.mediaUri) { mutableStateOf(false) }
-    var motionKeyPhotoPosition by remember(target.mediaUri) { mutableStateOf(MotionKeyPhotoPosition.MIDDLE) }
+    var motionKeyPhotoFraction by remember(target.mediaUri) { mutableFloatStateOf(0.5f) }
+    var customCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
     var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
     var audioStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
@@ -448,6 +453,24 @@ fun QuickConvertBottomSheet(
                                 }
 
                                 if (!isGif) {
+                                    val clipSpanMs = if (totalDurMs > 0L) {
+                                        minOf(clipDurationSec * 1000L, (totalDurMs - startMs).coerceAtLeast(500L))
+                                    } else {
+                                        clipDurationSec * 1000L
+                                    }
+                                    val customCoverOffsetMs = (motionKeyPhotoFraction.coerceIn(0f, 1f) * clipSpanMs).roundToLong()
+
+                                    LaunchedEffect(useKeyPhotoMode, target.mediaUri, startMs, customCoverOffsetMs) {
+                                        if (!useKeyPhotoMode) return@LaunchedEffect
+                                        delay(140L)
+                                        customCoverPreview = QuickMediaConverter.extractVideoFramePreview(
+                                            context = context,
+                                            mediaUri = target.mediaUri,
+                                            timeMs = startMs + customCoverOffsetMs,
+                                            maxDim = 240,
+                                        )
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -472,33 +495,87 @@ fun QuickConvertBottomSheet(
                                         )
                                     }
                                     AnimatedVisibility(visible = useKeyPhotoMode) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = stringResource(R.string.convert_motion_key_photo_label),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 FilterChip(
-                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.START,
+                                                    selected = motionKeyPhotoFraction <= 0.02f,
                                                     enabled = !isConverting,
-                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.START },
+                                                    onClick = { motionKeyPhotoFraction = 0f },
                                                     label = { Text(stringResource(R.string.convert_motion_key_start)) },
                                                 )
                                                 FilterChip(
-                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.MIDDLE,
+                                                    selected = kotlin.math.abs(motionKeyPhotoFraction - 0.5f) <= 0.03f,
                                                     enabled = !isConverting,
-                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE },
+                                                    onClick = { motionKeyPhotoFraction = 0.5f },
                                                     label = { Text(stringResource(R.string.convert_motion_key_middle)) },
                                                 )
                                                 FilterChip(
-                                                    selected = motionKeyPhotoPosition == MotionKeyPhotoPosition.END,
+                                                    selected = motionKeyPhotoFraction >= 0.98f,
                                                     enabled = !isConverting,
-                                                    onClick = { motionKeyPhotoPosition = MotionKeyPhotoPosition.END },
+                                                    onClick = { motionKeyPhotoFraction = 1f },
                                                     label = { Text(stringResource(R.string.convert_motion_key_end)) },
                                                 )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color.Black,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                                    modifier = Modifier.size(56.dp),
+                                                ) {
+                                                    val previewBmp = customCoverPreview
+                                                    if (previewBmp != null) {
+                                                        Image(
+                                                            bitmap = previewBmp.asImageBitmap(),
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    } else {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Image,
+                                                                contentDescription = null,
+                                                                tint = Color.White.copy(alpha = 0.6f),
+                                                                modifier = Modifier.size(22.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    ) {
+                                                        Text(
+                                                            text = stringResource(R.string.convert_motion_key_custom_frame),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                        Text(
+                                                            text = String.format(
+                                                                java.util.Locale.US,
+                                                                "%.1fs",
+                                                                customCoverOffsetMs / 1000.0,
+                                                            ),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                    }
+                                                    Slider(
+                                                        value = motionKeyPhotoFraction,
+                                                        onValueChange = { motionKeyPhotoFraction = it.coerceIn(0f, 1f) },
+                                                        valueRange = 0f..1f,
+                                                        enabled = !isConverting,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -738,10 +815,17 @@ fun QuickConvertBottomSheet(
                                         audioUri = selectedAudio?.mediaUri,
                                         audioStartMs = audioStartMs,
                                         audioDurationMs = resolvedAudioDurMs,
-                                        motionKeyPhotoPosition = if (useKeyPhotoMode) {
-                                            motionKeyPhotoPosition
+                                        motionKeyPhotoPosition = MotionKeyPhotoPosition.START,
+                                        motionKeyPhotoOffsetMs = if (useKeyPhotoMode) {
+                                            val totalDur = currentProbe.durationMs
+                                            val effSpan = if (totalDur > 0L) {
+                                                minOf(resolvedClipDurMs, (totalDur - startMs).coerceAtLeast(500L))
+                                            } else {
+                                                resolvedClipDurMs
+                                            }
+                                            (motionKeyPhotoFraction.coerceIn(0f, 1f) * effSpan).roundToLong()
                                         } else {
-                                            MotionKeyPhotoPosition.START
+                                            null
                                         },
                                     ),
                                     onProgress = { p -> progress = p },
@@ -790,8 +874,12 @@ private fun QuickConvertVideoPreviewBox(
     var loopFraction by remember { mutableFloatStateOf(0f) }
 
     val previewPlayer = remember(context, mediaUri) {
+        val videoAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         ExoPlayer.Builder(context)
-            .setAudioAttributes(AudioAttributes.DEFAULT, false)
+            .setAudioAttributes(videoAttrs, false)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -986,8 +1074,12 @@ private fun QuickConvertImagePreviewBox(
 
     val motionPlayer = remember(context, mediaUri) {
         if (isMotionPhoto) {
+            val motionAttrs = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
             ExoPlayer.Builder(context)
-                .setAudioAttributes(AudioAttributes.DEFAULT, false)
+                .setAudioAttributes(motionAttrs, false)
                 .build()
                 .apply { repeatMode = Player.REPEAT_MODE_OFF }
         } else null

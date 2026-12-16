@@ -85,77 +85,122 @@ object AudioEffectsController {
             appContext = context.applicationContext
         }
         loadFromDisk()
-        applyToNativeEffects(_state.value)
+        syncNativeEffectsForState(_state.value)
     }
 
     @Synchronized
     fun attachToAudioSession(audioSessionId: Int) {
         if (audioSessionId <= 0) return
-        if (attachedSessionId == audioSessionId && equalizer != null) {
-            applyToNativeEffects(_state.value)
+        val sessionChanged = attachedSessionId != audioSessionId
+        if (sessionChanged) {
+            releaseNativeOnly()
+            attachedSessionId = audioSessionId
+        }
+        val current = _state.value
+        if (!current.enabled) {
+            // Lazy-attach: jangan tempel native Equalizer/BassBoost/LoudnessEnhancer saat EQ nonaktif
+            // agar AudioFlinger tetap memakai jalur hardware/Dolby Atmos penuh tanpa atenuasi headroom 3-6 dB.
+            releaseNativeOnly()
+            if (!current.isAttached) {
+                _state.value = current.copy(isAttached = true)
+            }
             return
         }
-        releaseNativeOnly()
-        attachedSessionId = audioSessionId
+        syncNativeEffectsForState(current)
+    }
 
-        var bandCount = _state.value.bandLevelsMb.size.coerceAtLeast(5)
-        var minMb = _state.value.minBandLevelMb
-        var maxMb = _state.value.maxBandLevelMb
-        var centerHz = _state.value.bandCenterHz
+    private fun syncNativeEffectsForState(st: AudioEffectsState) {
+        val sessionId = attachedSessionId
+        if (sessionId <= 0) return
+        if (!st.enabled) {
+            releaseNativeOnly()
+            return
+        }
 
-        try {
-            val eq = Equalizer(0, audioSessionId)
-            equalizer = eq
-            val numBands = eq.numberOfBands.toInt().coerceIn(1, 16)
-            val range = eq.bandLevelRange
-            if (range != null && range.size >= 2) {
-                minMb = range[0].toInt()
-                maxMb = range[1].toInt()
-            }
-            bandCount = numBands
-            centerHz = List(numBands) { idx ->
+        val needsEq = st.bandLevelsMb.any { it != 0 } || st.preset != AudioEqPreset.FLAT
+        val needsBass = st.bassBoostStrength > 0
+        val needsLoudness = st.loudnessGainMb > 0
+
+        var bandCount = st.bandLevelsMb.size.coerceAtLeast(5)
+        var minMb = st.minBandLevelMb
+        var maxMb = st.maxBandLevelMb
+        var centerHz = st.bandCenterHz
+
+        if (needsEq) {
+            if (equalizer == null) {
                 try {
-                    (eq.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(20)
-                } catch (_: Throwable) {
-                    defaultFrequencyForIndex(idx, numBands)
+                    val eq = Equalizer(0, sessionId)
+                    equalizer = eq
+                    val numBands = eq.numberOfBands.toInt().coerceIn(1, 16)
+                    val range = eq.bandLevelRange
+                    if (range != null && range.size >= 2) {
+                        minMb = range[0].toInt()
+                        maxMb = range[1].toInt()
+                    }
+                    bandCount = numBands
+                    centerHz = List(numBands) { idx ->
+                        try {
+                            (eq.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(20)
+                        } catch (_: Throwable) {
+                            defaultFrequencyForIndex(idx, numBands)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Equalizer native tidak tersedia: ${t.message}")
+                    equalizer = null
                 }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Equalizer native tidak tersedia: ${t.message}")
+        } else if (equalizer != null) {
+            try { equalizer?.release() } catch (_: Throwable) {}
             equalizer = null
         }
 
-        try {
-            bassBoost = BassBoost(0, audioSessionId)
-        } catch (t: Throwable) {
-            Log.w(TAG, "BassBoost native tidak tersedia: ${t.message}")
+        if (needsBass) {
+            if (bassBoost == null) {
+                try {
+                    bassBoost = BassBoost(0, sessionId)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "BassBoost native tidak tersedia: ${t.message}")
+                    bassBoost = null
+                }
+            }
+        } else if (bassBoost != null) {
+            try { bassBoost?.release() } catch (_: Throwable) {}
             bassBoost = null
         }
 
-        try {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId)
-        } catch (t: Throwable) {
-            Log.w(TAG, "LoudnessEnhancer native tidak tersedia: ${t.message}")
+        if (needsLoudness) {
+            if (loudnessEnhancer == null) {
+                try {
+                    loudnessEnhancer = LoudnessEnhancer(sessionId)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "LoudnessEnhancer native tidak tersedia: ${t.message}")
+                    loudnessEnhancer = null
+                }
+            }
+        } else if (loudnessEnhancer != null) {
+            try { loudnessEnhancer?.release() } catch (_: Throwable) {}
             loudnessEnhancer = null
         }
 
-        val current = _state.value
-        val resizedBands = if (current.bandLevelsMb.size == bandCount) {
-            current.bandLevelsMb.map { it.coerceIn(minMb, maxMb) }
-        } else if (current.preset != AudioEqPreset.CUSTOM) {
-            presetCurveForBands(current.preset, bandCount, minMb, maxMb)
+        val resizedBands = if (st.bandLevelsMb.size == bandCount) {
+            st.bandLevelsMb.map { it.coerceIn(minMb, maxMb) }
+        } else if (st.preset != AudioEqPreset.CUSTOM) {
+            presetCurveForBands(st.preset, bandCount, minMb, maxMb)
         } else {
-            resampleCurve(current.bandLevelsMb, bandCount, minMb, maxMb)
+            resampleCurve(st.bandLevelsMb, bandCount, minMb, maxMb)
         }
 
-        val updated = current.copy(
+        val updated = st.copy(
             bandLevelsMb = resizedBands,
             bandCenterHz = centerHz,
             minBandLevelMb = minMb,
             maxBandLevelMb = maxMb,
-            isAttached = equalizer != null || bassBoost != null || loudnessEnhancer != null,
+            isAttached = true,
         )
-        _state.value = updated
+        if (updated != _state.value) {
+            _state.value = updated
+        }
         applyToNativeEffects(updated)
     }
 
@@ -163,7 +208,7 @@ object AudioEffectsController {
     fun setEnabled(enabled: Boolean) {
         val updated = _state.value.copy(enabled = enabled)
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 
@@ -188,7 +233,7 @@ object AudioEffectsController {
             bassBoostStrength = recommendedBass,
         )
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 
@@ -206,7 +251,7 @@ object AudioEffectsController {
             bandLevelsMb = newBands,
         )
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 
@@ -219,7 +264,7 @@ object AudioEffectsController {
             bassBoostStrength = clamped,
         )
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 
@@ -232,7 +277,7 @@ object AudioEffectsController {
             loudnessGainMb = clamped,
         )
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 
@@ -247,7 +292,7 @@ object AudioEffectsController {
             loudnessGainMb = 0,
         )
         _state.value = updated
-        applyToNativeEffects(updated)
+        syncNativeEffectsForState(updated)
         saveToDisk(updated)
     }
 

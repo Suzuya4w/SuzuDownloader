@@ -1543,8 +1543,9 @@
     <string name="convert_audio_start_label">Song Start Position</string>
     <string name="convert_duration_full">Full</string>
     <string name="convert_trim_custom_duration">Custom Length</string>
-    <string name="convert_motion_key_photo_mode_title">Key Photo Mode</string>
-    <string name="convert_motion_key_photo_mode_desc">Choose a custom cover frame (Start/Middle/End) instead of the default opening frame</string>
+    <string name="convert_motion_key_photo_mode_title">Custom Cover Photo (Key Photo)</string>
+    <string name="convert_motion_key_photo_mode_desc">Pick any exact frame as the still cover thumbnail instead of the opening frame</string>
+    <string name="convert_motion_key_custom_frame">Cover Frame Position</string>
     <string name="convert_motion_key_photo_label">Key Photo (Still Cover Frame)</string>
     <string name="convert_motion_key_start">Start</string>
     <string name="convert_motion_key_middle">Middle (Live Photo)</string>
@@ -1566,4 +1567,7 @@
     <string name="convert_music_liked_chip">Liked</string>
     <string name="convert_music_filter_library_hint">Filter songs in this list…</string>
     <string name="convert_music_smart_radio_empty">No songs in this Smart Radio list yet.</string>
+    <string name="convert_music_preview_play">Play preview</string>
+    <string name="convert_music_preview_stop">Stop preview</string>
+    <string name="convert_music_preview_failed">Could not play audio preview.</string>
 </resources>

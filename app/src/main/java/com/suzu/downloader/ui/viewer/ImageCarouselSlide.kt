@@ -304,10 +304,14 @@ fun ImageCarouselSlide(
         motionVideoFile = extracted
     }
 
-    // ExoPlayer ringan khusus pratinjau Motion Photo (hanya dibuat saat user memutar Motion)
+    // ExoPlayer ringan khusus pratinjau Motion Photo (USAGE_MEDIA agar volume penuh sesuai Dolby/sistem)
     val motionExoPlayer = remember(context) {
+        val motionAttrs = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         ExoPlayer.Builder(context)
-            .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, false)
+            .setAudioAttributes(motionAttrs, false)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_OFF

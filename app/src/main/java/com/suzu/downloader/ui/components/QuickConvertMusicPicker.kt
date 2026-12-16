@@ -73,14 +73,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.QuickMediaConverter
@@ -123,8 +129,12 @@ internal fun QuickConvertAudioLoopPreviewBar(
     var loopFraction by remember { mutableFloatStateOf(0f) }
 
     val audioPlayer = remember(context, audioUri) {
+        val mediaAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
         ExoPlayer.Builder(context)
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setAudioAttributes(mediaAttrs, true)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -419,6 +429,115 @@ internal fun QuickConvertPhotoMusicPanel(
     var downloadingKey by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var pickerError by remember { mutableStateOf<String?>(null) }
+
+    // Pemutar pratinjau dengar cepat (sebelum unduh) untuk hasil cari YT, Sound TikTok, Smart Radio, & Riwayat
+    var previewingKey by remember { mutableStateOf<String?>(null) }
+    var previewLoadingKey by remember { mutableStateOf<String?>(null) }
+    val resolvedStreamCache = remember { mutableMapOf<String, Pair<String, Map<String, String>>>() }
+    val previewHttpFactory = remember {
+        OkHttpDataSource.Factory(NetworkClientProvider.defaultClient)
+    }
+    val listPreviewPlayer = remember(context) {
+        val mediaAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val dataSourceFactory = DefaultDataSource.Factory(context, previewHttpFactory)
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(mediaAttrs, true)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_OFF
+            }
+    }
+
+    DisposableEffect(listPreviewPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    previewingKey = null
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                previewingKey = null
+                previewLoadingKey = null
+                pickerError = LocaleHelper.getLocalizedContext(context)
+                    .getString(R.string.convert_music_preview_failed)
+            }
+        }
+        listPreviewPlayer.addListener(listener)
+        onDispose {
+            listPreviewPlayer.removeListener(listener)
+            listPreviewPlayer.release()
+        }
+    }
+
+    val stopListPreview = {
+        previewingKey = null
+        previewLoadingKey = null
+        listPreviewPlayer.stop()
+        listPreviewPlayer.clearMediaItems()
+    }
+
+    LaunchedEffect(pausePreview, selectedAudio) {
+        if (pausePreview || selectedAudio != null) {
+            stopListPreview()
+        }
+    }
+
+    fun toggleListPreview(
+        itemKey: String,
+        directUri: String? = null,
+        directHeaders: Map<String, String> = emptyMap(),
+        resolveOnlineUrl: String? = null,
+        isTikTok: Boolean = false,
+    ) {
+        if (previewingKey == itemKey || previewLoadingKey == itemKey) {
+            stopListPreview()
+            return
+        }
+        pickerError = null
+        listPreviewPlayer.stop()
+        previewingKey = null
+
+        fun startPlayback(uri: String, headers: Map<String, String>) {
+            previewHttpFactory.setDefaultRequestProperties(headers)
+            listPreviewPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+            listPreviewPlayer.prepare()
+            listPreviewPlayer.playWhenReady = true
+            previewLoadingKey = null
+            previewingKey = itemKey
+        }
+
+        if (!directUri.isNullOrBlank()) {
+            startPlayback(directUri, directHeaders)
+            return
+        }
+
+        val cached = resolvedStreamCache[itemKey]
+        if (cached != null) {
+            startPlayback(cached.first, cached.second)
+            return
+        }
+
+        val targetUrl = resolveOnlineUrl?.takeIf { it.isNotBlank() } ?: return
+        previewLoadingKey = itemKey
+        scope.launch {
+            val res = QuickMediaConverter.resolveOnlineAudioStreamUrl(targetUrl, isTikTok = isTikTok)
+            if (previewLoadingKey != itemKey) return@launch
+            if (res.isSuccess) {
+                val pair = res.getOrThrow()
+                resolvedStreamCache[itemKey] = pair
+                startPlayback(pair.first, pair.second)
+            } else {
+                previewLoadingKey = null
+                pickerError = LocaleHelper.getLocalizedContext(context)
+                    .getString(R.string.convert_music_preview_failed)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         savedItems = QuickMediaConverter.loadSavedAudioItems(context)
@@ -836,9 +955,31 @@ internal fun QuickConvertPhotoMusicPanel(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        PreviewStreamPlayButton(
+                                            isPlaying = previewingKey == "tt:${ttMeta.sourceUrl}",
+                                            isLoading = previewLoadingKey == "tt:${ttMeta.sourceUrl}",
+                                            enabled = enabled && downloadingKey == null,
+                                            onClick = {
+                                                toggleListPreview(
+                                                    itemKey = "tt:${ttMeta.sourceUrl}",
+                                                    directUri = offlineTtMatch?.mediaUri ?: ttMeta.audioStreamUrl,
+                                                    directHeaders = if (offlineTtMatch != null) {
+                                                        emptyMap()
+                                                    } else {
+                                                        mapOf(
+                                                            "Referer" to "https://www.tiktok.com/",
+                                                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                                                        )
+                                                    },
+                                                    resolveOnlineUrl = ttMeta.sourceUrl,
+                                                    isTikTok = true,
+                                                )
+                                            },
+                                        )
                                         FilledTonalButton(
                                             enabled = enabled && downloadingKey == null,
                                             onClick = {
+                                                stopListPreview()
                                                 pickerError = null
                                                 if (offlineTtMatch != null) {
                                                     scope.launch {
@@ -960,9 +1101,27 @@ internal fun QuickConvertPhotoMusicPanel(
                                             )
                                         }
                                     }
+                                    val trackPreviewKey = "yt:${track.videoId.ifBlank { track.watchUrl }}"
+                                    PreviewStreamPlayButton(
+                                        isPlaying = previewingKey == trackPreviewKey,
+                                        isLoading = previewLoadingKey == trackPreviewKey,
+                                        enabled = enabled && downloadingKey == null,
+                                        onClick = {
+                                            val watchUrl = track.watchUrl.ifBlank {
+                                                "https://music.youtube.com/watch?v=${track.videoId}"
+                                            }
+                                            toggleListPreview(
+                                                itemKey = trackPreviewKey,
+                                                directUri = offlineMatch?.mediaUri,
+                                                resolveOnlineUrl = watchUrl,
+                                                isTikTok = false,
+                                            )
+                                        },
+                                    )
                                     FilledTonalButton(
                                         enabled = enabled && downloadingKey == null,
                                         onClick = {
+                                            stopListPreview()
                                             pickerError = null
                                             if (offlineMatch != null) {
                                                 scope.launch {
@@ -1146,9 +1305,24 @@ internal fun QuickConvertPhotoMusicPanel(
                                                 )
                                             }
                                         }
+                                        val radioPreviewKey = "sr:${queueItem.id}"
+                                        PreviewStreamPlayButton(
+                                            isPlaying = previewingKey == radioPreviewKey,
+                                            isLoading = previewLoadingKey == radioPreviewKey,
+                                            enabled = enabled && downloadingKey == null,
+                                            onClick = {
+                                                toggleListPreview(
+                                                    itemKey = radioPreviewKey,
+                                                    directUri = offlineMatch?.mediaUri,
+                                                    resolveOnlineUrl = queueItem.sourceUrl,
+                                                    isTikTok = QuickMediaConverter.extractFirstTikTokUrl(queueItem.sourceUrl) != null,
+                                                )
+                                            },
+                                        )
                                         FilledTonalButton(
                                             enabled = enabled && downloadingKey == null,
                                             onClick = {
+                                                stopListPreview()
                                                 pickerError = null
                                                 downloadingKey = queueItem.id
                                                 downloadProgress = 0.05f
@@ -1212,6 +1386,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable(enabled = enabled) {
+                                            stopListPreview()
                                             scope.launch {
                                                 val dur = QuickMediaConverter.probeAudioDurationMs(context, item.mediaUri)
                                                 onAudioSelected(item.copy(durationMs = dur))
@@ -1236,6 +1411,17 @@ internal fun QuickConvertPhotoMusicPanel(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
+                                        )
+                                        PreviewStreamPlayButton(
+                                            isPlaying = previewingKey == "saved:${item.mediaUri}",
+                                            isLoading = previewLoadingKey == "saved:${item.mediaUri}",
+                                            enabled = enabled && downloadingKey == null,
+                                            onClick = {
+                                                toggleListPreview(
+                                                    itemKey = "saved:${item.mediaUri}",
+                                                    directUri = item.mediaUri,
+                                                )
+                                            },
                                         )
                                     }
                                 }
@@ -1391,6 +1577,47 @@ internal fun QuickConvertAudioTrimPanel(
                         onStartMsChanged = onStartMsChanged,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewStreamPlayButton(
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = { if (enabled) onClick() },
+        shape = CircleShape,
+        color = if (isPlaying) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+        },
+        modifier = Modifier.size(34.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            when {
+                isLoading -> CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                isPlaying -> Icon(
+                    imageVector = Icons.Default.Pause,
+                    contentDescription = stringResource(R.string.convert_music_preview_stop),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                else -> Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = stringResource(R.string.convert_music_preview_play),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
