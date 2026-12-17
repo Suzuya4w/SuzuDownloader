@@ -1,7 +1,9 @@
 package com.suzu.downloader.downloader
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuickMediaConverterHelpersTest {
@@ -48,5 +50,53 @@ class QuickMediaConverterHelpersTest {
             QuickMediaConverter.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?t=10"),
         )
         assertNull(QuickMediaConverter.extractYouTubeVideoId("https://vt.tiktok.com/ZSGPLbYQo/"))
+    }
+
+    @Test
+    fun `slideshow canvas dimensions stay multiples of 16 for all aspect presets`() {
+        val portrait = PhotoMusicVideoEncoder.computeCanvasDimensions(1000, 500, SlideshowAspectMode.PORTRAIT_9_16, true)
+        assertEquals(720 to 1280, portrait)
+        assertEquals(0, portrait.first % 16)
+        assertEquals(0, portrait.second % 16)
+
+        val square = PhotoMusicVideoEncoder.computeCanvasDimensions(1000, 500, SlideshowAspectMode.SQUARE_1_1, true)
+        assertEquals(1024 to 1024, square)
+
+        val landscape = PhotoMusicVideoEncoder.computeCanvasDimensions(500, 1000, SlideshowAspectMode.LANDSCAPE_16_9, true)
+        assertEquals(1280 to 720, landscape)
+    }
+
+    @Test
+    fun `computeCenterFitBounds preserves aspect ratio centered in canvas`() {
+        // Landscape photo (1600x800) inside square canvas (1000x1000) -> 1000x500 centered vertically (top=250, bottom=750)
+        assertArrayEquals(
+            intArrayOf(0, 250, 1000, 750),
+            PhotoMusicVideoEncoder.computeCenterFitBounds(1600, 800, 1000, 1000),
+        )
+        // Portrait photo (500x1000) inside landscape canvas (1000x500) -> 250x500 centered horizontally (left=375, right=625)
+        assertArrayEquals(
+            intArrayOf(375, 0, 625, 500),
+            PhotoMusicVideoEncoder.computeCenterFitBounds(500, 1000, 1000, 500),
+        )
+    }
+
+    @Test
+    fun `computeSlideshowFramePlan divides slides evenly and eases crossfade only between adjacent slides`() {
+        // 3 slides across 60 frames (20 frames/slide), 4 transition frames
+        val midSlide0 = PhotoMusicVideoEncoder.computeSlideshowFramePlan(5, totalFrames = 60, slideCount = 3, transitionFrames = 4)
+        assertEquals(0, midSlide0.currentIndex)
+        assertNull(midSlide0.nextIndex)
+        assertEquals(0f, midSlide0.nextAlpha, 1e-6f)
+
+        val trans0to1 = PhotoMusicVideoEncoder.computeSlideshowFramePlan(18, totalFrames = 60, slideCount = 3, transitionFrames = 4)
+        assertEquals(0, trans0to1.currentIndex)
+        assertEquals(1, trans0to1.nextIndex)
+        assertTrue(trans0to1.nextAlpha > 0f && trans0to1.nextAlpha < 1f)
+
+        // Last slide should never fade into a non-existent next slide
+        val endLastSlide = PhotoMusicVideoEncoder.computeSlideshowFramePlan(59, totalFrames = 60, slideCount = 3, transitionFrames = 4)
+        assertEquals(2, endLastSlide.currentIndex)
+        assertNull(endLastSlide.nextIndex)
+        assertEquals(0f, endLastSlide.nextAlpha, 1e-6f)
     }
 }

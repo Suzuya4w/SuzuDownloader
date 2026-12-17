@@ -1572,4 +1572,14 @@
     <string name="convert_set_duration_title">Atur Durasi Kustom</string>
     <string name="convert_set_duration_short">Durasi</string>
     <string name="convert_jump_cover_title">Menuju Detik Sampul</string>
+    <string name="convert_slideshow_single_header">Foto Slideshow (1 foto)</string>
+    <string name="convert_slideshow_photos_count">Slideshow (%1$d foto)</string>
+    <string name="convert_slideshow_add_hint">Tambahkan foto lain untuk membuat video slideshow MP4 + musik</string>
+    <string name="convert_slideshow_per_photo_hint">~%1$ss per foto (otomatis mengikuti durasi musik)</string>
+    <string name="convert_slideshow_add_button">Tambah Foto</string>
+    <string name="convert_slideshow_transition_label">Transisi Antar Foto</string>
+    <string name="convert_slideshow_transition_crossfade">Crossfade Halus</string>
+    <string name="convert_slideshow_transition_none">Tanpa Transisi</string>
+    <string name="convert_slideshow_aspect_label">Rasio Layar</string>
+    <string name="convert_slideshow_aspect_auto">Otomatis</string>
 </resources>

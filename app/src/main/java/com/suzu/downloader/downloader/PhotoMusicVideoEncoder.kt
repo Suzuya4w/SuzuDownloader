@@ -22,20 +22,41 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
+enum class SlideshowAspectMode {
+    AUTO,
+    PORTRAIT_9_16,
+    SQUARE_1_1,
+    LANDSCAPE_16_9,
+}
+
+enum class SlideshowTransition {
+    CROSSFADE,
+    NONE,
+}
+
+data class SlideshowFrameBlend(
+    val currentIndex: Int,
+    val nextIndex: Int?,
+    val nextAlpha: Float,
+)
+
 /**
  * Mesin native Android (0 MB library eksternal) untuk:
  * 1. **Potong Audio (`trimAudioToM4a`)** — remux lossless untuk M4A/AAC atau transkode-potong
  *    presisi ke AAC `.m4a` untuk MP3/Opus/Ogg/FLAC/WAV.
- * 2. **Foto Statis + Potongan Lagu ➔ Video `.mp4` (`composePhotoAndAudioToMp4`)** — encode H.264
- *    via `MediaCodec` (`COLOR_FormatSurface` + `Canvas`, bebas bug stride YUV lintas-chipset) lalu
- *    digabung dengan trek audio terpotong melalui [AudioExtractor.muxVideoAndAudio].
+ * 2. **Foto Statis / Slideshow Banyak Foto + Potongan Lagu ➔ Video `.mp4`** — encode H.264
+ *    via `MediaCodec` (`COLOR_FormatSurface` + `Canvas`, bebas bug stride YUV & bug shader GPU)
+ *    dengan transisi crossfade halus antar foto lalu digabung trek audio via [AudioExtractor.muxVideoAndAudio].
  */
 object PhotoMusicVideoEncoder {
 
     private const val VIDEO_FPS = 10
-    private const val VIDEO_FRAME_DURATION_US = 1_000_000L / VIDEO_FPS
+    private const val SLIDESHOW_FPS = 20
+    private const val SLIDESHOW_TRANSITION_MS = 450L
     private const val VIDEO_BITRATE_1080 = 2_000_000
     private const val VIDEO_BITRATE_720 = 1_200_000
+    private const val SLIDESHOW_BITRATE_HD = 3_500_000
+    private const val SLIDESHOW_BITRATE_SD = 2_000_000
     private const val VIDEO_IFRAME_INTERVAL_SEC = 2
     private const val AAC_BITRATE = 160_000
 
@@ -56,6 +77,83 @@ object PhotoMusicVideoEncoder {
         val targetW = (((safeW * scale).roundToInt() + 8) / 16 * 16).coerceIn(64, clampedMax)
         val targetH = (((safeH * scale).roundToInt() + 8) / 16 * 16).coerceIn(64, clampedMax)
         return targetW to targetH
+    }
+
+    /**
+     * Menghitung dimensi kanvas slideshow kelipatan 16 sesuai preset rasio layar.
+     */
+    fun computeCanvasDimensions(
+        firstWidth: Int,
+        firstHeight: Int,
+        aspectMode: SlideshowAspectMode,
+        highQuality: Boolean = true,
+    ): Pair<Int, Int> {
+        return when (aspectMode) {
+            SlideshowAspectMode.AUTO -> computeEvenVideoDimensions(
+                firstWidth,
+                firstHeight,
+                maxLongEdge = if (highQuality) 1080 else 720,
+            )
+            SlideshowAspectMode.PORTRAIT_9_16 -> if (highQuality) 720 to 1280 else 576 to 1024
+            SlideshowAspectMode.SQUARE_1_1 -> if (highQuality) 1024 to 1024 else 720 to 720
+            SlideshowAspectMode.LANDSCAPE_16_9 -> if (highQuality) 1280 to 720 else 1024 to 576
+        }
+    }
+
+    /**
+     * Menghitung persegi panjang `center-fit` agar foto tampil utuh tanpa terpotong atau gepeng
+     * di atas kanvas `(dstW × dstH)`.
+     */
+    fun computeCenterFitBounds(
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+    ): IntArray {
+        val safeSrcW = srcW.coerceAtLeast(1).toFloat()
+        val safeSrcH = srcH.coerceAtLeast(1).toFloat()
+        val safeDstW = dstW.coerceAtLeast(1).toFloat()
+        val safeDstH = dstH.coerceAtLeast(1).toFloat()
+        val scale = minOf(safeDstW / safeSrcW, safeDstH / safeSrcH)
+        val drawW = (safeSrcW * scale).roundToInt().coerceIn(1, dstW)
+        val drawH = (safeSrcH * scale).roundToInt().coerceIn(1, dstH)
+        val left = (dstW - drawW) / 2
+        val top = (dstH - drawH) / 2
+        return intArrayOf(left, top, left + drawW, top + drawH)
+    }
+
+    /**
+     * Menentukan slide aktif & bobot crossfade smoothstep untuk frame [frameIdx] dari [totalFrames].
+     */
+    fun computeSlideshowFramePlan(
+        frameIdx: Int,
+        totalFrames: Int,
+        slideCount: Int,
+        transitionFrames: Int,
+    ): SlideshowFrameBlend {
+        if (slideCount <= 1 || totalFrames <= 0) {
+            return SlideshowFrameBlend(currentIndex = 0, nextIndex = null, nextAlpha = 0f)
+        }
+        val clampedFrame = frameIdx.coerceIn(0, totalFrames - 1)
+        val framesPerSlide = totalFrames.toFloat() / slideCount.toFloat()
+        val rawSlide = (clampedFrame / framesPerSlide).toInt().coerceIn(0, slideCount - 1)
+        val slideEndFrame = ((rawSlide + 1) * framesPerSlide).roundToInt().coerceAtMost(totalFrames)
+        val effectiveTrans = transitionFrames.coerceIn(0, (framesPerSlide * 0.4f).toInt())
+
+        if (rawSlide >= slideCount - 1 || effectiveTrans <= 0) {
+            return SlideshowFrameBlend(currentIndex = rawSlide, nextIndex = null, nextAlpha = 0f)
+        }
+        val transStart = slideEndFrame - effectiveTrans
+        if (clampedFrame < transStart) {
+            return SlideshowFrameBlend(currentIndex = rawSlide, nextIndex = null, nextAlpha = 0f)
+        }
+        val t = ((clampedFrame - transStart + 1).toFloat() / (effectiveTrans + 1).toFloat()).coerceIn(0f, 1f)
+        val smoothAlpha = t * t * (3f - 2f * t)
+        return SlideshowFrameBlend(
+            currentIndex = rawSlide,
+            nextIndex = rawSlide + 1,
+            nextAlpha = smoothAlpha,
+        )
     }
 
     /**
@@ -133,6 +231,76 @@ object PhotoMusicVideoEncoder {
             onProgress(0.90f)
             val muxRes = AudioExtractor.muxVideoAndAudio(silentVideo, trimmedAudio, outputMp4)
             muxRes.getOrThrow()
+            onProgress(1f)
+            Result.success(outputMp4)
+        } catch (e: Exception) {
+            outputMp4.delete()
+            Result.failure(e)
+        } finally {
+            trimmedAudio.delete()
+            silentVideo.delete()
+        }
+    }
+
+    /**
+     * Menggabungkan banyak foto (`imageFiles`, 2–25 foto) + potongan audio menjadi 1 video
+     * slideshow `.mp4` (H.264 + AAC) dengan durasi per foto dibagi rata mengikuti panjang lagu,
+     * transisi crossfade halus berbasis `Canvas`, serta hemat RAM (hanya menyimpan 1–2 bitmap aktif).
+     */
+    suspend fun composeSlideshowAndAudioToMp4(
+        imageFiles: List<File>,
+        sourceAudio: File,
+        outputMp4: File,
+        workDir: File,
+        audioStartMs: Long,
+        durationMs: Long,
+        aspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
+        transition: SlideshowTransition = SlideshowTransition.CROSSFADE,
+        onProgress: (Float) -> Unit = {},
+    ): Result<File> {
+        if (imageFiles.isEmpty()) {
+            return Result.failure(IOException("No images provided for slideshow"))
+        }
+        if (imageFiles.size == 1) {
+            return composePhotoAndAudioToMp4(
+                imageFile = imageFiles.first(),
+                sourceAudio = sourceAudio,
+                outputMp4 = outputMp4,
+                workDir = workDir,
+                audioStartMs = audioStartMs,
+                durationMs = durationMs,
+                onProgress = onProgress,
+            )
+        }
+
+        val trimmedAudio = File(workDir, "slideshow_music.m4a")
+        val silentVideo = File(workDir, "slideshow_video_only.mp4")
+        return try {
+            onProgress(0.05f)
+            trimAudioToM4a(
+                sourceAudio = sourceAudio,
+                outputM4a = trimmedAudio,
+                startMs = audioStartMs,
+                durationMs = durationMs,
+                onProgress = { p -> onProgress(0.05f + p * 0.25f) },
+            ).getOrThrow()
+
+            coroutineContext.ensureActive()
+            val actualAudioDurMs = probeFileDurationMs(trimmedAudio)
+                .takeIf { it >= 1_000L } ?: durationMs.coerceAtLeast(2_000L)
+
+            encodeSlideshowPhotosToMp4(
+                imageFiles = imageFiles,
+                outputVideoMp4 = silentVideo,
+                durationMs = actualAudioDurMs,
+                aspectMode = aspectMode,
+                transition = transition,
+                onProgress = { p -> onProgress(0.30f + p * 0.58f) },
+            ).getOrThrow()
+
+            coroutineContext.ensureActive()
+            onProgress(0.90f)
+            AudioExtractor.muxVideoAndAudio(silentVideo, trimmedAudio, outputMp4).getOrThrow()
             onProgress(1f)
             Result.success(outputMp4)
         } catch (e: Exception) {
@@ -456,6 +624,225 @@ object PhotoMusicVideoEncoder {
         }
     }
 
+    private suspend fun encodeSlideshowPhotosToMp4(
+        imageFiles: List<File>,
+        outputVideoMp4: File,
+        durationMs: Long,
+        aspectMode: SlideshowAspectMode,
+        transition: SlideshowTransition,
+        onProgress: (Float) -> Unit,
+    ): Result<File> {
+        val firstBmp = decodeOrientedBitmap(imageFiles.first(), maxLongEdge = 1080)
+            ?: return Result.failure(IOException("Unable to decode first slideshow photo"))
+        val firstW = firstBmp.width
+        val firstH = firstBmp.height
+        firstBmp.recycle()
+
+        val (hdW, hdH) = computeCanvasDimensions(firstW, firstH, aspectMode, highQuality = true)
+        val resHd = runSlideshowSurfaceEncode(
+            imageFiles = imageFiles,
+            outputVideoMp4 = outputVideoMp4,
+            durationMs = durationMs,
+            videoW = hdW,
+            videoH = hdH,
+            bitrate = SLIDESHOW_BITRATE_HD,
+            transition = transition,
+            onProgress = onProgress,
+        )
+        if (resHd.isSuccess) return resHd
+
+        outputVideoMp4.delete()
+        val (sdW, sdH) = computeCanvasDimensions(firstW, firstH, aspectMode, highQuality = false)
+        return runSlideshowSurfaceEncode(
+            imageFiles = imageFiles,
+            outputVideoMp4 = outputVideoMp4,
+            durationMs = durationMs,
+            videoW = sdW,
+            videoH = sdH,
+            bitrate = SLIDESHOW_BITRATE_SD,
+            transition = transition,
+            onProgress = onProgress,
+        )
+    }
+
+    private suspend fun runSlideshowSurfaceEncode(
+        imageFiles: List<File>,
+        outputVideoMp4: File,
+        durationMs: Long,
+        videoW: Int,
+        videoH: Int,
+        bitrate: Int,
+        transition: SlideshowTransition,
+        onProgress: (Float) -> Unit,
+    ): Result<File> {
+        val fps = SLIDESHOW_FPS
+        val frameDurationUs = 1_000_000L / fps
+        val totalFrames = ((durationMs.coerceAtLeast(1_500L) * fps) / 1000L)
+            .toInt()
+            .coerceIn(fps, 180 * fps)
+        val transitionFrames = if (transition == SlideshowTransition.CROSSFADE) {
+            ((SLIDESHOW_TRANSITION_MS * fps) / 1000L).toInt().coerceAtLeast(2)
+        } else {
+            0
+        }
+        val maxDecodeEdge = maxOf(videoW, videoH)
+
+        var encoder: MediaCodec? = null
+        var inputSurface: android.view.Surface? = null
+        var muxer: MediaMuxer? = null
+
+        // Cache hemat RAM: hanya memegang maksimal 2 slide aktif (slide saat ini + slide berikut)
+        var cachedIdxA = -1
+        var cachedBmpA: Bitmap? = null
+        var cachedIdxB = -1
+        var cachedBmpB: Bitmap? = null
+
+        fun getSlideBitmap(idx: Int): Bitmap? {
+            if (idx == cachedIdxA && cachedBmpA != null) return cachedBmpA
+            if (idx == cachedIdxB && cachedBmpB != null) return cachedBmpB
+            val decoded = decodeOrientedBitmap(imageFiles[idx], maxLongEdge = maxDecodeEdge) ?: return null
+            if (cachedIdxA < idx && cachedIdxB < idx) {
+                if (cachedIdxA <= cachedIdxB) {
+                    cachedBmpA?.recycle()
+                    cachedIdxA = idx
+                    cachedBmpA = decoded
+                } else {
+                    cachedBmpB?.recycle()
+                    cachedIdxB = idx
+                    cachedBmpB = decoded
+                }
+            } else {
+                cachedBmpB?.recycle()
+                cachedIdxB = idx
+                cachedBmpB = decoded
+            }
+            return decoded
+        }
+
+        return try {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, videoW, videoH).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, VIDEO_IFRAME_INTERVAL_SEC)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
+            }
+
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                inputSurface = createInputSurface()
+                start()
+            }
+
+            muxer = MediaMuxer(outputVideoMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var muxerTrack = -1
+            var muxerStarted = false
+            val bufferInfo = MediaCodec.BufferInfo()
+            var encodedFrames = 0
+            val opaquePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val alphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val drawRect = Rect()
+
+            fun drain(endOfStream: Boolean) {
+                val timeoutUs = if (endOfStream) 10_000L else 0L
+                var emptyPolls = 0
+                while (true) {
+                    val outIdx = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        if (!endOfStream) break
+                        emptyPolls++
+                        if (emptyPolls > 200) break
+                    } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (!muxerStarted) {
+                            muxerTrack = muxer.addTrack(encoder.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                    } else if (outIdx >= 0) {
+                        emptyPolls = 0
+                        val encodedData = encoder.getOutputBuffer(outIdx)
+                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (!isConfig && bufferInfo.size > 0 && encodedData != null && muxerStarted) {
+                            encodedData.position(bufferInfo.offset)
+                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                            bufferInfo.presentationTimeUs = encodedFrames.toLong() * frameDurationUs
+                            muxer.writeSampleData(muxerTrack, encodedData, bufferInfo)
+                            encodedFrames++
+                        }
+                        val isEos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        encoder.releaseOutputBuffer(outIdx, false)
+                        if (isEos) break
+                    }
+                }
+            }
+
+            val surface = inputSurface ?: throw IOException("Encoder input surface unavailable")
+            for (frameIdx in 0 until totalFrames) {
+                coroutineContext.ensureActive()
+                val plan = computeSlideshowFramePlan(
+                    frameIdx = frameIdx,
+                    totalFrames = totalFrames,
+                    slideCount = imageFiles.size,
+                    transitionFrames = transitionFrames,
+                )
+                val currBmp = getSlideBitmap(plan.currentIndex)
+                val nextBmp = plan.nextIndex?.let { getSlideBitmap(it) }
+
+                val canvas: Canvas = surface.lockCanvas(null)
+                try {
+                    canvas.drawColor(Color.BLACK)
+                    if (currBmp != null) {
+                        val b = computeCenterFitBounds(currBmp.width, currBmp.height, videoW, videoH)
+                        drawRect.set(b[0], b[1], b[2], b[3])
+                        if (nextBmp != null && plan.nextAlpha > 0.005f) {
+                            alphaPaint.alpha = ((1f - plan.nextAlpha) * 255f).roundToInt().coerceIn(0, 255)
+                            canvas.drawBitmap(currBmp, null, drawRect, alphaPaint)
+                        } else {
+                            canvas.drawBitmap(currBmp, null, drawRect, opaquePaint)
+                        }
+                    }
+                    if (nextBmp != null && plan.nextAlpha > 0.005f) {
+                        val nb = computeCenterFitBounds(nextBmp.width, nextBmp.height, videoW, videoH)
+                        drawRect.set(nb[0], nb[1], nb[2], nb[3])
+                        alphaPaint.alpha = (plan.nextAlpha * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.drawBitmap(nextBmp, null, drawRect, alphaPaint)
+                    }
+                } finally {
+                    surface.unlockCanvasAndPost(canvas)
+                }
+                drain(endOfStream = false)
+                if (frameIdx % 6 == 0 || frameIdx == totalFrames - 1) {
+                    onProgress((frameIdx + 1).toFloat() / totalFrames.toFloat())
+                }
+            }
+
+            encoder.signalEndOfInputStream()
+            drain(endOfStream = true)
+
+            if (muxerStarted) {
+                runCatching { muxer.stop() }
+            }
+            if (outputVideoMp4.exists() && outputVideoMp4.length() > 1024L) {
+                Result.success(outputVideoMp4)
+            } else {
+                outputVideoMp4.delete()
+                Result.failure(IOException("Encoded slideshow video is empty"))
+            }
+        } catch (e: Exception) {
+            outputVideoMp4.delete()
+            Result.failure(e)
+        } finally {
+            runCatching { cachedBmpA?.recycle() }
+            runCatching { cachedBmpB?.recycle() }
+            runCatching { inputSurface?.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { muxer?.release() }
+        }
+    }
+
     private suspend fun encodeStaticPhotoToMp4(
         imageFile: File,
         outputVideoMp4: File,
@@ -530,6 +917,7 @@ object PhotoMusicVideoEncoder {
             var muxerStarted = false
             val bufferInfo = MediaCodec.BufferInfo()
             var encodedFrames = 0
+            val videoFrameDurationUs = 1_000_000L / VIDEO_FPS
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val dstRect = Rect(0, 0, videoW, videoH)
 
@@ -555,7 +943,7 @@ object PhotoMusicVideoEncoder {
                         if (!isConfig && bufferInfo.size > 0 && encodedData != null && muxerStarted) {
                             encodedData.position(bufferInfo.offset)
                             encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                            bufferInfo.presentationTimeUs = encodedFrames.toLong() * VIDEO_FRAME_DURATION_US
+                            bufferInfo.presentationTimeUs = encodedFrames.toLong() * videoFrameDurationUs
                             muxer.writeSampleData(muxerTrack, encodedData, bufferInfo)
                             encodedFrames++
                         }

@@ -1574,4 +1574,14 @@
     <string name="convert_set_duration_title">Set Custom Duration</string>
     <string name="convert_set_duration_short">Length</string>
     <string name="convert_jump_cover_title">Jump to Cover Frame</string>
+    <string name="convert_slideshow_single_header">Slideshow Photos (1 photo)</string>
+    <string name="convert_slideshow_photos_count">Slideshow (%1$d photos)</string>
+    <string name="convert_slideshow_add_hint">Add more photos to turn this into a multi-photo slideshow MP4</string>
+    <string name="convert_slideshow_per_photo_hint">~%1$ss per photo (auto-matched to music length)</string>
+    <string name="convert_slideshow_add_button">Add Photos</string>
+    <string name="convert_slideshow_transition_label">Slide Transition</string>
+    <string name="convert_slideshow_transition_crossfade">Smooth Crossfade</string>
+    <string name="convert_slideshow_transition_none">Instant Cut</string>
+    <string name="convert_slideshow_aspect_label">Video Canvas</string>
+    <string name="convert_slideshow_aspect_auto">Auto</string>
 </resources>

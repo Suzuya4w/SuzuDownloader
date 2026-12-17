@@ -96,6 +96,7 @@ import com.suzu.downloader.music.MusicSearchMode
 import com.suzu.downloader.scraper.TikTokScraper
 import com.suzu.downloader.ui.util.LocaleHelper
 import com.suzu.downloader.ui.viewer.PlayerTrackHelper
+import com.suzu.downloader.util.LocalMediaScanner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -459,11 +460,15 @@ internal fun QuickConvertPhotoMusicPanel(
     }
     val likedSongs by MusicRadioRepository.likedSongs.collectAsState()
     val savedPlaylists by MusicRadioRepository.savedPlaylists.collectAsState()
+    val linkedLocalFolders by MusicRadioRepository.linkedLocalFolders.collectAsState()
 
     var activeTab by remember { mutableStateOf(MusicSourceTab.SEARCH_ONLINE) }
     var searchScope by remember { mutableStateOf(OnlineMusicSearchScope.YOUTUBE_MUSIC) }
     var selectedSmartRadioCollectionId by remember { mutableStateOf("LIKED") }
     var smartRadioFilter by remember { mutableStateOf("") }
+    val scannedLocalFolderCache = remember { mutableMapOf<String, List<AudioQueueItem>>() }
+    var isScanningLocalFolder by remember { mutableStateOf(false) }
+    var activeLocalFolderTracks by remember { mutableStateOf<List<AudioQueueItem>>(emptyList()) }
 
     var savedItems by remember { mutableStateOf<List<SavedAudioPickItem>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
@@ -1231,11 +1236,36 @@ internal fun QuickConvertPhotoMusicPanel(
 
                     MusicSourceTab.SMART_RADIO -> {
                         val validSelectedId = if (selectedSmartRadioCollectionId == "LIKED" ||
-                            savedPlaylists.any { it.id == selectedSmartRadioCollectionId }
+                            savedPlaylists.any { it.id == selectedSmartRadioCollectionId } ||
+                            linkedLocalFolders.any { "folder:${it.id}" == selectedSmartRadioCollectionId }
                         ) {
                             selectedSmartRadioCollectionId
                         } else {
                             "LIKED"
+                        }
+
+                        LaunchedEffect(validSelectedId, linkedLocalFolders) {
+                            if (validSelectedId.startsWith("folder:")) {
+                                val folderId = validSelectedId.removePrefix("folder:")
+                                val folder = linkedLocalFolders.firstOrNull { it.id == folderId }
+                                if (folder != null) {
+                                    val cached = scannedLocalFolderCache[folder.treeUri]
+                                    if (cached != null) {
+                                        activeLocalFolderTracks = cached
+                                    } else {
+                                        isScanningLocalFolder = true
+                                        val scan = LocalMediaScanner.scanLocalAudioFolder(
+                                            context = context,
+                                            treeUri = Uri.parse(folder.treeUri),
+                                        )
+                                        scannedLocalFolderCache[folder.treeUri] = scan.items
+                                        activeLocalFolderTracks = scan.items
+                                        isScanningLocalFolder = false
+                                    }
+                                } else {
+                                    activeLocalFolderTracks = emptyList()
+                                }
+                            }
                         }
 
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1257,14 +1287,34 @@ internal fun QuickConvertPhotoMusicPanel(
                                     label = { Text("${pl.name} (${pl.items.size})") },
                                 )
                             }
+                            linkedLocalFolders.forEach { folder ->
+                                val key = "folder:${folder.id}"
+                                FilterChip(
+                                    selected = validSelectedId == key,
+                                    enabled = enabled && downloadingKey == null,
+                                    onClick = { selectedSmartRadioCollectionId = key },
+                                    leadingIcon = { Icon(Icons.Default.FolderOpen, null, Modifier.size(14.dp)) },
+                                    label = { Text("${folder.displayName} (${folder.trackCount})") },
+                                )
+                            }
                         }
 
-                        val rawTracks: List<AudioQueueItem> = if (validSelectedId == "LIKED") {
-                            likedSongs
+                        val rawTracks: List<AudioQueueItem> = when {
+                            validSelectedId == "LIKED" -> likedSongs
+                            validSelectedId.startsWith("folder:") -> activeLocalFolderTracks
+                            else -> savedPlaylists.firstOrNull { it.id == validSelectedId }?.items.orEmpty()
+                        }
+
+                        if (isScanningLocalFolder && validSelectedId.startsWith("folder:")) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            }
                         } else {
-                            savedPlaylists.firstOrNull { it.id == validSelectedId }?.items.orEmpty()
-                        }
-
                         if (rawTracks.size > 6) {
                             OutlinedTextField(
                                 value = smartRadioFilter,
@@ -1426,6 +1476,7 @@ internal fun QuickConvertPhotoMusicPanel(
                                     }
                                 }
                             }
+                        }
                         }
                     }
 

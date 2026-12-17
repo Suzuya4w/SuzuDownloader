@@ -71,6 +71,9 @@ data class QuickConvertOptions(
     val audioDurationMs: Long = 15_000L,
     val motionKeyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
     val motionKeyPhotoOffsetMs: Long? = null,
+    val slideshowImageUris: List<String> = emptyList(),
+    val slideshowAspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
+    val slideshowTransition: SlideshowTransition = SlideshowTransition.CROSSFADE,
 )
 
 data class SavedAudioPickItem(
@@ -754,22 +757,46 @@ object QuickMediaConverter {
                 QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 -> {
                     val audioUri = options.audioUri?.takeIf { it.isNotBlank() }
                         ?: throw IOException(locCtx.getString(R.string.convert_music_required))
-                    val stagedImg = stageSourceToFile(context, sourceUri, File(workDir, "src_photo.img"))
-                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    val rawImageUris = options.slideshowImageUris
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .take(25)
+                        .ifEmpty { listOf(sourceUri) }
+                    val stagedImages = rawImageUris.mapIndexedNotNull { idx, uriStr ->
+                        stageSourceToFile(context, uriStr, File(workDir, "src_photo_$idx.img"))
+                    }
+                    if (stagedImages.isEmpty()) {
+                        throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    }
                     val stagedAudio = stageSourceToFile(context, audioUri, File(workDir, "src_audio.bin"))
                         ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
                     onProgress(0.15f)
                     val outFile = File(workDir, "photo_music_out.mp4")
-                    PhotoMusicVideoEncoder.composePhotoAndAudioToMp4(
-                        imageFile = stagedImg,
-                        sourceAudio = stagedAudio,
-                        outputMp4 = outFile,
-                        workDir = workDir,
-                        audioStartMs = options.audioStartMs.coerceAtLeast(0L),
-                        durationMs = options.audioDurationMs.coerceIn(2_000L, 180_000L),
-                        onProgress = { p -> onProgress(0.15f + p * 0.78f) },
-                    ).getOrThrow()
-                    Quad(outFile, "${baseStem}_Music_${timestampTag}.mp4", true, "video/mp4")
+                    if (stagedImages.size >= 2) {
+                        PhotoMusicVideoEncoder.composeSlideshowAndAudioToMp4(
+                            imageFiles = stagedImages,
+                            sourceAudio = stagedAudio,
+                            outputMp4 = outFile,
+                            workDir = workDir,
+                            audioStartMs = options.audioStartMs.coerceAtLeast(0L),
+                            durationMs = options.audioDurationMs.coerceIn(2_000L, 180_000L),
+                            aspectMode = options.slideshowAspectMode,
+                            transition = options.slideshowTransition,
+                            onProgress = { p -> onProgress(0.15f + p * 0.78f) },
+                        ).getOrThrow()
+                        Quad(outFile, "${baseStem}_Slideshow_${timestampTag}.mp4", true, "video/mp4")
+                    } else {
+                        PhotoMusicVideoEncoder.composePhotoAndAudioToMp4(
+                            imageFile = stagedImages.first(),
+                            sourceAudio = stagedAudio,
+                            outputMp4 = outFile,
+                            workDir = workDir,
+                            audioStartMs = options.audioStartMs.coerceAtLeast(0L),
+                            durationMs = options.audioDurationMs.coerceIn(2_000L, 180_000L),
+                            onProgress = { p -> onProgress(0.15f + p * 0.78f) },
+                        ).getOrThrow()
+                        Quad(outFile, "${baseStem}_Music_${timestampTag}.mp4", true, "video/mp4")
+                    }
                 }
 
                 QuickConvertAction.AUDIO_TRIM -> {

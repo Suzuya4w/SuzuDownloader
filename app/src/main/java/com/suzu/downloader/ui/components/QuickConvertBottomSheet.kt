@@ -1,11 +1,15 @@
 package com.suzu.downloader.ui.components
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +31,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +40,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -46,6 +57,7 @@ import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -105,6 +117,8 @@ import com.suzu.downloader.downloader.QuickConvertOptions
 import com.suzu.downloader.downloader.QuickConvertResult
 import com.suzu.downloader.downloader.QuickMediaConverter
 import com.suzu.downloader.downloader.SavedAudioPickItem
+import com.suzu.downloader.downloader.SlideshowAspectMode
+import com.suzu.downloader.downloader.SlideshowTransition
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -147,6 +161,22 @@ fun QuickConvertBottomSheet(
     var audioDurationSec by remember(target.mediaUri) { mutableIntStateOf(15) }
     var useFullAudio by remember(target.mediaUri) { mutableStateOf(false) }
     var audioTrimDurationSec by remember(target.mediaUri) { mutableIntStateOf(15) }
+    var slideshowPhotoUris by remember(target.mediaUri) { mutableStateOf(listOf(target.mediaUri)) }
+    var slideshowAspectMode by remember(target.mediaUri) { mutableStateOf(SlideshowAspectMode.AUTO) }
+    var slideshowTransition by remember(target.mediaUri) { mutableStateOf(SlideshowTransition.CROSSFADE) }
+
+    val addSlideshowPhotosLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        val added = uris.map { it.toString() }
+        slideshowPhotoUris = (slideshowPhotoUris + added).distinct().take(25)
+    }
 
     var isConverting by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -286,6 +316,11 @@ fun QuickConvertBottomSheet(
                 } else if (currentProbe.isImage) {
                     QuickConvertImagePreviewBox(
                         mediaUri = target.mediaUri,
+                        slideshowUris = if (selectedAction == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
+                            slideshowPhotoUris
+                        } else {
+                            emptyList()
+                        },
                         isMotionPhoto = currentProbe.isMotionPhoto,
                         pausePreview = isConverting,
                     )
@@ -682,6 +717,244 @@ fun QuickConvertBottomSheet(
                     )
 
                     if (selectedAction == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
+                        // Kartu Foto Slideshow (1 foto standar atau tambah hingga 25 foto untuk Slideshow + Musik)
+                        val estTotalAudioSec = if (useFullAudio && (selectedAudio?.durationMs ?: 0L) > 0L) {
+                            (minOf(selectedAudio!!.durationMs, 180_000L) / 1000.0)
+                        } else {
+                            audioDurationSec.toDouble()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (slideshowPhotoUris.size >= 2) {
+                                                stringResource(
+                                                    R.string.convert_slideshow_photos_count,
+                                                    slideshowPhotoUris.size,
+                                                )
+                                            } else {
+                                                stringResource(R.string.convert_slideshow_single_header)
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (slideshowPhotoUris.size >= 2) {
+                                                val perSlideSec = estTotalAudioSec / slideshowPhotoUris.size.toDouble()
+                                                stringResource(
+                                                    R.string.convert_slideshow_per_photo_hint,
+                                                    String.format(java.util.Locale.US, "%.1f", perSlideSec),
+                                                )
+                                            } else {
+                                                stringResource(R.string.convert_slideshow_add_hint)
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        enabled = !isConverting && slideshowPhotoUris.size < 25,
+                                        onClick = { addSlideshowPhotosLauncher.launch(arrayOf("image/*")) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AddPhotoAlternate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = stringResource(R.string.convert_slideshow_add_button),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+
+                                if (slideshowPhotoUris.size >= 2) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        itemsIndexed(slideshowPhotoUris, key = { idx, uri -> "${idx}_$uri" }) { idx, uriStr ->
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(62.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color.Black),
+                                                ) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(uriStr)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = Color.Black.copy(alpha = 0.7f),
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(3.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = "${idx + 1}",
+                                                            color = Color.White,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                    if (!isConverting) {
+                                                        Surface(
+                                                            onClick = {
+                                                                if (slideshowPhotoUris.size > 1) {
+                                                                    slideshowPhotoUris = slideshowPhotoUris.toMutableList().apply {
+                                                                        removeAt(idx)
+                                                                    }
+                                                                }
+                                                            },
+                                                            shape = CircleShape,
+                                                            color = Color.Black.copy(alpha = 0.72f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(3.dp)
+                                                                .size(18.dp),
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Close,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(12.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Surface(
+                                                        onClick = {
+                                                            if (!isConverting && idx > 0) {
+                                                                slideshowPhotoUris = slideshowPhotoUris.toMutableList().apply {
+                                                                    val tmp = this[idx - 1]
+                                                                    this[idx - 1] = this[idx]
+                                                                    this[idx] = tmp
+                                                                }
+                                                            }
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.surface.copy(alpha = if (idx > 0) 0.85f else 0.25f),
+                                                        modifier = Modifier.size(22.dp),
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.ChevronLeft,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            if (!isConverting && idx < slideshowPhotoUris.lastIndex) {
+                                                                slideshowPhotoUris = slideshowPhotoUris.toMutableList().apply {
+                                                                    val tmp = this[idx + 1]
+                                                                    this[idx + 1] = this[idx]
+                                                                    this[idx] = tmp
+                                                                }
+                                                            }
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.surface.copy(
+                                                            alpha = if (idx < slideshowPhotoUris.lastIndex) 0.85f else 0.25f
+                                                        ),
+                                                        modifier = Modifier.size(22.dp),
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.ChevronRight,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.convert_slideshow_transition_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = slideshowTransition == SlideshowTransition.CROSSFADE,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowTransition = SlideshowTransition.CROSSFADE },
+                                            label = { Text(stringResource(R.string.convert_slideshow_transition_crossfade)) },
+                                        )
+                                        FilterChip(
+                                            selected = slideshowTransition == SlideshowTransition.NONE,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowTransition = SlideshowTransition.NONE },
+                                            label = { Text(stringResource(R.string.convert_slideshow_transition_none)) },
+                                        )
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.convert_slideshow_aspect_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = slideshowAspectMode == SlideshowAspectMode.AUTO,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowAspectMode = SlideshowAspectMode.AUTO },
+                                            label = { Text(stringResource(R.string.convert_slideshow_aspect_auto)) },
+                                        )
+                                        FilterChip(
+                                            selected = slideshowAspectMode == SlideshowAspectMode.PORTRAIT_9_16,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowAspectMode = SlideshowAspectMode.PORTRAIT_9_16 },
+                                            label = { Text("9:16") },
+                                        )
+                                        FilterChip(
+                                            selected = slideshowAspectMode == SlideshowAspectMode.SQUARE_1_1,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowAspectMode = SlideshowAspectMode.SQUARE_1_1 },
+                                            label = { Text("1:1") },
+                                        )
+                                        FilterChip(
+                                            selected = slideshowAspectMode == SlideshowAspectMode.LANDSCAPE_16_9,
+                                            enabled = !isConverting,
+                                            onClick = { slideshowAspectMode = SlideshowAspectMode.LANDSCAPE_16_9 },
+                                            label = { Text("16:9") },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         QuickConvertPhotoMusicPanel(
                             selectedAudio = selectedAudio,
                             audioStartMs = audioStartMs,
@@ -863,6 +1136,13 @@ fun QuickConvertBottomSheet(
                                         } else {
                                             null
                                         },
+                                        slideshowImageUris = if (act == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
+                                            slideshowPhotoUris
+                                        } else {
+                                            emptyList()
+                                        },
+                                        slideshowAspectMode = slideshowAspectMode,
+                                        slideshowTransition = slideshowTransition,
                                     ),
                                     onProgress = { p -> progress = p },
                                 )
@@ -1073,6 +1353,7 @@ private fun QuickConvertVideoPreviewBox(
 @Composable
 private fun QuickConvertImagePreviewBox(
     mediaUri: String,
+    slideshowUris: List<String> = emptyList(),
     isMotionPhoto: Boolean,
     pausePreview: Boolean,
 ) {
@@ -1081,6 +1362,15 @@ private fun QuickConvertImagePreviewBox(
     var isPlayingMotion by remember(mediaUri) { mutableStateOf(false) }
     var hasRenderedFrame by remember(mediaUri) { mutableStateOf(false) }
     var isFadingOut by remember(mediaUri) { mutableStateOf(false) }
+    var slideshowPreviewIdx by remember(slideshowUris) { mutableIntStateOf(0) }
+
+    LaunchedEffect(slideshowUris, pausePreview) {
+        if (slideshowUris.size < 2 || pausePreview) return@LaunchedEffect
+        while (true) {
+            delay(2_200L)
+            slideshowPreviewIdx = (slideshowPreviewIdx + 1) % slideshowUris.size
+        }
+    }
     val showMotionVideo = isPlayingMotion && hasRenderedFrame && !isFadingOut
     val motionOverlayAlpha by animateFloatAsState(
         targetValue = if (showMotionVideo) 1f else 0f,
@@ -1189,15 +1479,48 @@ private fun QuickConvertImagePreviewBox(
             .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(mediaUri)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (slideshowUris.size >= 2) {
+            val activeSlideUri = slideshowUris[slideshowPreviewIdx.coerceIn(0, slideshowUris.lastIndex)]
+            Crossfade(
+                targetState = activeSlideUri,
+                animationSpec = tween(durationMillis = 450),
+                label = "quick_convert_slideshow_preview",
+            ) { slideUri ->
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(slideUri)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.Black.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 10.dp),
+            ) {
+                Text(
+                    text = "${slideshowPreviewIdx.coerceIn(0, slideshowUris.lastIndex) + 1} / ${slideshowUris.size}",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(mediaUri)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         if ((isPlayingMotion || motionOverlayAlpha > 0.01f) && motionPlayer != null && motionFile != null) {
             AndroidView(
