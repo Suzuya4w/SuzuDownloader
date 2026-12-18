@@ -1412,6 +1412,8 @@
     <string name="music_auto_backup_not_yet">No snapshot saved yet</string>
     <string name="music_auto_backup_now">Backup Now</string>
     <string name="music_auto_backup_restore">Restore Snapshot</string>
+    <string name="music_auto_restore_title">Auto-Restore on Reinstall</string>
+    <string name="music_auto_restore_desc">Automatically restore playlists &amp; liked songs on fresh startup when a local snapshot is readable.</string>
     <string name="music_auto_backup_saved_toast">Auto-backup snapshot updated</string>
     <string name="music_auto_backup_write_failed">Failed to write auto-backup snapshot</string>
     <string name="music_auto_backup_found_title">Playlist Backup Found</string>

@@ -930,6 +930,61 @@ object MusicPlaylistBackupManager {
         }
     }
 
+    internal fun shouldAutoRestoreOnStartup(
+        autoRestoreEnabled: Boolean,
+        alreadyAttempted: Boolean,
+        hasLocalStorageFile: Boolean,
+        localPlaylistsEmpty: Boolean,
+        localLikedEmpty: Boolean,
+        lastAutoBackupTs: Long,
+    ): Boolean {
+        if (!autoRestoreEnabled) return false
+        if (alreadyAttempted) return false
+        if (hasLocalStorageFile) return false
+        if (!localPlaylistsEmpty || !localLikedEmpty) return false
+        if (lastAutoBackupTs > 0L) return false
+        return true
+    }
+
+    /**
+     * Memulihkan otomatis koleksi playlist & lagu disukai dari snapshot auto-backup
+     * hanya pada instalasi bersih (belum memiliki berkas lokal) ketika opsi Auto-Restore aktif.
+     * Aman dari efek "bangkit kembali" setelah pengguna sengaja menghapus seluruh playlist/like.
+     */
+    suspend fun autoRestoreOnFreshInstallIfEnabled(context: Context): MusicImportSummary? = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        MusicRadioRepository.init(appContext)
+        val shouldRun = shouldAutoRestoreOnStartup(
+            autoRestoreEnabled = UserPreferencesRepository.isMusicPlaylistAutoRestoreEnabledSync(appContext),
+            alreadyAttempted = UserPreferencesRepository.isMusicPlaylistAutoRestoreDoneSync(appContext),
+            hasLocalStorageFile = MusicRadioRepository.hasLocalStorageFile(),
+            localPlaylistsEmpty = MusicRadioRepository.savedPlaylists.value.isEmpty(),
+            localLikedEmpty = MusicRadioRepository.likedSongs.value.isEmpty(),
+            lastAutoBackupTs = UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(appContext),
+        )
+        if (!shouldRun) return@withContext null
+
+        val snap = findLatestAutoBackupSnapshot(appContext) ?: return@withContext null
+        if (snap.payload.savedPlaylists.isEmpty() && snap.payload.likedSongs.isEmpty()) {
+            return@withContext null
+        }
+
+        val res = applyImportedPayload(
+            context = appContext,
+            payload = snap.payload,
+            mergeExisting = true,
+        )
+        val summary = res.getOrNull()
+        if (summary != null) {
+            UserPreferencesRepository.markMusicPlaylistAutoRestoreDoneSync(appContext, true)
+            Log.i(
+                TAG,
+                "Auto-restore playlist saat startup berhasil: ${summary.playlistsImported} playlist, ${summary.likedSongsAdded} lagu disukai",
+            )
+        }
+        summary
+    }
+
     /**
      * Memindai penyimpanan publik (`Download/SuzuDownloader`) dan folder SAF kustom untuk menemukan
      * snapshot auto-backup playlist musik terbaru yang masih tersimpan (aman pasca uninstall-reinstall).

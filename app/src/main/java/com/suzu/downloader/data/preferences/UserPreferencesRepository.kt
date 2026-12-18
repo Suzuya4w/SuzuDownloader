@@ -163,6 +163,8 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_PLAYER_VISUAL_CONFIG = "music_player_visual_config"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP = "music_playlist_auto_backup_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS = "music_playlist_auto_backup_ts"
+        private const val KEY_MUSIC_PLAYLIST_AUTO_RESTORE = "music_playlist_auto_restore_enabled"
+        private const val KEY_MUSIC_PLAYLIST_AUTO_RESTORE_DONE = "music_playlist_auto_restore_done"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
@@ -776,6 +778,38 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putBoolean(KEY_MUSIC_PLAYLIST_AUTO_BACKUP, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isMusicPlaylistAutoRestoreEnabledSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_PLAYLIST_AUTO_RESTORE, true)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
+        fun saveMusicPlaylistAutoRestoreEnabledSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_PLAYLIST_AUTO_RESTORE, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isMusicPlaylistAutoRestoreDoneSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_PLAYLIST_AUTO_RESTORE_DONE, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun markMusicPlaylistAutoRestoreDoneSync(context: Context, done: Boolean = true) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_PLAYLIST_AUTO_RESTORE_DONE, done).apply()
             } catch (_: Exception) {}
         }
 

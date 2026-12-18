@@ -118,6 +118,15 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         com.suzu.downloader.service.AudioEffectsController.init(this)
         com.suzu.downloader.sniffer.LocalZipStreamServer.init(this)
 
+        // Pulihkan otomatis playlist & lagu disukai dari snapshot auto-backup pada instalasi baru (opsional)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                com.suzu.downloader.data.backup.MusicPlaylistBackupManager
+                    .autoRestoreOnFreshInstallIfEnabled(this@SuzuApplication)
+            } catch (_: Throwable) {
+            }
+        }
+
         // Inisialisasi NewPipeExtractor untuk ekstraksi YouTube native di perangkat
         try {
             NewPipe.init(NewPipeDownloader())

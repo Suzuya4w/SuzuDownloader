@@ -80,6 +80,12 @@ object MusicRadioRepository {
     }
 
     @Synchronized
+    fun hasLocalStorageFile(): Boolean {
+        val file = getStorageFile() ?: return false
+        return file.exists() && file.length() > 0L
+    }
+
+    @Synchronized
     private fun loadFromDisk() {
         val file = getStorageFile() ?: return
         if (!file.exists() || file.length() == 0L) return

@@ -1410,6 +1410,8 @@
     <string name="music_auto_backup_not_yet">Belum ada snapshot tersimpan</string>
     <string name="music_auto_backup_now">Cadangkan</string>
     <string name="music_auto_backup_restore">Pulihkan Snapshot</string>
+    <string name="music_auto_restore_title">Pulihkan Otomatis saat Install Ulang</string>
+    <string name="music_auto_restore_desc">Pulihkan playlist &amp; lagu disukai otomatis saat aplikasi baru dibuka jika snapshot lokal terbaca.</string>
     <string name="music_auto_backup_saved_toast">Snapshot auto-cadangan diperbarui</string>
     <string name="music_auto_backup_write_failed">Gagal menyimpan snapshot auto-cadangan</string>
     <string name="music_auto_backup_found_title">Cadangan Playlist Ditemukan</string>

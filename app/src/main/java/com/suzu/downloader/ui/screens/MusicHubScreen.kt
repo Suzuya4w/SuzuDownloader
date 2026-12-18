@@ -369,6 +369,9 @@ fun MusicHubScreen(
     var autoBackupEnabled by remember {
         mutableStateOf(UserPreferencesRepository.isMusicPlaylistAutoBackupEnabledSync(context))
     }
+    var autoRestoreEnabled by remember {
+        mutableStateOf(UserPreferencesRepository.isMusicPlaylistAutoRestoreEnabledSync(context))
+    }
     var lastAutoBackupTs by remember {
         mutableLongStateOf(UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(context))
     }
@@ -3391,6 +3394,38 @@ fun MusicHubScreen(
                                                     if (enabled && (savedPlaylists.isNotEmpty() || likedSongs.isNotEmpty())) {
                                                         MusicPlaylistBackupManager.scheduleAutoBackup(context)
                                                     }
+                                                },
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Restore,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_restore_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_restore_desc),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Switch(
+                                                checked = autoRestoreEnabled,
+                                                onCheckedChange = { enabled ->
+                                                    autoRestoreEnabled = enabled
+                                                    UserPreferencesRepository.saveMusicPlaylistAutoRestoreEnabledSync(context, enabled)
                                                 },
                                             )
                                         }

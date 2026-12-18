@@ -487,4 +487,62 @@ class MusicPlaylistBackupTest {
         // Title + URL pairs deduplicated to 2 URL queries (not 4!)
         assertEquals(2, shared.queryCount)
     }
+
+    @Test
+    fun shouldAutoRestoreOnStartup_onlyRunsOnCleanFreshInstallWhenEnabled() {
+        assertTrue(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = true,
+                alreadyAttempted = false,
+                hasLocalStorageFile = false,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        // Disabled by user toggle
+        assertFalse(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = false,
+                alreadyAttempted = false,
+                hasLocalStorageFile = false,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        // Already attempted in this install
+        assertFalse(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = true,
+                alreadyAttempted = true,
+                hasLocalStorageFile = false,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        // Local storage file already exists -> user intentionally cleared playlists/likes, must NOT resurrect
+        assertFalse(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = true,
+                alreadyAttempted = false,
+                hasLocalStorageFile = true,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        // Existing install already wrote a backup before
+        assertFalse(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = true,
+                alreadyAttempted = false,
+                hasLocalStorageFile = false,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = true,
+                lastAutoBackupTs = 1_700_000_000_000L,
+            )
+        )
+    }
 }

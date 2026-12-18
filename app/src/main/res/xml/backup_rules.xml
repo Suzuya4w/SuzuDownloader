@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Only sharedpref is included; databases (including suzu_downloader.db) are excluded by default -->
+    <!-- Include non-sensitive sharedpref + Smart Music playlists/liked songs JSON; databases are excluded -->
     <include domain="sharedpref" path="."/>
+    <include domain="file" path="suzu_music_radio.json"/>
     <exclude domain="sharedpref" path="suzu_auth_cookies.xml"/>
     <exclude domain="sharedpref" path="suzu_user_preferences.xml"/>
 </full-backup-content>
