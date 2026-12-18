@@ -68,7 +68,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +83,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
+import com.suzu.downloader.util.DevicePerformanceUtils
 import kotlinx.coroutines.delay
 
 /**
@@ -161,6 +162,12 @@ fun DynamicIslandMiniPlayer(
         val spectrumEnabled = remember(state.isActive, isExpanded) {
             UserPreferencesRepository.isMusicSpectrumEnabledSync(context)
         }
+        val visualPerfMode by remember {
+            UserPreferencesRepository.observeMusicVisualPerformanceMode(context)
+        }.collectAsState()
+        val performanceProfile = remember(context, visualPerfMode) {
+            DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context, visualPerfMode)
+        }
 
         val progressHolder = remember { MiniPlayerProgressHolder() }
 
@@ -186,6 +193,7 @@ fun DynamicIslandMiniPlayer(
             isActive = state.isActive,
             isPlaying = state.isPlaying,
             animate = state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+            minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
         )
 
         val isDarkStyle = style != MusicPlayerStyle.COMPACT
@@ -314,6 +322,7 @@ fun DynamicIslandMiniPlayer(
                                             barColor = accentColor,
                                             peakColor = contentColor,
                                             isPlaying = state.isPlaying,
+                                            minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                                         )
                                     }
 
@@ -638,6 +647,8 @@ private fun MiniIslandCover(
     isDarkStyle: Boolean,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val coverPx = with(density) { size.roundToPx() }
     val isDiscStyle = style == MusicPlayerStyle.DISC_CASE
     val coverShape = if (isDiscStyle) CircleShape else RoundedCornerShape(10.dp)
     Box(
@@ -660,11 +671,15 @@ private fun MiniIslandCover(
             contentAlignment = Alignment.Center,
         ) {
             if (!state.thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val thumbRequest = remember(state.thumbnailUrl, coverPx) {
+                    ImageRequest.Builder(context)
                         .data(state.thumbnailUrl)
+                        .size(coverPx)
                         .crossfade(180)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = thumbRequest,
                     contentDescription = state.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -680,12 +695,19 @@ private fun MiniIslandCover(
         }
 
         if (isDiscStyle) {
-            Image(
-                painter = painterResource(id = R.drawable.cd_disc_sheen),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
+            val sheenBitmap = rememberCachedDrawableImageBitmap(
+                resId = R.drawable.cd_disc_sheen,
+                reqWidthPx = coverPx,
+                reqHeightPx = coverPx,
             )
+            if (sheenBitmap != null) {
+                Image(
+                    bitmap = sheenBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(size * 0.24f)

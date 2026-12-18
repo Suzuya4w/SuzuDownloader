@@ -19,16 +19,22 @@ fun rememberSynchronizedDiscAngle(
     isActive: Boolean,
     isPlaying: Boolean,
     animate: Boolean = isPlaying,
+    minFrameIntervalNanos: Long = 0L,
 ): FloatState {
     val angleState = remember { mutableFloatStateOf(SharedDiscRotation.currentAngle()) }
 
-    LaunchedEffect(isActive, isPlaying, animate) {
+    LaunchedEffect(isActive, isPlaying, animate, minFrameIntervalNanos) {
         SharedDiscRotation.updatePlayback(isActive = isActive, isPlaying = isPlaying)
         angleState.floatValue = SharedDiscRotation.currentAngle()
         if (!isActive || !isPlaying || !animate) return@LaunchedEffect
 
+        var lastNanos = 0L
         while (coroutineContext.isActive) {
             withFrameNanos { frameNanos ->
+                if (minFrameIntervalNanos > 0L && lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    return@withFrameNanos
+                }
+                lastNanos = frameNanos
                 angleState.floatValue = SharedDiscRotation.currentAngle(frameNanos)
             }
         }

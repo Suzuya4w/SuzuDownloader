@@ -220,6 +220,8 @@ import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.formatSleepTimerCountdown
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
+import com.suzu.downloader.util.DevicePerformanceUtils
+import com.suzu.downloader.util.MusicVisualPerformanceProfile
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -442,6 +444,8 @@ internal fun UpNextQueueRow(
     isBeingDragged: Boolean,
     isRepeatMarked: Boolean,
     animatedBorderEnabled: Boolean,
+    isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile? = null,
     shadowElevation: Dp,
     showDragHandle: Boolean,
     dragHandleModifier: Modifier,
@@ -457,74 +461,33 @@ internal fun UpNextQueueRow(
     onBlockArtist: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolvedProfile = performanceProfile ?: remember(context) {
+        DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context)
+    }
     var showMenu by remember(item.id) { mutableStateOf(false) }
     val primaryColor = MaterialTheme.colorScheme.primary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
-    val borderSweepAngleState = if (isCurrent && animatedBorderEnabled && isPlaying) {
-        val transition = rememberInfiniteTransition(label = "active_track_border")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8000, easing = LinearEasing),
-            ),
-            label = "active_track_border_angle",
-        )
-    } else {
-        null
-    }
-    val borderGradientColors = remember(primaryColor, tertiaryColor) {
-        listOf(
-            primaryColor.copy(alpha = 0.14f),
-            primaryColor.copy(alpha = 0.85f),
-            tertiaryColor.copy(alpha = 0.85f),
-            primaryColor.copy(alpha = 0.14f),
-        )
-    }
+    val shouldAnimateBorder = isCurrent && animatedBorderEnabled && resolvedProfile.enableAnimatedQueueBorderMotion
 
-    // Baca borderSweepAngleState.value hanya di dalam drawWithContent (fase Draw)
-    // agar QueueTrackRow & DropdownMenu tidak ter-recompose 60 FPS saat lagu diputar.
-    val animatedBorderModifier = if (isCurrent && animatedBorderEnabled) {
-        Modifier.drawWithContent {
-            drawContent()
-            val angle = borderSweepAngleState?.value ?: 45f
-            val rad = Math.toRadians(angle.toDouble())
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val dx = (cos(rad) * size.width * 0.6f).toFloat()
-            val dy = (sin(rad) * size.height * 0.6f).toFloat()
-            val brush = Brush.linearGradient(
-                colors = borderGradientColors,
-                start = Offset(center.x - dx, center.y - dy),
-                end = Offset(center.x + dx, center.y + dy),
-            )
-            drawRoundRect(
-                brush = brush,
-                cornerRadius = CornerRadius(12.dp.toPx()),
-                style = Stroke(width = 1.75.dp.toPx()),
-            )
-        }
-    } else {
-        Modifier
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = shadowElevation,
-        color = when {
-            isBeingDragged -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            else -> MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = when {
-            isBeingDragged -> BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
-            isCurrent && !animatedBorderEnabled -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-            else -> null
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(animatedBorderModifier)
-            .clickable(onClick = onPlay),
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = shadowElevation,
+            color = when {
+                isBeingDragged -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            border = when {
+                isBeingDragged -> BorderStroke(1.8.dp, primaryColor)
+                isCurrent && !shouldAnimateBorder -> BorderStroke(1.25.dp, primaryColor)
+                else -> null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onPlay),
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -580,13 +543,14 @@ internal fun UpNextQueueRow(
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val runMarquee = (isCurrent && isActiveSurface) || isBeingDragged
                 Text(
                     text = item.displayTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isCurrent || isBeingDragged) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
-                    overflow = if (isCurrent || isBeingDragged) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    modifier = if (isCurrent || isBeingDragged) {
+                    overflow = if (runMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = if (runMarquee) {
                         Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
                     } else {
                         Modifier
@@ -721,5 +685,75 @@ internal fun UpNextQueueRow(
                 }
             }
         }
+        }
+
+        if (shouldAnimateBorder && !isBeingDragged) {
+            AnimatedActiveTrackBorderOverlay(
+                isAnimating = isPlaying && isActiveSurface,
+                minFrameIntervalNanos = resolvedProfile.queueBorderMinFrameIntervalNanos,
+                primaryColor = primaryColor,
+                tertiaryColor = tertiaryColor,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+/**
+ * Overlay border animasi terpisah dalam Canvas independen sehingga tick rotasi
+ * tidak memicu redraw pada Surface/thumbnail/teks di dalam [UpNextQueueRow].
+ */
+@Composable
+private fun AnimatedActiveTrackBorderOverlay(
+    isAnimating: Boolean,
+    minFrameIntervalNanos: Long,
+    primaryColor: Color,
+    tertiaryColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val borderGradientColors = remember(primaryColor, tertiaryColor) {
+        listOf(
+            primaryColor.copy(alpha = 0.14f),
+            primaryColor.copy(alpha = 0.85f),
+            tertiaryColor.copy(alpha = 0.85f),
+            primaryColor.copy(alpha = 0.14f),
+        )
+    }
+    var angleDeg by remember { mutableFloatStateOf(45f) }
+
+    LaunchedEffect(isAnimating, minFrameIntervalNanos) {
+        if (!isAnimating) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    return@withFrameNanos
+                }
+                val dtSec = if (lastNanos == 0L) 0f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastNanos = frameNanos
+                if (dtSec > 0f) {
+                    // 360 derajat per 8 detik = 45 derajat/detik
+                    angleDeg = (angleDeg + dtSec * 45f) % 360f
+                }
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val dx = (cos(rad) * size.width * 0.6f).toFloat()
+        val dy = (sin(rad) * size.height * 0.6f).toFloat()
+        val brush = Brush.linearGradient(
+            colors = borderGradientColors,
+            start = Offset(cx - dx, cy - dy),
+            end = Offset(cx + dx, cy + dy),
+        )
+        drawRoundRect(
+            brush = brush,
+            cornerRadius = CornerRadius(12.dp.toPx()),
+            style = Stroke(width = 1.75.dp.toPx()),
+        )
     }
 }

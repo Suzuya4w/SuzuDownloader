@@ -115,6 +115,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -210,6 +211,7 @@ import com.suzu.downloader.data.model.SavedMusicPlaylist
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.data.model.stripLeadingArtistFromTitle
 import com.suzu.downloader.data.preferences.MusicPlayerStyle
+import com.suzu.downloader.data.preferences.MusicVisualPerformanceMode
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
@@ -226,12 +228,16 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
+import com.suzu.downloader.ui.components.MusicDrawableCache
 import com.suzu.downloader.ui.components.MusicSearchHeadsetWarningDialog
+import com.suzu.downloader.ui.components.MusicVisualPerformanceModeDialog
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.formatSleepTimerCountdown
+import com.suzu.downloader.ui.components.musicVisualPerformanceModeLabel
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
+import com.suzu.downloader.util.DevicePerformanceUtils
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -553,13 +559,24 @@ fun MusicHubScreen(
     val dynamicIslandEnabled by remember {
         UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
     }.collectAsState()
-    var showStyleMenu by remember { mutableStateOf(false) }
+    val visualPerformanceMode by remember {
+        UserPreferencesRepository.observeMusicVisualPerformanceMode(context)
+    }.collectAsState()
+    val performanceProfile = remember(context, visualPerformanceMode) {
+        DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context, visualPerformanceMode)
+    }
+    var isStyleMenuOpen by remember { mutableStateOf(false) }
+    var showVisualPerfDialog by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
     var spotlightInitialLyrics by remember { mutableStateOf(false) }
     var showAudioMixerSheet by remember { mutableStateOf(false) }
     var showAudioEqSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showMusicSearchHeadsetDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        MusicDrawableCache.prewarmCdAssets(context, density.density)
+    }
 
     fun triggerIdentifySong(bypassHeadsetCheck: Boolean = false) {
         val player = PlaybackService.activePlayer
@@ -1027,188 +1044,64 @@ fun MusicHubScreen(
         }
     }
 
+    val hasBlockingOverlay = isStyleMenuOpen ||
+        showVisualPerfDialog ||
+        showAudioEqSheet ||
+        showAudioMixerSheet ||
+        showSleepTimerSheet ||
+        showRepeatPickerDialog ||
+        showStatsForNerdsDialog
+    val isNowPlayingSurfaceActive = isForegroundScreen &&
+        !(showSpotlightFocus && playbackState.isActive) &&
+        !(performanceProfile.pauseBackgroundAnimationsOnOverlay && hasBlockingOverlay)
+
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
+            MusicHubTopBar(
+                isPlaybackActive = playbackState.isActive,
+                isEqActive = audioEqState.isActiveAny,
+                isMixerModified = musicVolume < 0.99f || streamVolume < 0.99f,
+                playerStyle = playerStyle,
+                animatedBorderEnabled = animatedBorderEnabled,
+                spectrumEnabled = spectrumEnabled,
+                dynamicIslandEnabled = dynamicIslandEnabled,
+                visualPerformanceMode = visualPerformanceMode,
+                notifyMenuOpenState = performanceProfile.pauseBackgroundAnimationsOnOverlay,
+                onMenuOpenStateChanged = { open -> isStyleMenuOpen = open },
+                onNavigateBack = onNavigateBack,
+                onOpenLyricsFocus = {
+                    spotlightInitialLyrics = true
+                    showSpotlightFocus = true
                 },
-                title = {
-                    Text(
-                        text = stringResource(R.string.music_hub_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                onOpenSpotlightFocus = {
+                    spotlightInitialLyrics = false
+                    showSpotlightFocus = true
                 },
-                actions = {
-                    if (playbackState.isActive) {
-                        IconButton(
-                            onClick = {
-                                spotlightInitialLyrics = true
-                                showSpotlightFocus = true
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lyrics,
-                                contentDescription = stringResource(R.string.lyrics_tab_lyrics),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                spotlightInitialLyrics = false
-                                showSpotlightFocus = true
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CenterFocusStrong,
-                                contentDescription = stringResource(R.string.music_spotlight_focus),
-                            )
-                        }
-                    }
-                    IconButton(onClick = { showAudioEqSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = stringResource(R.string.audio_eq_title),
-                            tint = if (audioEqState.isActiveAny) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                androidx.compose.material3.LocalContentColor.current
-                            },
-                        )
-                    }
-                    IconButton(onClick = { showAudioMixerSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = stringResource(R.string.audio_mixer_title),
-                            tint = if (musicVolume < 0.99f || streamVolume < 0.99f) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                androidx.compose.material3.LocalContentColor.current
-                            },
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showStyleMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Palette,
-                                contentDescription = stringResource(R.string.music_player_style),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showStyleMenu,
-                            onDismissRequest = { showStyleMenu = false },
-                        ) {
-                            val styleOptions = listOf(
-                                MusicPlayerStyle.SPOTLIGHT to R.string.music_style_spotlight,
-                                MusicPlayerStyle.DISC_CASE to R.string.music_style_disc,
-                                MusicPlayerStyle.COMPACT to R.string.music_style_compact,
-                            )
-                            styleOptions.forEach { (style, labelRes) ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(labelRes)) },
-                                    trailingIcon = if (playerStyle == style) {
-                                        { Icon(Icons.Default.Check, contentDescription = null) }
-                                    } else null,
-                                    onClick = {
-                                        playerStyle = style
-                                        UserPreferencesRepository.saveMusicPlayerStyleSync(context, style)
-                                        showStyleMenu = false
-                                    },
-                                )
-                            }
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.music_animated_border)) },
-                                trailingIcon = if (animatedBorderEnabled) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
-                                } else null,
-                                onClick = {
-                                    animatedBorderEnabled = !animatedBorderEnabled
-                                    UserPreferencesRepository.saveMusicAnimatedBorderSync(context, animatedBorderEnabled)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.music_spectrum_bars)) },
-                                trailingIcon = if (spectrumEnabled) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
-                                } else null,
-                                onClick = {
-                                    spectrumEnabled = !spectrumEnabled
-                                    UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, spectrumEnabled)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.music_dynamic_island_toggle)) },
-                                trailingIcon = if (dynamicIslandEnabled) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
-                                } else null,
-                                onClick = {
-                                    val next = !dynamicIslandEnabled
-                                    if (!next) isIslandCollapsed = false
-                                    UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, next)
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.audio_eq_title)) },
-                                leadingIcon = {
-                                    Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null)
-                                },
-                                onClick = {
-                                    showStyleMenu = false
-                                    showAudioEqSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.audio_mixer_title)) },
-                                leadingIcon = {
-                                    Icon(imageVector = Icons.Default.Tune, contentDescription = null)
-                                },
-                                onClick = {
-                                    showStyleMenu = false
-                                    showAudioMixerSheet = true
-                                },
-                            )
-                            if (playbackState.isActive) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_identify_song)) },
-                                    leadingIcon = {
-                                        Icon(imageVector = Icons.Default.Mic, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        triggerIdentifySong(bypassHeadsetCheck = false)
-                                    },
-                                )
-                                MusicSleepTimerMenuItem(
-                                    onClick = {
-                                        showStyleMenu = false
-                                        showSleepTimerSheet = true
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.music_stats_for_nerds)) },
-                                    leadingIcon = {
-                                        Icon(imageVector = Icons.Default.Info, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        showStatsForNerdsDialog = true
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                )
+                onOpenEqSheet = { showAudioEqSheet = true },
+                onOpenMixerSheet = { showAudioMixerSheet = true },
+                onSelectStyle = { style ->
+                    playerStyle = style
+                    UserPreferencesRepository.saveMusicPlayerStyleSync(context, style)
+                },
+                onToggleAnimatedBorder = {
+                    animatedBorderEnabled = !animatedBorderEnabled
+                    UserPreferencesRepository.saveMusicAnimatedBorderSync(context, animatedBorderEnabled)
+                },
+                onToggleSpectrum = {
+                    spectrumEnabled = !spectrumEnabled
+                    UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, spectrumEnabled)
+                },
+                onToggleDynamicIsland = {
+                    val next = !dynamicIslandEnabled
+                    if (!next) isIslandCollapsed = false
+                    UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, next)
+                },
+                onOpenVisualPerfDialog = { showVisualPerfDialog = true },
+                onIdentifySong = { triggerIdentifySong(bypassHeadsetCheck = false) },
+                onOpenSleepTimerSheet = { showSleepTimerSheet = true },
+                onOpenStatsDialog = { showStatsForNerdsDialog = true },
+            )
         }
     ) { innerPadding ->
         Column(
@@ -1278,7 +1171,6 @@ fun MusicHubScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
             if (dynamicIslandEnabled || playbackState.isActive) {
-                val isNowPlayingSurfaceActive = isForegroundScreen && !(showSpotlightFocus && playbackState.isActive)
                 NowPlayingCard(
                     state = playbackState,
                     style = playerStyle,
@@ -1287,6 +1179,7 @@ fun MusicHubScreen(
                     idleQueueCount = audioQueue.size,
                     isCollapsed = isIslandCollapsed,
                     isActiveSurface = isNowPlayingSurfaceActive,
+                    performanceProfile = performanceProfile,
                     onCollapsedChange = { isIslandCollapsed = it },
                     onIdleClick = {
                         if (audioQueue.isNotEmpty()) {
@@ -2475,7 +2368,9 @@ fun MusicHubScreen(
                                         isBeingDragged = isDragging,
                                         isRepeatMarked = playbackState.repeatMode == AudioRepeatMode.SELECTED &&
                                             item.id in playbackState.repeatTargetIds,
-                                        animatedBorderEnabled = animatedBorderEnabled && isForegroundScreen && !(showSpotlightFocus && playbackState.isActive),
+                                        animatedBorderEnabled = animatedBorderEnabled,
+                                        isActiveSurface = isNowPlayingSurfaceActive,
+                                        performanceProfile = performanceProfile,
                                         shadowElevation = dragElevation,
                                         showDragHandle = canReorder,
                                         dragHandleModifier = dragHandleModifier,
@@ -3605,6 +3500,17 @@ fun MusicHubScreen(
         }
     }
 
+    if (showVisualPerfDialog) {
+        MusicVisualPerformanceModeDialog(
+            currentMode = visualPerformanceMode,
+            onSelectMode = { mode ->
+                UserPreferencesRepository.saveMusicVisualPerformanceModeSync(context, mode)
+                showVisualPerfDialog = false
+            },
+            onDismiss = { showVisualPerfDialog = false },
+        )
+    }
+
     if (showAudioEqSheet) {
         AudioEqualizerBottomSheet(onDismiss = { showAudioEqSheet = false })
     }
@@ -3659,6 +3565,7 @@ fun MusicHubScreen(
             style = playerStyle,
             showSpectrum = spectrumEnabled,
             initialShowLyrics = spotlightInitialLyrics,
+            performanceProfile = performanceProfile,
             cardModifier = Modifier.animateEnterExit(
                 enter = scaleIn(
                     initialScale = 0.90f,
@@ -4420,6 +4327,230 @@ fun MusicHubScreen(
             },
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MusicHubTopBar(
+    isPlaybackActive: Boolean,
+    isEqActive: Boolean,
+    isMixerModified: Boolean,
+    playerStyle: MusicPlayerStyle,
+    animatedBorderEnabled: Boolean,
+    spectrumEnabled: Boolean,
+    dynamicIslandEnabled: Boolean,
+    visualPerformanceMode: MusicVisualPerformanceMode,
+    notifyMenuOpenState: Boolean,
+    onMenuOpenStateChanged: (Boolean) -> Unit,
+    onNavigateBack: () -> Unit,
+    onOpenLyricsFocus: () -> Unit,
+    onOpenSpotlightFocus: () -> Unit,
+    onOpenEqSheet: () -> Unit,
+    onOpenMixerSheet: () -> Unit,
+    onSelectStyle: (MusicPlayerStyle) -> Unit,
+    onToggleAnimatedBorder: () -> Unit,
+    onToggleSpectrum: () -> Unit,
+    onToggleDynamicIsland: () -> Unit,
+    onOpenVisualPerfDialog: () -> Unit,
+    onIdentifySong: () -> Unit,
+    onOpenSleepTimerSheet: () -> Unit,
+    onOpenStatsDialog: () -> Unit,
+) {
+    var showStyleMenu by remember { mutableStateOf(false) }
+
+    fun setMenuOpen(open: Boolean) {
+        showStyleMenu = open
+        if (notifyMenuOpenState) {
+            onMenuOpenStateChanged(open)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onMenuOpenStateChanged(false)
+        }
+    }
+
+    TopAppBar(
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                )
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.music_hub_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        actions = {
+            if (isPlaybackActive) {
+                IconButton(onClick = onOpenLyricsFocus) {
+                    Icon(
+                        imageVector = Icons.Default.Lyrics,
+                        contentDescription = stringResource(R.string.lyrics_tab_lyrics),
+                    )
+                }
+                IconButton(onClick = onOpenSpotlightFocus) {
+                    Icon(
+                        imageVector = Icons.Default.CenterFocusStrong,
+                        contentDescription = stringResource(R.string.music_spotlight_focus),
+                    )
+                }
+            }
+            IconButton(onClick = onOpenEqSheet) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = stringResource(R.string.audio_eq_title),
+                    tint = if (isEqActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        androidx.compose.material3.LocalContentColor.current
+                    },
+                )
+            }
+            IconButton(onClick = onOpenMixerSheet) {
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = stringResource(R.string.audio_mixer_title),
+                    tint = if (isMixerModified) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        androidx.compose.material3.LocalContentColor.current
+                    },
+                )
+            }
+            Box {
+                IconButton(onClick = { setMenuOpen(true) }) {
+                    Icon(
+                        imageVector = Icons.Default.Palette,
+                        contentDescription = stringResource(R.string.music_player_style),
+                    )
+                }
+                DropdownMenu(
+                    expanded = showStyleMenu,
+                    onDismissRequest = { setMenuOpen(false) },
+                ) {
+                    val styleOptions = listOf(
+                        MusicPlayerStyle.SPOTLIGHT to R.string.music_style_spotlight,
+                        MusicPlayerStyle.DISC_CASE to R.string.music_style_disc,
+                        MusicPlayerStyle.COMPACT to R.string.music_style_compact,
+                    )
+                    styleOptions.forEach { (style, labelRes) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(labelRes)) },
+                            trailingIcon = if (playerStyle == style) {
+                                { Icon(Icons.Default.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                onSelectStyle(style)
+                                setMenuOpen(false)
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.music_animated_border)) },
+                        trailingIcon = if (animatedBorderEnabled) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        onClick = onToggleAnimatedBorder,
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.music_spectrum_bars)) },
+                        trailingIcon = if (spectrumEnabled) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        onClick = onToggleSpectrum,
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.music_dynamic_island_toggle)) },
+                        trailingIcon = if (dynamicIslandEnabled) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        onClick = onToggleDynamicIsland,
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.music_visual_perf_title))
+                                Text(
+                                    text = musicVisualPerformanceModeLabel(
+                                        mode = visualPerformanceMode,
+                                        includeAutoTierHint = true,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Speed, contentDescription = null)
+                        },
+                        onClick = {
+                            setMenuOpen(false)
+                            onOpenVisualPerfDialog()
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.audio_eq_title)) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null)
+                        },
+                        onClick = {
+                            setMenuOpen(false)
+                            onOpenEqSheet()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.audio_mixer_title)) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Tune, contentDescription = null)
+                        },
+                        onClick = {
+                            setMenuOpen(false)
+                            onOpenMixerSheet()
+                        },
+                    )
+                    if (isPlaybackActive) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_identify_song)) },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Default.Mic, contentDescription = null)
+                            },
+                            onClick = {
+                                setMenuOpen(false)
+                                onIdentifySong()
+                            },
+                        )
+                        MusicSleepTimerMenuItem(
+                            onClick = {
+                                setMenuOpen(false)
+                                onOpenSleepTimerSheet()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.music_stats_for_nerds)) },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Default.Info, contentDescription = null)
+                            },
+                            onClick = {
+                                setMenuOpen(false)
+                                onOpenStatsDialog()
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable

@@ -893,6 +893,16 @@
     <string name="music_island_less_controls">Ciutkan mini pemutar</string>
     <string name="music_dynamic_island_toggle">Pemutar Dynamic Island</string>
     <string name="music_dynamic_island_toggle_desc">Animasi kapsul morphing dan mini pemutar mengambang. Matikan agar lebih ringan.</string>
+    <string name="music_visual_perf_title">Mode Visual &amp; Performa Pemutar</string>
+    <string name="music_visual_perf_dialog_subtitle">Atur keseimbangan animasi dan efek GPU di Smart Music &amp; Radio sesuai kemampuan perangkat.</string>
+    <string name="music_visual_perf_auto">Otomatis</string>
+    <string name="music_visual_perf_auto_desc">Menyesuaikan perangkat secara otomatis (terdeteksi: %1$s).</string>
+    <string name="music_visual_perf_high">Kualitas Penuh</string>
+    <string name="music_visual_perf_high_desc">Cocok untuk flagship: blur real-time aktif, animasi 60+ FPS tetap berjalan saat menu dibuka, dan transisi morphing penuh.</string>
+    <string name="music_visual_perf_balanced">Seimbang</string>
+    <string name="music_visual_perf_balanced_desc">Jeda animasi latar saat menu dibuka, transisi lebih ringan, tanpa blur real-time.</string>
+    <string name="music_visual_perf_low_end">Mode Ringan</string>
+    <string name="music_visual_perf_low_end_desc">Cocok untuk perangkat entry-level: jeda animasi saat menu dibuka, spektrum &amp; CD ~30 FPS, border statis, tanpa blur.</string>
     <string name="music_spectrum_sync_title">Kalibrasi Sinkronisasi Spektrum</string>
     <string name="music_spectrum_sync_desc">Sesuaikan waktu visual dengan speaker atau TWS Anda (- lebih cepat, + lebih lambat)</string>
     <string name="music_spectrum_sync_auto">0 ms (Otomatis)</string>

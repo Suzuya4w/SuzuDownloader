@@ -219,8 +219,10 @@ import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.formatSleepTimerCountdown
+import com.suzu.downloader.ui.components.rememberCachedDrawableImageBitmap
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import com.suzu.downloader.util.DevicePerformanceUtils
+import com.suzu.downloader.util.MusicVisualPerformanceProfile
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -242,6 +244,7 @@ internal fun NowPlayingCard(
     idleQueueCount: Int,
     isCollapsed: Boolean,
     isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile? = null,
     onCollapsedChange: (Boolean) -> Unit,
     onIdleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -252,6 +255,10 @@ internal fun NowPlayingCard(
     onShuffleQueue: () -> Unit,
     onOpenSpotlightFocus: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolvedProfile = performanceProfile ?: remember(context) {
+        DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context)
+    }
     val progress = rememberPlaybackProgressState(state, active = isActiveSurface)
     val effectiveSpectrum = showSpectrum && isActiveSurface
 
@@ -267,6 +274,8 @@ internal fun NowPlayingCard(
                 progress = progress,
                 showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
+                isActiveSurface = isActiveSurface,
+                performanceProfile = resolvedProfile,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
@@ -283,6 +292,7 @@ internal fun NowPlayingCard(
                 showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
                 isActiveSurface = isActiveSurface,
+                performanceProfile = resolvedProfile,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
@@ -298,6 +308,8 @@ internal fun NowPlayingCard(
                 progress = progress,
                 showSpectrum = effectiveSpectrum,
                 isModalFocus = false,
+                isActiveSurface = isActiveSurface,
+                performanceProfile = resolvedProfile,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
@@ -327,6 +339,7 @@ internal fun NowPlayingCard(
         idleQueueCount = idleQueueCount,
         isCollapsedByUser = isCollapsed,
         isActiveSurface = isActiveSurface,
+        performanceProfile = resolvedProfile,
         onCollapsedChange = onCollapsedChange,
         onIdleClick = onIdleClick,
         onTogglePlayPause = onTogglePlayPause,
@@ -342,10 +355,11 @@ internal fun AudioSpectrumStrip(
     lightOnDark: Boolean,
     barHeight: Dp = 32.dp,
     topSpacing: Dp = 6.dp,
+    minFrameIntervalNanos: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val minFrameIntervalNanos = remember(context) {
+    val resolvedFrameIntervalNanos = minFrameIntervalNanos ?: remember(context) {
         DevicePerformanceUtils.spectrumMinFrameIntervalNanos(context)
     }
     val barCount = PlaybackService.SPECTRUM_BAND_COUNT
@@ -377,7 +391,7 @@ internal fun AudioSpectrumStrip(
     val peakHoldTimers = remember(barCount) { FloatArray(barCount) }
     var drawTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying, barCount, minFrameIntervalNanos) {
+    LaunchedEffect(isPlaying, barCount, resolvedFrameIntervalNanos) {
         if (!isPlaying) {
             targetLevels.fill(0f)
             peakHoldTimers.fill(0f)
@@ -385,7 +399,7 @@ internal fun AudioSpectrumStrip(
             while (isActive) {
                 var anyActive = false
                 withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < resolvedFrameIntervalNanos) {
                         anyActive = true
                         return@withFrameNanos
                     }
@@ -423,7 +437,7 @@ internal fun AudioSpectrumStrip(
             var lastNanos = 0L
             while (isActive) {
                 withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < resolvedFrameIntervalNanos) {
                         return@withFrameNanos
                     }
                     val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
@@ -953,6 +967,8 @@ private fun SpotlightNowPlayingCard(
     progress: PlaybackProgressHolder,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
+    isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -964,10 +980,29 @@ private fun SpotlightNowPlayingCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val context = LocalContext.current
-    val blurMod = remember(context) {
-        if (DevicePerformanceUtils.shouldEnableRealtimeBlur(context)) Modifier.blur(16.dp) else Modifier
+    val density = LocalDensity.current
+    val blurMod = remember(performanceProfile.enableRealtimeBlur) {
+        if (performanceProfile.enableRealtimeBlur) Modifier.blur(16.dp) else Modifier
     }
     val thumbSize = if (isModalFocus) 78.dp else 76.dp
+    val thumbPx = with(density) { thumbSize.roundToPx() }
+    val bgImageRequest = remember(state.thumbnailUrl) {
+        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(256)
+                .build()
+        }
+    }
+    val thumbImageRequest = remember(state.thumbnailUrl, thumbPx) {
+        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(thumbPx)
+                .crossfade(180)
+                .build()
+        }
+    }
 
     Surface(
         shape = shape,
@@ -980,9 +1015,9 @@ private fun SpotlightNowPlayingCard(
             .then(if (!isModalFocus) Modifier.clickable(onClick = onCardClick) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (!state.thumbnailUrl.isNullOrBlank()) {
+            if (bgImageRequest != null) {
                 AsyncImage(
-                    model = state.thumbnailUrl,
+                    model = bgImageRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -1020,12 +1055,9 @@ private fun SpotlightNowPlayingCard(
                             .background(Color.White.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!state.thumbnailUrl.isNullOrBlank()) {
+                        if (thumbImageRequest != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(state.thumbnailUrl)
-                                    .crossfade(180)
-                                    .build(),
+                                model = thumbImageRequest,
                                 contentDescription = state.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -1073,9 +1105,16 @@ private fun SpotlightNowPlayingCard(
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     maxLines = 1,
+                                    overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                                        .then(
+                                            if (isActiveSurface) {
+                                                Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
                                 )
                                 if (!isModalFocus && onCollapseToIsland != null) {
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -1100,6 +1139,7 @@ private fun SpotlightNowPlayingCard(
                                 lightOnDark = true,
                                 barHeight = 30.dp,
                                 topSpacing = 6.dp,
+                                minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                             )
                         }
                     }
@@ -1111,6 +1151,7 @@ private fun SpotlightNowPlayingCard(
                         lightOnDark = true,
                         barHeight = 38.dp,
                         topSpacing = 10.dp,
+                        minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                     )
                 }
                 NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
@@ -1136,6 +1177,7 @@ private fun DiscCaseNowPlayingCard(
     showSpectrum: Boolean,
     isModalFocus: Boolean,
     isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1149,15 +1191,23 @@ private fun DiscCaseNowPlayingCard(
         isActive = state.isActive,
         isPlaying = state.isPlaying,
         animate = isActiveSurface && state.isPlaying,
+        minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
     )
 
     val shape = RoundedCornerShape(22.dp)
     val caseSize = if (isModalFocus) 148.dp else 96.dp
     val caseWidth = caseSize * 1.145f
-    val context = LocalContext.current
+    val density = LocalDensity.current
     val discSize = caseSize * 0.878f
     val discOffsetX = caseWidth * 0.0339f
     val discOffsetY = -caseSize * 0.0072f
+    val deckW = with(density) { (if (isModalFocus) 380.dp else 360.dp).roundToPx().coerceIn(320, 640) }
+    val deckH = with(density) { (if (isModalFocus) 320.dp else 210.dp).roundToPx().coerceIn(180, 480) }
+    val deckBgBitmap = rememberCachedDrawableImageBitmap(
+        resId = R.drawable.cd_deck_bg,
+        reqWidthPx = deckW,
+        reqHeightPx = deckH,
+    )
 
     Surface(
         shape = shape,
@@ -1170,12 +1220,14 @@ private fun DiscCaseNowPlayingCard(
             .then(if (!isModalFocus) Modifier.clickable(onClick = onCardClick) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(id = R.drawable.cd_deck_bg),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
+            if (deckBgBitmap != null) {
+                Image(
+                    bitmap = deckBgBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -1258,9 +1310,16 @@ private fun DiscCaseNowPlayingCard(
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                         maxLines = 1,
+                                        overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                                            .then(
+                                                if (isActiveSurface) {
+                                                    Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
                                     )
                                     if (onCollapseToIsland != null) {
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -1285,6 +1344,7 @@ private fun DiscCaseNowPlayingCard(
                                     lightOnDark = true,
                                     barHeight = 34.dp,
                                     topSpacing = 6.dp,
+                                    minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                                 )
                             }
                         }
@@ -1297,6 +1357,7 @@ private fun DiscCaseNowPlayingCard(
                         lightOnDark = true,
                         barHeight = 38.dp,
                         topSpacing = 10.dp,
+                        minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                     )
                 }
                 NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
@@ -1326,6 +1387,31 @@ private fun JewelCaseDiscGraphic(
 ) {
     val caseWidth = caseSize * 1.145f
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val caseHeightPx = with(density) { caseSize.roundToPx() }
+    val caseWidthPx = with(density) { caseWidth.roundToPx() }
+    val discPx = with(density) { discSize.roundToPx() }
+
+    val discArtRequest = remember(state.thumbnailUrl, discPx) {
+        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(discPx)
+                .crossfade(180)
+                .build()
+        }
+    }
+    val sheenBitmap = rememberCachedDrawableImageBitmap(
+        resId = R.drawable.cd_disc_sheen,
+        reqWidthPx = discPx,
+        reqHeightPx = discPx,
+    )
+    val jewelCaseBitmap = rememberCachedDrawableImageBitmap(
+        resId = R.drawable.cd_jewel_case_overlay,
+        reqWidthPx = caseWidthPx,
+        reqHeightPx = caseHeightPx,
+    )
+
     Box(
         modifier = Modifier
             .width(caseWidth)
@@ -1348,12 +1434,9 @@ private fun JewelCaseDiscGraphic(
                     .graphicsLayer { rotationZ = discAngleProvider() },
                 contentAlignment = Alignment.Center,
             ) {
-                if (!state.thumbnailUrl.isNullOrBlank()) {
+                if (discArtRequest != null) {
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(state.thumbnailUrl)
-                            .crossfade(180)
-                            .build(),
+                        model = discArtRequest,
                         contentDescription = state.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -1368,12 +1451,14 @@ private fun JewelCaseDiscGraphic(
                 }
             }
             // Static specular CD sheen so light reflection stays natural while disc spins
-            Image(
-                painter = painterResource(id = R.drawable.cd_disc_sheen),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
+            if (sheenBitmap != null) {
+                Image(
+                    bitmap = sheenBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             // Center star spindle hub rotating in sync with the disc
             Surface(
                 shape = CircleShape,
@@ -1403,12 +1488,14 @@ private fun JewelCaseDiscGraphic(
         }
 
         // Translucent acrylic CD Jewel Case overlay
-        Image(
-            painter = painterResource(id = R.drawable.cd_jewel_case_overlay),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.matchParentSize(),
-        )
+        if (jewelCaseBitmap != null) {
+            Image(
+                bitmap = jewelCaseBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
 
         if (state.isResolvingTrack) {
             Box(
@@ -1434,6 +1521,8 @@ private fun CompactNowPlayingCard(
     progress: PlaybackProgressHolder,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
+    isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1460,7 +1549,18 @@ private fun CompactNowPlayingCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val context = LocalContext.current
+                val density = LocalDensity.current
                 val thumbSize = if (isModalFocus) 78.dp else 74.dp
+                val thumbPx = with(density) { thumbSize.roundToPx() }
+                val thumbRequest = remember(state.thumbnailUrl, thumbPx) {
+                    state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(thumbPx)
+                            .crossfade(180)
+                            .build()
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(thumbSize)
@@ -1469,12 +1569,9 @@ private fun CompactNowPlayingCard(
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!state.thumbnailUrl.isNullOrBlank()) {
+                    if (thumbRequest != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(state.thumbnailUrl)
-                                .crossfade(180)
-                                .build(),
+                            model = thumbRequest,
                             contentDescription = state.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -1517,9 +1614,16 @@ private fun CompactNowPlayingCard(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
+                                    .then(
+                                        if (isActiveSurface) {
+                                            Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
                             )
                             if (!isModalFocus && onCollapseToIsland != null) {
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -1547,6 +1651,7 @@ private fun CompactNowPlayingCard(
                             lightOnDark = false,
                             barHeight = 28.dp,
                             topSpacing = 6.dp,
+                            minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                         )
                     }
                 }
@@ -1558,6 +1663,7 @@ private fun CompactNowPlayingCard(
                     lightOnDark = false,
                     barHeight = 36.dp,
                     topSpacing = 10.dp,
+                    minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                 )
             }
             NowPlayingSeekSection(state = state, progress = progress, lightOnDark = false)
@@ -1613,6 +1719,7 @@ internal fun SpotlightFocusOverlay(
     style: MusicPlayerStyle,
     showSpectrum: Boolean,
     initialShowLyrics: Boolean = false,
+    performanceProfile: MusicVisualPerformanceProfile? = null,
     cardModifier: Modifier = Modifier,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -1622,6 +1729,10 @@ internal fun SpotlightFocusOverlay(
     onShuffleQueue: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolvedProfile = performanceProfile ?: remember(context) {
+        DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context)
+    }
     val progress = rememberPlaybackProgressState(state)
     var showLyricsTab by remember(initialShowLyrics) { mutableStateOf(initialShowLyrics) }
 
@@ -1685,9 +1796,16 @@ internal fun SpotlightFocusOverlay(
 
                 if (showLyricsTab) {
                     val shape = RoundedCornerShape(22.dp)
-                    val lyricsContext = LocalContext.current
-                    val blurMod = remember(lyricsContext) {
-                        if (DevicePerformanceUtils.shouldEnableRealtimeBlur(lyricsContext)) Modifier.blur(18.dp) else Modifier
+                    val blurMod = remember(resolvedProfile.enableRealtimeBlur) {
+                        if (resolvedProfile.enableRealtimeBlur) Modifier.blur(18.dp) else Modifier
+                    }
+                    val lyricsBgRequest = remember(state.thumbnailUrl) {
+                        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                            ImageRequest.Builder(context)
+                                .data(url)
+                                .size(256)
+                                .build()
+                        }
                     }
                     Surface(
                         shape = shape,
@@ -1699,9 +1817,9 @@ internal fun SpotlightFocusOverlay(
                             .clip(shape),
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            if (!state.thumbnailUrl.isNullOrBlank()) {
+                            if (lyricsBgRequest != null) {
                                 AsyncImage(
-                                    model = state.thumbnailUrl,
+                                    model = lyricsBgRequest,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -1759,6 +1877,8 @@ internal fun SpotlightFocusOverlay(
                             progress = progress,
                             showSpectrum = showSpectrum,
                             isModalFocus = true,
+                            isActiveSurface = true,
+                            performanceProfile = resolvedProfile,
                             onTogglePlayPause = onTogglePlayPause,
                             onSkipPrevious = onSkipPrevious,
                             onSkipNext = onSkipNext,
@@ -1773,6 +1893,8 @@ internal fun SpotlightFocusOverlay(
                             progress = progress,
                             showSpectrum = showSpectrum,
                             isModalFocus = true,
+                            isActiveSurface = true,
+                            performanceProfile = resolvedProfile,
                             onTogglePlayPause = onTogglePlayPause,
                             onSkipPrevious = onSkipPrevious,
                             onSkipNext = onSkipNext,
@@ -1787,6 +1909,8 @@ internal fun SpotlightFocusOverlay(
                             progress = progress,
                             showSpectrum = showSpectrum,
                             isModalFocus = true,
+                            isActiveSurface = true,
+                            performanceProfile = resolvedProfile,
                             onTogglePlayPause = onTogglePlayPause,
                             onSkipPrevious = onSkipPrevious,
                             onSkipNext = onSkipNext,

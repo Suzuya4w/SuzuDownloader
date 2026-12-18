@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -119,6 +120,9 @@ fun SleekMusicSeekBar(
     }
     val activeTrackColors = remember(primaryColor, accentTipColor) {
         listOf(primaryColor, accentTipColor)
+    }
+    val activeTrackBrush = remember(activeTrackColors) {
+        Brush.horizontalGradient(colors = activeTrackColors)
     }
 
     Box(
@@ -228,18 +232,21 @@ fun SleekMusicSeekBar(
                 )
             }
 
-            // Track aktif bergradien
+            // Track aktif bergradien (gunakan Brush pre-alokasi + clipRect agar bebas alokasi tiap draw)
             if (activeWidth > 0.5f) {
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = activeTrackColors,
-                        startX = horizontalInset,
-                        endX = (horizontalInset + activeWidth).coerceAtLeast(horizontalInset + 1f),
-                    ),
-                    topLeft = Offset(horizontalInset, trackTop),
-                    size = Size(activeWidth, hPx),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
+                clipRect(
+                    left = horizontalInset,
+                    top = trackTop,
+                    right = horizontalInset + activeWidth,
+                    bottom = trackTop + hPx,
+                ) {
+                    drawRoundRect(
+                        brush = activeTrackBrush,
+                        topLeft = Offset(horizontalInset, trackTop),
+                        size = Size(usableWidth, hPx),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                }
             }
 
             // Blok segmen SponsorBlock (Non-Music Section, Sponsor, Intro, Outro, dll.)

@@ -47,6 +47,13 @@ enum class MusicPlayerStyle {
     COMPACT,
 }
 
+enum class MusicVisualPerformanceMode {
+    AUTO,
+    HIGH,
+    BALANCED,
+    LOW_END,
+}
+
 enum class VideoResumeMode {
     ASK_PILL,
     AUTO_RESUME,
@@ -150,6 +157,7 @@ class UserPreferencesRepository(
         const val MAX_SPECTRUM_LATENCY_OFFSET_MS = 200L
         const val DEFAULT_SPECTRUM_LATENCY_OFFSET_MS = 0L
         private const val KEY_MUSIC_DYNAMIC_ISLAND_ENABLED = "music_dynamic_island_enabled"
+        private const val KEY_MUSIC_VISUAL_PERFORMANCE_MODE = "music_visual_performance_mode"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP = "music_playlist_auto_backup_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS = "music_playlist_auto_backup_ts"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
@@ -376,6 +384,9 @@ class UserPreferencesRepository(
         private val _dynamicIslandEnabledFlow = MutableStateFlow(true)
         @Volatile
         private var dynamicIslandFlowInitialized = false
+        private val _musicVisualPerformanceModeFlow = MutableStateFlow(MusicVisualPerformanceMode.AUTO)
+        @Volatile
+        private var musicVisualPerformanceModeInitialized = false
         private val _videoResumeModeFlow = MutableStateFlow(VideoResumeMode.ASK_PILL)
         @Volatile
         private var videoResumeModeInitialized = false
@@ -663,6 +674,38 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putBoolean(KEY_MUSIC_DYNAMIC_ISLAND_ENABLED, enabled).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getMusicVisualPerformanceModeSync(context: Context): MusicVisualPerformanceMode {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_MUSIC_VISUAL_PERFORMANCE_MODE, MusicVisualPerformanceMode.AUTO.name)
+                MusicVisualPerformanceMode.entries.firstOrNull { it.name == raw }
+                    ?: MusicVisualPerformanceMode.AUTO
+            } catch (_: Exception) {
+                MusicVisualPerformanceMode.AUTO
+            }
+            if (!musicVisualPerformanceModeInitialized) {
+                musicVisualPerformanceModeInitialized = true
+                _musicVisualPerformanceModeFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeMusicVisualPerformanceMode(context: Context): StateFlow<MusicVisualPerformanceMode> {
+            if (!musicVisualPerformanceModeInitialized) {
+                getMusicVisualPerformanceModeSync(context)
+            }
+            return _musicVisualPerformanceModeFlow.asStateFlow()
+        }
+
+        fun saveMusicVisualPerformanceModeSync(context: Context, mode: MusicVisualPerformanceMode) {
+            musicVisualPerformanceModeInitialized = true
+            _musicVisualPerformanceModeFlow.value = mode
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_MUSIC_VISUAL_PERFORMANCE_MODE, mode.name).apply()
             } catch (_: Exception) {}
         }
 

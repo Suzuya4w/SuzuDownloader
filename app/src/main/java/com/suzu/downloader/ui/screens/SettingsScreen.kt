@@ -108,6 +108,7 @@ import com.suzu.downloader.data.model.NetworkConfig
 import com.suzu.downloader.data.network.UpdateInfo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import androidx.compose.material.icons.outlined.Speed
 import com.suzu.downloader.data.preferences.BrowserSearchEngine
 import com.suzu.downloader.data.preferences.LivePhotoDownloadMode
 import com.suzu.downloader.data.preferences.RarBufferingMode
@@ -117,6 +118,8 @@ import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.downloader.BandwidthLimiter
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.sniffer.RarRelayClient
+import com.suzu.downloader.ui.components.MusicVisualPerformanceModeDialog
+import com.suzu.downloader.ui.components.musicVisualPerformanceModeLabel
 import com.suzu.downloader.ui.theme.SuzuDownloaderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1522,6 +1525,46 @@ fun SettingsScreen(
                         )
                     },
                 )
+            }
+            item {
+                val context = LocalContext.current
+                val visualPerfMode by remember {
+                    UserPreferencesRepository.observeMusicVisualPerformanceMode(context)
+                }.collectAsState()
+                var showVisualPerfDialog by remember { mutableStateOf(false) }
+
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.music_visual_perf_title))
+                    },
+                    supportingContent = {
+                        Text(
+                            musicVisualPerformanceModeLabel(
+                                mode = visualPerfMode,
+                                includeAutoTierHint = true,
+                            )
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable { showVisualPerfDialog = true },
+                )
+
+                if (showVisualPerfDialog) {
+                    MusicVisualPerformanceModeDialog(
+                        currentMode = visualPerfMode,
+                        onSelectMode = { mode ->
+                            UserPreferencesRepository.saveMusicVisualPerformanceModeSync(context, mode)
+                            showVisualPerfDialog = false
+                        },
+                        onDismiss = { showVisualPerfDialog = false },
+                    )
+                }
             }
             item {
                 val context = LocalContext.current

@@ -71,7 +71,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +84,7 @@ import com.suzu.downloader.data.preferences.MusicPlayerStyle
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.util.DevicePerformanceUtils
+import com.suzu.downloader.util.MusicVisualPerformanceProfile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -115,6 +116,7 @@ fun DynamicIslandPlayerContainer(
     idleQueueCount: Int,
     isCollapsedByUser: Boolean,
     isActiveSurface: Boolean = true,
+    performanceProfile: MusicVisualPerformanceProfile? = null,
     onCollapsedChange: (Boolean) -> Unit,
     onIdleClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -122,6 +124,10 @@ fun DynamicIslandPlayerContainer(
     modifier: Modifier = Modifier,
     expandedContent: @Composable (MusicPlayerStyle) -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolvedProfile = performanceProfile ?: remember(context) {
+        DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context)
+    }
     var previousIsActive by remember { mutableStateOf(state.isActive) }
     var autoEntrancePending by remember { mutableStateOf(false) }
 
@@ -181,23 +187,28 @@ fun DynamicIslandPlayerContainer(
             targetState = visualState,
             contentAlignment = Alignment.TopCenter,
             transitionSpec = {
-                val enter = fadeIn(animationSpec = tween(durationMillis = 175, delayMillis = 25)) +
-                    scaleIn(
-                        initialScale = 0.90f,
-                        transformOrigin = TransformOrigin(0.5f, 0f),
-                        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                if (resolvedProfile.enableStyleMorphSizeTransform) {
+                    val enter = fadeIn(animationSpec = tween(durationMillis = 175, delayMillis = 25)) +
+                        scaleIn(
+                            initialScale = 0.90f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                        )
+                    val exit = fadeOut(animationSpec = tween(durationMillis = 105)) +
+                        scaleOut(
+                            targetScale = 0.92f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                        )
+                    (enter togetherWith exit).using(
+                        SizeTransform(clip = false) { _, _ ->
+                            tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                        }
                     )
-                val exit = fadeOut(animationSpec = tween(durationMillis = 105)) +
-                    scaleOut(
-                        targetScale = 0.92f,
-                        transformOrigin = TransformOrigin(0.5f, 0f),
-                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                    )
-                (enter togetherWith exit).using(
-                    SizeTransform(clip = false) { _, _ ->
-                        tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                    }
-                )
+                } else {
+                    fadeIn(animationSpec = tween(durationMillis = 140)) togetherWith
+                        fadeOut(animationSpec = tween(durationMillis = 90))
+                }
             },
             label = "island_visual_state_transition",
         ) { target ->
@@ -226,6 +237,7 @@ fun DynamicIslandPlayerContainer(
                             style = style,
                             showSpectrum = showSpectrum && isActiveSurface,
                             isActiveSurface = isActiveSurface,
+                            performanceProfile = resolvedProfile,
                             progressFractionProvider = progressFractionProvider,
                             onExpand = {
                                 autoEntrancePending = false
@@ -241,17 +253,21 @@ fun DynamicIslandPlayerContainer(
                     AnimatedContent(
                         targetState = style,
                         transitionSpec = {
-                            val enter = fadeIn(tween(180, delayMillis = 30)) +
-                                scaleIn(
-                                    initialScale = 0.96f,
-                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            if (resolvedProfile.enableStyleMorphSizeTransform) {
+                                val enter = fadeIn(tween(180, delayMillis = 30)) +
+                                    scaleIn(
+                                        initialScale = 0.96f,
+                                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    )
+                                val exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.97f, animationSpec = tween(110))
+                                (enter togetherWith exit).using(
+                                    SizeTransform(clip = false) { _, _ ->
+                                        tween(durationMillis = 210, easing = FastOutSlowInEasing)
+                                    }
                                 )
-                            val exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.97f, animationSpec = tween(110))
-                            (enter togetherWith exit).using(
-                                SizeTransform(clip = false) { _, _ ->
-                                    tween(durationMillis = 210, easing = FastOutSlowInEasing)
-                                }
-                            )
+                            } else {
+                                fadeIn(tween(130)) togetherWith fadeOut(tween(85))
+                            }
                         },
                         label = "island_theme_morph",
                     ) { animatedStyle ->
@@ -328,12 +344,20 @@ private fun IdleDynamicIslandPill(
                     modifier = Modifier.size(14.dp),
                 )
                 if (isDiscStyle) {
-                    Image(
-                        painter = painterResource(id = R.drawable.cd_disc_sheen),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
+                    val sheenPx = with(LocalDensity.current) { 26.dp.roundToPx() }
+                    val sheenBitmap = rememberCachedDrawableImageBitmap(
+                        resId = R.drawable.cd_disc_sheen,
+                        reqWidthPx = sheenPx,
+                        reqHeightPx = sheenPx,
                     )
+                    if (sheenBitmap != null) {
+                        Image(
+                            bitmap = sheenBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
                 }
             }
 
@@ -381,12 +405,14 @@ private fun ActiveDynamicIslandPill(
     style: MusicPlayerStyle,
     showSpectrum: Boolean,
     isActiveSurface: Boolean,
+    performanceProfile: MusicVisualPerformanceProfile,
     progressFractionProvider: () -> Float,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val isDarkStyle = style != MusicPlayerStyle.COMPACT
     val containerColor = if (isDarkStyle) {
         Color(0xFF0E1018)
@@ -406,6 +432,7 @@ private fun ActiveDynamicIslandPill(
         isActive = state.isActive,
         isPlaying = state.isPlaying,
         animate = isActiveSurface && state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+        minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
     )
 
     Surface(
@@ -464,11 +491,16 @@ private fun ActiveDynamicIslandPill(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (!state.thumbnailUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
+                                val coverPx = with(density) { 36.dp.roundToPx() }
+                                val thumbRequest = remember(state.thumbnailUrl, coverPx) {
+                                    ImageRequest.Builder(context)
                                         .data(state.thumbnailUrl)
+                                        .size(coverPx)
                                         .crossfade(180)
-                                        .build(),
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = thumbRequest,
                                     contentDescription = state.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
@@ -484,12 +516,20 @@ private fun ActiveDynamicIslandPill(
                         }
 
                         if (isDiscStyle) {
-                            Image(
-                                painter = painterResource(id = R.drawable.cd_disc_sheen),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize(),
+                            val sheenPx = with(density) { 36.dp.roundToPx() }
+                            val sheenBitmap = rememberCachedDrawableImageBitmap(
+                                resId = R.drawable.cd_disc_sheen,
+                                reqWidthPx = sheenPx,
+                                reqHeightPx = sheenPx,
                             )
+                            if (sheenBitmap != null) {
+                                Image(
+                                    bitmap = sheenBitmap,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(9.dp)
@@ -535,7 +575,12 @@ private fun ActiveDynamicIslandPill(
                             fontWeight = FontWeight.SemiBold,
                             color = contentColor,
                             maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 34.dp),
+                            overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            modifier = if (isActiveSurface) {
+                                Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 34.dp)
+                            } else {
+                                Modifier
+                            },
                         )
                         val statusText = when {
                             state.isResolvingTrack -> stringResource(R.string.mini_player_resolving)
@@ -559,6 +604,7 @@ private fun ActiveDynamicIslandPill(
                             barColor = accentColor,
                             peakColor = contentColor,
                             isPlaying = state.isPlaying,
+                            minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                         )
                     }
 
@@ -625,23 +671,24 @@ internal fun IslandThinProgressBar(
     modifier: Modifier = Modifier,
 ) {
     val clampedProgress = progressFractionProvider().coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = clampedProgress,
         animationSpec = tween(durationMillis = 220),
         label = "island_thin_progress",
     )
-    Box(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(2.dp)
-            .background(trackColor),
+            .height(2.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(animatedProgress)
-                .height(2.dp)
-                .background(accentColor),
-        )
+        drawRect(color = trackColor)
+        val frac = animatedProgressState.value.coerceIn(0f, 1f)
+        if (frac > 0f) {
+            drawRect(
+                color = accentColor,
+                size = Size(size.width * frac, size.height),
+            )
+        }
     }
 }
 
@@ -650,10 +697,11 @@ fun MiniIslandEqualizer(
     barColor: Color,
     peakColor: Color,
     isPlaying: Boolean = true,
+    minFrameIntervalNanos: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val minFrameIntervalNanos = remember(context) {
+    val resolvedFrameIntervalNanos = minFrameIntervalNanos ?: remember(context) {
         DevicePerformanceUtils.spectrumMinFrameIntervalNanos(context)
     }
     val barBrush = remember(peakColor, barColor) {
@@ -665,14 +713,14 @@ fun MiniIslandEqualizer(
     val displayLevels = remember { FloatArray(barCount) }
     var drawTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying, minFrameIntervalNanos) {
+    LaunchedEffect(isPlaying, resolvedFrameIntervalNanos) {
         if (!isPlaying) {
             targetLevels.fill(0f)
             var lastNanos = 0L
             while (isActive) {
                 var anyActive = false
                 withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < resolvedFrameIntervalNanos) {
                         anyActive = true
                         return@withFrameNanos
                     }
@@ -706,7 +754,7 @@ fun MiniIslandEqualizer(
             var lastNanos = 0L
             while (isActive) {
                 withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L && (frameNanos - lastNanos) < minFrameIntervalNanos) {
+                    if (lastNanos != 0L && (frameNanos - lastNanos) < resolvedFrameIntervalNanos) {
                         return@withFrameNanos
                     }
                     val dt = if (lastNanos == 0L) (1f / 60f) else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)

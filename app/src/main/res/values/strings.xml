@@ -895,6 +895,16 @@
     <string name="music_island_less_controls">Collapse mini player</string>
     <string name="music_dynamic_island_toggle">Dynamic Island Player</string>
     <string name="music_dynamic_island_toggle_desc">Morphing pill animations and floating mini player. Turn off for lighter performance.</string>
+    <string name="music_visual_perf_title">Player Visual Performance</string>
+    <string name="music_visual_perf_dialog_subtitle">Balance animations and GPU effects in Smart Music &amp; Radio based on your device.</string>
+    <string name="music_visual_perf_auto">Auto</string>
+    <string name="music_visual_perf_auto_desc">Automatically adapts to your device (detected: %1$s).</string>
+    <string name="music_visual_perf_high">Full Quality</string>
+    <string name="music_visual_perf_high_desc">Best for flagship devices: real-time blur, full 60+ FPS animations without pausing when menus open, and morphing transitions.</string>
+    <string name="music_visual_perf_balanced">Balanced</string>
+    <string name="music_visual_perf_balanced_desc">Pauses background animations while menus are open, lighter transitions, and disables real-time blur.</string>
+    <string name="music_visual_perf_low_end">Lite Mode</string>
+    <string name="music_visual_perf_low_end_desc">Best for entry-level devices: pauses background animations on menus, ~30 FPS spectrum &amp; disc, static queue border, and no blur.</string>
     <string name="music_spectrum_sync_title">Spectrum Sync Calibration</string>
     <string name="music_spectrum_sync_desc">Fine-tune visual timing for your speaker or Bluetooth earphones (- earlier, + later)</string>
     <string name="music_spectrum_sync_auto">0 ms (Auto)</string>
