@@ -256,6 +256,7 @@ import com.suzu.downloader.ui.screens.music.ArtistProfileSection
 import com.suzu.downloader.ui.screens.music.ArtistSearchResultRow
 import com.suzu.downloader.ui.screens.music.LinkedLocalMusicFolderCard
 import com.suzu.downloader.ui.screens.music.NowPlayingCard
+import com.suzu.downloader.ui.screens.music.PlayerCustomizerSheet
 import com.suzu.downloader.ui.screens.music.RepeatCountChipRow
 import com.suzu.downloader.ui.screens.music.SavedCollectionDetailSection
 import com.suzu.downloader.ui.screens.music.SearchResultRow
@@ -547,9 +548,9 @@ fun MusicHubScreen(
         }
     }
 
-    var playerStyle by remember {
-        mutableStateOf(UserPreferencesRepository.getMusicPlayerStyleSync(context))
-    }
+    val visualConfig by remember {
+        UserPreferencesRepository.observeMusicPlayerVisualConfig(context)
+    }.collectAsState()
     var animatedBorderEnabled by remember {
         mutableStateOf(UserPreferencesRepository.isMusicAnimatedBorderSync(context))
     }
@@ -565,7 +566,8 @@ fun MusicHubScreen(
     val performanceProfile = remember(context, visualPerformanceMode) {
         DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context, visualPerformanceMode)
     }
-    var isStyleMenuOpen by remember { mutableStateOf(false) }
+    var isOverflowMenuOpen by remember { mutableStateOf(false) }
+    var showCustomizerSheet by remember { mutableStateOf(false) }
     var showVisualPerfDialog by remember { mutableStateOf(false) }
     var showSpotlightFocus by remember { mutableStateOf(false) }
     var spotlightInitialLyrics by remember { mutableStateOf(false) }
@@ -1044,7 +1046,8 @@ fun MusicHubScreen(
         }
     }
 
-    val hasBlockingOverlay = isStyleMenuOpen ||
+    val hasBlockingOverlay = isOverflowMenuOpen ||
+        showCustomizerSheet ||
         showVisualPerfDialog ||
         showAudioEqSheet ||
         showAudioMixerSheet ||
@@ -1062,13 +1065,9 @@ fun MusicHubScreen(
                 isPlaybackActive = playbackState.isActive,
                 isEqActive = audioEqState.isActiveAny,
                 isMixerModified = musicVolume < 0.99f || streamVolume < 0.99f,
-                playerStyle = playerStyle,
-                animatedBorderEnabled = animatedBorderEnabled,
-                spectrumEnabled = spectrumEnabled,
-                dynamicIslandEnabled = dynamicIslandEnabled,
                 visualPerformanceMode = visualPerformanceMode,
                 notifyMenuOpenState = performanceProfile.pauseBackgroundAnimationsOnOverlay,
-                onMenuOpenStateChanged = { open -> isStyleMenuOpen = open },
+                onMenuOpenStateChanged = { open -> isOverflowMenuOpen = open },
                 onNavigateBack = onNavigateBack,
                 onOpenLyricsFocus = {
                     spotlightInitialLyrics = true
@@ -1080,23 +1079,7 @@ fun MusicHubScreen(
                 },
                 onOpenEqSheet = { showAudioEqSheet = true },
                 onOpenMixerSheet = { showAudioMixerSheet = true },
-                onSelectStyle = { style ->
-                    playerStyle = style
-                    UserPreferencesRepository.saveMusicPlayerStyleSync(context, style)
-                },
-                onToggleAnimatedBorder = {
-                    animatedBorderEnabled = !animatedBorderEnabled
-                    UserPreferencesRepository.saveMusicAnimatedBorderSync(context, animatedBorderEnabled)
-                },
-                onToggleSpectrum = {
-                    spectrumEnabled = !spectrumEnabled
-                    UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, spectrumEnabled)
-                },
-                onToggleDynamicIsland = {
-                    val next = !dynamicIslandEnabled
-                    if (!next) isIslandCollapsed = false
-                    UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, next)
-                },
+                onOpenCustomizerSheet = { showCustomizerSheet = true },
                 onOpenVisualPerfDialog = { showVisualPerfDialog = true },
                 onIdentifySong = { triggerIdentifySong(bypassHeadsetCheck = false) },
                 onOpenSleepTimerSheet = { showSleepTimerSheet = true },
@@ -1173,7 +1156,7 @@ fun MusicHubScreen(
             if (dynamicIslandEnabled || playbackState.isActive) {
                 NowPlayingCard(
                     state = playbackState,
-                    style = playerStyle,
+                    visualConfig = visualConfig,
                     showSpectrum = spectrumEnabled,
                     dynamicIslandEnabled = dynamicIslandEnabled,
                     idleQueueCount = audioQueue.size,
@@ -3500,6 +3483,38 @@ fun MusicHubScreen(
         }
     }
 
+    if (showCustomizerSheet) {
+        PlayerCustomizerSheet(
+            playbackState = playbackState,
+            visualConfig = visualConfig,
+            spectrumEnabled = spectrumEnabled,
+            dynamicIslandEnabled = dynamicIslandEnabled,
+            animatedBorderEnabled = animatedBorderEnabled,
+            visualPerformanceMode = visualPerformanceMode,
+            performanceProfile = performanceProfile,
+            onConfigChange = { nextConfig ->
+                UserPreferencesRepository.saveMusicPlayerVisualConfigSync(context, nextConfig)
+            },
+            onToggleSpectrum = { enabled ->
+                spectrumEnabled = enabled
+                UserPreferencesRepository.saveMusicSpectrumEnabledSync(context, enabled)
+            },
+            onToggleDynamicIsland = { enabled ->
+                if (!enabled) isIslandCollapsed = false
+                UserPreferencesRepository.saveMusicDynamicIslandEnabledSync(context, enabled)
+            },
+            onToggleAnimatedBorder = { enabled ->
+                animatedBorderEnabled = enabled
+                UserPreferencesRepository.saveMusicAnimatedBorderSync(context, enabled)
+            },
+            onOpenVisualPerfDialog = {
+                showCustomizerSheet = false
+                showVisualPerfDialog = true
+            },
+            onDismiss = { showCustomizerSheet = false },
+        )
+    }
+
     if (showVisualPerfDialog) {
         MusicVisualPerformanceModeDialog(
             currentMode = visualPerformanceMode,
@@ -3562,7 +3577,7 @@ fun MusicHubScreen(
     ) {
         SpotlightFocusOverlay(
             state = if (playbackState.isActive) playbackState else lastSpotlightState,
-            style = playerStyle,
+            visualConfig = visualConfig,
             showSpectrum = spectrumEnabled,
             initialShowLyrics = spotlightInitialLyrics,
             performanceProfile = performanceProfile,
@@ -4335,10 +4350,6 @@ private fun MusicHubTopBar(
     isPlaybackActive: Boolean,
     isEqActive: Boolean,
     isMixerModified: Boolean,
-    playerStyle: MusicPlayerStyle,
-    animatedBorderEnabled: Boolean,
-    spectrumEnabled: Boolean,
-    dynamicIslandEnabled: Boolean,
     visualPerformanceMode: MusicVisualPerformanceMode,
     notifyMenuOpenState: Boolean,
     onMenuOpenStateChanged: (Boolean) -> Unit,
@@ -4347,19 +4358,16 @@ private fun MusicHubTopBar(
     onOpenSpotlightFocus: () -> Unit,
     onOpenEqSheet: () -> Unit,
     onOpenMixerSheet: () -> Unit,
-    onSelectStyle: (MusicPlayerStyle) -> Unit,
-    onToggleAnimatedBorder: () -> Unit,
-    onToggleSpectrum: () -> Unit,
-    onToggleDynamicIsland: () -> Unit,
+    onOpenCustomizerSheet: () -> Unit,
     onOpenVisualPerfDialog: () -> Unit,
     onIdentifySong: () -> Unit,
     onOpenSleepTimerSheet: () -> Unit,
     onOpenStatsDialog: () -> Unit,
 ) {
-    var showStyleMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     fun setMenuOpen(open: Boolean) {
-        showStyleMenu = open
+        showOverflowMenu = open
         if (notifyMenuOpenState) {
             onMenuOpenStateChanged(open)
         }
@@ -4426,56 +4434,23 @@ private fun MusicHubTopBar(
                     },
                 )
             }
+            IconButton(onClick = onOpenCustomizerSheet) {
+                Icon(
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = stringResource(R.string.music_customizer_title),
+                )
+            }
             Box {
                 IconButton(onClick = { setMenuOpen(true) }) {
                     Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = stringResource(R.string.music_player_style),
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = null,
                     )
                 }
                 DropdownMenu(
-                    expanded = showStyleMenu,
+                    expanded = showOverflowMenu,
                     onDismissRequest = { setMenuOpen(false) },
                 ) {
-                    val styleOptions = listOf(
-                        MusicPlayerStyle.SPOTLIGHT to R.string.music_style_spotlight,
-                        MusicPlayerStyle.DISC_CASE to R.string.music_style_disc,
-                        MusicPlayerStyle.COMPACT to R.string.music_style_compact,
-                    )
-                    styleOptions.forEach { (style, labelRes) ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(labelRes)) },
-                            trailingIcon = if (playerStyle == style) {
-                                { Icon(Icons.Default.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                onSelectStyle(style)
-                                setMenuOpen(false)
-                            },
-                        )
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.music_animated_border)) },
-                        trailingIcon = if (animatedBorderEnabled) {
-                            { Icon(Icons.Default.Check, contentDescription = null) }
-                        } else null,
-                        onClick = onToggleAnimatedBorder,
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.music_spectrum_bars)) },
-                        trailingIcon = if (spectrumEnabled) {
-                            { Icon(Icons.Default.Check, contentDescription = null) }
-                        } else null,
-                        onClick = onToggleSpectrum,
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.music_dynamic_island_toggle)) },
-                        trailingIcon = if (dynamicIslandEnabled) {
-                            { Icon(Icons.Default.Check, contentDescription = null) }
-                        } else null,
-                        onClick = onToggleDynamicIsland,
-                    )
                     DropdownMenuItem(
                         text = {
                             Column {
@@ -4498,28 +4473,8 @@ private fun MusicHubTopBar(
                             onOpenVisualPerfDialog()
                         },
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.audio_eq_title)) },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null)
-                        },
-                        onClick = {
-                            setMenuOpen(false)
-                            onOpenEqSheet()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.audio_mixer_title)) },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Default.Tune, contentDescription = null)
-                        },
-                        onClick = {
-                            setMenuOpen(false)
-                            onOpenMixerSheet()
-                        },
-                    )
                     if (isPlaybackActive) {
+                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_identify_song)) },
                             leadingIcon = {

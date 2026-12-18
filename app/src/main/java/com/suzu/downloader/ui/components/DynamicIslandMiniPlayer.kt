@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,7 +79,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
-import com.suzu.downloader.data.preferences.MusicPlayerStyle
+import com.suzu.downloader.data.model.MusicPlayerVisualConfig
+import com.suzu.downloader.data.model.PlayerBackdropModule
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.service.AudioPlaybackState
@@ -156,9 +158,9 @@ fun DynamicIslandMiniPlayer(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        val style = remember(state.isActive, isExpanded) {
-            UserPreferencesRepository.getMusicPlayerStyleSync(context)
-        }
+        val visualConfig by remember {
+            UserPreferencesRepository.observeMusicPlayerVisualConfig(context)
+        }.collectAsState()
         val spectrumEnabled = remember(state.isActive, isExpanded) {
             UserPreferencesRepository.isMusicSpectrumEnabledSync(context)
         }
@@ -168,6 +170,14 @@ fun DynamicIslandMiniPlayer(
         val performanceProfile = remember(context, visualPerfMode) {
             DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context, visualPerfMode)
         }
+        val coverPalette = rememberAdaptiveCoverPalette(
+            thumbnailUrl = state.thumbnailUrl,
+            enabled = visualConfig.needsAdaptiveCoverPalette(performanceProfile.enableRealtimeBlur),
+        )
+        val tokens = rememberResolvedPlayerVisualTokens(
+            config = visualConfig,
+            coverPalette = coverPalette,
+        )
 
         val progressHolder = remember { MiniPlayerProgressHolder() }
 
@@ -192,20 +202,16 @@ fun DynamicIslandMiniPlayer(
         val miniDiscAngleState = rememberSynchronizedDiscAngle(
             isActive = state.isActive,
             isPlaying = state.isPlaying,
-            animate = state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+            animate = state.isPlaying && visualConfig.usesSpinningDisc,
             minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
         )
 
-        val isDarkStyle = style != MusicPlayerStyle.COMPACT
-        val containerColor = if (isDarkStyle) Color(0xFF0E1018) else MaterialTheme.colorScheme.surfaceContainerHigh
-        val contentColor = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onSurface
-        val subColor = if (isDarkStyle) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
-        val accentColor = MaterialTheme.colorScheme.primary
-        val borderColor = when {
-            state.isResolvingTrack -> accentColor.copy(alpha = 0.55f)
-            isDarkStyle -> Color.White.copy(alpha = 0.16f)
-            else -> accentColor.copy(alpha = 0.25f)
-        }
+        val isDarkStyle = tokens.lightOnDark
+        val containerColor = tokens.islandContainerColor
+        val contentColor = tokens.titleColor
+        val subColor = tokens.subtitleColor
+        val accentColor = tokens.accentColor
+        val borderColor = if (state.isResolvingTrack) accentColor.copy(alpha = 0.55f) else tokens.borderColor
 
         val subtitle = when {
             state.isResolvingTrack -> stringResource(R.string.mini_player_resolving)
@@ -256,7 +262,9 @@ fun DynamicIslandMiniPlayer(
                             .fillMaxWidth(0.92f),
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            if (style == MusicPlayerStyle.SPOTLIGHT && !state.thumbnailUrl.isNullOrBlank()) {
+                            if (visualConfig.backdropModule == PlayerBackdropModule.BLURRED_COVER ||
+                                visualConfig.backdropModule == PlayerBackdropModule.ADAPTIVE_TINT
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
@@ -282,7 +290,7 @@ fun DynamicIslandMiniPlayer(
                                 ) {
                                     MiniIslandCover(
                                         state = state,
-                                        style = style,
+                                        isDiscStyle = visualConfig.usesSpinningDisc,
                                         size = 36.dp,
                                         discAngleProvider = { miniDiscAngleState.floatValue },
                                         isDarkStyle = isDarkStyle,
@@ -388,14 +396,16 @@ fun DynamicIslandMiniPlayer(
                     }
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(visualConfig.cornerStyle.radiusDp.dp),
                         color = containerColor,
                         shadowElevation = 8.dp,
                         border = BorderStroke(1.dp, borderColor),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            if (style == MusicPlayerStyle.SPOTLIGHT && !state.thumbnailUrl.isNullOrBlank()) {
+                            if (visualConfig.backdropModule == PlayerBackdropModule.BLURRED_COVER ||
+                                visualConfig.backdropModule == PlayerBackdropModule.ADAPTIVE_TINT
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .matchParentSize()
@@ -422,7 +432,7 @@ fun DynamicIslandMiniPlayer(
                                     Box(modifier = Modifier.clickable(onClick = onOpenPlayer)) {
                                         MiniIslandCover(
                                             state = state,
-                                            style = style,
+                                            isDiscStyle = visualConfig.usesSpinningDisc,
                                             size = 46.dp,
                                             discAngleProvider = { miniDiscAngleState.floatValue },
                                             isDarkStyle = isDarkStyle,
@@ -490,6 +500,8 @@ fun DynamicIslandMiniPlayer(
                                     progress = progressHolder,
                                     isDarkStyle = isDarkStyle,
                                     subColor = subColor,
+                                    accentColor = accentColor,
+                                    contentColor = contentColor,
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -503,6 +515,7 @@ fun DynamicIslandMiniPlayer(
                                             barColor = accentColor,
                                             peakColor = contentColor,
                                             isPlaying = state.isPlaying,
+                                            minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.width(18.dp))
@@ -528,6 +541,10 @@ fun DynamicIslandMiniPlayer(
                                         FilledIconButton(
                                             onClick = onTogglePlayPause,
                                             enabled = !state.isResolvingTrack,
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = accentColor,
+                                                contentColor = tokens.onAccentColor,
+                                            ),
                                             modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
@@ -589,6 +606,8 @@ private fun MiniIslandExpandedSeekSection(
     progress: MiniPlayerProgressHolder,
     isDarkStyle: Boolean,
     subColor: Color,
+    accentColor: Color,
+    contentColor: Color,
 ) {
     val safeDuration = progress.durationMs.coerceAtLeast(0L)
     val displayPos = if (progress.isSeeking) {
@@ -606,6 +625,8 @@ private fun MiniIslandExpandedSeekSection(
         isResolving = state.isResolvingTrack,
         lightOnDark = isDarkStyle,
         touchHeight = 24.dp,
+        accentColorOverride = accentColor,
+        contentColorOverride = contentColor,
         onSeekPreview = { ms ->
             progress.isSeeking = true
             progress.seekPreviewMs = ms
@@ -641,7 +662,7 @@ private fun MiniIslandExpandedSeekSection(
 @Composable
 private fun MiniIslandCover(
     state: AudioPlaybackState,
-    style: MusicPlayerStyle,
+    isDiscStyle: Boolean,
     size: Dp,
     discAngleProvider: () -> Float,
     isDarkStyle: Boolean,
@@ -649,7 +670,6 @@ private fun MiniIslandCover(
     val context = LocalContext.current
     val density = LocalDensity.current
     val coverPx = with(density) { size.roundToPx() }
-    val isDiscStyle = style == MusicPlayerStyle.DISC_CASE
     val coverShape = if (isDiscStyle) CircleShape else RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier

@@ -80,7 +80,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
-import com.suzu.downloader.data.preferences.MusicPlayerStyle
+import com.suzu.downloader.data.model.MusicPlayerVisualConfig
+import com.suzu.downloader.data.model.PlayerBackdropModule
 import com.suzu.downloader.service.AudioPlaybackState
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.util.DevicePerformanceUtils
@@ -110,7 +111,7 @@ private enum class IslandVisualState {
 @Composable
 fun DynamicIslandPlayerContainer(
     state: AudioPlaybackState,
-    style: MusicPlayerStyle,
+    visualConfig: MusicPlayerVisualConfig,
     showSpectrum: Boolean,
     progressFractionProvider: () -> Float,
     idleQueueCount: Int,
@@ -122,12 +123,20 @@ fun DynamicIslandPlayerContainer(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
-    expandedContent: @Composable (MusicPlayerStyle) -> Unit,
+    expandedContent: @Composable (MusicPlayerVisualConfig) -> Unit,
 ) {
     val context = LocalContext.current
     val resolvedProfile = performanceProfile ?: remember(context) {
         DevicePerformanceUtils.resolveMusicVisualPerformanceProfile(context)
     }
+    val coverPalette = rememberAdaptiveCoverPalette(
+        thumbnailUrl = state.thumbnailUrl,
+        enabled = visualConfig.needsAdaptiveCoverPalette(resolvedProfile.enableRealtimeBlur),
+    )
+    val tokens = rememberResolvedPlayerVisualTokens(
+        config = visualConfig,
+        coverPalette = coverPalette,
+    )
     var previousIsActive by remember { mutableStateOf(state.isActive) }
     var autoEntrancePending by remember { mutableStateOf(false) }
 
@@ -219,7 +228,8 @@ fun DynamicIslandPlayerContainer(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         IdleDynamicIslandPill(
-                            style = style,
+                            visualConfig = visualConfig,
+                            tokens = tokens,
                             idleQueueCount = idleQueueCount,
                             animate = isActiveSurface,
                             onClick = onIdleClick,
@@ -234,7 +244,8 @@ fun DynamicIslandPlayerContainer(
                     ) {
                         ActiveDynamicIslandPill(
                             state = state,
-                            style = style,
+                            visualConfig = visualConfig,
+                            tokens = tokens,
                             showSpectrum = showSpectrum && isActiveSurface,
                             isActiveSurface = isActiveSurface,
                             performanceProfile = resolvedProfile,
@@ -251,7 +262,7 @@ fun DynamicIslandPlayerContainer(
 
                 IslandVisualState.EXPANDED -> {
                     AnimatedContent(
-                        targetState = style,
+                        targetState = visualConfig,
                         transitionSpec = {
                             if (resolvedProfile.enableStyleMorphSizeTransform) {
                                 val enter = fadeIn(tween(180, delayMillis = 30)) +
@@ -270,8 +281,8 @@ fun DynamicIslandPlayerContainer(
                             }
                         },
                         label = "island_theme_morph",
-                    ) { animatedStyle ->
-                        expandedContent(animatedStyle)
+                    ) { animatedConfig ->
+                        expandedContent(animatedConfig)
                     }
                 }
             }
@@ -281,21 +292,18 @@ fun DynamicIslandPlayerContainer(
 
 @Composable
 private fun IdleDynamicIslandPill(
-    style: MusicPlayerStyle,
+    visualConfig: MusicPlayerVisualConfig,
+    tokens: ResolvedPlayerVisualTokens,
     idleQueueCount: Int,
     animate: Boolean,
     onClick: () -> Unit,
 ) {
-    val isDarkStyle = style != MusicPlayerStyle.COMPACT
-    val containerColor = if (isDarkStyle) {
-        Color(0xFF0E1018)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val contentColor = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onSurface
-    val subColor = if (isDarkStyle) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val accentColor = MaterialTheme.colorScheme.primary
-    val borderColor = if (isDarkStyle) Color.White.copy(alpha = 0.14f) else accentColor.copy(alpha = 0.22f)
+    val isDarkStyle = tokens.lightOnDark
+    val containerColor = tokens.islandContainerColor
+    val contentColor = tokens.titleColor
+    val subColor = tokens.subtitleColor
+    val accentColor = tokens.accentColor
+    val borderColor = tokens.borderColor
 
     val dotAlphaState = if (animate) {
         val breathingTransition = rememberInfiniteTransition(label = "idle_pill_breath")
@@ -326,7 +334,7 @@ private fun IdleDynamicIslandPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            val isDiscStyle = style == MusicPlayerStyle.DISC_CASE
+            val isDiscStyle = visualConfig.usesSpinningDisc
             Box(
                 modifier = Modifier
                     .size(26.dp)
@@ -402,7 +410,8 @@ private fun IdleDynamicIslandPill(
 @Composable
 private fun ActiveDynamicIslandPill(
     state: AudioPlaybackState,
-    style: MusicPlayerStyle,
+    visualConfig: MusicPlayerVisualConfig,
+    tokens: ResolvedPlayerVisualTokens,
     showSpectrum: Boolean,
     isActiveSurface: Boolean,
     performanceProfile: MusicVisualPerformanceProfile,
@@ -413,25 +422,18 @@ private fun ActiveDynamicIslandPill(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val isDarkStyle = style != MusicPlayerStyle.COMPACT
-    val containerColor = if (isDarkStyle) {
-        Color(0xFF0E1018)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val contentColor = if (isDarkStyle) Color.White else MaterialTheme.colorScheme.onSurface
-    val subColor = if (isDarkStyle) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val accentColor = MaterialTheme.colorScheme.primary
-    val borderColor = when {
-        state.isResolvingTrack -> accentColor.copy(alpha = 0.6f)
-        isDarkStyle -> Color.White.copy(alpha = 0.16f)
-        else -> accentColor.copy(alpha = 0.25f)
-    }
+    val isDarkStyle = tokens.lightOnDark
+    val containerColor = tokens.islandContainerColor
+    val contentColor = tokens.titleColor
+    val subColor = tokens.subtitleColor
+    val accentColor = tokens.accentColor
+    val borderColor = if (state.isResolvingTrack) accentColor.copy(alpha = 0.6f) else tokens.borderColor
 
+    val isDiscStyle = visualConfig.usesSpinningDisc
     val miniDiscAngleState = rememberSynchronizedDiscAngle(
         isActive = state.isActive,
         isPlaying = state.isPlaying,
-        animate = isActiveSurface && state.isPlaying && style == MusicPlayerStyle.DISC_CASE,
+        animate = isActiveSurface && state.isPlaying && isDiscStyle,
         minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
     )
 
@@ -446,7 +448,9 @@ private fun ActiveDynamicIslandPill(
             .clickable(onClick = onExpand),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (style == MusicPlayerStyle.SPOTLIGHT && !state.thumbnailUrl.isNullOrBlank()) {
+            if (visualConfig.backdropModule == PlayerBackdropModule.BLURRED_COVER ||
+                visualConfig.backdropModule == PlayerBackdropModule.ADAPTIVE_TINT
+            ) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -469,7 +473,6 @@ private fun ActiveDynamicIslandPill(
                         .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val isDiscStyle = style == MusicPlayerStyle.DISC_CASE
                     val coverShape = if (isDiscStyle) CircleShape else RoundedCornerShape(10.dp)
                     Box(
                         modifier = Modifier

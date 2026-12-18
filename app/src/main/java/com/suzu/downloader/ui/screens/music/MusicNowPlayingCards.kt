@@ -122,6 +122,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -193,7 +194,9 @@ import com.suzu.downloader.data.model.MusicAlbumResult
 import com.suzu.downloader.data.model.MusicArtistLink
 import com.suzu.downloader.data.model.MusicArtistProfile
 import com.suzu.downloader.data.model.MusicArtistResult
+import com.suzu.downloader.data.model.MusicPlayerVisualConfig
 import com.suzu.downloader.data.model.MusicSearchResult
+import com.suzu.downloader.data.model.PlayerCoverModule
 import com.suzu.downloader.data.model.RadioMood
 import com.suzu.downloader.data.model.SavedMusicPlaylist
 import com.suzu.downloader.data.model.SupportedPlatform
@@ -215,11 +218,15 @@ import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.ui.components.AudioEqualizerBottomSheet
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.DynamicIslandPlayerContainer
+import com.suzu.downloader.ui.components.PlayerModularBackdrop
 import com.suzu.downloader.ui.components.SleekMusicSeekBar
 import com.suzu.downloader.ui.components.SleepTimerBottomSheet
 import com.suzu.downloader.ui.components.TrackLyricsPanel
 import com.suzu.downloader.ui.components.formatSleepTimerCountdown
+import com.suzu.downloader.ui.components.needsAdaptiveCoverPalette
+import com.suzu.downloader.ui.components.rememberAdaptiveCoverPalette
 import com.suzu.downloader.ui.components.rememberCachedDrawableImageBitmap
+import com.suzu.downloader.ui.components.rememberResolvedPlayerVisualTokens
 import com.suzu.downloader.ui.components.rememberSynchronizedDiscAngle
 import com.suzu.downloader.util.DevicePerformanceUtils
 import com.suzu.downloader.util.MusicVisualPerformanceProfile
@@ -238,7 +245,7 @@ import kotlin.math.sin
 @Composable
 internal fun NowPlayingCard(
     state: AudioPlaybackState,
-    style: MusicPlayerStyle,
+    visualConfig: MusicPlayerVisualConfig,
     showSpectrum: Boolean,
     dynamicIslandEnabled: Boolean,
     idleQueueCount: Int,
@@ -262,75 +269,41 @@ internal fun NowPlayingCard(
     val progress = rememberPlaybackProgressState(state, active = isActiveSurface)
     val effectiveSpectrum = showSpectrum && isActiveSurface
 
-    val renderStyleCard: @Composable (MusicPlayerStyle, Boolean) -> Unit = { targetStyle, allowCollapse ->
+    val renderModularCard: @Composable (MusicPlayerVisualConfig, Boolean) -> Unit = { targetConfig, allowCollapse ->
         val collapseAction: (() -> Unit)? = if (allowCollapse) {
             { onCollapsedChange(true) }
         } else {
             null
         }
-        when (targetStyle) {
-            MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
-                state = state,
-                progress = progress,
-                showSpectrum = effectiveSpectrum,
-                isModalFocus = false,
-                isActiveSurface = isActiveSurface,
-                performanceProfile = resolvedProfile,
-                onTogglePlayPause = onTogglePlayPause,
-                onSkipPrevious = onSkipPrevious,
-                onSkipNext = onSkipNext,
-                onSelectRepeatMode = onSelectRepeatMode,
-                onOpenRepeatPicker = onOpenRepeatPicker,
-                onShuffleQueue = onShuffleQueue,
-                onCardClick = onOpenSpotlightFocus,
-                onCollapseToIsland = collapseAction,
-            )
-
-            MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
-                state = state,
-                progress = progress,
-                showSpectrum = effectiveSpectrum,
-                isModalFocus = false,
-                isActiveSurface = isActiveSurface,
-                performanceProfile = resolvedProfile,
-                onTogglePlayPause = onTogglePlayPause,
-                onSkipPrevious = onSkipPrevious,
-                onSkipNext = onSkipNext,
-                onSelectRepeatMode = onSelectRepeatMode,
-                onOpenRepeatPicker = onOpenRepeatPicker,
-                onShuffleQueue = onShuffleQueue,
-                onCardClick = onOpenSpotlightFocus,
-                onCollapseToIsland = collapseAction,
-            )
-
-            MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
-                state = state,
-                progress = progress,
-                showSpectrum = effectiveSpectrum,
-                isModalFocus = false,
-                isActiveSurface = isActiveSurface,
-                performanceProfile = resolvedProfile,
-                onTogglePlayPause = onTogglePlayPause,
-                onSkipPrevious = onSkipPrevious,
-                onSkipNext = onSkipNext,
-                onSelectRepeatMode = onSelectRepeatMode,
-                onOpenRepeatPicker = onOpenRepeatPicker,
-                onShuffleQueue = onShuffleQueue,
-                onCollapseToIsland = collapseAction,
-            )
-        }
+        ModularNowPlayingCard(
+            state = state,
+            visualConfig = targetConfig,
+            progress = progress,
+            showSpectrum = effectiveSpectrum,
+            isModalFocus = false,
+            isActiveSurface = isActiveSurface,
+            performanceProfile = resolvedProfile,
+            onTogglePlayPause = onTogglePlayPause,
+            onSkipPrevious = onSkipPrevious,
+            onSkipNext = onSkipNext,
+            onSelectRepeatMode = onSelectRepeatMode,
+            onOpenRepeatPicker = onOpenRepeatPicker,
+            onShuffleQueue = onShuffleQueue,
+            onCardClick = onOpenSpotlightFocus,
+            onCollapseToIsland = collapseAction,
+        )
     }
 
     if (!dynamicIslandEnabled) {
         if (state.isActive) {
-            renderStyleCard(style, false)
+            renderModularCard(visualConfig, false)
         }
         return
     }
 
     DynamicIslandPlayerContainer(
         state = state,
-        style = style,
+        visualConfig = visualConfig,
         showSpectrum = effectiveSpectrum,
         progressFractionProvider = {
             val dur = progress.durationMs
@@ -344,8 +317,8 @@ internal fun NowPlayingCard(
         onIdleClick = onIdleClick,
         onTogglePlayPause = onTogglePlayPause,
         onSkipNext = onSkipNext,
-    ) { animatedStyle ->
-        renderStyleCard(animatedStyle, true)
+    ) { animatedConfig ->
+        renderModularCard(animatedConfig, true)
     }
 }
 
@@ -356,6 +329,7 @@ internal fun AudioSpectrumStrip(
     barHeight: Dp = 32.dp,
     topSpacing: Dp = 6.dp,
     minFrameIntervalNanos: Long? = null,
+    accentColorOverride: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -363,9 +337,9 @@ internal fun AudioSpectrumStrip(
         DevicePerformanceUtils.spectrumMinFrameIntervalNanos(context)
     }
     val barCount = PlaybackService.SPECTRUM_BAND_COUNT
-    val baseColor = MaterialTheme.colorScheme.primary
+    val baseColor = accentColorOverride ?: MaterialTheme.colorScheme.primary
     val midColor = if (lightOnDark) Color(0xFFFFE0B5) else MaterialTheme.colorScheme.tertiary
-    val peakAccent = if (lightOnDark) Color.White else MaterialTheme.colorScheme.tertiary
+    val peakAccent = if (lightOnDark) Color.White else baseColor
     // Pre-alokasi Brush gradien per-bar sekali saja agar tidak memicu alokasi 24 Brush/List tiap frame
     val barBrushes = remember(baseColor, midColor, peakAccent, barCount) {
         val topTint = Color(
@@ -594,6 +568,9 @@ internal fun NowPlayingSeekSection(
     state: AudioPlaybackState,
     progress: PlaybackProgressHolder,
     lightOnDark: Boolean,
+    accentColorOverride: Color? = null,
+    labelColorOverride: Color? = null,
+    contentColorOverride: Color? = null,
 ) {
     val safeDuration = progress.durationMs.coerceAtLeast(0L)
     val displayPos = if (progress.isSeeking) {
@@ -603,7 +580,8 @@ internal fun NowPlayingSeekSection(
     } else {
         0L
     }
-    val labelColor = if (lightOnDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val labelColor = labelColorOverride
+        ?: if (lightOnDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
 
     Spacer(modifier = Modifier.height(6.dp))
     SleekMusicSeekBar(
@@ -612,6 +590,8 @@ internal fun NowPlayingSeekSection(
         isPlaying = state.isPlaying,
         isResolving = state.isResolvingTrack,
         lightOnDark = lightOnDark,
+        accentColorOverride = accentColorOverride,
+        contentColorOverride = contentColorOverride,
         onSeekPreview = { ms ->
             progress.isSeeking = true
             progress.seekPreviewMs = ms
@@ -696,6 +676,9 @@ internal fun RepeatCountChipRow(
 internal fun NowPlayingTransportRow(
     state: AudioPlaybackState,
     lightOnDark: Boolean,
+    iconTintOverride: Color? = null,
+    accentColorOverride: Color? = null,
+    onAccentColorOverride: Color? = null,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -703,10 +686,11 @@ internal fun NowPlayingTransportRow(
     onOpenRepeatPicker: () -> Unit,
     onShuffleQueue: () -> Unit,
 ) {
-    val iconTint = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val mutedTint = iconTint.copy(alpha = 0.55f)
+    val iconTint = iconTintOverride ?: if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val mutedTint = iconTint.copy(alpha = 0.58f)
     val disabledTint = iconTint.copy(alpha = 0.28f)
-    val activeAccent = MaterialTheme.colorScheme.primary
+    val activeAccent = accentColorOverride ?: MaterialTheme.colorScheme.primary
+    val onAccent = onAccentColorOverride ?: MaterialTheme.colorScheme.onPrimary
     var showRepeatMenu by remember { mutableStateOf(false) }
     var repeatLimitDraft by remember(state.remainingRepeats, state.repeatMode) {
         mutableStateOf(
@@ -759,6 +743,10 @@ internal fun NowPlayingTransportRow(
         FilledIconButton(
             onClick = onTogglePlayPause,
             enabled = !state.isResolvingTrack,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = activeAccent,
+                contentColor = onAccent,
+            ),
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
@@ -821,7 +809,7 @@ internal fun NowPlayingTransportRow(
                         ) {
                             Text(
                                 text = badgeText,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = onAccent,
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.Bold,
                                 lineHeight = 10.sp,
@@ -962,8 +950,9 @@ internal fun NowPlayingTransportRow(
 }
 
 @Composable
-private fun SpotlightNowPlayingCard(
+internal fun ModularNowPlayingCard(
     state: AudioPlaybackState,
+    visualConfig: MusicPlayerVisualConfig,
     progress: PlaybackProgressHolder,
     showSpectrum: Boolean,
     isModalFocus: Boolean,
@@ -978,169 +967,203 @@ private fun SpotlightNowPlayingCard(
     onCardClick: () -> Unit,
     onCollapseToIsland: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val blurMod = remember(performanceProfile.enableRealtimeBlur) {
-        if (performanceProfile.enableRealtimeBlur) Modifier.blur(16.dp) else Modifier
+    val coverPalette = rememberAdaptiveCoverPalette(
+        thumbnailUrl = state.thumbnailUrl,
+        enabled = visualConfig.needsAdaptiveCoverPalette(performanceProfile.enableRealtimeBlur),
+    )
+    val tokens = rememberResolvedPlayerVisualTokens(
+        config = visualConfig,
+        coverPalette = coverPalette,
+    )
+    val discAngleState = if (visualConfig.usesSpinningDisc) {
+        rememberSynchronizedDiscAngle(
+            isActive = state.isActive,
+            isPlaying = state.isPlaying,
+            animate = isActiveSurface && state.isPlaying,
+            minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
+        )
+    } else {
+        null
     }
-    val thumbSize = if (isModalFocus) 78.dp else 76.dp
-    val thumbPx = with(density) { thumbSize.roundToPx() }
-    val bgImageRequest = remember(state.thumbnailUrl) {
-        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .size(256)
-                .build()
+
+    val shape = RoundedCornerShape(visualConfig.cornerStyle.radiusDp.dp)
+    val isCompact = visualConfig.compactLayout && !isModalFocus
+    val cardPadding = when {
+        isModalFocus -> 18.dp
+        isCompact -> 12.dp
+        else -> 14.dp
+    }
+    val coverSize = when (visualConfig.coverModule) {
+        PlayerCoverModule.CD_JEWEL_CASE -> when {
+            isModalFocus -> 148.dp
+            isCompact -> 82.dp
+            else -> 96.dp
         }
-    }
-    val thumbImageRequest = remember(state.thumbnailUrl, thumbPx) {
-        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .size(thumbPx)
-                .crossfade(180)
-                .build()
+        PlayerCoverModule.VINYL_DISC -> when {
+            isModalFocus -> 140.dp
+            isCompact -> 72.dp
+            else -> 86.dp
         }
+        PlayerCoverModule.SQUARE -> when {
+            isModalFocus -> 82.dp
+            isCompact -> 66.dp
+            else -> 76.dp
+        }
+        PlayerCoverModule.MINIMAL -> 0.dp
     }
+    val centeredModalArtwork = isModalFocus && visualConfig.usesSpinningDisc
 
     Surface(
         shape = shape,
-        shadowElevation = if (isModalFocus) 16.dp else 4.dp,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-        color = Color(0xFF151821),
+        shadowElevation = when {
+            isModalFocus -> 16.dp
+            tokens.isThemeSurface -> 0.dp
+            else -> 4.dp
+        },
+        tonalElevation = if (tokens.isThemeSurface) 2.dp else 0.dp,
+        border = BorderStroke(1.dp, tokens.borderColor),
+        color = tokens.containerColor,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .then(if (!isModalFocus) Modifier.clickable(onClick = onCardClick) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            if (bgImageRequest != null) {
-                AsyncImage(
-                    model = bgImageRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .then(blurMod),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xB810131C),
-                                Color(0xDF131722),
-                            )
-                        )
-                    ),
+            PlayerModularBackdrop(
+                config = visualConfig,
+                thumbnailUrl = state.thumbnailUrl,
+                coverPalette = coverPalette,
+                enableRealtimeBlur = performanceProfile.enableRealtimeBlur,
+                isModalFocus = isModalFocus,
+                modifier = Modifier.matchParentSize(),
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (isModalFocus) 18.dp else 14.dp),
+                    .padding(cardPadding),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (centeredModalArtwork) {
                     Box(
-                        modifier = Modifier
-                            .size(thumbSize)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (thumbImageRequest != null) {
-                            AsyncImage(
-                                model = thumbImageRequest,
-                                contentDescription = state.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Audiotrack,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                        if (state.isResolvingTrack) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(Color.Black.copy(alpha = 0.55f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = Color.White,
-                                )
-                            }
-                        }
+                        ModularCoverArtwork(
+                            state = state,
+                            coverModule = visualConfig.coverModule,
+                            size = coverSize,
+                            lightOnDark = tokens.lightOnDark,
+                            discAngleProvider = { discAngleState?.floatValue ?: 0f },
+                        )
                     }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(if (!isModalFocus && showSpectrum) Modifier.heightIn(min = thumbSize) else Modifier),
-                        verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = state.title.ifBlank { "Audio" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.titleColor,
+                        maxLines = 1,
+                        overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        modifier = if (isActiveSurface) {
+                            Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = formatPlaybackSubtitle(state),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = state.title.ifBlank { "Audio" },
-                                    style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(
-                                            if (isActiveSurface) {
-                                                Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
-                                            } else {
-                                                Modifier
-                                            }
-                                        ),
-                                )
-                                if (!isModalFocus && onCollapseToIsland != null) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    IslandCollapseButton(
-                                        lightOnDark = true,
-                                        onClick = onCollapseToIsland,
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = formatPlaybackSubtitle(state),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.78f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        if (visualConfig.coverModule != PlayerCoverModule.MINIMAL) {
+                            ModularCoverArtwork(
+                                state = state,
+                                coverModule = visualConfig.coverModule,
+                                size = coverSize,
+                                lightOnDark = tokens.lightOnDark,
+                                discAngleProvider = { discAngleState?.floatValue ?: 0f },
                             )
+                            Spacer(modifier = Modifier.width(if (visualConfig.coverModule == PlayerCoverModule.CD_JEWEL_CASE) 14.dp else 12.dp))
                         }
-                        if (!isModalFocus && showSpectrum) {
-                            AudioSpectrumStrip(
-                                isPlaying = state.isPlaying,
-                                lightOnDark = true,
-                                barHeight = 30.dp,
-                                topSpacing = 6.dp,
-                                minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
-                            )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (!isModalFocus && showSpectrum && coverSize > 0.dp) {
+                                        Modifier.heightIn(min = coverSize)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            verticalArrangement = if (!isModalFocus && showSpectrum && coverSize > 0.dp) {
+                                Arrangement.SpaceBetween
+                            } else {
+                                Arrangement.Center
+                            },
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.title.ifBlank { "Audio" },
+                                        style = if (isModalFocus) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tokens.titleColor,
+                                        maxLines = 1,
+                                        overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .then(
+                                                if (isActiveSurface) {
+                                                    Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                    )
+                                    if (!isModalFocus && onCollapseToIsland != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        IslandCollapseButton(
+                                            lightOnDark = tokens.lightOnDark,
+                                            contentColor = tokens.iconColor,
+                                            onClick = onCollapseToIsland,
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = formatPlaybackSubtitle(state),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (tokens.isThemeSurface && (state.isResolvingTrack || state.isPlaying)) {
+                                        tokens.accentColor
+                                    } else {
+                                        tokens.subtitleColor
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (!isModalFocus && showSpectrum) {
+                                AudioSpectrumStrip(
+                                    isPlaying = state.isPlaying,
+                                    lightOnDark = tokens.lightOnDark,
+                                    barHeight = if (isCompact) 24.dp else 30.dp,
+                                    topSpacing = 6.dp,
+                                    minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
+                                    accentColorOverride = tokens.accentColor,
+                                )
+                            }
                         }
                     }
                 }
@@ -1148,16 +1171,27 @@ private fun SpotlightNowPlayingCard(
                 if (isModalFocus && showSpectrum) {
                     AudioSpectrumStrip(
                         isPlaying = state.isPlaying,
-                        lightOnDark = true,
+                        lightOnDark = tokens.lightOnDark,
                         barHeight = 38.dp,
                         topSpacing = 10.dp,
                         minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
+                        accentColorOverride = tokens.accentColor,
                     )
                 }
-                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
+                NowPlayingSeekSection(
+                    state = state,
+                    progress = progress,
+                    lightOnDark = tokens.lightOnDark,
+                    accentColorOverride = tokens.accentColor,
+                    labelColorOverride = tokens.subtitleColor,
+                    contentColorOverride = tokens.iconColor,
+                )
                 NowPlayingTransportRow(
                     state = state,
-                    lightOnDark = true,
+                    lightOnDark = tokens.lightOnDark,
+                    iconTintOverride = tokens.iconColor,
+                    accentColorOverride = tokens.accentColor,
+                    onAccentColorOverride = tokens.onAccentColor,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
@@ -1171,206 +1205,198 @@ private fun SpotlightNowPlayingCard(
 }
 
 @Composable
-private fun DiscCaseNowPlayingCard(
+internal fun ModularCoverArtwork(
     state: AudioPlaybackState,
-    progress: PlaybackProgressHolder,
-    showSpectrum: Boolean,
-    isModalFocus: Boolean,
-    isActiveSurface: Boolean = true,
-    performanceProfile: MusicVisualPerformanceProfile,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
-    onOpenRepeatPicker: () -> Unit,
-    onShuffleQueue: () -> Unit,
-    onCardClick: () -> Unit,
-    onCollapseToIsland: (() -> Unit)? = null,
+    coverModule: PlayerCoverModule,
+    size: Dp,
+    lightOnDark: Boolean,
+    discAngleProvider: () -> Float,
 ) {
-    val discAngleState = rememberSynchronizedDiscAngle(
-        isActive = state.isActive,
-        isPlaying = state.isPlaying,
-        animate = isActiveSurface && state.isPlaying,
-        minFrameIntervalNanos = performanceProfile.discRotationMinFrameIntervalNanos,
-    )
+    when (coverModule) {
+        PlayerCoverModule.SQUARE -> SquareCoverGraphic(
+            state = state,
+            size = size,
+            lightOnDark = lightOnDark,
+        )
 
-    val shape = RoundedCornerShape(22.dp)
-    val caseSize = if (isModalFocus) 148.dp else 96.dp
-    val caseWidth = caseSize * 1.145f
+        PlayerCoverModule.CD_JEWEL_CASE -> {
+            val caseWidth = size * 1.145f
+            JewelCaseDiscGraphic(
+                state = state,
+                caseSize = size,
+                discSize = size * 0.878f,
+                discOffsetX = caseWidth * 0.0339f,
+                discOffsetY = -size * 0.0072f,
+                discAngleProvider = discAngleProvider,
+            )
+        }
+
+        PlayerCoverModule.VINYL_DISC -> VinylDiscGraphic(
+            state = state,
+            size = size,
+            discAngleProvider = discAngleProvider,
+        )
+
+        PlayerCoverModule.MINIMAL -> Unit
+    }
+}
+
+@Composable
+private fun SquareCoverGraphic(
+    state: AudioPlaybackState,
+    size: Dp,
+    lightOnDark: Boolean,
+) {
+    val context = LocalContext.current
     val density = LocalDensity.current
-    val discSize = caseSize * 0.878f
-    val discOffsetX = caseWidth * 0.0339f
-    val discOffsetY = -caseSize * 0.0072f
-    val deckW = with(density) { (if (isModalFocus) 380.dp else 360.dp).roundToPx().coerceIn(320, 640) }
-    val deckH = with(density) { (if (isModalFocus) 320.dp else 210.dp).roundToPx().coerceIn(180, 480) }
-    val deckBgBitmap = rememberCachedDrawableImageBitmap(
-        resId = R.drawable.cd_deck_bg,
-        reqWidthPx = deckW,
-        reqHeightPx = deckH,
+    val thumbPx = with(density) { size.roundToPx() }
+    val thumbRequest = remember(state.thumbnailUrl, thumbPx) {
+        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(thumbPx)
+                .crossfade(180)
+                .build()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (lightOnDark) Color.White.copy(alpha = 0.12f)
+                else MaterialTheme.colorScheme.primaryContainer
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (thumbRequest != null) {
+            AsyncImage(
+                model = thumbRequest,
+                contentDescription = state.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Audiotrack,
+                contentDescription = null,
+                tint = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size((size * 0.38f).coerceAtLeast(22.dp)),
+            )
+        }
+        if (state.isResolvingTrack) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.5.dp,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VinylDiscGraphic(
+    state: AudioPlaybackState,
+    size: Dp,
+    discAngleProvider: () -> Float,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val discPx = with(density) { size.roundToPx() }
+    val discArtRequest = remember(state.thumbnailUrl, discPx) {
+        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(discPx)
+                .crossfade(180)
+                .build()
+        }
+    }
+    val sheenBitmap = rememberCachedDrawableImageBitmap(
+        resId = R.drawable.cd_disc_sheen,
+        reqWidthPx = discPx,
+        reqHeightPx = discPx,
     )
 
     Surface(
-        shape = shape,
-        shadowElevation = if (isModalFocus) 16.dp else 4.dp,
-        color = Color(0xFF14171F),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .then(if (!isModalFocus) Modifier.clickable(onClick = onCardClick) else Modifier),
+        shape = CircleShape,
+        color = Color(0xFF0B0D12),
+        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.24f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier.size(size),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (deckBgBitmap != null) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .graphicsLayer { rotationZ = discAngleProvider() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (discArtRequest != null) {
+                    AsyncImage(
+                        model = discArtRequest,
+                        contentDescription = state.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(size * 0.36f),
+                    )
+                }
+            }
+            if (sheenBitmap != null) {
                 Image(
-                    bitmap = deckBgBitmap,
+                    bitmap = sheenBitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0x550C0E14),
-                                Color(0xA60E1118),
-                            )
-                        )
-                    ),
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(if (isModalFocus) 18.dp else 14.dp),
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF10131C),
+                border = BorderStroke(1.4.dp, Color(0xFFEAF0FA).copy(alpha = 0.88f)),
+                modifier = Modifier.size(size * 0.22f),
             ) {
-                if (isModalFocus) {
+                Box(contentAlignment = Alignment.Center) {
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        JewelCaseDiscGraphic(
-                            state = state,
-                            caseSize = caseSize,
-                            discSize = discSize,
-                            discOffsetX = discOffsetX,
-                            discOffsetY = discOffsetY,
-                            discAngleProvider = { discAngleState.floatValue },
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = state.title.ifBlank { "Audio" },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .size(size * 0.075f)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.9f)),
+                    )
+                }
+            }
+            if (state.isResolvingTrack) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
                         color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = formatPlaybackSubtitle(state),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        JewelCaseDiscGraphic(
-                            state = state,
-                            caseSize = caseSize,
-                            discSize = discSize,
-                            discOffsetX = discOffsetX,
-                            discOffsetY = discOffsetY,
-                            discAngleProvider = { discAngleState.floatValue },
-                        )
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(if (showSpectrum) Modifier.heightIn(min = caseSize) else Modifier),
-                            verticalArrangement = if (showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
-                        ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = state.title.ifBlank { "Audio" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .then(
-                                                if (isActiveSurface) {
-                                                    Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
-                                    )
-                                    if (onCollapseToIsland != null) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        IslandCollapseButton(
-                                            lightOnDark = true,
-                                            onClick = onCollapseToIsland,
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = formatPlaybackSubtitle(state),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (showSpectrum) {
-                                AudioSpectrumStrip(
-                                    isPlaying = state.isPlaying,
-                                    lightOnDark = true,
-                                    barHeight = 34.dp,
-                                    topSpacing = 6.dp,
-                                    minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isModalFocus && showSpectrum) {
-                    AudioSpectrumStrip(
-                        isPlaying = state.isPlaying,
-                        lightOnDark = true,
-                        barHeight = 38.dp,
-                        topSpacing = 10.dp,
-                        minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
                     )
                 }
-                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
-                NowPlayingTransportRow(
-                    state = state,
-                    lightOnDark = true,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onSelectRepeatMode = onSelectRepeatMode,
-                    onOpenRepeatPicker = onOpenRepeatPicker,
-                    onShuffleQueue = onShuffleQueue,
-                )
             }
         }
     }
@@ -1516,174 +1542,9 @@ private fun JewelCaseDiscGraphic(
 }
 
 @Composable
-private fun CompactNowPlayingCard(
-    state: AudioPlaybackState,
-    progress: PlaybackProgressHolder,
-    showSpectrum: Boolean,
-    isModalFocus: Boolean,
-    isActiveSurface: Boolean = true,
-    performanceProfile: MusicVisualPerformanceProfile,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
-    onSelectRepeatMode: (AudioRepeatMode, Int?) -> Unit,
-    onOpenRepeatPicker: () -> Unit,
-    onShuffleQueue: () -> Unit,
-    onCollapseToIsland: (() -> Unit)? = null,
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        shadowElevation = if (isModalFocus) 14.dp else 0.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val context = LocalContext.current
-                val density = LocalDensity.current
-                val thumbSize = if (isModalFocus) 78.dp else 74.dp
-                val thumbPx = with(density) { thumbSize.roundToPx() }
-                val thumbRequest = remember(state.thumbnailUrl, thumbPx) {
-                    state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .size(thumbPx)
-                            .crossfade(180)
-                            .build()
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(thumbSize)
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (thumbRequest != null) {
-                        AsyncImage(
-                            model = thumbRequest,
-                            contentDescription = state.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Audiotrack,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    if (state.isResolvingTrack) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(if (!isModalFocus && showSpectrum) Modifier.heightIn(min = thumbSize) else Modifier),
-                    verticalArrangement = if (!isModalFocus && showSpectrum) Arrangement.SpaceBetween else Arrangement.Center,
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = state.title.ifBlank { "Audio" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = if (isActiveSurface) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (isActiveSurface) {
-                                            Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 36.dp)
-                                        } else {
-                                            Modifier
-                                        }
-                                    ),
-                            )
-                            if (!isModalFocus && onCollapseToIsland != null) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                IslandCollapseButton(
-                                    lightOnDark = false,
-                                    onClick = onCollapseToIsland,
-                                )
-                            }
-                        }
-                        Text(
-                            text = formatPlaybackSubtitle(state),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.isResolvingTrack || state.isPlaying) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!isModalFocus && showSpectrum) {
-                        AudioSpectrumStrip(
-                            isPlaying = state.isPlaying,
-                            lightOnDark = false,
-                            barHeight = 28.dp,
-                            topSpacing = 6.dp,
-                            minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
-                        )
-                    }
-                }
-            }
-
-            if (isModalFocus && showSpectrum) {
-                AudioSpectrumStrip(
-                    isPlaying = state.isPlaying,
-                    lightOnDark = false,
-                    barHeight = 36.dp,
-                    topSpacing = 10.dp,
-                    minFrameIntervalNanos = performanceProfile.spectrumMinFrameIntervalNanos,
-                )
-            }
-            NowPlayingSeekSection(state = state, progress = progress, lightOnDark = false)
-            NowPlayingTransportRow(
-                state = state,
-                lightOnDark = false,
-                onTogglePlayPause = onTogglePlayPause,
-                onSkipPrevious = onSkipPrevious,
-                onSkipNext = onSkipNext,
-                onSelectRepeatMode = onSelectRepeatMode,
-                onOpenRepeatPicker = onOpenRepeatPicker,
-                onShuffleQueue = onShuffleQueue,
-            )
-        }
-    }
-}
-
-@Composable
 private fun IslandCollapseButton(
     lightOnDark: Boolean,
+    contentColor: Color = if (lightOnDark) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -1691,7 +1552,7 @@ private fun IslandCollapseButton(
         color = if (lightOnDark) {
             Color.White.copy(alpha = 0.12f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+            contentColor.copy(alpha = 0.10f)
         },
         modifier = Modifier
             .size(26.dp)
@@ -1702,11 +1563,7 @@ private fun IslandCollapseButton(
             Icon(
                 imageVector = Icons.Default.KeyboardArrowUp,
                 contentDescription = stringResource(R.string.music_island_collapse),
-                tint = if (lightOnDark) {
-                    Color.White.copy(alpha = 0.85f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                tint = contentColor.copy(alpha = 0.85f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1716,7 +1573,7 @@ private fun IslandCollapseButton(
 @Composable
 internal fun SpotlightFocusOverlay(
     state: AudioPlaybackState,
-    style: MusicPlayerStyle,
+    visualConfig: MusicPlayerVisualConfig,
     showSpectrum: Boolean,
     initialShowLyrics: Boolean = false,
     performanceProfile: MusicVisualPerformanceProfile? = null,
@@ -1735,6 +1592,14 @@ internal fun SpotlightFocusOverlay(
     }
     val progress = rememberPlaybackProgressState(state)
     var showLyricsTab by remember(initialShowLyrics) { mutableStateOf(initialShowLyrics) }
+    val coverPalette = rememberAdaptiveCoverPalette(
+        thumbnailUrl = state.thumbnailUrl,
+        enabled = visualConfig.needsAdaptiveCoverPalette(resolvedProfile.enableRealtimeBlur),
+    )
+    val tokens = rememberResolvedPlayerVisualTokens(
+        config = visualConfig,
+        coverPalette = coverPalette,
+    )
 
     Box(
         modifier = Modifier
@@ -1758,168 +1623,121 @@ internal fun SpotlightFocusOverlay(
                     onClick = {},
                 ),
         ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xCC161A26),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.padding(bottom = 12.dp),
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xCC161A26),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier.padding(bottom = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val tabs = listOf(
-                            false to R.string.lyrics_tab_player,
-                            true to R.string.lyrics_tab_lyrics,
-                        )
-                        tabs.forEach { (isLyrics, labelRes) ->
-                            val selected = showLyricsTab == isLyrics
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { showLyricsTab = isLyrics },
-                            ) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (showLyricsTab) {
-                    val shape = RoundedCornerShape(22.dp)
-                    val blurMod = remember(resolvedProfile.enableRealtimeBlur) {
-                        if (resolvedProfile.enableRealtimeBlur) Modifier.blur(18.dp) else Modifier
-                    }
-                    val lyricsBgRequest = remember(state.thumbnailUrl) {
-                        state.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                            ImageRequest.Builder(context)
-                                .data(url)
-                                .size(256)
-                                .build()
-                        }
-                    }
-                    Surface(
-                        shape = shape,
-                        shadowElevation = 16.dp,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        color = Color(0xFF151821),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape),
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (lyricsBgRequest != null) {
-                                AsyncImage(
-                                    model = lyricsBgRequest,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .then(blurMod),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color(0xC810131C),
-                                                Color(0xEB131722),
-                                            )
-                                        )
-                                    ),
+                    val tabs = listOf(
+                        false to R.string.lyrics_tab_player,
+                        true to R.string.lyrics_tab_lyrics,
+                    )
+                    tabs.forEach { (isLyrics, labelRes) ->
+                        val selected = showLyricsTab == isLyrics
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) tokens.accentColor else Color.Transparent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showLyricsTab = isLyrics },
+                        ) {
+                            Text(
+                                text = stringResource(labelRes),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) tokens.onAccentColor else Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                            ) {
-                                val resolvedDurationSec = (progress.durationMs.takeIf { it > 0L } ?: state.durationHintMs)
-                                    .takeIf { it > 0L }
-                                    ?.let { (it / 1000L).toInt() }
-                                TrackLyricsPanel(
-                                    trackTitle = state.title,
-                                    trackArtist = state.artist,
-                                    durationSec = resolvedDurationSec,
-                                    isPlaying = state.isPlaying,
-                                    lightOnDark = true,
-                                    viewportMinHeight = 300.dp,
-                                    viewportMaxHeight = 420.dp,
-                                )
-                                NowPlayingSeekSection(state = state, progress = progress, lightOnDark = true)
-                                NowPlayingTransportRow(
-                                    state = state,
-                                    lightOnDark = true,
-                                    onTogglePlayPause = onTogglePlayPause,
-                                    onSkipPrevious = onSkipPrevious,
-                                    onSkipNext = onSkipNext,
-                                    onSelectRepeatMode = onSelectRepeatMode,
-                                    onOpenRepeatPicker = onOpenRepeatPicker,
-                                    onShuffleQueue = onShuffleQueue,
-                                )
-                            }
                         }
                     }
-                } else {
-                    when (style) {
-                        MusicPlayerStyle.SPOTLIGHT -> SpotlightNowPlayingCard(
-                            state = state,
-                            progress = progress,
-                            showSpectrum = showSpectrum,
-                            isModalFocus = true,
-                            isActiveSurface = true,
-                            performanceProfile = resolvedProfile,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onSkipPrevious = onSkipPrevious,
-                            onSkipNext = onSkipNext,
-                            onSelectRepeatMode = onSelectRepeatMode,
-                            onOpenRepeatPicker = onOpenRepeatPicker,
-                            onShuffleQueue = onShuffleQueue,
-                            onCardClick = {},
-                        )
+                }
+            }
 
-                        MusicPlayerStyle.DISC_CASE -> DiscCaseNowPlayingCard(
-                            state = state,
-                            progress = progress,
-                            showSpectrum = showSpectrum,
+            if (showLyricsTab) {
+                val shape = RoundedCornerShape(visualConfig.cornerStyle.radiusDp.dp)
+                Surface(
+                    shape = shape,
+                    shadowElevation = 16.dp,
+                    border = BorderStroke(1.dp, tokens.borderColor),
+                    color = tokens.containerColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape),
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        PlayerModularBackdrop(
+                            config = visualConfig,
+                            thumbnailUrl = state.thumbnailUrl,
+                            coverPalette = coverPalette,
+                            enableRealtimeBlur = resolvedProfile.enableRealtimeBlur,
                             isModalFocus = true,
-                            isActiveSurface = true,
-                            performanceProfile = resolvedProfile,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onSkipPrevious = onSkipPrevious,
-                            onSkipNext = onSkipNext,
-                            onSelectRepeatMode = onSelectRepeatMode,
-                            onOpenRepeatPicker = onOpenRepeatPicker,
-                            onShuffleQueue = onShuffleQueue,
-                            onCardClick = {},
+                            modifier = Modifier.matchParentSize(),
                         )
-
-                        MusicPlayerStyle.COMPACT -> CompactNowPlayingCard(
-                            state = state,
-                            progress = progress,
-                            showSpectrum = showSpectrum,
-                            isModalFocus = true,
-                            isActiveSurface = true,
-                            performanceProfile = resolvedProfile,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onSkipPrevious = onSkipPrevious,
-                            onSkipNext = onSkipNext,
-                            onSelectRepeatMode = onSelectRepeatMode,
-                            onOpenRepeatPicker = onOpenRepeatPicker,
-                            onShuffleQueue = onShuffleQueue,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                        ) {
+                            val resolvedDurationSec = (progress.durationMs.takeIf { it > 0L } ?: state.durationHintMs)
+                                .takeIf { it > 0L }
+                                ?.let { (it / 1000L).toInt() }
+                            TrackLyricsPanel(
+                                trackTitle = state.title,
+                                trackArtist = state.artist,
+                                durationSec = resolvedDurationSec,
+                                isPlaying = state.isPlaying,
+                                lightOnDark = tokens.lightOnDark,
+                                viewportMinHeight = 300.dp,
+                                viewportMaxHeight = 420.dp,
+                            )
+                            NowPlayingSeekSection(
+                                state = state,
+                                progress = progress,
+                                lightOnDark = tokens.lightOnDark,
+                                accentColorOverride = tokens.accentColor,
+                                labelColorOverride = tokens.subtitleColor,
+                                contentColorOverride = tokens.iconColor,
+                            )
+                            NowPlayingTransportRow(
+                                state = state,
+                                lightOnDark = tokens.lightOnDark,
+                                iconTintOverride = tokens.iconColor,
+                                accentColorOverride = tokens.accentColor,
+                                onAccentColorOverride = tokens.onAccentColor,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipPrevious = onSkipPrevious,
+                                onSkipNext = onSkipNext,
+                                onSelectRepeatMode = onSelectRepeatMode,
+                                onOpenRepeatPicker = onOpenRepeatPicker,
+                                onShuffleQueue = onShuffleQueue,
+                            )
+                        }
                     }
                 }
+            } else {
+                ModularNowPlayingCard(
+                    state = state,
+                    visualConfig = visualConfig,
+                    progress = progress,
+                    showSpectrum = showSpectrum,
+                    isModalFocus = true,
+                    isActiveSurface = true,
+                    performanceProfile = resolvedProfile,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onSelectRepeatMode = onSelectRepeatMode,
+                    onOpenRepeatPicker = onOpenRepeatPicker,
+                    onShuffleQueue = onShuffleQueue,
+                    onCardClick = {},
+                )
+            }
         }
     }
 }

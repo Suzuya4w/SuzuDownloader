@@ -13,7 +13,9 @@ import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppProxyType
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DohMode
+import com.suzu.downloader.data.model.MusicPlayerVisualConfig
 import com.suzu.downloader.data.model.NetworkConfig
+import com.suzu.downloader.data.model.PlayerVisualPreset
 import com.suzu.downloader.data.model.SponsorCategory
 import com.suzu.downloader.data.network.NetworkClientProvider
 import com.suzu.downloader.data.security.SecureCryptoHelper
@@ -158,6 +160,7 @@ class UserPreferencesRepository(
         const val DEFAULT_SPECTRUM_LATENCY_OFFSET_MS = 0L
         private const val KEY_MUSIC_DYNAMIC_ISLAND_ENABLED = "music_dynamic_island_enabled"
         private const val KEY_MUSIC_VISUAL_PERFORMANCE_MODE = "music_visual_performance_mode"
+        private const val KEY_MUSIC_PLAYER_VISUAL_CONFIG = "music_player_visual_config"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP = "music_playlist_auto_backup_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS = "music_playlist_auto_backup_ts"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
@@ -387,6 +390,11 @@ class UserPreferencesRepository(
         private val _musicVisualPerformanceModeFlow = MutableStateFlow(MusicVisualPerformanceMode.AUTO)
         @Volatile
         private var musicVisualPerformanceModeInitialized = false
+        private val _musicPlayerVisualConfigFlow = MutableStateFlow(
+            MusicPlayerVisualConfig.fromPreset(PlayerVisualPreset.SPOTLIGHT)
+        )
+        @Volatile
+        private var musicPlayerVisualConfigInitialized = false
         private val _videoResumeModeFlow = MutableStateFlow(VideoResumeMode.ASK_PILL)
         @Volatile
         private var videoResumeModeInitialized = false
@@ -706,6 +714,52 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_MUSIC_VISUAL_PERFORMANCE_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        private fun migrateLegacyMusicPlayerStyle(style: MusicPlayerStyle): MusicPlayerVisualConfig = when (style) {
+            MusicPlayerStyle.SPOTLIGHT -> MusicPlayerVisualConfig.fromPreset(PlayerVisualPreset.SPOTLIGHT)
+            MusicPlayerStyle.DISC_CASE -> MusicPlayerVisualConfig.fromPreset(PlayerVisualPreset.CD_JEWEL_CASE)
+            MusicPlayerStyle.COMPACT -> MusicPlayerVisualConfig.fromPreset(PlayerVisualPreset.COMPACT)
+        }
+
+        fun getMusicPlayerVisualConfigSync(context: Context): MusicPlayerVisualConfig {
+            val resolved = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_MUSIC_PLAYER_VISUAL_CONFIG, null)
+                MusicPlayerVisualConfig.fromJsonString(raw)
+                    ?: migrateLegacyMusicPlayerStyle(getMusicPlayerStyleSync(context))
+            } catch (_: Exception) {
+                MusicPlayerVisualConfig.fromPreset(PlayerVisualPreset.SPOTLIGHT)
+            }
+            if (!musicPlayerVisualConfigInitialized) {
+                musicPlayerVisualConfigInitialized = true
+                _musicPlayerVisualConfigFlow.value = resolved
+            }
+            return resolved
+        }
+
+        fun observeMusicPlayerVisualConfig(context: Context): StateFlow<MusicPlayerVisualConfig> {
+            if (!musicPlayerVisualConfigInitialized) {
+                getMusicPlayerVisualConfigSync(context)
+            }
+            return _musicPlayerVisualConfigFlow.asStateFlow()
+        }
+
+        fun saveMusicPlayerVisualConfigSync(context: Context, config: MusicPlayerVisualConfig) {
+            musicPlayerVisualConfigInitialized = true
+            _musicPlayerVisualConfigFlow.value = config
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val legacyStyle = when {
+                    config.usesSpinningDisc -> MusicPlayerStyle.DISC_CASE
+                    config.compactLayout -> MusicPlayerStyle.COMPACT
+                    else -> MusicPlayerStyle.SPOTLIGHT
+                }
+                prefs.edit()
+                    .putString(KEY_MUSIC_PLAYER_VISUAL_CONFIG, config.toJsonString())
+                    .putString(KEY_MUSIC_PLAYER_STYLE, legacyStyle.name)
+                    .apply()
             } catch (_: Exception) {}
         }
 

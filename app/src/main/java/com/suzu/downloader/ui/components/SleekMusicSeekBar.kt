@@ -54,6 +54,8 @@ fun SleekMusicSeekBar(
     modifier: Modifier = Modifier,
     touchHeight: Dp = 28.dp,
     sponsorSegments: List<SponsorSegment> = emptyList(),
+    accentColorOverride: Color? = null,
+    contentColorOverride: Color? = null,
 ) {
     val canSeek = durationMs > 0L && !isResolving
     var isDragging by remember { mutableStateOf(false) }
@@ -85,12 +87,12 @@ fun SleekMusicSeekBar(
         0f
     }
 
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = accentColorOverride ?: MaterialTheme.colorScheme.primary
     val accentTipColor = if (lightOnDark) Color(0xFFFFE0B5) else MaterialTheme.colorScheme.tertiary
-    val inactiveTrackColor = if (lightOnDark) {
-        Color.White.copy(alpha = 0.20f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    val inactiveTrackColor = when {
+        contentColorOverride != null -> contentColorOverride.copy(alpha = 0.18f)
+        lightOnDark -> Color.White.copy(alpha = 0.20f)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     }
     val thumbColor = if (lightOnDark) Color.White else primaryColor
 
