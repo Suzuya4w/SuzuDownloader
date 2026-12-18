@@ -653,6 +653,22 @@
     <string name="player_subtitle_size_medium">Medium</string>
     <string name="player_subtitle_size_large">Large</string>
     <string name="player_subtitle_size_xl">XL</string>
+    <string name="player_subtitle_color_white">White</string>
+    <string name="player_subtitle_color_yellow">Yellow</string>
+    <string name="player_subtitle_color_cyan">Cyan</string>
+    <string name="player_subtitle_color_green">Green</string>
+    <string name="player_subtitle_pos_low">Bottom: Low</string>
+    <string name="player_subtitle_pos_normal">Bottom: Normal</string>
+    <string name="player_subtitle_pos_high">Bottom: High</string>
+    <string name="player_subtitle_pos_extra_high">Bottom: Highest</string>
+    <string name="player_subtitle_override_embedded_title">Override embedded ASS/SSA styles</string>
+    <string name="player_subtitle_override_embedded_desc">Use your chosen color and style instead of embedded fansub styling</string>
+    <string name="player_subtitle_sync_section">Subtitle Sync Offset</string>
+    <string name="player_subtitle_sync_reset_hint">Tap the offset badge to reset back to 0 ms</string>
+    <string name="player_external_subtitle_attached">External subtitle saved</string>
+    <string name="player_external_subtitle_remove">Remove external subtitle</string>
+    <string name="player_subtitle_import_failed">Failed to read or convert subtitle file</string>
+    <string name="player_subtitle_converted_utf8">Subtitle converted from %1$s to UTF-8</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Failed to download or merge audio track. Download aborted to avoid saving a silent video.</string>

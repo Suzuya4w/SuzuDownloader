@@ -651,6 +651,22 @@
     <string name="player_subtitle_size_medium">Sedang</string>
     <string name="player_subtitle_size_large">Besar</string>
     <string name="player_subtitle_size_xl">XL</string>
+    <string name="player_subtitle_color_white">Putih</string>
+    <string name="player_subtitle_color_yellow">Kuning</string>
+    <string name="player_subtitle_color_cyan">Cyan</string>
+    <string name="player_subtitle_color_green">Hijau</string>
+    <string name="player_subtitle_pos_low">Posisi: Rendah</string>
+    <string name="player_subtitle_pos_normal">Posisi: Normal</string>
+    <string name="player_subtitle_pos_high">Posisi: Tinggi</string>
+    <string name="player_subtitle_pos_extra_high">Posisi: Paling Tinggi</string>
+    <string name="player_subtitle_override_embedded_title">Abaikan gaya ASS/SSA tertanam</string>
+    <string name="player_subtitle_override_embedded_desc">Gunakan warna dan gaya pilihanmu alih-alih styling bawaan fansub</string>
+    <string name="player_subtitle_sync_section">Sinkronisasi Timing Subtitle</string>
+    <string name="player_subtitle_sync_reset_hint">Ketuk angka offset untuk kembali ke 0 ms</string>
+    <string name="player_external_subtitle_attached">Subtitle eksternal tersimpan</string>
+    <string name="player_external_subtitle_remove">Hapus subtitle eksternal</string>
+    <string name="player_subtitle_import_failed">Gagal membaca atau mengonversi file subtitle</string>
+    <string name="player_subtitle_converted_utf8">Subtitle dikonversi dari %1$s ke UTF-8</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Gagal mengunduh atau menggabungkan trek audio. Unduhan dibatalkan agar video tidak tersimpan tanpa suara.</string>

@@ -99,6 +99,20 @@ enum class SubtitleSizePreset(val fractionalTextSize: Float) {
     EXTRA_LARGE(0.080f),
 }
 
+enum class SubtitleColorPreset(val colorInt: Int) {
+    WHITE(0xFFFFFFFF.toInt()),
+    YELLOW(0xFFFFE047.toInt()),
+    CYAN(0xFF4DD0E1.toInt()),
+    GREEN(0xFF81C784.toInt()),
+}
+
+enum class SubtitleBottomMarginPreset(val bottomPaddingFraction: Float) {
+    LOW(0.04f),
+    NORMAL(0.08f),
+    HIGH(0.14f),
+    EXTRA_HIGH(0.20f),
+}
+
 enum class RarBufferingMode {
     AUTO,
     DEVICE_ONLY,
@@ -179,6 +193,9 @@ class UserPreferencesRepository(
         private const val KEY_STREAM_DATA_SAVER = "stream_data_saver_enabled"
         private const val KEY_SUBTITLE_STYLE_PRESET = "player_subtitle_style_preset"
         private const val KEY_SUBTITLE_SIZE_PRESET = "player_subtitle_size_preset"
+        private const val KEY_SUBTITLE_COLOR_PRESET = "player_subtitle_color_preset"
+        private const val KEY_SUBTITLE_BOTTOM_MARGIN_PRESET = "player_subtitle_bottom_margin_preset"
+        private const val KEY_SUBTITLE_OVERRIDE_EMBEDDED_STYLES = "player_subtitle_override_embedded_styles"
         private const val KEY_RAR_BUFFERING_MODE = "rar_buffering_mode"
         private const val KEY_RAR_RELAY_MANUAL_HOST = "rar_relay_manual_host"
         private const val KEY_RAR_INSTANT_START_MKV = "rar_instant_start_mkv"
@@ -590,6 +607,56 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_SUBTITLE_SIZE_PRESET, preset.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSubtitleColorPresetSync(context: Context): SubtitleColorPreset {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val saved = prefs.getString(KEY_SUBTITLE_COLOR_PRESET, SubtitleColorPreset.WHITE.name)
+                SubtitleColorPreset.entries.firstOrNull { it.name == saved } ?: SubtitleColorPreset.WHITE
+            } catch (_: Exception) {
+                SubtitleColorPreset.WHITE
+            }
+        }
+
+        fun saveSubtitleColorPresetSync(context: Context, preset: SubtitleColorPreset) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_SUBTITLE_COLOR_PRESET, preset.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getSubtitleBottomMarginPresetSync(context: Context): SubtitleBottomMarginPreset {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val saved = prefs.getString(KEY_SUBTITLE_BOTTOM_MARGIN_PRESET, SubtitleBottomMarginPreset.NORMAL.name)
+                SubtitleBottomMarginPreset.entries.firstOrNull { it.name == saved } ?: SubtitleBottomMarginPreset.NORMAL
+            } catch (_: Exception) {
+                SubtitleBottomMarginPreset.NORMAL
+            }
+        }
+
+        fun saveSubtitleBottomMarginPresetSync(context: Context, preset: SubtitleBottomMarginPreset) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_SUBTITLE_BOTTOM_MARGIN_PRESET, preset.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isSubtitleOverrideEmbeddedStylesSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_SUBTITLE_OVERRIDE_EMBEDDED_STYLES, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveSubtitleOverrideEmbeddedStylesSync(context: Context, override: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_SUBTITLE_OVERRIDE_EMBEDDED_STYLES, override).apply()
             } catch (_: Exception) {}
         }
 

@@ -43,11 +43,14 @@ import com.suzu.downloader.data.model.MediaChapter
 import com.suzu.downloader.data.model.SponsorSegment
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.preferences.PcCastPlayerPreference
+import com.suzu.downloader.data.preferences.SubtitleBottomMarginPreset
+import com.suzu.downloader.data.preferences.SubtitleColorPreset
 import com.suzu.downloader.data.preferences.SubtitleSizePreset
 import com.suzu.downloader.data.preferences.SubtitleStylePreset
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.data.repository.VideoPlaybackPositionRepository
+import com.suzu.downloader.data.repository.VideoSubtitleRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.sniffer.LocalLanMediaServer
@@ -55,9 +58,11 @@ import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.sniffer.ProgressiveMkvExtractor
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.sniffer.SafeSubtitleParserFactory
+import com.suzu.downloader.sniffer.SubtitleDelayRenderersFactory
 import com.suzu.downloader.ui.components.launchPlaylistCastToPc
 import com.suzu.downloader.util.MusicSearchHelper
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +76,10 @@ internal class VideoPlayerState(
     initialCastPlayerPref: PcCastPlayerPreference,
     initialSubtitleStyle: SubtitleStylePreset,
     initialSubtitleSize: SubtitleSizePreset,
+    initialSubtitleColor: SubtitleColorPreset,
+    initialSubtitleBottomMargin: SubtitleBottomMarginPreset,
+    initialOverrideEmbeddedSubtitleStyles: Boolean,
+    initialSubtitleDelayMs: Long,
     sleepTimerDeadlineState: MutableState<Long?>,
     sleepTimerEndOfEpisodeState: MutableState<Boolean>,
     savedCastHostPortState: MutableState<String?>,
@@ -126,6 +135,9 @@ internal class VideoPlayerState(
     var lastSkippedBannerSeq by mutableIntStateOf(0)
     var currentTracks by mutableStateOf(Tracks.EMPTY)
     val externalSubtitles = mutableStateMapOf<String, MediaItem.SubtitleConfiguration>()
+    val externalSubtitleNames = mutableStateMapOf<String, String>()
+    var subtitleDelayMs by mutableLongStateOf(initialSubtitleDelayMs)
+    val subtitleDelayMsRef = AtomicLong(initialSubtitleDelayMs)
 
     var brightnessOverlay by mutableStateOf<Int?>(null)
     var brightnessOverlaySeq by mutableIntStateOf(0)
@@ -160,6 +172,9 @@ internal class VideoPlayerState(
 
     var subtitleStylePreset by mutableStateOf(initialSubtitleStyle)
     var subtitleSizePreset by mutableStateOf(initialSubtitleSize)
+    var subtitleColorPreset by mutableStateOf(initialSubtitleColor)
+    var subtitleBottomMarginPreset by mutableStateOf(initialSubtitleBottomMargin)
+    var overrideEmbeddedSubtitleStyles by mutableStateOf(initialOverrideEmbeddedSubtitleStyles)
     var isBoostDisabledState by mutableStateOf(false)
     var hasPrevious by mutableStateOf(false)
     var hasNext by mutableStateOf(false)
@@ -601,12 +616,20 @@ internal fun rememberVideoPlayerState(
     slides: List<MediaSlide>,
     safeInitialIndex: Int,
     initialPositionMs: Long,
+    isStreaming: Boolean,
 ): VideoPlayerState {
     val sleepTimerDeadlineState = rememberSaveable { mutableStateOf<Long?>(null) }
     val sleepTimerEndOfEpisodeState = rememberSaveable { mutableStateOf(false) }
     val savedCastHostPortState = rememberSaveable { mutableStateOf<String?>(null) }
     val savedCastIdState = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(slides) {
+    return remember(slides, isStreaming) {
+        val initialSlide = slides.getOrNull(safeInitialIndex)
+        val initialDelayMs = if (initialSlide != null) {
+            VideoSubtitleRepository.getSavedSubtitle(context, initialSlide, isStreaming)?.delayMs ?: 0L
+        } else {
+            0L
+        }
+        val fallbackLabel = context.getString(R.string.player_subtitle_tracks_section)
         VideoPlayerState(
             initialSlideIndex = safeInitialIndex,
             initialPositionMs = initialPositionMs,
@@ -614,11 +637,33 @@ internal fun rememberVideoPlayerState(
             initialCastPlayerPref = UserPreferencesRepository.getPcCastPlayerSync(context),
             initialSubtitleStyle = UserPreferencesRepository.getSubtitleStylePresetSync(context),
             initialSubtitleSize = UserPreferencesRepository.getSubtitleSizePresetSync(context),
+            initialSubtitleColor = UserPreferencesRepository.getSubtitleColorPresetSync(context),
+            initialSubtitleBottomMargin = UserPreferencesRepository.getSubtitleBottomMarginPresetSync(context),
+            initialOverrideEmbeddedSubtitleStyles = UserPreferencesRepository.isSubtitleOverrideEmbeddedStylesSync(context),
+            initialSubtitleDelayMs = initialDelayMs,
             sleepTimerDeadlineState = sleepTimerDeadlineState,
             sleepTimerEndOfEpisodeState = sleepTimerEndOfEpisodeState,
             savedCastHostPortState = savedCastHostPortState,
             savedCastIdState = savedCastIdState,
-        )
+        ).apply {
+            slides.forEach { slide ->
+                val saved = VideoSubtitleRepository.getSavedSubtitle(context, slide, isStreaming)
+                val path = saved?.localFilePath
+                if (!path.isNullOrBlank()) {
+                    val file = File(path)
+                    if (file.exists()) {
+                        val subConfig = PlayerTrackHelper.buildSubtitleConfiguration(
+                            uri = android.net.Uri.fromFile(file),
+                            displayName = saved.displayName,
+                            fallbackLabel = fallbackLabel,
+                            explicitMimeType = saved.mimeType,
+                        )
+                        externalSubtitles[slide.mediaUri] = subConfig
+                        externalSubtitleNames[slide.mediaUri] = saved.displayName ?: file.name
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -650,7 +695,9 @@ internal fun buildVideoExoPlayer(
     } else {
         DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
     }
-    val renderersFactory = NextRenderersFactory(context)
+    val renderersFactory = SubtitleDelayRenderersFactory(context) {
+        state.subtitleDelayMsRef.get()
+    }
         .setExtensionRendererMode(extensionMode)
         .setEnableDecoderFallback(true)
     val videoAudioAttributes = androidx.media3.common.AudioAttributes.Builder()

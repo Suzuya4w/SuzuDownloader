@@ -441,6 +441,7 @@ fun VideoPlayerSlide(
         slides = slides,
         safeInitialIndex = safeInitialIndex,
         initialPositionMs = initialPositionMs,
+        isStreaming = isStreaming,
     )
     val safeSlideIndex = state.currentSlideIndex.coerceIn(0, slides.lastIndex)
     val currentSlide = slides[safeSlideIndex]

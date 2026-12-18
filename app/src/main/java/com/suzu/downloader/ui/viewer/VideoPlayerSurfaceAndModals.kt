@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.media.AudioManager
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,6 +52,7 @@ import com.suzu.downloader.R
 import com.suzu.downloader.data.model.MediaChapter
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.preferences.VideoResumeMode
+import com.suzu.downloader.data.repository.VideoSubtitleRepository
 import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
@@ -120,13 +123,27 @@ internal fun VideoPlayerSurfaceAndGestures(
                 useController = false
                 resizeMode = state.aspectRatioMode.resizeMode
                 player = exoPlayer
-                applyPlayerSubtitleAppearance(this, state.subtitleStylePreset, state.subtitleSizePreset)
+                applyPlayerSubtitleAppearance(
+                    playerView = this,
+                    stylePreset = state.subtitleStylePreset,
+                    sizePreset = state.subtitleSizePreset,
+                    colorPreset = state.subtitleColorPreset,
+                    bottomMarginPreset = state.subtitleBottomMarginPreset,
+                    overrideEmbeddedStyles = state.overrideEmbeddedSubtitleStyles,
+                )
             }
         },
         update = { pv ->
             pv.player = exoPlayer
             pv.resizeMode = state.aspectRatioMode.resizeMode
-            applyPlayerSubtitleAppearance(pv, state.subtitleStylePreset, state.subtitleSizePreset)
+            applyPlayerSubtitleAppearance(
+                playerView = pv,
+                stylePreset = state.subtitleStylePreset,
+                sizePreset = state.subtitleSizePreset,
+                colorPreset = state.subtitleColorPreset,
+                bottomMarginPreset = state.subtitleBottomMarginPreset,
+                overrideEmbeddedStyles = state.overrideEmbeddedSubtitleStyles,
+            )
         },
         onRelease = { pv ->
             pv.player = null
@@ -328,29 +345,62 @@ internal fun VideoPlayerModalsHost(
             context.contentResolver.takePersistableUriPermission(subUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) {}
 
-        val displayName = PlayerTrackHelper.resolveDisplayName(context, subUri)
-        val subConfig = PlayerTrackHelper.buildSubtitleConfiguration(
-            uri = subUri,
-            displayName = displayName,
-            fallbackLabel = context.getString(R.string.player_subtitle_tracks_section),
-        )
-        state.externalSubtitles[currentSlide.mediaUri] = subConfig
+        val targetSlide = currentSlide
+        castScope.launch {
+            val displayName = withContext(Dispatchers.IO) {
+                PlayerTrackHelper.resolveDisplayName(context, subUri)
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                VideoSubtitleRepository.importAndSaveExternalSubtitle(
+                    context = context,
+                    slide = targetSlide,
+                    isStreaming = isStreaming,
+                    sourceUri = subUri,
+                    displayName = displayName,
+                )
+            }
+            if (outcome == null || outcome.entry.localFilePath.isNullOrBlank()) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.player_subtitle_import_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            val localFile = java.io.File(outcome.entry.localFilePath)
+            val finalLabel = outcome.entry.displayName ?: displayName
+            val subConfig = PlayerTrackHelper.buildSubtitleConfiguration(
+                uri = Uri.fromFile(localFile),
+                displayName = finalLabel,
+                fallbackLabel = context.getString(R.string.player_subtitle_tracks_section),
+                explicitMimeType = outcome.entry.mimeType,
+            )
+            state.externalSubtitles[targetSlide.mediaUri] = subConfig
+            state.externalSubtitleNames[targetSlide.mediaUri] = finalLabel ?: localFile.name
 
-        val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
-        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = exoPlayer.playWhenReady
-        val updatedItems = slides.mapIndexed { i, s ->
-            val sub = if (i == idx) subConfig else state.externalSubtitles[s.mediaUri]
-            PlayerTrackHelper.buildMediaItem(s, sub)
+            val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = exoPlayer.playWhenReady
+            val updatedItems = slides.map { s ->
+                PlayerTrackHelper.buildMediaItem(s, state.externalSubtitles[s.mediaUri])
+            }
+            exoPlayer.setMediaItems(updatedItems, idx, resumePos)
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            state.showTracksSheet = false
+
+            if (outcome.wasConvertedToUtf8) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.player_subtitle_converted_utf8, outcome.detectedCharset),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
-        exoPlayer.setMediaItems(updatedItems, idx, resumePos)
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .build()
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = wasPlaying
-        state.showTracksSheet = false
     }
 
     val currentRelayForUi = state.activeCastRelay
@@ -576,8 +626,42 @@ internal fun VideoPlayerModalsHost(
             isVideoSlide = currentSlide.isVideo,
             subtitleStylePreset = state.subtitleStylePreset,
             subtitleSizePreset = state.subtitleSizePreset,
+            subtitleColorPreset = state.subtitleColorPreset,
+            subtitleBottomMarginPreset = state.subtitleBottomMarginPreset,
+            overrideEmbeddedSubtitleStyles = state.overrideEmbeddedSubtitleStyles,
+            subtitleDelayMs = state.subtitleDelayMs,
+            externalSubtitleName = state.externalSubtitleNames[currentSlide.mediaUri],
             onSubtitleStyleSelected = { state.subtitleStylePreset = it },
             onSubtitleSizeSelected = { state.subtitleSizePreset = it },
+            onSubtitleColorSelected = { state.subtitleColorPreset = it },
+            onSubtitleBottomMarginSelected = { state.subtitleBottomMarginPreset = it },
+            onOverrideEmbeddedStylesChanged = { state.overrideEmbeddedSubtitleStyles = it },
+            onSubtitleDelayChanged = { newDelayMs ->
+                val clamped = VideoSubtitleRepository.clampDelayMs(newDelayMs)
+                state.subtitleDelayMs = clamped
+                state.subtitleDelayMsRef.set(clamped)
+                val targetSlide = currentSlide
+                castScope.launch(Dispatchers.IO) {
+                    VideoSubtitleRepository.saveDelayMs(context, targetSlide, isStreaming, clamped)
+                }
+            },
+            onRemoveExternalSubtitle = {
+                val targetSlide = currentSlide
+                state.externalSubtitles.remove(targetSlide.mediaUri)
+                state.externalSubtitleNames.remove(targetSlide.mediaUri)
+                castScope.launch(Dispatchers.IO) {
+                    VideoSubtitleRepository.clearExternalSubtitle(context, targetSlide, isStreaming)
+                }
+                val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val wasPlaying = exoPlayer.playWhenReady
+                val updatedItems = slides.map { s ->
+                    PlayerTrackHelper.buildMediaItem(s, state.externalSubtitles[s.mediaUri])
+                }
+                exoPlayer.setMediaItems(updatedItems, idx, resumePos)
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = wasPlaying
+            },
             onPickExternalSubtitle = {
                 subtitlePickerLauncher.launch(
                     arrayOf(

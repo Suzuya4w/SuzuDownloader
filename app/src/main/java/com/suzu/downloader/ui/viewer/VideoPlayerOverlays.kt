@@ -97,6 +97,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -125,6 +126,8 @@ import coil.request.ImageRequest
 import com.suzu.downloader.R
 import com.suzu.downloader.data.model.MediaChapter
 import com.suzu.downloader.data.model.SponsorSegment
+import com.suzu.downloader.data.preferences.SubtitleBottomMarginPreset
+import com.suzu.downloader.data.preferences.SubtitleColorPreset
 import com.suzu.downloader.data.preferences.SubtitleSizePreset
 import com.suzu.downloader.data.preferences.SubtitleStylePreset
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
@@ -730,12 +733,16 @@ internal fun VideoPlayerControlsOverlay(
                     }
                 }
 
-                if (hasSubtitleTracks) {
+                if (currentSlide.isVideo || hasSubtitleTracks) {
                     IconButton(onClick = onOpenTracksSheet) {
                         Icon(
                             imageVector = Icons.Outlined.Subtitles,
                             contentDescription = stringResource(R.string.player_tracks_title),
-                            tint = if (hasActiveSubtitle) MaterialTheme.colorScheme.primary else Color.White,
+                            tint = when {
+                                hasActiveSubtitle -> MaterialTheme.colorScheme.primary
+                                hasSubtitleTracks -> Color.White
+                                else -> Color.White.copy(alpha = 0.78f)
+                            },
                         )
                     }
                 }
@@ -1606,8 +1613,18 @@ internal fun VideoTracksSelectionSheet(
     isVideoSlide: Boolean,
     subtitleStylePreset: SubtitleStylePreset,
     subtitleSizePreset: SubtitleSizePreset,
+    subtitleColorPreset: SubtitleColorPreset,
+    subtitleBottomMarginPreset: SubtitleBottomMarginPreset,
+    overrideEmbeddedSubtitleStyles: Boolean,
+    subtitleDelayMs: Long,
+    externalSubtitleName: String?,
     onSubtitleStyleSelected: (SubtitleStylePreset) -> Unit,
     onSubtitleSizeSelected: (SubtitleSizePreset) -> Unit,
+    onSubtitleColorSelected: (SubtitleColorPreset) -> Unit,
+    onSubtitleBottomMarginSelected: (SubtitleBottomMarginPreset) -> Unit,
+    onOverrideEmbeddedStylesChanged: (Boolean) -> Unit,
+    onSubtitleDelayChanged: (Long) -> Unit,
+    onRemoveExternalSubtitle: () -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1754,6 +1771,125 @@ internal fun VideoTracksSelectionSheet(
             }
 
             if (isVideoSlide) {
+                if (!externalSubtitleName.isNullOrBlank()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Subtitles,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.player_external_subtitle_attached),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = externalSubtitleName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = onRemoveExternalSubtitle) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.player_external_subtitle_remove),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                Text(
+                    text = stringResource(R.string.player_subtitle_sync_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val delaySteps = listOf(-500L to "-500", -100L to "-100")
+                    delaySteps.forEach { (delta, label) ->
+                        OutlinedButton(
+                            onClick = { onSubtitleDelayChanged(subtitleDelayMs + delta) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (subtitleDelayMs != 0L) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = subtitleDelayMs != 0L) { onSubtitleDelayChanged(0L) },
+                    ) {
+                        val formattedDelay = when {
+                            subtitleDelayMs > 0L -> "+${subtitleDelayMs} ms"
+                            subtitleDelayMs < 0L -> "${subtitleDelayMs} ms"
+                            else -> "0 ms"
+                        }
+                        Text(
+                            text = formattedDelay,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (subtitleDelayMs != 0L) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                        )
+                    }
+                    listOf(100L to "+100", 500L to "+500").forEach { (delta, label) ->
+                        OutlinedButton(
+                            onClick = { onSubtitleDelayChanged(subtitleDelayMs + delta) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+                if (subtitleDelayMs != 0L) {
+                    Text(
+                        text = stringResource(R.string.player_subtitle_sync_reset_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                 Text(
                     text = stringResource(R.string.player_subtitle_appearance_section),
@@ -1807,6 +1943,96 @@ internal fun VideoTracksSelectionSheet(
                             label = { Text(stringResource(labelRes), maxLines = 1) },
                         )
                     }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val colorOptions = listOf(
+                        SubtitleColorPreset.WHITE to R.string.player_subtitle_color_white,
+                        SubtitleColorPreset.YELLOW to R.string.player_subtitle_color_yellow,
+                        SubtitleColorPreset.CYAN to R.string.player_subtitle_color_cyan,
+                        SubtitleColorPreset.GREEN to R.string.player_subtitle_color_green,
+                    )
+                    colorOptions.forEach { (preset, labelRes) ->
+                        FilterChip(
+                            selected = subtitleColorPreset == preset,
+                            onClick = {
+                                onSubtitleColorSelected(preset)
+                                UserPreferencesRepository.saveSubtitleColorPresetSync(context, preset)
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.colorInt))
+                                )
+                            },
+                            label = { Text(stringResource(labelRes), maxLines = 1) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val marginOptions = listOf(
+                        SubtitleBottomMarginPreset.LOW to R.string.player_subtitle_pos_low,
+                        SubtitleBottomMarginPreset.NORMAL to R.string.player_subtitle_pos_normal,
+                        SubtitleBottomMarginPreset.HIGH to R.string.player_subtitle_pos_high,
+                        SubtitleBottomMarginPreset.EXTRA_HIGH to R.string.player_subtitle_pos_extra_high,
+                    )
+                    marginOptions.forEach { (preset, labelRes) ->
+                        FilterChip(
+                            selected = subtitleBottomMarginPreset == preset,
+                            onClick = {
+                                onSubtitleBottomMarginSelected(preset)
+                                UserPreferencesRepository.saveSubtitleBottomMarginPresetSync(context, preset)
+                            },
+                            label = { Text(stringResource(labelRes), maxLines = 1) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val next = !overrideEmbeddedSubtitleStyles
+                            onOverrideEmbeddedStylesChanged(next)
+                            UserPreferencesRepository.saveSubtitleOverrideEmbeddedStylesSync(context, next)
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.player_subtitle_override_embedded_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.player_subtitle_override_embedded_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = overrideEmbeddedSubtitleStyles,
+                        onCheckedChange = { checked ->
+                            onOverrideEmbeddedStylesChanged(checked)
+                            UserPreferencesRepository.saveSubtitleOverrideEmbeddedStylesSync(context, checked)
+                        },
+                    )
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                 OutlinedButton(

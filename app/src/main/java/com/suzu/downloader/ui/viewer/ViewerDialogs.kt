@@ -155,6 +155,8 @@ import androidx.compose.material3.FilterChip
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.suzu.downloader.data.preferences.SubtitleBottomMarginPreset
+import com.suzu.downloader.data.preferences.SubtitleColorPreset
 import com.suzu.downloader.data.preferences.SubtitleSizePreset
 import com.suzu.downloader.data.preferences.SubtitleStylePreset
 import com.suzu.downloader.service.AudioRepeatMode
@@ -636,6 +638,9 @@ internal fun applyPlayerSubtitleAppearance(
     playerView: PlayerView,
     stylePreset: SubtitleStylePreset,
     sizePreset: SubtitleSizePreset,
+    colorPreset: SubtitleColorPreset = SubtitleColorPreset.WHITE,
+    bottomMarginPreset: SubtitleBottomMarginPreset = SubtitleBottomMarginPreset.NORMAL,
+    overrideEmbeddedStyles: Boolean = false,
 ) {
     val subView = playerView.subtitleView ?: return
     val (bgColor, edgeType, edgeColor) = when (stylePreset) {
@@ -662,7 +667,7 @@ internal fun applyPlayerSubtitleAppearance(
     }
     subView.setStyle(
         CaptionStyleCompat(
-            android.graphics.Color.WHITE,
+            colorPreset.colorInt,
             bgColor,
             android.graphics.Color.TRANSPARENT,
             edgeType,
@@ -670,7 +675,8 @@ internal fun applyPlayerSubtitleAppearance(
             android.graphics.Typeface.DEFAULT_BOLD,
         )
     )
-    subView.setApplyEmbeddedStyles(true)
+    subView.setApplyEmbeddedStyles(!overrideEmbeddedStyles)
     subView.setApplyEmbeddedFontSizes(false)
     subView.setFractionalTextSize(sizePreset.fractionalTextSize)
+    subView.setBottomPaddingFraction(bottomMarginPreset.bottomPaddingFraction)
 }

@@ -19,6 +19,7 @@ import com.suzu.downloader.data.model.SponsorCategory
 import com.suzu.downloader.data.network.DualNetworkDataSourceFactory
 import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.data.repository.VideoPlaybackPositionRepository
+import com.suzu.downloader.data.repository.VideoSubtitleRepository
 import com.suzu.downloader.music.SponsorBlockClient
 import com.suzu.downloader.service.PlaybackService
 import com.suzu.downloader.sniffer.LocalLanMediaServer
@@ -193,6 +194,12 @@ internal fun VideoPlayerPlaybackEffects(
                 }
             }
         }
+    }
+
+    LaunchedEffect(currentSlide.mediaUri, isStreaming) {
+        val savedDelay = VideoSubtitleRepository.getSavedSubtitle(context, currentSlide, isStreaming)?.delayMs ?: 0L
+        state.subtitleDelayMs = savedDelay
+        state.subtitleDelayMsRef.set(savedDelay)
     }
 
     LaunchedEffect(exoPlayer) {

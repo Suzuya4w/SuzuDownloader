@@ -177,9 +177,11 @@ object PlayerTrackHelper {
         uri: Uri,
         displayName: String? = null,
         fallbackLabel: String = "External Subtitle",
+        explicitMimeType: String? = null,
     ): MediaItem.SubtitleConfiguration {
         val label = displayName?.takeIf { it.isNotBlank() } ?: fallbackLabel
-        val mimeType = resolveSubtitleMimeType(displayName ?: uri.toString())
+        val mimeType = explicitMimeType?.takeIf { it.isNotBlank() }
+            ?: resolveSubtitleMimeType(displayName ?: uri.toString())
         return MediaItem.SubtitleConfiguration.Builder(uri)
             .setMimeType(mimeType)
             .setLabel(label)
