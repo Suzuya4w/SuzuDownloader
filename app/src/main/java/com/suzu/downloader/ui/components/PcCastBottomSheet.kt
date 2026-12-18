@@ -378,6 +378,11 @@ fun PcCastPickerBottomSheet(
     var selectedRelay by remember { mutableStateOf(activeRelay) }
     var selectedPlayer by remember { mutableStateOf(UserPreferencesRepository.getPcCastPlayerSync(context)) }
     var manualHostInput by remember { mutableStateOf(UserPreferencesRepository.getRarRelayManualHostSync(context)) }
+    var relayPinInput by remember {
+        val saved = UserPreferencesRepository.getRarRelayPinSync(context)
+        if (saved.isNotEmpty()) RarRelayClient.setAuthPin(saved)
+        mutableStateOf(saved)
+    }
     var scanError by remember { mutableStateOf<String?>(null) }
 
     fun scanPcs() {
@@ -565,8 +570,9 @@ fun PcCastPickerBottomSheet(
                                     } else {
                                         relay.addressLabel
                                     }
+                                    val lockSuffix = if (relay.authRequired) " · PIN" else ""
                                     Text(
-                                        text = "${relay.addressLabel} · $playersSummary",
+                                        text = "${relay.addressLabel} · $playersSummary$lockSuffix",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (relay.castSupported) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -621,6 +627,22 @@ fun PcCastPickerBottomSheet(
                 ) {
                     Text(stringResource(R.string.cast_pc_connect_ip))
                 }
+            }
+            if (selectedRelay?.authRequired == true || relayPinInput.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = relayPinInput,
+                    onValueChange = { v ->
+                        val cleaned = v.filter { !it.isWhitespace() }.take(16)
+                        relayPinInput = cleaned
+                        RarRelayClient.setAuthPin(cleaned)
+                        UserPreferencesRepository.saveRarRelayPinSync(context, cleaned)
+                    },
+                    label = { Text(stringResource(R.string.cast_pc_pin_label), fontSize = 12.sp) },
+                    placeholder = { Text(stringResource(R.string.cast_pc_pin_hint), fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             if (!scanError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))

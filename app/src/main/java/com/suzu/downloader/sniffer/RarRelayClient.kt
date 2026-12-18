@@ -49,11 +49,18 @@ object RarRelayClient {
         val freeMb: Long = -1L,
         val castSupported: Boolean = false,
         val availablePlayers: List<String> = emptyList(),
+        val authRequired: Boolean = false,
         val discoveredAtMs: Long = System.currentTimeMillis(),
     ) {
         val addressLabel: String
             get() = "$host:$port"
     }
+
+    data class RelayArchiveEntry(
+        val entryName: String,
+        val displayName: String,
+        val size: Long,
+    )
 
     data class CastTrackInfo(
         val id: String,
@@ -102,6 +109,38 @@ object RarRelayClient {
 
     @Volatile
     private var lastKnownRelay: DiscoveredRelay? = null
+
+    @Volatile
+    private var activeAuthPin: String = ""
+
+    private data class PooledLanSocket(
+        val socket: Socket,
+        val input: BufferedInputStream,
+        val output: OutputStream,
+        var lastUsedMs: Long,
+    )
+
+    private val keepAlivePoolLock = ReentrantLock()
+    private val keepAlivePool = HashMap<String, ArrayDeque<PooledLanSocket>>()
+    private const val KEEP_ALIVE_MAX_IDLE_MS = 12_000L
+    private const val KEEP_ALIVE_MAX_PER_HOST = 3
+
+    fun setAuthPin(pin: String) {
+        activeAuthPin = pin.trim()
+    }
+
+    fun getAuthPin(): String = activeAuthPin
+
+    internal fun clearKeepAlivePool() {
+        keepAlivePoolLock.withLock {
+            keepAlivePool.values.forEach { q ->
+                while (q.isNotEmpty()) {
+                    runCatching { q.removeFirst().socket.close() }
+                }
+            }
+            keepAlivePool.clear()
+        }
+    }
 
     fun getCachedRelay(): DiscoveredRelay? {
         val c = cachedRelay ?: return null
@@ -181,6 +220,7 @@ object RarRelayClient {
             val freeMb = obj.optLong("freeMb", -1L)
             val castSupported = obj.optBoolean("castSupported", false)
             val availablePlayers = parsePlayersArray(obj)
+            val authRequired = obj.optBoolean("authRequired", false)
             DiscoveredRelay(
                 host = senderIp,
                 port = port,
@@ -189,6 +229,7 @@ object RarRelayClient {
                 freeMb = freeMb,
                 castSupported = castSupported,
                 availablePlayers = availablePlayers,
+                authRequired = authRequired,
             )
         } catch (_: Exception) {
             null
@@ -329,6 +370,7 @@ object RarRelayClient {
                 freeMb = obj.optLong("freeMb", -1L),
                 castSupported = obj.optBoolean("castSupported", false),
                 availablePlayers = parsePlayersArray(obj),
+                authRequired = obj.optBoolean("authRequired", false),
             )
             recordDiscoveredRelay(relay)
             relay
@@ -456,6 +498,8 @@ object RarRelayClient {
         compressedSize: Long,
         expectedSize: Long,
         isSolid: Boolean,
+        password: String? = null,
+        partUrls: List<String>? = null,
     ): String? {
         val payload = JSONObject().apply {
             put("token", token)
@@ -466,6 +510,12 @@ object RarRelayClient {
             put("compressedSize", compressedSize)
             put("expectedSize", expectedSize)
             put("isSolid", isSolid)
+            if (!password.isNullOrEmpty()) put("password", password)
+            if (!partUrls.isNullOrEmpty()) {
+                val arr = JSONArray()
+                partUrls.forEach { arr.put(it) }
+                put("partUrls", arr)
+            }
             if (headers.isNotEmpty()) {
                 val hObj = JSONObject()
                 headers.forEach { (k, v) -> hObj.put(k, v) }
@@ -486,6 +536,82 @@ object RarRelayClient {
             JSONObject(resp.bodyText).optNonNullString("sessionId")
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun refreshSessionUpstreamUrl(
+        relay: DiscoveredRelay,
+        sessionId: String,
+        newRemoteUrl: String,
+        newHeaders: Map<String, String> = emptyMap(),
+    ): Boolean {
+        if (sessionId.isBlank() || newRemoteUrl.isBlank()) return false
+        val payload = JSONObject().apply {
+            put("remoteUrl", newRemoteUrl)
+            if (newHeaders.isNotEmpty()) {
+                val hObj = JSONObject()
+                newHeaders.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
+            }
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/session/$sessionId/refresh-url",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 2500,
+            readTimeoutMs = 6000,
+        ) ?: return false
+        return resp.statusCode == 200
+    }
+
+    fun listArchiveViaRelay(
+        relay: DiscoveredRelay,
+        remoteUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        password: String? = null,
+        partUrls: List<String>? = null,
+    ): List<RelayArchiveEntry> {
+        val payload = JSONObject().apply {
+            if (remoteUrl.isNotBlank()) put("remoteUrl", remoteUrl)
+            if (!password.isNullOrEmpty()) put("password", password)
+            if (!partUrls.isNullOrEmpty()) {
+                val arr = JSONArray()
+                partUrls.forEach { arr.put(it) }
+                put("partUrls", arr)
+            }
+            if (headers.isNotEmpty()) {
+                val hObj = JSONObject()
+                headers.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
+            }
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/archive/list",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 2500,
+            readTimeoutMs = 25_000,
+        ) ?: return emptyList()
+        if (resp.statusCode != 200) return emptyList()
+        return try {
+            val arr = JSONObject(resp.bodyText).optJSONArray("entries") ?: return emptyList()
+            val out = mutableListOf<RelayArchiveEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val entryName = obj.optString("entryName").trim()
+                val displayName = obj.optString("displayName").trim().ifBlank { entryName.substringAfterLast('/') }
+                val size = obj.optLong("size", 0L).coerceAtLeast(0L)
+                if (entryName.isNotBlank()) {
+                    out.add(RelayArchiveEntry(entryName = entryName, displayName = displayName, size = size))
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -667,6 +793,37 @@ object RarRelayClient {
         val bodyText: String,
     )
 
+    private fun borrowKeepAliveSocket(host: String, port: Int): PooledLanSocket? {
+        val key = "$host:$port"
+        val now = System.currentTimeMillis()
+        return keepAlivePoolLock.withLock {
+            val q = keepAlivePool[key] ?: return@withLock null
+            while (q.isNotEmpty()) {
+                val cand = q.removeFirst()
+                val stale = (now - cand.lastUsedMs) > KEEP_ALIVE_MAX_IDLE_MS
+                if (!stale && !cand.socket.isClosed && cand.socket.isConnected && !cand.socket.isInputShutdown && !cand.socket.isOutputShutdown) {
+                    return@withLock cand
+                }
+                runCatching { cand.socket.close() }
+            }
+            null
+        }
+    }
+
+    private fun returnKeepAliveSocket(host: String, port: Int, pooled: PooledLanSocket) {
+        val key = "$host:$port"
+        pooled.lastUsedMs = System.currentTimeMillis()
+        var evicted: PooledLanSocket? = null
+        keepAlivePoolLock.withLock {
+            val q = keepAlivePool.getOrPut(key) { ArrayDeque() }
+            if (q.size >= KEEP_ALIVE_MAX_PER_HOST) {
+                evicted = q.removeFirst()
+            }
+            q.addLast(pooled)
+        }
+        evicted?.let { runCatching { it.socket.close() } }
+    }
+
     internal fun executeLanHttpRequest(
         host: String,
         port: Int,
@@ -677,63 +834,93 @@ object RarRelayClient {
         readTimeoutMs: Int = 10_000,
     ): LanHttpResponse? {
         if (!isPrivateLanHost(host)) return null
-        var socket: Socket? = null
-        return try {
-            socket = Socket()
-            socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
-            socket.soTimeout = readTimeoutMs
-            val bodyBytes = jsonBody?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
-            val reqHead = buildString {
-                append("$method $path HTTP/1.1\r\n")
-                append("Host: $host:$port\r\n")
-                if (jsonBody != null) {
-                    append("Content-Type: application/json; charset=utf-8\r\n")
-                    append("Content-Length: ${bodyBytes.size}\r\n")
-                }
-                append("Connection: close\r\n\r\n")
+        val bodyBytes = jsonBody?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
+        val pin = activeAuthPin
+        val reqHeadBytes = buildString {
+            append("$method $path HTTP/1.1\r\n")
+            append("Host: $host:$port\r\n")
+            if (pin.isNotEmpty()) {
+                append("X-Suzu-Pin: $pin\r\n")
             }
-            val out = socket.getOutputStream()
-            out.write(reqHead.toByteArray(StandardCharsets.US_ASCII))
-            if (bodyBytes.isNotEmpty()) {
-                out.write(bodyBytes)
+            if (jsonBody != null) {
+                append("Content-Type: application/json; charset=utf-8\r\n")
+                append("Content-Length: ${bodyBytes.size}\r\n")
             }
-            out.flush()
+            append("Connection: keep-alive\r\n\r\n")
+        }.toByteArray(StandardCharsets.US_ASCII)
 
-            val input = BufferedInputStream(socket.getInputStream())
-            val statusLine = readAsciiLine(input) ?: return null
-            val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
-            val headers = linkedMapOf<String, String>()
-            while (true) {
-                val line = readAsciiLine(input) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
-                }
-            }
-            val contentLen = headers["content-length"]?.toIntOrNull()
-            val bodyOut = ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            var remaining = contentLen ?: Int.MAX_VALUE
-            while (remaining > 0) {
-                val toRead = minOf(buf.size, remaining)
-                val n = input.read(buf, 0, toRead)
-                if (n <= 0) break
-                bodyOut.write(buf, 0, n)
-                if (contentLen != null) remaining -= n
-            }
-            LanHttpResponse(
-                statusCode = statusCode,
-                headers = headers,
-                bodyText = bodyOut.toString("UTF-8"),
-            )
-        } catch (_: Exception) {
-            null
-        } finally {
+        // Coba 1x memakai socket Keep-Alive yang sudah terbuka, lalu fallback socket baru bila server sudah menutup
+        for (attempt in 0..1) {
+            val reused = if (attempt == 0) borrowKeepAliveSocket(host, port) else null
+            var pooled: PooledLanSocket? = reused
+            var shouldReturn = false
             try {
-                socket?.close()
-            } catch (_: Exception) {}
+                if (pooled == null) {
+                    val sock = Socket().apply {
+                        tcpNoDelay = true
+                        keepAlive = true
+                    }
+                    sock.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                    pooled = PooledLanSocket(
+                        socket = sock,
+                        input = BufferedInputStream(sock.getInputStream()),
+                        output = sock.getOutputStream(),
+                        lastUsedMs = System.currentTimeMillis(),
+                    )
+                }
+                pooled.socket.soTimeout = readTimeoutMs
+                pooled.output.write(reqHeadBytes)
+                if (bodyBytes.isNotEmpty()) {
+                    pooled.output.write(bodyBytes)
+                }
+                pooled.output.flush()
+
+                val statusLine = readAsciiLine(pooled.input)
+                if (statusLine == null) {
+                    runCatching { pooled.socket.close() }
+                    if (reused != null) continue
+                    return null
+                }
+                val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
+                val headers = linkedMapOf<String, String>()
+                while (true) {
+                    val line = readAsciiLine(pooled.input) ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                    }
+                }
+                val contentLen = headers["content-length"]?.toIntOrNull()
+                val bodyOut = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var remaining = contentLen ?: Int.MAX_VALUE
+                while (remaining > 0) {
+                    val toRead = minOf(buf.size, remaining)
+                    val n = pooled.input.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    bodyOut.write(buf, 0, n)
+                    if (contentLen != null) remaining -= n
+                }
+                val connHdr = headers["connection"]?.lowercase().orEmpty()
+                shouldReturn = (contentLen != null && remaining == 0 && !connHdr.contains("close"))
+                if (shouldReturn) {
+                    returnKeepAliveSocket(host, port, pooled)
+                } else {
+                    runCatching { pooled.socket.close() }
+                }
+                return LanHttpResponse(
+                    statusCode = statusCode,
+                    headers = headers,
+                    bodyText = bodyOut.toString("UTF-8"),
+                )
+            } catch (_: Exception) {
+                pooled?.let { runCatching { it.socket.close() } }
+                if (reused != null && attempt == 0) continue
+                return null
+            }
         }
+        return null
     }
 
     internal fun readAsciiLine(input: InputStream): String? {
@@ -1086,6 +1273,8 @@ class PcRelayRollingSession(
                     val reqHead = buildString {
                         append("GET /api/stream/$activeSid HTTP/1.1\r\n")
                         append("Host: ${relay.host}:${relay.port}\r\n")
+                        val pin = RarRelayClient.getAuthPin()
+                        if (pin.isNotEmpty()) append("X-Suzu-Pin: $pin\r\n")
                         append("Range: $rangeHeaderVal\r\n")
                         append("Connection: close\r\n\r\n")
                     }
@@ -1313,6 +1502,8 @@ class PcRelayRollingSession(
                 val reqHead = buildString {
                     append("GET /api/stream/$sid HTTP/1.1\r\n")
                     append("Host: $activeHost:$activePort\r\n")
+                    val pin = RarRelayClient.getAuthPin()
+                    if (pin.isNotEmpty()) append("X-Suzu-Pin: $pin\r\n")
                     append("Range: bytes=$currentPos-$endInclusive\r\n")
                     append("Connection: close\r\n\r\n")
                 }

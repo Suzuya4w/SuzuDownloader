@@ -19,6 +19,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.CookieStorageRepository
 import com.suzu.downloader.data.repository.DownloadRepository
 import com.suzu.downloader.di.AppContainer
+import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.util.AppStrings
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,7 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         }
 
         container = AppContainer(this, preferencesDataStore)
+        RarRelayClient.setAuthPin(UserPreferencesRepository.getRarRelayPinSync(this))
         // Akses awal dependensi inti agar siap digunakan lintas komponen
         container.database
         container.downloadRepository

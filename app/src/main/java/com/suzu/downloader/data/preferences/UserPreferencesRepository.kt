@@ -198,6 +198,7 @@ class UserPreferencesRepository(
         private const val KEY_SUBTITLE_OVERRIDE_EMBEDDED_STYLES = "player_subtitle_override_embedded_styles"
         private const val KEY_RAR_BUFFERING_MODE = "rar_buffering_mode"
         private const val KEY_RAR_RELAY_MANUAL_HOST = "rar_relay_manual_host"
+        private const val KEY_RAR_RELAY_PIN = "rar_relay_pairing_pin"
         private const val KEY_RAR_INSTANT_START_MKV = "rar_instant_start_mkv"
         private const val KEY_RAR_STREAM_STRATEGY = "rar_stream_strategy"
         private const val KEY_PC_CAST_PLAYER = "pc_cast_player_preference"
@@ -1017,6 +1018,22 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_RAR_RELAY_MANUAL_HOST, clean).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun getRarRelayPinSync(context: Context): String {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getString(KEY_RAR_RELAY_PIN, "")?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        fun saveRarRelayPinSync(context: Context, pin: String) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_RAR_RELAY_PIN, pin.trim()).apply()
             } catch (_: Exception) {}
         }
 

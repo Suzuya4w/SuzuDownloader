@@ -1166,6 +1166,8 @@
     <string name="cast_pc_manual_ip_label">PC IP Address (optional)</string>
     <string name="cast_pc_manual_ip_invalid">Invalid IP address or port</string>
     <string name="cast_pc_connect_ip">Connect</string>
+    <string name="cast_pc_pin_label">LAN Security PIN (from PC Relay console)</string>
+    <string name="cast_pc_pin_hint">e.g. 482910</string>
     <string name="cast_pc_player_choice_title">PC Video Player</string>
     <string name="cast_pc_player_auto_hint">Auto prioritizes mpv → VLC → Browser depending on what is installed on your PC.</string>
     <string name="cast_pc_player_auto">Auto</string>

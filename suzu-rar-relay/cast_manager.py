@@ -635,6 +635,8 @@ class CastManager:
         self.sub_tracks: list[dict] = []
         self.audio_tracks: list[dict] = []
         self._mpv_attached_ext_sub_indices: set[int] = set()
+        self._prebuffered_indices: set[int] = set()
+        self._relay_manager = None
         self._sub_dir = os.path.join(tempfile.gettempdir(), "suzu_cast_subs")
         os.makedirs(self._sub_dir, exist_ok=True)
 
@@ -784,6 +786,7 @@ class CastManager:
 
     def start_cast(self, payload: dict, relay_manager: "RelayManager") -> dict:
         self._ensure_poller()
+        self._relay_manager = relay_manager
         raw_items = payload.get("items")
         position_sec = max(0.0, float(payload.get("positionSec") or 0.0))
         requested_player = str(payload.get("player") or "auto").strip().lower()
@@ -875,6 +878,7 @@ class CastManager:
             self.sub_tracks = []
             self.audio_tracks = []
             self._mpv_attached_ext_sub_indices = set()
+            self._prebuffered_indices = set()
             self._mpv_start_cleared = position_sec <= 1.0
 
         try:
@@ -1390,11 +1394,66 @@ class CastManager:
                 pass
         return None
 
+    def _maybe_prebuffer_next_episode(self):
+        """
+        Pre-buffer otomatis episode berikutnya (idx + 1) di PC Relay saat Cast berlangsung:
+        - Terpicu bila episode saat ini sudah selesai terunduh di PC, ATAU pemutaran mencapai >= 65%
+          (atau sisa <= 120 detik), sehingga perpindahan episode di mpv/VLC/Browser nyaris instan!
+        """
+        rm = self._relay_manager
+        if rm is None:
+            return
+        with self.lock:
+            if not self.active or not self.cast_id or not self.playlist_items:
+                return
+            cur_idx = self.current_index
+            nxt_idx = cur_idx + 1
+            if nxt_idx >= len(self.playlist_items) or nxt_idx in self._prebuffered_indices:
+                return
+            cur_item = self.playlist_items[cur_idx]
+            nxt_item = self.playlist_items[nxt_idx]
+            if not nxt_item.get("rar_meta") or nxt_item.get("relay_sid"):
+                self._prebuffered_indices.add(nxt_idx)
+                return
+            cur_sid = cur_item.get("relay_sid")
+            pos_sec = self.position_sec
+            dur_sec = self.duration_sec
+            cast_id = self.cast_id
+
+        cur_rar_done = False
+        if cur_sid:
+            sess = rm.get_session(cur_sid)
+            if sess and sess.completed:
+                cur_rar_done = True
+        near_end = dur_sec > 30.0 and ((pos_sec / dur_sec) >= 0.65 or (dur_sec - pos_sec) <= 120.0)
+        if not (cur_rar_done or near_end):
+            return
+
+        with self.lock:
+            if nxt_idx in self._prebuffered_indices or self.cast_id != cast_id:
+                return
+            self._prebuffered_indices.add(nxt_idx)
+            rar_meta = dict(nxt_item["rar_meta"])
+            nxt_title = nxt_item.get("title") or f"Episode {nxt_idx + 1}"
+
+        def _prewarm():
+            try:
+                sess = rm.create_or_get_session(rar_meta)
+                with self.lock:
+                    if self.cast_id == cast_id and nxt_idx < len(self.playlist_items):
+                        self.playlist_items[nxt_idx]["relay_sid"] = sess.session_id
+                print(f"[Cast] Pre-buffer otomatis episode berikutnya siap: {nxt_title}")
+            except Exception as exc:
+                print(f"[Cast] Pre-buffer episode berikutnya dilewati ({nxt_title}): {exc}")
+
+        threading.Thread(target=_prewarm, name=f"cast-prebuf-{nxt_idx}", daemon=True).start()
+
     def _poll_loop(self):
         while True:
             time.sleep(0.65)
             if not self.active:
                 continue
+            self._maybe_prebuffer_next_episode()
             player = self.player
             if player == "mpv":
                 proc = self._proc

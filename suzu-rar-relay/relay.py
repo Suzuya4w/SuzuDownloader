@@ -17,11 +17,13 @@ import argparse
 import base64
 import concurrent.futures
 import ctypes
+import hmac
 import http.client
 import http.server
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import socketserver
@@ -64,17 +66,31 @@ from cast_manager import (
     CastManager,
     proxy_cast_stream,
 )
+from dashboard import DASHBOARD_HTML
 from rar_engine import (
     RelaySession,
     detect_cli_extractor,
+    list_remote_archive_entries,
     load_native_libarchive,
     parse_range,
 )
 
 class RelayManager:
-    def __init__(self, cache_dir: Path, http_port: int, mpv_path: str = "", vlc_path: str = ""):
+    def __init__(
+        self,
+        cache_dir: Path,
+        http_port: int,
+        mpv_path: str = "",
+        vlc_path: str = "",
+        auth_pin: str = "",
+        min_free_mb: int = 512,
+        idle_ttl_sec: int = IDLE_SESSION_TTL_SEC,
+    ):
         self.cache_dir = cache_dir
         self.http_port = http_port
+        self.auth_pin = str(auth_pin or "").strip()
+        self.min_free_mb = max(64, int(min_free_mb or 512))
+        self.idle_ttl_sec = max(120, int(idle_ttl_sec or IDLE_SESSION_TTL_SEC))
         self.host_name = socket.gethostname()
         self.native_la = load_native_libarchive()
         self.cli_extractor_name, self.cli_extractor_path = detect_cli_extractor()
@@ -105,8 +121,88 @@ class RelayManager:
         except Exception:
             return -1
 
+    def cache_used_mb(self) -> float:
+        total = 0
+        try:
+            for item in self.cache_dir.iterdir():
+                if item.is_file():
+                    total += item.stat().st_size
+        except Exception:
+            pass
+        return round(total / (1024 * 1024), 1)
+
+    def verify_pin(self, candidate: str) -> bool:
+        if not self.auth_pin:
+            return True
+        if not candidate:
+            return False
+        return hmac.compare_digest(self.auth_pin, candidate.strip())
+
+    def _ensure_disk_headroom_locked(self, expected_size_bytes: int):
+        """Disk Space Guard: bersihkan sesi idle jika ruang disk menipis, atau tolak secara aman."""
+        needed_mb = self.min_free_mb + max(0, int(expected_size_bytes // (1024 * 1024)))
+        free_mb = self.free_space_mb()
+        if free_mb < 0 or free_mb >= needed_mb:
+            return
+        # Coba bebaskan sesi idle dari yang paling lama
+        idle_keys = sorted(
+            [k for k, s in self.sessions.items() if s.active_streams <= 0],
+            key=lambda k: self.sessions[k].last_touch,
+        )
+        for k in idle_keys:
+            self.sessions.pop(k).cancel()
+            free_mb = self.free_space_mb()
+            if free_mb >= needed_mb:
+                return
+        if free_mb >= 0 and free_mb < self.min_free_mb:
+            raise OSError(
+                f"Ruang disk cache PC tersisa {free_mb} MB (di bawah batas aman {self.min_free_mb} MB). "
+                "Bersihkan cache di /dashboard atau kosongkan penyimpanan sementara."
+            )
+
+    def clear_cache(self, force_all: bool = False) -> dict:
+        removed = 0
+        with self.lock:
+            for sid in list(self.sessions.keys()):
+                sess = self.sessions[sid]
+                if force_all or sess.active_streams <= 0:
+                    self.sessions.pop(sid).cancel()
+                    removed += 1
+        # Bersihkan juga file yatim yang tidak terdaftar
+        active_files = set()
+        with self.lock:
+            for sess in self.sessions.values():
+                active_files.add(sess.out_path.name)
+                active_files.add(sess.rar_path.name)
+        try:
+            for item in self.cache_dir.iterdir():
+                if item.is_file() and item.name not in active_files:
+                    item.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return {"ok": True, "removedSessions": removed, "freeMb": self.free_space_mb(), "cacheUsedMb": self.cache_used_mb()}
+
+    def get_dashboard_snapshot(self) -> dict:
+        with self.lock:
+            sessions_list = [s.get_progress() for s in self.sessions.values()]
+        return {
+            "host": self.host_name,
+            "port": self.http_port,
+            "lanIps": get_local_lan_ips(),
+            "extractor": self.extractor_label,
+            "authRequired": bool(self.auth_pin),
+            "freeMb": self.free_space_mb(),
+            "cacheUsedMb": self.cache_used_mb(),
+            "minFreeMb": self.min_free_mb,
+            "idleTtlSec": self.idle_ttl_sec,
+            "availablePlayers": self.cast.available_player_names(),
+            "cast": self.cast.get_status(),
+            "sessions": sessions_list,
+        }
+
     def create_or_get_session(self, payload: dict) -> RelaySession:
         token = str(payload.get("token") or uuid.uuid4().hex[:16])
+        expected_size = int(payload.get("expectedSize") or 0)
         with self.lock:
             existing = self.sessions.get(token)
             if existing and not existing.cancelled and existing.error is None:
@@ -116,7 +212,7 @@ class RelayManager:
                 existing.cancel()
                 self.sessions.pop(token, None)
 
-            if len(self.sessions) >= 3:
+            if len(self.sessions) >= 4:
                 completed_idle = [
                     k for k, s in self.sessions.items()
                     if s.active_streams <= 0 and (s.completed or s.cancelled or s.error is not None)
@@ -126,12 +222,18 @@ class RelayManager:
                 oldest_key = min(pool, key=lambda k: self.sessions[k].last_touch)
                 self.sessions.pop(oldest_key).cancel()
 
+            self._ensure_disk_headroom_locked(expected_size)
+
+            part_urls = payload.get("partUrls")
+            if not isinstance(part_urls, list):
+                part_urls = None
+
             sess = RelaySession(
                 session_id=token,
                 remote_url=str(payload.get("remoteUrl") or ""),
                 headers=payload.get("headers") or {},
                 entry_name=str(payload.get("entryName") or ""),
-                expected_size=int(payload.get("expectedSize") or 0),
+                expected_size=expected_size,
                 header_offset=int(payload.get("headerOffset") or 0),
                 data_offset=int(payload.get("dataOffset") or 0),
                 compressed_size=int(payload.get("compressedSize") or 0),
@@ -140,6 +242,8 @@ class RelayManager:
                 native_libarchive=self.native_la,
                 cli_extractor_name=self.cli_extractor_name or "",
                 cli_extractor_path=self.cli_extractor_path or "",
+                password=str(payload.get("password") or ""),
+                part_urls=part_urls,
             )
             self.sessions[token] = sess
             sess.start()
@@ -165,7 +269,7 @@ class RelayManager:
             stale = []
             with self.lock:
                 for sid, sess in list(self.sessions.items()):
-                    if sess.is_idle(now, IDLE_SESSION_TTL_SEC):
+                    if sess.is_idle(now, self.idle_ttl_sec):
                         stale.append(self.sessions.pop(sid))
             for sess in stale:
                 print(f"[Relay] Auto-cleanup idle session: {sess.entry_name}")
@@ -188,12 +292,37 @@ def make_handler(manager: RelayManager):
         def log_message(self, fmt, *args):
             pass
 
-        def _send_json(self, code: int, obj: dict):
+        def _is_loopback_client(self) -> bool:
+            ip = (self.client_address[0] if self.client_address else "").strip()
+            return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+        def _require_auth(self) -> bool:
+            if not manager.auth_pin or self._is_loopback_client():
+                return True
+            hdr_pin = (self.headers.get("X-Suzu-Pin") or "").strip()
+            if not hdr_pin:
+                auth_hdr = (self.headers.get("Authorization") or "").strip()
+                if auth_hdr.lower().startswith("bearer "):
+                    hdr_pin = auth_hdr[7:].strip()
+            if not hdr_pin:
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                hdr_pin = (qs.get("pin", [""])[0] or "").strip()
+            if manager.verify_pin(hdr_pin):
+                return True
+            self._send_json(401, {"ok": False, "error": "PIN LAN tidak valid atau belum diisi", "authRequired": True}, keep_alive=False)
+            return False
+
+        def _send_json(self, code: int, obj: dict, keep_alive: bool = True):
             data = json.dumps(obj).encode("utf-8")
+            client_conn = (self.headers.get("Connection") or "").lower()
+            use_ka = keep_alive and ("close" not in client_conn)
+            self.close_connection = not use_ka
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Connection", "close")
+            self.send_header("Connection", "keep-alive" if use_ka else "close")
+            if use_ka:
+                self.send_header("Keep-Alive", "timeout=15, max=200")
             self.end_headers()
             self.wfile.write(data)
 
@@ -205,6 +334,7 @@ def make_handler(manager: RelayManager):
             progressive_cast: bool = False,
         ):
             total_size = max(sess.total_bytes, sess.written_bytes, sess.expected_size)
+            self.close_connection = True
             # Saat Cast ke mpv/VLC/Browser dan ekstraksi RAR masih berjalan (belum completed),
             # kirim Accept-Ranges: none + 200 OK agar FFmpeg/mpv tidak macet menunggu Cues MKV
             # di akhir file (byte 240+ MB) sebelum frame pertama muncul!
@@ -308,6 +438,9 @@ def make_handler(manager: RelayManager):
 
         def do_HEAD(self):
             path = self.path.split("?", 1)[0]
+            self.close_connection = True
+            if not self._require_auth():
+                return
             if path.startswith("/api/stream/"):
                 sid = path[len("/api/stream/"):].strip("/")
                 sess = manager.get_session(sid)
@@ -428,21 +561,25 @@ def make_handler(manager: RelayManager):
                     {
                         "ok": True,
                         "app": "suzu-rar-relay",
-                        "version": 3,
+                        "version": 4,
                         "host": manager.host_name,
                         "port": manager.http_port,
                         "extractor": manager.extractor_label,
                         "freeMb": manager.free_space_mb(),
+                        "cacheUsedMb": manager.cache_used_mb(),
                         "activeSessions": len(manager.sessions),
                         "castSupported": True,
                         "availablePlayers": manager.cast.available_player_names(),
                         "castActive": manager.cast.active,
+                        "authRequired": bool(manager.auth_pin),
+                        "dashboardUrl": f"http://127.0.0.1:{manager.http_port}/dashboard",
                     },
                 )
                 return
 
-            if path == "/cast":
-                html = CAST_WEB_PLAYER_HTML.encode("utf-8")
+            if path in ("/", "/dashboard"):
+                html = DASHBOARD_HTML.encode("utf-8")
+                self.close_connection = True
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html)))
@@ -450,6 +587,27 @@ def make_handler(manager: RelayManager):
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(html)
+                return
+
+            if path == "/api/dashboard/status":
+                if not self._require_auth():
+                    return
+                self._send_json(200, manager.get_dashboard_snapshot())
+                return
+
+            if path == "/cast":
+                html = CAST_WEB_PLAYER_HTML.encode("utf-8")
+                self.close_connection = True
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            if not self._require_auth():
                 return
 
             if path == "/api/cast/status":
@@ -631,6 +789,8 @@ def make_handler(manager: RelayManager):
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if not self._require_auth():
+                return
             length = int(self.headers.get("Content-Length") or "0")
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
@@ -640,11 +800,48 @@ def make_handler(manager: RelayManager):
                 return
 
             if path == "/api/session":
-                if not payload.get("remoteUrl"):
-                    self._send_json(400, {"error": "remoteUrl wajib diisi"})
+                if not payload.get("remoteUrl") and not payload.get("partUrls"):
+                    self._send_json(400, {"error": "remoteUrl atau partUrls wajib diisi"})
                     return
-                sess = manager.create_or_get_session(payload)
-                self._send_json(200, sess.get_progress())
+                try:
+                    sess = manager.create_or_get_session(payload)
+                    self._send_json(200, sess.get_progress())
+                except OSError as exc:
+                    self._send_json(507, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if path.startswith("/api/session/") and path.endswith("/refresh-url"):
+                sid = path[len("/api/session/"):-len("/refresh-url")].strip("/")
+                sess = manager.get_session(sid)
+                if not sess:
+                    self._send_json(404, {"error": "Sesi tidak ditemukan"})
+                    return
+                ok = sess.refresh_upstream_url(
+                    str(payload.get("remoteUrl") or ""),
+                    payload.get("headers") if isinstance(payload.get("headers"), dict) else None,
+                )
+                self._send_json(200 if ok else 400, {"ok": ok, **sess.get_progress()})
+                return
+
+            if path == "/api/archive/list":
+                try:
+                    entries = list_remote_archive_entries(
+                        native_la=manager.native_la,
+                        remote_url=str(payload.get("remoteUrl") or ""),
+                        headers=payload.get("headers") if isinstance(payload.get("headers"), dict) else {},
+                        password=str(payload.get("password") or ""),
+                        part_urls=payload.get("partUrls") if isinstance(payload.get("partUrls"), list) else None,
+                    )
+                    self._send_json(200, {"ok": True, "entries": entries})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/dashboard/clear-cache":
+                res = manager.clear_cache(force_all=bool(payload.get("forceAll", False)))
+                self._send_json(200, res)
                 return
 
             if path == "/api/cast/start":
@@ -676,6 +873,8 @@ def make_handler(manager: RelayManager):
 
         def do_DELETE(self):
             path = self.path.split("?", 1)[0]
+            if not self._require_auth():
+                return
             if path == "/api/cast":
                 self._send_json(200, manager.cast.stop_cast())
                 return
@@ -705,13 +904,14 @@ def run_udp_discovery_responder(manager: RelayManager):
                 reply = json.dumps(
                     {
                         "app": "suzu-rar-relay",
-                        "version": 3,
+                        "version": 4,
                         "host": manager.host_name,
                         "port": manager.http_port,
                         "extractor": manager.extractor_label,
                         "freeMb": manager.free_space_mb(),
                         "castSupported": True,
                         "availablePlayers": manager.cast.available_player_names(),
+                        "authRequired": bool(manager.auth_pin),
                     }
                 ).encode("utf-8")
                 sock.sendto(reply, addr)
@@ -746,12 +946,20 @@ class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SuzuDownloader PC/Laptop RAR Companion Relay v2")
+    parser = argparse.ArgumentParser(description="SuzuDownloader PC/Laptop RAR Companion Relay v4")
     parser.add_argument("--port", type=int, default=DEFAULT_HTTP_PORT, help="Port HTTP Relay (default: 8765)")
     parser.add_argument("--cache-dir", type=str, default="", help="Folder cache sementara")
     parser.add_argument("--mpv-path", type=str, default="", help="Path manual ke mpv.exe (opsional)")
     parser.add_argument("--vlc-path", type=str, default="", help="Path manual ke vlc.exe (opsional)")
+    parser.add_argument("--pin", type=str, default="", help="PIN keamanan LAN 4-6 digit opsional (kosong = tanpa PIN)")
+    parser.add_argument("--require-pin", action="store_true", help="Otomatis buat PIN keamanan LAN 6 digit saat start")
+    parser.add_argument("--min-free-mb", type=int, default=512, help="Batas aman ruang disk minimum MB (default: 512)")
+    parser.add_argument("--idle-ttl", type=int, default=IDLE_SESSION_TTL_SEC, help="Batas idle auto-cleanup sesi dalam detik")
     args = parser.parse_args()
+
+    effective_pin = args.pin.strip()
+    if not effective_pin and args.require_pin:
+        effective_pin = f"{secrets.randbelow(900000) + 100000}"
 
     cache_dir = Path(args.cache_dir) if args.cache_dir else Path(tempfile.gettempdir()) / "suzu_rar_relay_cache"
     manager = RelayManager(
@@ -759,6 +967,9 @@ def main():
         http_port=args.port,
         mpv_path=args.mpv_path,
         vlc_path=args.vlc_path,
+        auth_pin=effective_pin,
+        min_free_mb=args.min_free_mb,
+        idle_ttl_sec=args.idle_ttl,
     )
 
     print(f"[Relay] Engine aktif: {manager.extractor_label}")
@@ -769,8 +980,11 @@ def main():
 
     lan_ips = get_local_lan_ips()
     ip_hint = ", ".join(f"{ip}:{args.port}" for ip in lan_ips) if lan_ips else f"0.0.0.0:{args.port}"
-    print(f"[Relay] Suzu RAR Relay v2 aktif di http://{ip_hint} (Host: {manager.host_name})")
-    print(f"[Relay] Cache sementara: {cache_dir} (tersedia ~{manager.free_space_mb()} MB)")
+    print(f"[Relay] Suzu RAR Relay v4 aktif di http://{ip_hint} (Host: {manager.host_name})")
+    print(f"[Relay] Web Dashboard PC: http://127.0.0.1:{args.port}/dashboard")
+    if effective_pin:
+        print(f"[Relay] KEAMANAN LAN AKTIF — PIN Pairing: {effective_pin}")
+    print(f"[Relay] Cache sementara: {cache_dir} (tersedia ~{manager.free_space_mb()} MB, batas aman {manager.min_free_mb} MB)")
     print("[Relay] HP di Wi-Fi yang sama akan terhubung otomatis. Tekan Ctrl+C untuk berhenti.")
 
     server = ThreadingHttpServer(("0.0.0.0", args.port), make_handler(manager))

@@ -31,7 +31,9 @@ DISCOVERY_UDP_PORT = 48765
 DEFAULT_HTTP_PORT = 8765
 DISCOVERY_MAGIC = b"SUZU_RAR_RELAY_DISCOVER_V1"
 PREFETCH_WORKERS = 4
-PREFETCH_WINDOW_CHUNKS = 6
+MIN_PREFETCH_WORKERS = 1
+MAX_PREFETCH_WORKERS = 8
+PREFETCH_WINDOW_CHUNKS = 8
 FIRST_CHUNK_SIZE = 512 * 1024        # 512 KB pertama agar start video super instan
 CHUNK_SIZE = 2 * 1024 * 1024         # 2 MB per chunk paralel (4 worker × Keep-Alive)
 RING_CAPACITY = 256 * 1024           # 256 KB backward-seek ring buffer di RAM
@@ -96,6 +98,23 @@ class NativeLibArchive:
         if hasattr(lib, "archive_entry_pathname"):
             lib.archive_entry_pathname.argtypes = [ctypes.c_void_p]
             lib.archive_entry_pathname.restype = ctypes.c_char_p
+        if hasattr(lib, "archive_entry_size"):
+            lib.archive_entry_size.argtypes = [ctypes.c_void_p]
+            lib.archive_entry_size.restype = ctypes.c_int64
+        if hasattr(lib, "archive_entry_filetype"):
+            lib.archive_entry_filetype.argtypes = [ctypes.c_void_p]
+            lib.archive_entry_filetype.restype = ctypes.c_uint
+        for opt_fmt in (
+            "archive_read_support_format_7zip",
+            "archive_read_support_format_zip",
+            "archive_read_support_format_all",
+            "archive_read_support_filter_all",
+        ):
+            if hasattr(lib, opt_fmt):
+                getattr(lib, opt_fmt).argtypes = [ctypes.c_void_p]
+        if hasattr(lib, "archive_read_add_passphrase"):
+            lib.archive_read_add_passphrase.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            lib.archive_read_add_passphrase.restype = ctypes.c_int
         if hasattr(lib, "archive_error_string"):
             lib.archive_error_string.argtypes = [ctypes.c_void_p]
             lib.archive_error_string.restype = ctypes.c_char_p
@@ -108,6 +127,19 @@ class NativeLibArchive:
 
         self.lib = lib
         self.path = dll_path
+
+    def enable_formats(self, archive_ptr, password: str = ""):
+        lib = self.lib
+        lib.archive_read_support_format_rar(archive_ptr)
+        lib.archive_read_support_format_rar5(archive_ptr)
+        if hasattr(lib, "archive_read_support_format_7zip"):
+            lib.archive_read_support_format_7zip(archive_ptr)
+        if hasattr(lib, "archive_read_support_format_zip"):
+            lib.archive_read_support_format_zip(archive_ptr)
+        if hasattr(lib, "archive_read_support_filter_all"):
+            lib.archive_read_support_filter_all(archive_ptr)
+        if password and hasattr(lib, "archive_read_add_passphrase"):
+            lib.archive_read_add_passphrase(archive_ptr, password.encode("utf-8"))
 
 
 def load_native_libarchive():
@@ -224,6 +256,64 @@ class KeepAliveRangeClient:
         self._local = threading.local()
         self._all_conns = set()
         self._conns_lock = threading.Lock()
+        self._url_lock = threading.Lock()
+        self._throttle_lock = threading.Lock()
+        self.throttle_events = 0
+        self.last_throttle_at = 0.0
+
+    def update_url(self, new_url: str, new_headers: dict | None = None):
+        """Memperbarui tautan upstream (mis. link Google Drive yang kedaluwarsa) tanpa buang cache."""
+        with self._url_lock:
+            if new_url and new_url.strip():
+                self.resolved_url = new_url.strip()
+            if isinstance(new_headers, dict) and new_headers:
+                self.headers = sanitize_headers(new_headers)
+        self.close_all()
+
+    def probe_total_size(self) -> int:
+        """Mengetahui ukuran total berkas upstream via HTTP Range 0-0 (Content-Range)."""
+        with self._url_lock:
+            url = self.resolved_url
+            base_headers = dict(self.headers)
+        for _redir in range(6):
+            parts = urllib.parse.urlsplit(url)
+            scheme = parts.scheme.lower()
+            netloc = parts.netloc
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            req_headers = dict(base_headers)
+            req_headers["Range"] = "bytes=0-0"
+            conn = self._get_conn(scheme, netloc)
+            try:
+                conn.request("GET", path, headers=req_headers)
+                resp = conn.getresponse()
+            except Exception:
+                self._drop_conn(scheme, netloc)
+                conn = self._get_conn(scheme, netloc)
+                conn.request("GET", path, headers=req_headers)
+                resp = conn.getresponse()
+            code = resp.status
+            if code in (301, 302, 303, 307, 308):
+                loc = resp.getheader("Location")
+                resp.read()
+                if not loc:
+                    break
+                url = urllib.parse.urljoin(url, loc)
+                with self._url_lock:
+                    self.resolved_url = url
+                continue
+            cr = resp.getheader("Content-Range") or ""
+            cl = resp.getheader("Content-Length") or ""
+            resp.read(4096)
+            if "/" in cr:
+                total_str = cr.rsplit("/", 1)[1].strip()
+                if total_str.isdigit():
+                    return int(total_str)
+            if code == 200 and cl.isdigit():
+                return int(cl)
+            break
+        return 0
 
     def _get_conn(self, scheme: str, netloc: str):
         key = (scheme, netloc)
@@ -273,7 +363,9 @@ class KeepAliveRangeClient:
         for attempt in range(1, 5):
             if self.is_cancelled():
                 raise RuntimeError("Dibatalkan")
-            url = self.resolved_url
+            with self._url_lock:
+                url = self.resolved_url
+                cur_headers = dict(self.headers)
             try:
                 for _redir in range(6):
                     parts = urllib.parse.urlsplit(url)
@@ -283,7 +375,7 @@ class KeepAliveRangeClient:
                     if parts.query:
                         path += "?" + parts.query
 
-                    req_headers = dict(self.headers)
+                    req_headers = dict(cur_headers)
                     req_headers["Range"] = f"bytes={start}-{end_inclusive}"
                     conn = self._get_conn(scheme, netloc)
                     try:
@@ -303,7 +395,8 @@ class KeepAliveRangeClient:
                         if not loc:
                             raise RuntimeError(f"Redirect tanpa Location (HTTP {code})")
                         url = urllib.parse.urljoin(url, loc)
-                        self.resolved_url = url
+                        with self._url_lock:
+                            self.resolved_url = url
                         continue
 
                     ct = (resp.getheader("Content-Type") or "").lower()
@@ -317,8 +410,12 @@ class KeepAliveRangeClient:
                         raise ValueError("Server mengabaikan HTTP Range (HTTP 200)")
                     if code not in (200, 206):
                         resp.read(4096)
+                        if code in (429, 503):
+                            with self._throttle_lock:
+                                self.throttle_events += 1
+                                self.last_throttle_at = time.time()
                         if 400 <= code <= 499 and code not in (408, 429):
-                            raise ValueError(f"Gagal mengunduh RAR (HTTP {code})")
+                            raise ValueError(f"Gagal mengunduh arsip (HTTP {code})")
                         raise RuntimeError(f"HTTP {code}")
 
                     data = resp.read()
@@ -333,7 +430,74 @@ class KeepAliveRangeClient:
                 parts = urllib.parse.urlsplit(url)
                 self._drop_conn(parts.scheme.lower(), parts.netloc)
             time.sleep(0.3 * attempt)
-        raise RuntimeError(f"Gagal mengunduh potongan RAR: {last_err}")
+        raise RuntimeError(f"Gagal mengunduh potongan arsip: {last_err}")
+
+
+class MultiPartRangeClient:
+    """Menggabungkan daftar URL arsip split (.part1.rar, .part2.rar, ...) menjadi satu stream virtual seekable."""
+
+    def __init__(self, part_urls: list[str], headers: dict, is_cancelled_fn):
+        self.part_urls = [u.strip() for u in part_urls if u and u.strip()]
+        self.clients = [KeepAliveRangeClient(u, headers, is_cancelled_fn) for u in self.part_urls]
+        self._segments: list[tuple[int, int, KeepAliveRangeClient]] = []
+        self._total_size = 0
+        self._init_lock = threading.Lock()
+        self._initialized = False
+
+    @property
+    def throttle_events(self) -> int:
+        return sum(c.throttle_events for c in self.clients)
+
+    def _ensure_segments(self):
+        if self._initialized:
+            return
+        with self._init_lock:
+            if self._initialized:
+                return
+            offset = 0
+            segs: list[tuple[int, int, KeepAliveRangeClient]] = []
+            for idx, cli in enumerate(self.clients):
+                sz = cli.probe_total_size()
+                if sz <= 0:
+                    raise ValueError(f"Gagal membaca ukuran part {idx + 1} pada arsip multi-part")
+                segs.append((offset, offset + sz, cli))
+                offset += sz
+            self._segments = segs
+            self._total_size = offset
+            self._initialized = True
+
+    def probe_total_size(self) -> int:
+        self._ensure_segments()
+        return self._total_size
+
+    def update_url(self, new_url: str, new_headers: dict | None = None):
+        if self.clients:
+            self.clients[0].update_url(new_url, new_headers)
+
+    def fetch_range(self, start: int, end_inclusive: int) -> bytes:
+        self._ensure_segments()
+        if start < 0 or end_inclusive < start or start >= self._total_size:
+            return b""
+        end_clamped = min(end_inclusive, self._total_size - 1)
+        out = bytearray()
+        cur = start
+        for seg_start, seg_end, cli in self._segments:
+            if cur >= seg_end:
+                continue
+            if seg_start > end_clamped:
+                break
+            local_s = cur - seg_start
+            local_e = min(end_clamped, seg_end - 1) - seg_start
+            chunk = cli.fetch_range(local_s, local_e)
+            out.extend(chunk)
+            cur = seg_start + local_e + 1
+            if cur > end_clamped:
+                break
+        return bytes(out)
+
+    def close_all(self):
+        for cli in self.clients:
+            cli.close_all()
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +539,11 @@ class SlidingWindowVirtualSource:
         self.ring_end = 0
         self.fatal_error = None
 
-        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=PREFETCH_WORKERS)
+        self.target_workers = PREFETCH_WORKERS
+        self._last_throttle_seen = getattr(http_client, "throttle_events", 0)
+        self._clean_fast_chunks = 0
+        self._adapt_lock = threading.Lock()
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_PREFETCH_WORKERS)
         self._futures: dict[int, concurrent.futures.Future] = {}
         self._chunk_bounds: list[tuple[int, int]] = []
         self._build_chunk_map()
@@ -430,7 +598,9 @@ class SlidingWindowVirtualSource:
                 fut = self._futures.pop(k)
                 fut.cancel()
         total_chunks = len(self._chunk_bounds)
-        for idx in range(cur_idx, min(total_chunks, cur_idx + PREFETCH_WINDOW_CHUNKS)):
+        with self._adapt_lock:
+            window_sz = max(2, min(PREFETCH_WINDOW_CHUNKS, self.target_workers + 2))
+        for idx in range(cur_idx, min(total_chunks, cur_idx + window_sz)):
             if idx not in self._futures:
                 rel_s, rel_e = self._chunk_bounds[idx]
                 abs_s = self.remote_start + rel_s
@@ -438,9 +608,32 @@ class SlidingWindowVirtualSource:
                 self._futures[idx] = self._pool.submit(self._fetch_chunk, abs_s, abs_e)
 
     def _fetch_chunk(self, abs_s: int, abs_e: int) -> bytes:
+        t0 = time.time()
         data = self.http.fetch_range(abs_s, abs_e)
+        dt = max(0.01, time.time() - t0)
         self.on_downloaded(len(data))
+        self._adapt_concurrency(len(data), dt)
         return data
+
+    def _adapt_concurrency(self, n_bytes: int, elapsed_sec: float):
+        cur_throttles = getattr(self.http, "throttle_events", 0)
+        with self._adapt_lock:
+            if cur_throttles > self._last_throttle_seen:
+                self._last_throttle_seen = cur_throttles
+                self._clean_fast_chunks = 0
+                new_w = max(MIN_PREFETCH_WORKERS, self.target_workers // 2)
+                if new_w != self.target_workers:
+                    self.target_workers = new_w
+                    print(f"[Relay] Adaptive workers diturunkan ke {new_w} (throttle upstream terdeteksi)")
+                return
+            mbps = (n_bytes / (1024 * 1024)) / elapsed_sec
+            if mbps >= 6.0 and n_bytes >= 512 * 1024:
+                self._clean_fast_chunks += 1
+                if self._clean_fast_chunks >= 4 and self.target_workers < MAX_PREFETCH_WORKERS:
+                    self.target_workers += 1
+                    self._clean_fast_chunks = 0
+            else:
+                self._clean_fast_chunks = 0
 
     def seek(self, offset: int, whence: int) -> int:
         if self.is_cancelled():
@@ -786,6 +979,8 @@ class RelaySession:
         native_libarchive: NativeLibArchive | None,
         cli_extractor_name: str,
         cli_extractor_path: str,
+        password: str = "",
+        part_urls: list[str] | None = None,
     ):
         self.session_id = session_id
         self.remote_url = remote_url
@@ -800,6 +995,8 @@ class RelaySession:
         self.native_la = native_libarchive
         self.cli_extractor_name = cli_extractor_name
         self.cli_extractor_path = cli_extractor_path
+        self.password = str(password or "")
+        self.part_urls = [u.strip() for u in (part_urls or []) if isinstance(u, str) and u.strip()]
 
         self.rar_path = cache_dir / f"{session_id}.rar"
         self.out_path = cache_dir / f"{session_id}.tmp"
@@ -813,11 +1010,17 @@ class RelaySession:
         self.cancelled = False
         self.error = None
         self.phase = "starting"
+        self.started_at = time.time()
         self.last_touch = time.time()
         self.active_streams = 0
+        self._active_vsrc: SlidingWindowVirtualSource | None = None
         self._cluster_scanner = MkvClusterScanner()
         self._proc = None
-        self._http = KeepAliveRangeClient(remote_url, headers, lambda: self.cancelled)
+        if len(self.part_urls) >= 2:
+            self._http = MultiPartRangeClient(self.part_urls, headers, lambda: self.cancelled)
+        else:
+            effective_url = self.part_urls[0] if len(self.part_urls) == 1 else remote_url
+            self._http = KeepAliveRangeClient(effective_url, headers, lambda: self.cancelled)
         self._thread = threading.Thread(target=self._run, name=f"relay-{session_id[:6]}", daemon=True)
 
     def start(self):
@@ -864,6 +1067,32 @@ class RelaySession:
             except Exception:
                 pass
 
+    def refresh_upstream_url(self, new_url: str, new_headers: dict | None = None) -> bool:
+        """Memperbarui tautan upstream saat link expired (403/410) tanpa ganti sessionId."""
+        clean_url = (new_url or "").strip()
+        if not clean_url:
+            return False
+        with self.cond:
+            if self.cancelled:
+                return False
+            self.remote_url = clean_url
+            if isinstance(new_headers, dict) and new_headers:
+                self.headers = new_headers
+            self._http.update_url(clean_url, new_headers)
+            need_restart = (self.error is not None and not self.completed)
+            if need_restart:
+                self.error = None
+                self.phase = "starting"
+                self.written_bytes = 0
+                self.downloaded_bytes = 0
+                self.started_at = time.time()
+                self._cluster_scanner = MkvClusterScanner()
+                self.cond.notify_all()
+        if need_restart:
+            self._thread = threading.Thread(target=self._run, name=f"relay-{self.session_id[:6]}-r", daemon=True)
+            self._thread.start()
+        return True
+
     def get_progress(self, from_cluster: int | None = None) -> dict:
         self.touch()
         with self.lock:
@@ -873,6 +1102,9 @@ class RelaySession:
             completed = self.completed
             phase = self.phase
             err = (self.error or "") if not self.cancelled else "Dibatalkan"
+            elapsed = max(0.25, time.time() - self.started_at)
+            speed_mbps = round((downloaded / (1024 * 1024)) / elapsed, 2) if downloaded > 0 else 0.0
+            active_workers = self._active_vsrc.target_workers if self._active_vsrc is not None else PREFETCH_WORKERS
             if written >= 64 and not self.cancelled:
                 self._cluster_scanner.scan_up_to(self.out_path, written)
             cluster_count = len(self._cluster_scanner.clusters)
@@ -882,12 +1114,16 @@ class RelaySession:
                 new_clusters = self._cluster_scanner.clusters[start_idx:]
         res = {
             "sessionId": self.session_id,
+            "entryName": self.entry_name,
             "writtenBytes": written,
             "totalBytes": total,
             "downloadedBytes": downloaded,
             "completed": completed,
             "phase": phase,
             "error": err,
+            "speedMbps": speed_mbps,
+            "activeWorkers": active_workers,
+            "activeStreams": self.active_streams,
             "clusterIndexSupported": not self._cluster_scanner.not_mkv,
             "clusterCount": cluster_count,
         }
@@ -917,6 +1153,8 @@ class RelaySession:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             can_slice_mini = (
                 not self.is_solid
+                and not self.password
+                and len(self.part_urls) < 2
                 and self.header_offset > 0
                 and self.data_offset > self.header_offset
                 and self.compressed_size > 0
@@ -973,13 +1211,17 @@ class RelaySession:
             remote_len = (self.data_offset + self.compressed_size) - self.header_offset
             match_any = True
         else:
-            if self.data_offset <= 0 or self.compressed_size <= 0:
-                raise ValueError("Metadata offset RAR tidak lengkap untuk streaming di PC Relay")
             prefix = b""
             suffix = b""
             remote_start = 0
-            remote_len = self.data_offset + self.compressed_size
-            match_any = False
+            if self.data_offset > 0 and self.compressed_size > 0 and len(self.part_urls) < 2:
+                remote_len = self.data_offset + self.compressed_size
+            else:
+                probed = self._http.probe_total_size()
+                if probed <= 0:
+                    raise ValueError("Metadata ukuran arsip tidak tersedia untuk streaming di PC Relay")
+                remote_len = probed
+            match_any = not bool(self.entry_name.strip())
 
         print(
             f"[Relay] Live Streaming ({remote_len / (1024*1024):.1f} MB, {PREFETCH_WORKERS}x Keep-Alive + {self.native_la.version}): "
@@ -995,6 +1237,7 @@ class RelaySession:
             is_cancelled_fn=lambda: self.cancelled,
             on_downloaded_fn=self._add_downloaded,
         )
+        self._active_vsrc = vsrc
 
         lib = self.native_la.lib
         io_buf = ctypes.create_string_buffer(65536)
@@ -1033,8 +1276,7 @@ class RelaySession:
         target_norm = _norm_entry(self.entry_name)
         first_logged = False
         try:
-            lib.archive_read_support_format_rar(a)
-            lib.archive_read_support_format_rar5(a)
+            self.native_la.enable_formats(a, password=self.password)
             lib.archive_read_set_read_callback(a, rcb)
             lib.archive_read_set_seek_callback(a, scb)
             lib.archive_read_set_skip_callback(a, kcb)
@@ -1102,6 +1344,7 @@ class RelaySession:
                     raise ValueError(vsrc.fatal_error)
                 raise RuntimeError("Berkas video tidak ditemukan di dalam RAR")
         finally:
+            self._active_vsrc = None
             lib.archive_read_free(a)
             vsrc.close()
 
@@ -1123,9 +1366,13 @@ class RelaySession:
                 f.seek(len(mini_main) + (slice_end - slice_start + 1))
                 f.write(mini_end)
         else:
-            if self.data_offset <= 0 or self.compressed_size <= 0:
-                raise ValueError("Metadata offset RAR tidak lengkap untuk diunduh di PC Relay")
-            end_byte = self.data_offset + self.compressed_size - 1
+            if self.data_offset > 0 and self.compressed_size > 0 and len(self.part_urls) < 2:
+                end_byte = self.data_offset + self.compressed_size - 1
+            else:
+                probed = self._http.probe_total_size()
+                if probed <= 0:
+                    raise ValueError("Metadata ukuran arsip tidak tersedia untuk diunduh di PC Relay")
+                end_byte = probed - 1
             with open(self.rar_path, "wb") as f:
                 self._download_parallel_keepalive(0, end_byte, f, 0)
 
@@ -1134,16 +1381,22 @@ class RelaySession:
 
         target_name = _norm_entry(self.entry_name)
         if self.cli_extractor_name == "UnRAR":
-            cmd = [self.cli_extractor_path, "p", "-inul", str(self.rar_path)]
-            if not used_mini:
+            cmd = [self.cli_extractor_path, "p", "-inul"]
+            if self.password:
+                cmd.append(f"-p{self.password}")
+            cmd.append(str(self.rar_path))
+            if not used_mini and target_name:
                 cmd.append(target_name)
         elif self.cli_extractor_name == "7-Zip":
-            cmd = [self.cli_extractor_path, "e", "-so", "-bd", str(self.rar_path)]
-            if not used_mini:
+            cmd = [self.cli_extractor_path, "e", "-so", "-bd"]
+            if self.password:
+                cmd.append(f"-p{self.password}")
+            cmd.append(str(self.rar_path))
+            if not used_mini and target_name:
                 cmd.append(target_name)
         else:
             cmd = [self.cli_extractor_path, "-xOf", str(self.rar_path)]
-            if not used_mini:
+            if not used_mini and target_name:
                 cmd.append(target_name)
 
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=256 * 1024)
@@ -1215,6 +1468,113 @@ class RelaySession:
         if first_error:
             raise first_error[0]
 
+
+
+def list_remote_archive_entries(
+    native_la: NativeLibArchive | None,
+    remote_url: str,
+    headers: dict | None = None,
+    password: str = "",
+    part_urls: list[str] | None = None,
+) -> list[dict]:
+    """
+    Memindai daftar berkas di dalam arsip jarak jauh (RAR/RAR5 berpassword -p/-hp, 7z, ZIP,
+    atau multi-part .part1.rar + .part2.rar) secara on-the-fly melalui native libarchive.
+    """
+    if native_la is None:
+        raise RuntimeError("Native libarchive dibutuhkan untuk memindai isi arsip berpassword / 7z / multi-part")
+    clean_parts = [u.strip() for u in (part_urls or []) if isinstance(u, str) and u.strip()]
+    cancelled = False
+    if len(clean_parts) >= 2:
+        http_cli = MultiPartRangeClient(clean_parts, headers or {}, lambda: cancelled)
+    else:
+        url = clean_parts[0] if len(clean_parts) == 1 else (remote_url or "").strip()
+        if not url:
+            raise ValueError("remoteUrl atau partUrls wajib diisi")
+        http_cli = KeepAliveRangeClient(url, headers or {}, lambda: cancelled)
+
+    total_len = http_cli.probe_total_size()
+    if total_len <= 0:
+        http_cli.close_all()
+        raise ValueError("Gagal mengetahui ukuran berkas arsip upstream")
+
+    vsrc = SlidingWindowVirtualSource(
+        http_client=http_cli,
+        remote_start=0,
+        remote_length=total_len,
+        prefix_bytes=b"",
+        suffix_bytes=b"",
+        is_cancelled_fn=lambda: cancelled,
+        on_downloaded_fn=lambda _n: None,
+    )
+    lib = native_la.lib
+    io_buf = ctypes.create_string_buffer(65536)
+    io_buf_addr = ctypes.addressof(io_buf)
+
+    def on_read(_a, _cd, buff_ptr):
+        data = vsrc.read(65536)
+        if vsrc.fatal_error is not None:
+            return -1
+        if not data:
+            buff_ptr[0] = 0
+            return 0
+        n = len(data)
+        ctypes.memmove(io_buf_addr, data, n)
+        buff_ptr[0] = io_buf_addr
+        return n
+
+    def on_seek(_a, _cd, offset, whence):
+        return vsrc.seek(offset, whence)
+
+    def on_skip(_a, _cd, request):
+        cur = vsrc.pos
+        nxt = vsrc.seek(request, 1)
+        return 0 if nxt < cur else (nxt - cur)
+
+    rcb = READ_CB_TYPE(on_read)
+    scb = SEEK_CB_TYPE(on_seek)
+    kcb = SKIP_CB_TYPE(on_skip)
+    a = lib.archive_read_new()
+    if not a:
+        vsrc.close()
+        http_cli.close_all()
+        raise RuntimeError("Gagal inisialisasi libarchive")
+
+    entries: list[dict] = []
+    try:
+        native_la.enable_formats(a, password=password or "")
+        lib.archive_read_set_read_callback(a, rcb)
+        lib.archive_read_set_seek_callback(a, scb)
+        lib.archive_read_set_skip_callback(a, kcb)
+        lib.archive_read_set_callback_data(a, None)
+        if lib.archive_read_open1(a) != 0:
+            if vsrc.fatal_error:
+                raise ValueError(vsrc.fatal_error)
+            err = lib.archive_error_string(a) if hasattr(lib, "archive_error_string") else None
+            raise RuntimeError(f"Gagal membuka arsip (cek password?): {err.decode(errors='ignore') if err else 'ARCHIVE_ERROR'}")
+
+        ent = ctypes.c_void_p()
+        while lib.archive_read_next_header(a, ctypes.byref(ent)) == 0:
+            raw_name = lib.archive_entry_pathname_utf8(ent)
+            if not raw_name and hasattr(lib, "archive_entry_pathname"):
+                raw_name = lib.archive_entry_pathname(ent)
+            name = _norm_entry(raw_name.decode("utf-8", errors="ignore")) if raw_name else ""
+            sz = int(lib.archive_entry_size(ent)) if hasattr(lib, "archive_entry_size") else 0
+            ftype = int(lib.archive_entry_filetype(ent)) if hasattr(lib, "archive_entry_filetype") else 0
+            is_dir = name.endswith("/") or ((ftype & 0o170000) == 0o040000)
+            if name and not is_dir:
+                entries.append({
+                    "entryName": name,
+                    "displayName": name.rsplit("/", 1)[-1],
+                    "size": max(0, sz),
+                })
+            lib.archive_read_data_skip(a)
+    finally:
+        cancelled = True
+        lib.archive_read_free(a)
+        vsrc.close()
+        http_cli.close_all()
+    return entries
 
 
 def parse_range(range_header: str, total_size: int):

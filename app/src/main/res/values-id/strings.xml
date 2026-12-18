@@ -1164,6 +1164,8 @@
     <string name="cast_pc_manual_ip_label">Alamat IP PC (opsional)</string>
     <string name="cast_pc_manual_ip_invalid">Alamat IP atau port tidak valid</string>
     <string name="cast_pc_connect_ip">Hubungkan</string>
+    <string name="cast_pc_pin_label">PIN Keamanan LAN (dari konsol PC Relay)</string>
+    <string name="cast_pc_pin_hint">mis. 482910</string>
     <string name="cast_pc_player_choice_title">Pemutar Video di PC</string>
     <string name="cast_pc_player_auto_hint">Otomatis memprioritaskan mpv → VLC → Browser sesuai aplikasi yang terpasang di PC Anda.</string>
     <string name="cast_pc_player_auto">Otomatis</string>
