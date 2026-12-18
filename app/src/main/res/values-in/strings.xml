@@ -1138,7 +1138,7 @@
     <string name="player_zoom_reset">Zoom: %1$sx (Ketuk untuk reset)</string>
     <string name="player_dual_boost_badge">Dual-Boost</string>
     <string name="player_smart_buffer_boost">Penguat Buffer Pintar</string>
-    <string name="player_rar_buffering_done">Buffering RAR selesai 100% · Seek penuh aktif</string>
+    <string name="player_rar_buffering_done" formatted="false">Buffering RAR selesai 100% · Seek penuh aktif</string>
     <string name="player_rar_buffering_seek_avail">Buffering RAR%1$s%2$s · skip tersedia s/d %3$s</string>
     <string name="player_rar_buffering_wait_seek">Buffering RAR%1$s%2$s · tunggu progres bertambah untuk skip</string>
     <string name="player_rar_preparing_stream">Menyiapkan streaming arsip RAR%1$s…</string>
@@ -1200,6 +1200,7 @@
     <string name="err_storage_delete_failed">File tidak dapat dihapus dari penyimpanan</string>
     <string name="err_storage_open_output_failed">Gagal membuka OutputStream untuk URI: %1$s</string>
     <string name="update_default_release_notes">Pembaruan versi terbaru telah tersedia di GitHub Releases.</string>
+    <string name="update_no_public_release">Belum ada rilis publik di repositori GitHub.</string>
     <string name="err_audio_no_track_transcode">Track audio tidak ditemukan untuk ditranskode.</string>
     <string name="err_audio_no_track_in_video">Tidak ditemukan track audio dalam file video.</string>
     <string name="err_video_no_track_found">Track video tidak ditemukan.</string>

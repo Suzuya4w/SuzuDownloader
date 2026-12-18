@@ -56,7 +56,10 @@ class UpdateChecker(
                         return@runCatching UpdateInfo(
                             hasUpdate = false,
                             latestVersion = BuildConfig.VERSION_NAME,
-                            releaseNotes = "Belum ada rilis publik di repositori GitHub.",
+                            releaseNotes = AppStrings.get(
+                                R.string.update_no_public_release,
+                                "No public release is available on GitHub Releases yet.",
+                            ),
                             downloadUrl = "https://github.com/$repoOwner/$repoName/releases",
                         )
                     }

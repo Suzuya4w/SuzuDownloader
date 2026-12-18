@@ -1,12 +1,6 @@
 *.iml
 .gradle
 .idea/
-/local.properties
-suzu-adblock-jni/target/
-suzu-rar-jni/third_party/
-suzu-rar-jni/build/
-**/target/
-
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -20,10 +14,16 @@ suzu-rar-jni/build/
 .cxx
 .kotlin/
 local.properties
+*.keystore
+*.jks
+*.p12
+*.apk
+daftar_file.txt
 suzu-adblock-jni/target/
 suzu-rar-jni/third_party/
 suzu-rar-jni/build/
 **/target/
 __pycache__/
 *.pyc
+
 

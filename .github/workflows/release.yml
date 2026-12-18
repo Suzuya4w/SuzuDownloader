@@ -60,9 +60,12 @@ jobs:
         run: |
           mkdir -p release-artifacts
           cp app/build/outputs/apk/release/*.apk release-artifacts/
+          zip -r release-artifacts/suzu-rar-relay.zip suzu-rar-relay -x "*/__pycache__/*" "*.pyc"
           cd release-artifacts
-          for f in *.apk; do sha256sum "$f" > "$f.sha256"; done
-          sha256sum *.apk > checksums.txt
+          for f in *.apk suzu-rar-relay.zip; do
+            [ -f "$f" ] && sha256sum "$f" > "$f.sha256"
+          done
+          sha256sum *.apk suzu-rar-relay.zip > checksums.txt
           cd ..
 
       - name: Create GitHub Release

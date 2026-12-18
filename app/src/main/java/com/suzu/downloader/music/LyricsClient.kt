@@ -398,7 +398,7 @@ object LyricsClient {
     private fun executeGet(client: OkHttpClient, url: String): String? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SuzuDownloader/1.0 (https://github.com/suzu-downloader)")
+            .header("User-Agent", "SuzuDownloader/1.0 (https://github.com/Suzuya4w/SuzuDownloader)")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->

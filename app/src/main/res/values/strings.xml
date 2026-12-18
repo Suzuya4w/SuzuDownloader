@@ -1140,7 +1140,7 @@
     <string name="player_zoom_reset">Zoom: %1$sx (Tap to reset)</string>
     <string name="player_dual_boost_badge">Dual-Boost</string>
     <string name="player_smart_buffer_boost">Smart Buffer Boost</string>
-    <string name="player_rar_buffering_done">RAR buffering 100% complete · Full seek active</string>
+    <string name="player_rar_buffering_done" formatted="false">RAR buffering 100% complete · Full seek active</string>
     <string name="player_rar_buffering_seek_avail">Buffering RAR%1$s%2$s · seek available up to %3$s</string>
     <string name="player_rar_buffering_wait_seek">Buffering RAR%1$s%2$s · wait for progress to increase before seeking</string>
     <string name="player_rar_preparing_stream">Preparing RAR archive stream%1$s…</string>
@@ -1202,6 +1202,7 @@
     <string name="err_storage_delete_failed">File could not be deleted from storage</string>
     <string name="err_storage_open_output_failed">Failed to open OutputStream for URI: %1$s</string>
     <string name="update_default_release_notes">A newer version is available on GitHub Releases.</string>
+    <string name="update_no_public_release">No public release is available on GitHub Releases yet.</string>
     <string name="err_audio_no_track_transcode">No audio track found to transcode.</string>
     <string name="err_audio_no_track_in_video">No audio track found in the video file.</string>
     <string name="err_video_no_track_found">No video track found.</string>

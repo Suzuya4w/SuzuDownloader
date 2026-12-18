@@ -6,7 +6,25 @@ $LibArchiveRoot = Join-Path $RootDir "third_party\libarchive-3.8.11"
 $LibArchiveDir = Join-Path $LibArchiveRoot "libarchive"
 $LibArchiveAndroidInc = Join-Path $LibArchiveRoot "contrib\android\include"
 $JniDir = Join-Path $RootDir "jni"
-$NdkBin = "C:\Android\sdk\ndk\26.1.10909125\toolchains\llvm\prebuilt\windows-x86_64\bin"
+
+$NdkRoot = $env:ANDROID_NDK_HOME
+if ([string]::IsNullOrWhiteSpace($NdkRoot)) {
+    $SdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "C:\Android\sdk" }
+    $NdkBase = Join-Path $SdkRoot "ndk"
+    if (Test-Path $NdkBase) {
+        $LatestNdk = Get-ChildItem -Path $NdkBase -Directory | Sort-Object Name -Descending | Select-Object -First 1
+        if ($LatestNdk) {
+            $NdkRoot = $LatestNdk.FullName
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($NdkRoot) -or !(Test-Path $NdkRoot)) {
+    throw "Android NDK not found. Set ANDROID_NDK_HOME or install NDK under ANDROID_HOME\ndk."
+}
+$NdkBin = Join-Path $NdkRoot "toolchains\llvm\prebuilt\windows-x86_64\bin"
+if (!(Test-Path $NdkBin)) {
+    throw "Android NDK LLVM bin directory not found at $NdkBin"
+}
 
 if (!(Test-Path $LibArchiveDir)) {
     throw "libarchive source not found at $LibArchiveDir"
