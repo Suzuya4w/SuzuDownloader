@@ -349,11 +349,14 @@ fun ImageCarouselSlide(
         while (isPlayingMotion) {
             val dur = motionExoPlayer.duration
             val pos = motionExoPlayer.currentPosition
-            if (dur > 900L && pos >= dur - 420L) {
-                isMotionFadingOut = true
-                break
+            if (dur > 300L) {
+                val fadeLeadMs = minOf(420L, (dur / 3L).coerceAtLeast(150L))
+                if (pos >= dur - fadeLeadMs) {
+                    isMotionFadingOut = true
+                    break
+                }
             }
-            delay(40L)
+            delay(30L)
         }
     }
 
@@ -439,16 +442,10 @@ fun ImageCarouselSlide(
                     },
                 )
 
-                // Lapisan video Motion Photo berbasis TextureView agar crossfade alpha benar-benar halus
+                // Lapisan video Motion Photo berbasis TextureView dengan native alpha & RenderEffect blur (tanpa kedip hitam)
                 if (page == pagerState.currentPage && (isPlayingMotion || motionOverlayAlpha > 0.01f) && motionVideoFile != null) {
                     AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = motionOverlayAlpha
-                                scaleX = motionOverlayScale
-                                scaleY = motionOverlayScale
-                            },
+                        modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             (LayoutInflater.from(ctx).inflate(R.layout.view_motion_texture_player, null) as PlayerView).apply {
                                 layoutParams = ViewGroup.LayoutParams(
@@ -457,13 +454,40 @@ fun ImageCarouselSlide(
                                 )
                                 isClickable = false
                                 isFocusable = false
+                                alpha = motionOverlayAlpha
+                                scaleX = motionOverlayScale
+                                scaleY = motionOverlayScale
                                 player = motionExoPlayer
                             }
                         },
                         update = { pv ->
                             pv.player = motionExoPlayer
+                            pv.alpha = motionOverlayAlpha
+                            pv.scaleX = motionOverlayScale
+                            pv.scaleY = motionOverlayScale
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                val blurPx = if (!showMotionVideo && motionOverlayAlpha in 0.02f..0.98f) {
+                                    (kotlin.math.sin((1f - motionOverlayAlpha) * Math.PI).toFloat() * 14f).coerceAtLeast(0f)
+                                } else {
+                                    0f
+                                }
+                                pv.setRenderEffect(
+                                    if (blurPx >= 0.6f) {
+                                        android.graphics.RenderEffect.createBlurEffect(
+                                            blurPx,
+                                            blurPx,
+                                            android.graphics.Shader.TileMode.CLAMP,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
                         },
                         onRelease = { pv ->
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                pv.setRenderEffect(null)
+                            }
                             pv.player = null
                         },
                     )

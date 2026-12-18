@@ -1633,6 +1633,8 @@
     <string name="convert_trim_custom_duration">Custom Length</string>
     <string name="convert_motion_key_photo_mode_title">Custom Cover Photo (Key Photo)</string>
     <string name="convert_motion_key_photo_mode_desc">Pick any exact frame as the still cover thumbnail instead of the opening frame</string>
+    <string name="convert_motion_live_transition_title">Live Photo ending transition</string>
+    <string name="convert_motion_live_transition_desc">Smooth blur &amp; crossfade directly into the static cover photo at the end of the clip</string>
     <string name="convert_motion_key_custom_frame">Cover Frame Position</string>
     <string name="convert_motion_key_photo_label">Key Photo (Still Cover Frame)</string>
     <string name="convert_motion_key_start">Start</string>

@@ -153,6 +153,7 @@ fun QuickConvertBottomSheet(
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
     var useKeyPhotoMode by remember(target.mediaUri) { mutableStateOf(false) }
+    var enableLivePhotoTransition by remember(target.mediaUri) { mutableStateOf(true) }
     var motionKeyPhotoFraction by remember(target.mediaUri) { mutableFloatStateOf(0.5f) }
     var customCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
@@ -650,6 +651,29 @@ fun QuickConvertBottomSheet(
                                             )
                                         }
                                     }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_live_transition_title),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_live_transition_desc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = enableLivePhotoTransition,
+                                            enabled = !isConverting,
+                                            onCheckedChange = { enableLivePhotoTransition = it },
+                                        )
+                                    }
                                 }
 
                                 if (isGif) {
@@ -1136,6 +1160,7 @@ fun QuickConvertBottomSheet(
                                         } else {
                                             null
                                         },
+                                        enableLivePhotoTransition = enableLivePhotoTransition,
                                         slideshowImageUris = if (act == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
                                             slideshowPhotoUris
                                         } else {
@@ -1441,11 +1466,14 @@ private fun QuickConvertImagePreviewBox(
         while (isPlayingMotion) {
             val dur = player.duration
             val pos = player.currentPosition
-            if (dur > 900L && pos >= dur - 420L) {
-                isFadingOut = true
-                break
+            if (dur > 300L) {
+                val fadeLeadMs = minOf(420L, (dur / 3L).coerceAtLeast(150L))
+                if (pos >= dur - fadeLeadMs) {
+                    isFadingOut = true
+                    break
+                }
             }
-            delay(40L)
+            delay(30L)
         }
     }
 
@@ -1524,13 +1552,7 @@ private fun QuickConvertImagePreviewBox(
 
         if ((isPlayingMotion || motionOverlayAlpha > 0.01f) && motionPlayer != null && motionFile != null) {
             AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = motionOverlayAlpha
-                        scaleX = motionOverlayScale
-                        scaleY = motionOverlayScale
-                    },
+                modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.view_motion_texture_player, null) as PlayerView).apply {
                         layoutParams = ViewGroup.LayoutParams(
@@ -1539,11 +1561,42 @@ private fun QuickConvertImagePreviewBox(
                         )
                         isClickable = false
                         isFocusable = false
+                        alpha = motionOverlayAlpha
+                        scaleX = motionOverlayScale
+                        scaleY = motionOverlayScale
                         player = motionPlayer
                     }
                 },
-                update = { pv -> pv.player = motionPlayer },
-                onRelease = { pv -> pv.player = null },
+                update = { pv ->
+                    pv.player = motionPlayer
+                    pv.alpha = motionOverlayAlpha
+                    pv.scaleX = motionOverlayScale
+                    pv.scaleY = motionOverlayScale
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        val blurPx = if (!showMotionVideo && motionOverlayAlpha in 0.02f..0.98f) {
+                            (kotlin.math.sin((1f - motionOverlayAlpha) * Math.PI).toFloat() * 14f).coerceAtLeast(0f)
+                        } else {
+                            0f
+                        }
+                        pv.setRenderEffect(
+                            if (blurPx >= 0.6f) {
+                                android.graphics.RenderEffect.createBlurEffect(
+                                    blurPx,
+                                    blurPx,
+                                    android.graphics.Shader.TileMode.CLAMP,
+                                )
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                },
+                onRelease = { pv ->
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        pv.setRenderEffect(null)
+                    }
+                    pv.player = null
+                },
             )
         }
 

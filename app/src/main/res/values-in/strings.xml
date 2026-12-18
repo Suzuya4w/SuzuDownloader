@@ -1631,6 +1631,8 @@
     <string name="convert_trim_custom_duration">Durasi Kustom</string>
     <string name="convert_motion_key_photo_mode_title">Pilih Foto Sampul Kustom</string>
     <string name="convert_motion_key_photo_mode_desc">Pilih frame tertentu sebagai thumbnail/foto diam alih-alih frame awal standar</string>
+    <string name="convert_motion_live_transition_title">Efek transisi akhir Live Photo</string>
+    <string name="convert_motion_live_transition_desc">Blur halus &amp; crossfade langsung menyatu ke foto sampul statis di akhir klip</string>
     <string name="convert_motion_key_custom_frame">Posisi Frame Sampul</string>
     <string name="convert_motion_key_photo_label">Foto Utama (Key Photo)</string>
     <string name="convert_motion_key_start">Awal Klip</string>

@@ -71,6 +71,7 @@ data class QuickConvertOptions(
     val audioDurationMs: Long = 15_000L,
     val motionKeyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
     val motionKeyPhotoOffsetMs: Long? = null,
+    val enableLivePhotoTransition: Boolean = true,
     val slideshowImageUris: List<String> = emptyList(),
     val slideshowAspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
     val slideshowTransition: SlideshowTransition = SlideshowTransition.CROSSFADE,
@@ -701,6 +702,7 @@ object QuickMediaConverter {
                         durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_MOTION_DURATION_MS),
                         keyPhotoPosition = options.motionKeyPhotoPosition,
                         keyPhotoOffsetMs = options.motionKeyPhotoOffsetMs,
+                        enableLivePhotoTransition = options.enableLivePhotoTransition,
                         onProgress = { p -> onProgress(0.20f + p * 0.70f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
@@ -898,93 +900,143 @@ object QuickMediaConverter {
         durationMs: Long,
         keyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
         keyPhotoOffsetMs: Long? = null,
+        enableLivePhotoTransition: Boolean = true,
         onProgress: (Float) -> Unit,
     ) {
         coroutineContext.ensureActive()
         val retriever = MediaMetadataRetriever()
         val videoTotalDurMs: Long
         val coverOffsetInClipMs: Long
+        val absoluteCoverMs: Long
         val coverFile = File(workDir, "cover.jpg")
+        var coverBitmap: Bitmap? = null
         try {
-            retriever.setDataSource(sourceVideo.absolutePath)
-            videoTotalDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-
-            val effectiveClipDurMs = if (videoTotalDurMs > 0L) {
-                minOf(durationMs, (videoTotalDurMs - startMs).coerceAtLeast(500L))
-            } else {
-                durationMs
-            }
-            coverOffsetInClipMs = if (keyPhotoOffsetMs != null) {
-                keyPhotoOffsetMs.coerceIn(0L, (effectiveClipDurMs - 80L).coerceAtLeast(0L))
-            } else {
-                when (keyPhotoPosition) {
-                    MotionKeyPhotoPosition.START -> 0L
-                    MotionKeyPhotoPosition.MIDDLE -> (effectiveClipDurMs / 2L).coerceAtLeast(0L)
-                    MotionKeyPhotoPosition.END -> (effectiveClipDurMs - 120L).coerceAtLeast(0L)
-                }
-            }
-            val absoluteCoverMs = (startMs + coverOffsetInClipMs)
-                .let { if (videoTotalDurMs > 0L) it.coerceIn(0L, (videoTotalDurMs - 80L).coerceAtLeast(0L)) else it }
-            val frameTimeUs = absoluteCoverMs * 1000L
-            val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: throw IOException("Unable to capture cover frame from video")
             try {
+                retriever.setDataSource(sourceVideo.absolutePath)
+                videoTotalDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+
+                val effectiveClipDurMs = if (videoTotalDurMs > 0L) {
+                    minOf(durationMs, (videoTotalDurMs - startMs).coerceAtLeast(500L))
+                } else {
+                    durationMs
+                }
+                coverOffsetInClipMs = if (keyPhotoOffsetMs != null) {
+                    keyPhotoOffsetMs.coerceIn(0L, (effectiveClipDurMs - 80L).coerceAtLeast(0L))
+                } else {
+                    when (keyPhotoPosition) {
+                        MotionKeyPhotoPosition.START -> 0L
+                        MotionKeyPhotoPosition.MIDDLE -> (effectiveClipDurMs / 2L).coerceAtLeast(0L)
+                        MotionKeyPhotoPosition.END -> (effectiveClipDurMs - 120L).coerceAtLeast(0L)
+                    }
+                }
+                absoluteCoverMs = (startMs + coverOffsetInClipMs)
+                    .let { if (videoTotalDurMs > 0L) it.coerceIn(0L, (videoTotalDurMs - 80L).coerceAtLeast(0L)) else it }
+                val frameTimeUs = absoluteCoverMs * 1000L
+                val bmp = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: throw IOException("Unable to capture cover frame from video")
+                coverBitmap = bmp
                 FileOutputStream(coverFile).use { fos ->
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)) {
+                    if (!bmp.compress(Bitmap.CompressFormat.JPEG, 94, fos)) {
                         throw IOException("Failed to encode cover JPEG")
                     }
                 }
             } finally {
-                bitmap.recycle()
+                runCatching { retriever.release() }
             }
-        } finally {
-            runCatching { retriever.release() }
-        }
 
-        onProgress(0.35f)
-        coroutineContext.ensureActive()
+            onProgress(0.25f)
+            coroutineContext.ensureActive()
 
-        val clipFile = File(workDir, "trimmed_clip.mp4")
-        val needsTrim = videoTotalDurMs <= 0L ||
-            startMs > 250L ||
-            videoTotalDurMs > (startMs + durationMs + 400L)
-        val mp4ToEmbed: File = if (needsTrim) {
             val endMs = (startMs + durationMs).let {
                 if (videoTotalDurMs > 0L) minOf(it, videoTotalDurMs) else it
             }
-            val trimmedOk = trimMp4Lossless(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
-            if (trimmedOk && clipFile.exists() && clipFile.length() > 1024L) clipFile else sourceVideo
-        } else {
-            sourceVideo
-        }
+            val clipFile = File(workDir, "trimmed_clip.mp4")
+            var presentationTimestampUs = coverOffsetInClipMs * 1000L
 
-        onProgress(0.75f)
-        coroutineContext.ensureActive()
+            val mp4ToEmbed: File = if (enableLivePhotoTransition) {
+                val gpuClip = File(workDir, "live_transition_clip.mp4")
+                val gpuRes = MotionPhotoLiveTransitionEncoder.encodeWithCoverTransition(
+                    sourceVideo = sourceVideo,
+                    coverBitmapDisplay = coverBitmap,
+                    outputMp4 = gpuClip,
+                    startUs = startMs * 1000L,
+                    endUs = endMs * 1000L,
+                    onProgress = { p -> onProgress(0.25f + p * 0.60f) },
+                )
+                if (gpuRes.success && gpuClip.exists() && gpuClip.length() > 1024L) {
+                    val absCoverUs = absoluteCoverMs * 1000L
+                    presentationTimestampUs = (absCoverUs - gpuRes.actualStartUs)
+                        .coerceIn(0L, gpuRes.encodedDurationUs.coerceAtLeast(0L))
+                    gpuClip
+                } else {
+                    // Fallback aman ke pemotongan lossless bila hardware encoder perangkat menolak format sumber
+                    val needsTrim = videoTotalDurMs <= 0L ||
+                        startMs > 250L ||
+                        videoTotalDurMs > (startMs + durationMs + 400L)
+                    if (needsTrim) {
+                        val trimRes = trimMp4LosslessWithMeta(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
+                        if (trimRes.success && clipFile.exists() && clipFile.length() > 1024L) {
+                            presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
+                            clipFile
+                        } else {
+                            sourceVideo
+                        }
+                    } else {
+                        sourceVideo
+                    }
+                }
+            } else {
+                val needsTrim = videoTotalDurMs <= 0L ||
+                    startMs > 250L ||
+                    videoTotalDurMs > (startMs + durationMs + 400L)
+                if (needsTrim) {
+                    val trimRes = trimMp4LosslessWithMeta(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
+                    if (trimRes.success && clipFile.exists() && clipFile.length() > 1024L) {
+                        presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
+                        clipFile
+                    } else {
+                        sourceVideo
+                    }
+                } else {
+                    sourceVideo
+                }
+            }
 
-        val muxed = MotionPhotoMuxer.muxIntoMotionPhoto(
-            imageFile = coverFile,
-            videoFile = mp4ToEmbed,
-            outputFile = outputFile,
-            presentationTimestampUs = coverOffsetInClipMs * 1000L,
-        )
-        if (!muxed) {
-            throw IOException("Failed to mux Android Motion Photo")
+            onProgress(0.88f)
+            coroutineContext.ensureActive()
+
+            val muxed = MotionPhotoMuxer.muxIntoMotionPhoto(
+                imageFile = coverFile,
+                videoFile = mp4ToEmbed,
+                outputFile = outputFile,
+                presentationTimestampUs = presentationTimestampUs,
+            )
+            if (!muxed) {
+                throw IOException("Failed to mux Android Motion Photo")
+            }
+            onProgress(1f)
+        } finally {
+            runCatching { coverBitmap?.recycle() }
         }
-        onProgress(1f)
     }
+
+    private data class LosslessTrimResult(
+        val success: Boolean,
+        val actualStartUs: Long = 0L,
+    )
 
     /**
      * Memotong klip MP4 secara lossless (tanpa re-encode video/audio) menggunakan `MediaExtractor` + `MediaMuxer`.
      */
-    private fun trimMp4Lossless(
+    private fun trimMp4LosslessWithMeta(
         sourceFile: File,
         destFile: File,
         startUs: Long,
         endUs: Long,
-    ): Boolean {
+    ): LosslessTrimResult {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         return try {
@@ -1028,7 +1080,7 @@ object QuickMediaConverter {
                     }
                 }
             }
-            if (!hasVideoTrack || trackMap.isEmpty()) return false
+            if (!hasVideoTrack || trackMap.isEmpty()) return LosslessTrimResult(false)
 
             muxer.start()
             if (startUs > 0L) {
@@ -1079,10 +1131,10 @@ object QuickMediaConverter {
                 if (!extractor.advance()) break
             }
             muxer.stop()
-            samplesWritten > 0
+            LosslessTrimResult(success = samplesWritten > 0, actualStartUs = basePtsUs ?: startUs)
         } catch (_: Exception) {
             destFile.delete()
-            false
+            LosslessTrimResult(false)
         } finally {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
