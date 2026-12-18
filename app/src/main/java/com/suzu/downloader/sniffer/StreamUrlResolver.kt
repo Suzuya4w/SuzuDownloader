@@ -9,6 +9,7 @@ import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
 import com.suzu.downloader.scraper.ScraperFactory
 import com.suzu.downloader.scraper.YouTubeScraper
+import com.suzu.downloader.ui.viewer.MediaSlide
 import com.suzu.downloader.util.UrlExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -340,26 +341,55 @@ object StreamUrlResolver {
             )
 
             if (isZip) {
-                val entries = RemoteZipReader.listRemoteMediaEntries(
+                val zipSource = RemoteZipReader.HttpRangeSource(
+                    client = com.suzu.downloader.data.network.NetworkClientProvider.defaultClient,
                     url = directArchiveUrl,
                     headers = headers,
                     knownTotalSize = knownSize,
                 )
-                if (entries.isEmpty()) return ArchiveResolveResult.NotApplicable
+                val scan = RemoteZipReader.listMediaAndSubtitleEntries(zipSource)
+                if (scan.mediaEntries.isEmpty()) return ArchiveResolveResult.NotApplicable
 
-                val items = entries.map { entry ->
+                val subByPath = scan.subtitleEntries.associateBy { it.fileName }
+                val subPaths = scan.subtitleEntries.map { it.fileName }
+
+                val items = scan.mediaEntries.map { entry ->
                     val localStreamUrl = LocalZipStreamServer.registerRemoteEntry(
                         zipUrl = directArchiveUrl,
                         headers = headers,
                         entry = entry,
                     )
                     val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
+                    val sizeBytes = entry.uncompressedSize.coerceAtLeast(entry.compressedSize)
+                    if (isVid && subPaths.isNotEmpty()) {
+                        val matchedPath = ArchiveSubtitleMatcher.matchBestSidecarSubtitle(entry.fileName, subPaths)
+                        val subEntry = matchedPath?.let { subByPath[it] }
+                        if (subEntry != null) {
+                            val subBytes = ArchiveSubtitleMatcher.extractZipEntryBytes(zipSource, subEntry)
+                            if (subBytes != null && subBytes.isNotEmpty()) {
+                                ArchiveSubtitleMatcher.persistSidecarIfAbsent(
+                                    context = context,
+                                    slide = MediaSlide(
+                                        id = localStreamUrl.hashCode().toLong(),
+                                        fileName = entry.displayName,
+                                        mediaUri = localStreamUrl,
+                                        isVideo = true,
+                                        sourceUrl = effectivePageUrl,
+                                        fileSize = sizeBytes,
+                                    ),
+                                    isStreaming = true,
+                                    subtitleBytes = subBytes,
+                                    subtitleDisplayName = subEntry.displayName,
+                                )
+                            }
+                        }
+                    }
                     SniffedMediaItem(
                         url = localStreamUrl,
                         title = entry.displayName,
                         pageUrl = effectivePageUrl,
                         isVideo = isVid,
-                        sizeBytes = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
+                        sizeBytes = sizeBytes,
                         quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
                         customGroup = archiveGroupLabel,
                     )
@@ -367,26 +397,55 @@ object StreamUrlResolver {
                 return ArchiveResolveResult.Success(items)
             }
 
-            val rarEntries = RemoteRarReader.listRemotePlayableMediaEntries(
+            val rarSource = RemoteZipReader.HttpRangeSource(
+                client = com.suzu.downloader.data.network.NetworkClientProvider.defaultClient,
                 url = directArchiveUrl,
                 headers = headers,
                 knownTotalSize = knownSize,
             )
-            if (rarEntries.isEmpty()) return ArchiveResolveResult.NotApplicable
+            val rarScan = RemoteRarReader.listPlayableMediaAndSubtitleEntries(rarSource)
+            if (rarScan.mediaEntries.isEmpty()) return ArchiveResolveResult.NotApplicable
 
-            val items = rarEntries.map { entry ->
+            val rarSubByPath = rarScan.subtitleEntries.associateBy { it.fileName }
+            val rarSubPaths = rarScan.subtitleEntries.map { it.fileName }
+
+            val items = rarScan.mediaEntries.map { entry ->
                 val localStreamUrl = LocalZipStreamServer.registerRemoteRarEntry(
                     rarUrl = directArchiveUrl,
                     headers = headers,
                     entry = entry,
                 )
                 val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
+                val sizeBytes = entry.unpackedSize.coerceAtLeast(entry.packedSize)
+                if (isVid && rarSubPaths.isNotEmpty()) {
+                    val matchedPath = ArchiveSubtitleMatcher.matchBestSidecarSubtitle(entry.fileName, rarSubPaths)
+                    val subEntry = matchedPath?.let { rarSubByPath[it] }
+                    if (subEntry != null) {
+                        val subBytes = ArchiveSubtitleMatcher.extractStoredRarEntryBytes(rarSource, subEntry)
+                        if (subBytes != null && subBytes.isNotEmpty()) {
+                            ArchiveSubtitleMatcher.persistSidecarIfAbsent(
+                                context = context,
+                                slide = MediaSlide(
+                                    id = localStreamUrl.hashCode().toLong(),
+                                    fileName = entry.displayName,
+                                    mediaUri = localStreamUrl,
+                                    isVideo = true,
+                                    sourceUrl = effectivePageUrl,
+                                    fileSize = sizeBytes,
+                                ),
+                                isStreaming = true,
+                                subtitleBytes = subBytes,
+                                subtitleDisplayName = subEntry.displayName,
+                            )
+                        }
+                    }
+                }
                 SniffedMediaItem(
                     url = localStreamUrl,
                     title = entry.displayName,
                     pageUrl = effectivePageUrl,
                     isVideo = isVid,
-                    sizeBytes = entry.unpackedSize.coerceAtLeast(entry.packedSize),
+                    sizeBytes = sizeBytes,
                     quality = SnifferMetadataResolver.extractQualityFromText(entry.displayName),
                     customGroup = archiveGroupLabel,
                 )

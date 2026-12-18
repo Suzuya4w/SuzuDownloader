@@ -54,6 +54,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.preferences.VideoResumeMode
 import com.suzu.downloader.data.repository.VideoSubtitleRepository
 import com.suzu.downloader.sniffer.LocalZipStreamServer
+import com.suzu.downloader.sniffer.OnlineSubtitleSearchClient
 import com.suzu.downloader.sniffer.RarRelayClient
 import com.suzu.downloader.ui.components.AudioMixerBottomSheet
 import com.suzu.downloader.ui.components.MusicSearchHeadsetWarningDialog
@@ -400,6 +401,21 @@ internal fun VideoPlayerModalsHost(
                     Toast.LENGTH_SHORT,
                 ).show()
             }
+            val activeCast = state.activeCastRelay
+            if (activeCast != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = localFile.readText(Charsets.UTF_8)
+                        RarRelayClient.uploadCastSubtitle(
+                            relay = activeCast,
+                            fileName = finalLabel ?: localFile.name,
+                            utf8Content = text,
+                            itemIndex = state.currentSlideIndex,
+                            delayMs = state.subtitleDelayMs,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -641,8 +657,12 @@ internal fun VideoPlayerModalsHost(
                 state.subtitleDelayMs = clamped
                 state.subtitleDelayMsRef.set(clamped)
                 val targetSlide = currentSlide
+                val activeCast = state.activeCastRelay
                 castScope.launch(Dispatchers.IO) {
                     VideoSubtitleRepository.saveDelayMs(context, targetSlide, isStreaming, clamped)
+                    if (activeCast != null) {
+                        RarRelayClient.sendPcCastCommand(activeCast, "sub_delay", clamped / 1000.0)
+                    }
                 }
             },
             onRemoveExternalSubtitle = {
@@ -662,6 +682,10 @@ internal fun VideoPlayerModalsHost(
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = wasPlaying
             },
+            onOpenOnlineSubtitleSearch = {
+                state.showTracksSheet = false
+                state.showOnlineSubtitleSearchSheet = true
+            },
             onPickExternalSubtitle = {
                 subtitlePickerLauncher.launch(
                     arrayOf(
@@ -674,6 +698,91 @@ internal fun VideoPlayerModalsHost(
                 )
             },
             onDismiss = { state.showTracksSheet = false },
+        )
+    }
+
+    if (state.showOnlineSubtitleSearchSheet) {
+        OnlineSubtitleSearchSheet(
+            videoFileName = currentSlide.fileName,
+            downloadingId = state.downloadingOnlineSubId,
+            onDownloadAndAttach = { candidate ->
+                val targetSlide = currentSlide
+                state.downloadingOnlineSubId = candidate.id
+                castScope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        val rawBytes = OnlineSubtitleSearchClient.downloadSubtitleBytes(candidate.downloadUrl)
+                            ?: return@withContext null
+                        VideoSubtitleRepository.saveNormalizedExternalSubtitleBytes(
+                            context = context,
+                            slide = targetSlide,
+                            isStreaming = isStreaming,
+                            rawBytes = rawBytes,
+                            displayName = candidate.fileName,
+                        )
+                    }
+                    state.downloadingOnlineSubId = null
+                    if (outcome == null || outcome.entry.localFilePath.isNullOrBlank()) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.player_subtitle_search_download_failed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return@launch
+                    }
+                    val localFile = java.io.File(outcome.entry.localFilePath)
+                    val finalLabel = outcome.entry.displayName ?: candidate.fileName
+                    val subConfig = PlayerTrackHelper.buildSubtitleConfiguration(
+                        uri = Uri.fromFile(localFile),
+                        displayName = finalLabel,
+                        fallbackLabel = context.getString(R.string.player_subtitle_tracks_section),
+                        explicitMimeType = outcome.entry.mimeType,
+                    )
+                    state.externalSubtitles[targetSlide.mediaUri] = subConfig
+                    state.externalSubtitleNames[targetSlide.mediaUri] = finalLabel
+
+                    val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                    val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = exoPlayer.playWhenReady
+                    val updatedItems = slides.map { s ->
+                        PlayerTrackHelper.buildMediaItem(s, state.externalSubtitles[s.mediaUri])
+                    }
+                    exoPlayer.setMediaItems(updatedItems, idx, resumePos)
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = wasPlaying
+                    state.showOnlineSubtitleSearchSheet = false
+
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.player_subtitle_search_applied, finalLabel),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+
+                    val activeCast = state.activeCastRelay
+                    if (activeCast != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val text = localFile.readText(Charsets.UTF_8)
+                                RarRelayClient.uploadCastSubtitle(
+                                    relay = activeCast,
+                                    fileName = finalLabel,
+                                    utf8Content = text,
+                                    itemIndex = state.currentSlideIndex,
+                                    delayMs = state.subtitleDelayMs,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                if (state.downloadingOnlineSubId == null) {
+                    state.showOnlineSubtitleSearchSheet = false
+                }
+            },
         )
     }
 

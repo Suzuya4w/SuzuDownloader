@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import com.suzu.downloader.R
 import com.suzu.downloader.data.preferences.PcCastPlayerPreference
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
+import com.suzu.downloader.data.repository.VideoSubtitleRepository
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.sniffer.LocalLanMediaServer
 import com.suzu.downloader.sniffer.LocalZipStreamServer
@@ -102,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 data class PcCastStartOutcome(
@@ -301,7 +303,20 @@ suspend fun launchPlaylistCastToPc(
         LocalLanMediaServer.stop()
     }
 
-    val castItems = resolvedItems.filterNotNull()
+    val castItems = resolvedItems.mapIndexedNotNull { idx, item ->
+        if (item == null) return@mapIndexedNotNull null
+        val slide = slides.getOrNull(idx) ?: return@mapIndexedNotNull item
+        val savedSub = VideoSubtitleRepository.getSavedSubtitle(context, slide, isStreaming = true)
+            ?: VideoSubtitleRepository.getSavedSubtitle(context, slide, isStreaming = false)
+        if (savedSub == null) return@mapIndexedNotNull item
+        val subFile = savedSub.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() in 1L..(4L * 1024L * 1024L) }
+        val subText = subFile?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+        item.copy(
+            externalSubFileName = savedSub.displayName ?: subFile?.name,
+            externalSubContent = subText,
+            subtitleDelayMs = savedSub.delayMs,
+        )
+    }
     if (castItems.isEmpty()) {
         if (usedLocalLanServer) LocalLanMediaServer.stop()
         return@withContext PcCastStartOutcome(
@@ -326,6 +341,9 @@ suspend fun launchPlaylistCastToPc(
         sliceLength = activeItem.sliceLength,
         items = castItems,
         initialIndex = safeInitialIndex,
+        externalSubFileName = activeItem.externalSubFileName,
+        externalSubContent = activeItem.externalSubContent,
+        subtitleDelayMs = activeItem.subtitleDelayMs,
     )
     if (status != null && status.active && status.error.isNullOrBlank()) {
         PcCastStartOutcome(relay = relay, status = status)

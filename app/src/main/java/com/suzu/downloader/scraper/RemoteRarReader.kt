@@ -173,6 +173,11 @@ object RemoteRarReader {
      * - Jalur cepat Pure Kotlin untuk mode Store (`-m0`, non-solid)
      * - Jalur fallback native `libarchive` ([RarArchiveBridge]) jika tersedia untuk `-m1`–`-m5` / solid.
      */
+    data class RarArchiveScanResult(
+        val mediaEntries: List<RemoteRarEntry>,
+        val subtitleEntries: List<RemoteRarEntry>,
+    )
+
     suspend fun listRemotePlayableMediaEntries(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -180,12 +185,28 @@ object RemoteRarReader {
         readAheadBytes: Int = DEFAULT_READ_AHEAD_BYTES,
         knownTotalSize: Long = -1L,
     ): List<RemoteRarEntry> {
+        return listRemotePlayableMediaAndSubtitleEntries(
+            url = url,
+            headers = headers,
+            client = client,
+            readAheadBytes = readAheadBytes,
+            knownTotalSize = knownTotalSize,
+        ).mediaEntries
+    }
+
+    suspend fun listRemotePlayableMediaAndSubtitleEntries(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        client: OkHttpClient = NetworkClientProvider.defaultClient,
+        readAheadBytes: Int = DEFAULT_READ_AHEAD_BYTES,
+        knownTotalSize: Long = -1L,
+    ): RarArchiveScanResult {
         val effectiveHeaders = if (headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
             headers
         } else {
             headers + ("User-Agent" to FileHosterResolver.DESKTOP_UA)
         }
-        return listPlayableMediaEntries(
+        return listPlayableMediaAndSubtitleEntries(
             source = RemoteZipReader.HttpRangeSource(client, url, effectiveHeaders, knownTotalSize),
             readAheadBytes = readAheadBytes,
         )
@@ -195,8 +216,25 @@ object RemoteRarReader {
         source: RemoteZipReader.RangeSource,
         readAheadBytes: Int = DEFAULT_READ_AHEAD_BYTES,
         nativeFallbackAvailable: Boolean = RarArchiveBridge.isAvailable(),
-    ): List<RemoteRarEntry> = withContext(Dispatchers.IO) {
+    ): List<RemoteRarEntry> {
+        return listPlayableMediaAndSubtitleEntries(
+            source = source,
+            readAheadBytes = readAheadBytes,
+            nativeFallbackAvailable = nativeFallbackAvailable,
+        ).mediaEntries
+    }
+
+    suspend fun listPlayableMediaAndSubtitleEntries(
+        source: RemoteZipReader.RangeSource,
+        readAheadBytes: Int = DEFAULT_READ_AHEAD_BYTES,
+        nativeFallbackAvailable: Boolean = RarArchiveBridge.isAvailable(),
+    ): RarArchiveScanResult = withContext(Dispatchers.IO) {
         val allEntries = listAllEntries(source, readAheadBytes)
+        val subtitleEntries = allEntries.filter { entry ->
+            !entry.isDirectory &&
+                entry.isStreamable &&
+                com.suzu.downloader.sniffer.ArchiveSubtitleMatcher.isSubtitleFileName(entry.fileName)
+        }
         val mediaEntries = allEntries.filter { entry ->
             !entry.isDirectory &&
                 !entry.fileName.contains("__MACOSX/", ignoreCase = true) &&
@@ -205,15 +243,18 @@ object RemoteRarReader {
         }
 
         if (mediaEntries.isEmpty()) {
-            return@withContext emptyList()
+            return@withContext RarArchiveScanResult(emptyList(), subtitleEntries)
         }
 
         val playable = mediaEntries.filter { entry ->
             entry.isStreamable || (nativeFallbackAvailable && entry.requiresNativeDecompression)
         }
         if (playable.isNotEmpty()) {
-            return@withContext playable.sortedWith(
-                RemoteZipReader.naturalStringComparator { it.displayName }
+            return@withContext RarArchiveScanResult(
+                mediaEntries = playable.sortedWith(
+                    RemoteZipReader.naturalStringComparator { it.displayName }
+                ),
+                subtitleEntries = subtitleEntries,
             )
         }
 

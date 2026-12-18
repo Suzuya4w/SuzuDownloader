@@ -109,6 +109,8 @@ internal class VideoPlayerState(
     var showOverflowMenu by mutableStateOf(false)
     var showSkipDurationDialog by mutableStateOf(false)
     var showTracksSheet by mutableStateOf(false)
+    var showOnlineSubtitleSearchSheet by mutableStateOf(false)
+    var downloadingOnlineSubId by mutableStateOf<String?>(null)
     var showAudioMixerSheet by mutableStateOf(false)
     var showCastSheet by mutableStateOf(false)
     var showSleepTimerSheet by mutableStateOf(false)
@@ -190,6 +192,7 @@ internal class VideoPlayerState(
             showOverflowMenu ||
             showSkipDurationDialog ||
             showTracksSheet ||
+            showOnlineSubtitleSearchSheet ||
             showAudioMixerSheet ||
             showSleepTimerSheet ||
             showCastSheet ||

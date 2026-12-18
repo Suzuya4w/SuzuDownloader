@@ -148,6 +148,11 @@ object RemoteZipReader {
         }
     }
 
+    data class ZipArchiveScanResult(
+        val mediaEntries: List<RemoteZipEntry>,
+        val subtitleEntries: List<RemoteZipEntry>,
+    )
+
     suspend fun listRemoteMediaEntries(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -157,17 +162,103 @@ object RemoteZipReader {
         return listMediaEntries(HttpRangeSource(client, url, headers, knownTotalSize))
     }
 
+    suspend fun listRemoteMediaAndSubtitleEntries(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        client: OkHttpClient = NetworkClientProvider.defaultClient,
+        knownTotalSize: Long = -1L,
+    ): ZipArchiveScanResult {
+        return listMediaAndSubtitleEntries(HttpRangeSource(client, url, headers, knownTotalSize))
+    }
+
     suspend fun listMediaEntries(source: RangeSource): List<RemoteZipEntry> = withContext(Dispatchers.IO) {
-        val allEntries = listAllEntries(source)
-        allEntries
-            .filter { entry ->
-                !entry.isDirectory &&
-                    !entry.fileName.contains("__MACOSX/", ignoreCase = true) &&
-                    !entry.displayName.startsWith("._") &&
-                    (entry.compressionMethod == 0 || entry.compressionMethod == 8) &&
-                    (FileHosterResolver.inferIsVideo(entry.displayName) || isAudioFile(entry.displayName))
+        listMediaAndSubtitleEntries(source).mediaEntries
+    }
+
+    suspend fun listMediaAndSubtitleEntries(source: RangeSource): ZipArchiveScanResult = withContext(Dispatchers.IO) {
+        val total = source.totalSize()
+        if (total < 22L) {
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_too_small, "Invalid ZIP file (file size too small)"))
+        }
+
+        val tailStart = (total - MAX_TAIL_BYTES).coerceAtLeast(0L)
+        val tailBytes = source.readRange(tailStart, total - 1L)
+        val eocdOffsetInTail = findSignatureBackwards(tailBytes, EOCD_SIG)
+        if (eocdOffsetInTail < 0) {
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_no_eocd, "ZIP signature (EOCD) not found"))
+        }
+
+        val buf = ByteBuffer.wrap(tailBytes).order(ByteOrder.LITTLE_ENDIAN)
+        var cdSize = (buf.getInt(eocdOffsetInTail + 12).toLong() and 0xFFFFFFFFL)
+        var cdOffset = (buf.getInt(eocdOffsetInTail + 16).toLong() and 0xFFFFFFFFL)
+
+        if (cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL) {
+            val locOffset = eocdOffsetInTail - 20
+            if (locOffset >= 0 && buf.getInt(locOffset) == ZIP64_EOCD_LOCATOR_SIG) {
+                val zip64EocdOffset = buf.getLong(locOffset + 8)
+                val zip64Bytes = source.readRange(zip64EocdOffset, zip64EocdOffset + 55L)
+                val zBuf = ByteBuffer.wrap(zip64Bytes).order(ByteOrder.LITTLE_ENDIAN)
+                if (zBuf.getInt(0) == ZIP64_EOCD_SIG) {
+                    cdSize = zBuf.getLong(40)
+                    cdOffset = zBuf.getLong(48)
+                }
             }
-            .sortedWith(naturalFileComparator())
+        }
+
+        if (cdSize <= 0L || cdOffset < 0L || cdOffset + cdSize > total) {
+            throw IllegalStateException(AppStrings.get(R.string.err_zip_invalid_cd, "Invalid ZIP Central Directory"))
+        }
+
+        val cdBytes = if (cdOffset >= tailStart && (cdOffset + cdSize) <= total) {
+            val relStart = (cdOffset - tailStart).toInt()
+            val relEnd = relStart + cdSize.toInt()
+            tailBytes.copyOfRange(relStart, relEnd)
+        } else {
+            source.readRange(cdOffset, cdOffset + cdSize - 1L)
+        }
+
+        val rawEntries = parseCentralDirectory(cdBytes)
+
+        val subtitleEntries = rawEntries.filter { entry ->
+            !entry.isDirectory &&
+                (entry.compressionMethod == 0 || entry.compressionMethod == 8) &&
+                com.suzu.downloader.sniffer.ArchiveSubtitleMatcher.isSubtitleFileName(entry.fileName)
+        }
+
+        val mediaCandidates = rawEntries.filter { entry ->
+            !entry.isDirectory &&
+                !entry.fileName.contains("__MACOSX/", ignoreCase = true) &&
+                !entry.displayName.startsWith("._") &&
+                (entry.compressionMethod == 0 || entry.compressionMethod == 8) &&
+                (FileHosterResolver.inferIsVideo(entry.displayName) || isAudioFile(entry.displayName))
+        }
+
+        val resolvedEntries = mutableListOf<RemoteZipEntry>()
+        for (raw in mediaCandidates) {
+            val lfhStart = raw.localHeaderOffset
+            val lfhBytes = if (lfhStart >= tailStart && lfhStart + 30L <= total) {
+                val rel = (lfhStart - tailStart).toInt()
+                tailBytes.copyOfRange(rel, rel + 30)
+            } else {
+                source.readRange(lfhStart, lfhStart + 29L)
+            }
+            if (lfhBytes.size >= 30) {
+                val lfhBuf = ByteBuffer.wrap(lfhBytes).order(ByteOrder.LITTLE_ENDIAN)
+                if (lfhBuf.getInt(0) == LOCAL_FILE_HEADER_SIG) {
+                    val lfhNameLen = lfhBuf.getShort(26).toInt() and 0xFFFF
+                    val lfhExtraLen = lfhBuf.getShort(28).toInt() and 0xFFFF
+                    val exactDataOffset = lfhStart + 30L + lfhNameLen + lfhExtraLen
+                    resolvedEntries.add(raw.copy(dataOffset = exactDataOffset))
+                    continue
+                }
+            }
+            resolvedEntries.add(raw)
+        }
+
+        ZipArchiveScanResult(
+            mediaEntries = resolvedEntries.sortedWith(naturalFileComparator()),
+            subtitleEntries = subtitleEntries,
+        )
     }
 
     suspend fun listAllEntries(source: RangeSource): List<RemoteZipEntry> = withContext(Dispatchers.IO) {

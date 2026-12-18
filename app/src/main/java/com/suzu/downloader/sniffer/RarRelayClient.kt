@@ -92,6 +92,9 @@ object RarRelayClient {
         val sliceOffset: Long = 0L,
         val sliceLength: Long = 0L,
         val rarMeta: JSONObject? = null,
+        val externalSubFileName: String? = null,
+        val externalSubContent: String? = null,
+        val subtitleDelayMs: Long = 0L,
     )
 
     @Volatile
@@ -501,6 +504,9 @@ object RarRelayClient {
         sliceLength: Long = 0L,
         items: List<CastPlaylistItem> = emptyList(),
         initialIndex: Int = 0,
+        externalSubFileName: String? = null,
+        externalSubContent: String? = null,
+        subtitleDelayMs: Long = 0L,
     ): CastStatus? {
         val payload = JSONObject().apply {
             put("url", url)
@@ -514,6 +520,18 @@ object RarRelayClient {
             if (sliceLength > 0L) {
                 put("sliceOffset", sliceOffset.coerceAtLeast(0L))
                 put("sliceLength", sliceLength)
+            }
+            if (!externalSubContent.isNullOrBlank()) {
+                put(
+                    "externalSub",
+                    JSONObject().apply {
+                        put("filename", externalSubFileName?.takeIf { it.isNotBlank() } ?: "external.srt")
+                        put("content", externalSubContent)
+                    },
+                )
+            }
+            if (subtitleDelayMs != 0L) {
+                put("subtitleDelayMs", subtitleDelayMs)
             }
             if (headers.isNotEmpty()) {
                 val hObj = JSONObject()
@@ -540,6 +558,18 @@ object RarRelayClient {
                         }
                         if (itItem.rarMeta != null) {
                             put("rarMeta", itItem.rarMeta)
+                        }
+                        if (!itItem.externalSubContent.isNullOrBlank()) {
+                            put(
+                                "externalSub",
+                                JSONObject().apply {
+                                    put("filename", itItem.externalSubFileName?.takeIf { it.isNotBlank() } ?: "external.srt")
+                                    put("content", itItem.externalSubContent)
+                                },
+                            )
+                        }
+                        if (itItem.subtitleDelayMs != 0L) {
+                            put("subtitleDelayMs", itItem.subtitleDelayMs)
                         }
                     }
                     arr.put(itemObj)
@@ -590,6 +620,31 @@ object RarRelayClient {
             jsonBody = payload.toString(),
             connectTimeoutMs = 1500,
             readTimeoutMs = 4000,
+        ) ?: return null
+        return parseCastStatus(resp.bodyText)
+    }
+
+    fun uploadCastSubtitle(
+        relay: DiscoveredRelay,
+        fileName: String,
+        utf8Content: String,
+        itemIndex: Int? = null,
+        delayMs: Long? = null,
+    ): CastStatus? {
+        val payload = JSONObject().apply {
+            put("filename", fileName.ifBlank { "external.srt" })
+            put("content", utf8Content)
+            if (itemIndex != null) put("index", itemIndex)
+            if (delayMs != null) put("delayMs", delayMs)
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/cast/subtitle",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 2000,
+            readTimeoutMs = 6000,
         ) ?: return null
         return parseCastStatus(resp.bodyText)
     }

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -1625,6 +1626,7 @@ internal fun VideoTracksSelectionSheet(
     onOverrideEmbeddedStylesChanged: (Boolean) -> Unit,
     onSubtitleDelayChanged: (Long) -> Unit,
     onRemoveExternalSubtitle: () -> Unit,
+    onOpenOnlineSubtitleSearch: () -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2035,6 +2037,20 @@ internal fun VideoTracksSelectionSheet(
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                Button(
+                    onClick = onOpenOnlineSubtitleSearch,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.player_search_online_subtitle))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onPickExternalSubtitle,
                     shape = RoundedCornerShape(12.dp),

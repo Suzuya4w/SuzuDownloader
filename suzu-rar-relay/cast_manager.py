@@ -189,6 +189,12 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
   html, body { width: 100%; height: 100%; background: #07090d; color: #f3f5f9; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
   #wrap { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000; }
   video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+  video::cue {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.68);
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95);
+    font-size: 1.05em;
+  }
   #topBar {
     position: fixed; top: 0; left: 0; right: 0; padding: 12px 18px;
     background: linear-gradient(180deg, rgba(0,0,0,0.88), rgba(0,0,0,0));
@@ -255,6 +261,51 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
   let playlist = [];
   let currentIndex = 0;
   let hideTimer = null;
+  let activeSubDelaySec = 0;
+  let appliedSubDelaySec = 0;
+
+  function applyCueDelayDelta(deltaSec) {
+    if (!deltaSec || Math.abs(deltaSec) < 0.001) return;
+    const tracks = video.textTracks;
+    if (!tracks) return;
+    for (let i = 0; i < tracks.length; i++) {
+      const cues = tracks[i].cues;
+      if (!cues) continue;
+      for (let j = 0; j < cues.length; j++) {
+        try {
+          cues[j].startTime = Math.max(0, cues[j].startTime + deltaSec);
+          cues[j].endTime = Math.max(cues[j].startTime + 0.05, cues[j].endTime + deltaSec);
+        } catch (e) {}
+      }
+    }
+  }
+
+  function clearBrowserSubtitles() {
+    const oldTracks = video.querySelectorAll('track');
+    oldTracks.forEach((t) => t.remove());
+    appliedSubDelaySec = 0;
+  }
+
+  function attachBrowserSubtitle(vttUrl, label, delayMs) {
+    clearBrowserSubtitles();
+    activeSubDelaySec = (typeof delayMs === 'number' && Number.isFinite(delayMs)) ? (delayMs / 1000.0) : 0;
+    if (!vttUrl) return;
+    const tr = document.createElement('track');
+    tr.kind = 'subtitles';
+    tr.label = label || 'External Subtitle';
+    tr.srclang = 'id';
+    tr.src = vttUrl + (vttUrl.includes('?') ? '&' : '?') + '_t=' + Date.now();
+    tr.default = true;
+    tr.addEventListener('load', () => {
+      if (tr.track) tr.track.mode = 'showing';
+      if (Math.abs(activeSubDelaySec) >= 0.001) {
+        applyCueDelayDelta(activeSubDelaySec);
+        appliedSubDelaySec = activeSubDelaySec;
+      }
+    });
+    video.appendChild(tr);
+    if (tr.track) tr.track.mode = 'showing';
+  }
 
   function showTopBarTemp() {
     document.getElementById('topBar').style.opacity = '1';
@@ -336,6 +387,7 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
     overlay.classList.remove('show');
     overlayBtn.style.display = 'none';
     if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+    clearBrowserSubtitles();
 
     const url = ep.streamUrl;
     const isHls = !!ep.isHls || url.toLowerCase().includes('.m3u8');
@@ -354,6 +406,9 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
     } else {
       video.src = url;
       tryPlay(startSec || 0);
+    }
+    if (ep.extSubVttUrl) {
+      attachBrowserSubtitle(ep.extSubVttUrl, ep.extSubLabel, ep.subDelayMs || 0);
     }
     showTopBarTemp();
     pushState();
@@ -385,6 +440,36 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
     if (act === 'seek' && typeof val === 'number') { try { video.currentTime = Math.max(0, val); } catch (e) {} return; }
     if (act === 'seek_delta' && typeof val === 'number') { try { video.currentTime = Math.max(0, (video.currentTime || 0) + val); } catch (e) {} return; }
     if (act === 'speed' && typeof val === 'number') { try { video.playbackRate = Math.max(0.25, Math.min(4.0, val)); } catch (e) {} return; }
+    if (act === 'sub_track') {
+      const off = (val === 'no' || val === 'off' || val === 'none' || val === '-1' || val === '0' || val === 0);
+      const tracks = video.textTracks;
+      if (tracks) {
+        for (let i = 0; i < tracks.length; i++) {
+          tracks[i].mode = off ? 'disabled' : 'showing';
+        }
+      }
+      return;
+    }
+    if (act === 'sub_delay' && typeof val === 'number') {
+      const targetSec = Math.max(-30, Math.min(30, val));
+      const delta = targetSec - appliedSubDelaySec;
+      activeSubDelaySec = targetSec;
+      applyCueDelayDelta(delta);
+      appliedSubDelaySec = targetSec;
+      return;
+    }
+    if (act === 'add_ext_sub' && cmd.payload) {
+      const p = cmd.payload;
+      if (typeof p.index === 'number' && playlist[p.index]) {
+        playlist[p.index].extSubVttUrl = p.vttUrl;
+        playlist[p.index].extSubLabel = p.label;
+        playlist[p.index].subDelayMs = p.delayMs || 0;
+      }
+      if (p.index === undefined || p.index === currentIndex) {
+        attachBrowserSubtitle(p.vttUrl, p.label, p.delayMs || 0);
+      }
+      return;
+    }
     if (act === 'volume' && typeof val === 'number') { video.volume = Math.max(0, Math.min(1, val / 100)); video.muted = false; return; }
     if (act === 'mute') { video.muted = (typeof val === 'boolean') ? val : !video.muted; return; }
     if (act === 'fullscreen') {
@@ -458,6 +543,64 @@ CAST_WEB_PLAYER_HTML = """<!DOCTYPE html>
 """
 
 
+def _ass_time_to_vtt(ts: str) -> str:
+    """Konversi timestamp ASS `H:MM:SS.cc` ke WebVTT `HH:MM:SS.mmm`."""
+    parts = ts.strip().split(":")
+    if len(parts) != 3:
+        return "00:00:00.000"
+    h = int(parts[0]) if parts[0].isdigit() else 0
+    m = int(parts[1]) if parts[1].isdigit() else 0
+    sec_parts = parts[2].split(".")
+    s = int(sec_parts[0]) if sec_parts[0].isdigit() else 0
+    cs = sec_parts[1] if len(sec_parts) > 1 else "00"
+    ms = int((cs + "000")[:3]) if cs.isdigit() else 0
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def subtitle_text_to_webvtt(content: str, filename: str = "") -> str:
+    """Konversi subtitle teks (.srt / .ass / .ssa / .vtt) ke WebVTT bersih untuk Browser Cast."""
+    cleaned = (content or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not cleaned:
+        return "WEBVTT\n\n"
+    lower_name = (filename or "").lower()
+    if cleaned.upper().startswith("WEBVTT"):
+        return cleaned + "\n"
+
+    is_ass = (
+        lower_name.endswith(".ass")
+        or lower_name.endswith(".ssa")
+        or "[Script Info]" in cleaned[:512]
+        or "\nDialogue:" in cleaned[:4096]
+    )
+    if is_ass:
+        cues: list[tuple[str, str, str]] = []
+        for line in cleaned.split("\n"):
+            if not line.startswith("Dialogue:"):
+                continue
+            payload = line[len("Dialogue:"):].strip()
+            fields = payload.split(",", 9)
+            if len(fields) < 10:
+                continue
+            start_vtt = _ass_time_to_vtt(fields[1])
+            end_vtt = _ass_time_to_vtt(fields[2])
+            raw_text = fields[9]
+            txt = re.sub(r"\{[^}]*\}", "", raw_text)
+            txt = txt.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+            if txt:
+                cues.append((start_vtt, end_vtt, txt))
+        out = ["WEBVTT", ""]
+        for s_ts, e_ts, txt in cues:
+            out.append(f"{s_ts} --> {e_ts}")
+            out.append(txt)
+            out.append("")
+        return "\n".join(out)
+
+    # Default: SRT -> WebVTT (ganti koma milidetik pada baris cue timing)
+    ts_pattern = re.compile(r"(\d{1,2}:\d{2}:\d{2}),(\d{1,3})(\s*-->\s*)(\d{1,2}:\d{2}:\d{2}),(\d{1,3})")
+    converted = ts_pattern.sub(r"\1.\2\3\4.\5", cleaned)
+    return "WEBVTT\n\n" + converted + "\n"
+
+
 class CastManager:
     """Mengelola sesi Cast ke pemutar PC (mpv, VLC, atau Browser) serta proxy stream ber-header/HLS."""
 
@@ -491,6 +634,9 @@ class CastManager:
         self.error: str | None = None
         self.sub_tracks: list[dict] = []
         self.audio_tracks: list[dict] = []
+        self._mpv_attached_ext_sub_indices: set[int] = set()
+        self._sub_dir = os.path.join(tempfile.gettempdir(), "suzu_cast_subs")
+        os.makedirs(self._sub_dir, exist_ok=True)
 
         # Backend handles
         self._proc: subprocess.Popen | None = None
@@ -568,6 +714,44 @@ class CastManager:
         self._poller_started = True
         threading.Thread(target=self._poll_loop, daemon=True).start()
 
+    def _persist_external_sub_file(self, cast_id: str, idx: int, ext_sub: dict | None) -> dict | None:
+        if not isinstance(ext_sub, dict):
+            return None
+        content = str(ext_sub.get("content") or "")
+        if not content.strip():
+            return None
+        filename = str(ext_sub.get("filename") or f"sub_{idx}.srt").strip()
+        ext = "srt"
+        low = filename.lower()
+        for cand in ("vtt", "ass", "ssa", "srt"):
+            if low.endswith("." + cand):
+                ext = cand
+                break
+        safe_path = os.path.join(self._sub_dir, f"{cast_id}_{idx}.{ext}")
+        try:
+            with open(safe_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n"))
+        except Exception as exc:
+            print(f"[Cast] Gagal menyimpan subtitle eksternal: {exc}")
+            return None
+        vtt_text = subtitle_text_to_webvtt(content, filename)
+        vtt_url = f"http://127.0.0.1:{self.http_port}/api/cast/item/{cast_id}/{idx}/extsub.vtt"
+        return {
+            "path": safe_path,
+            "label": filename,
+            "vtt_text": vtt_text,
+            "vtt_url": vtt_url,
+        }
+
+    def get_external_sub_vtt(self, cast_id: str, index: int) -> str | None:
+        item = self.get_playlist_item(cast_id, index)
+        if not item:
+            return None
+        ext_sub = item.get("ext_sub")
+        if isinstance(ext_sub, dict):
+            return ext_sub.get("vtt_text")
+        return None
+
     def _normalize_item(self, raw_item: dict, cast_id: str, idx: int) -> dict:
         item_url = str(raw_item.get("url") or "").strip()
         item_title = str(raw_item.get("title") or f"Episode {idx + 1}").strip() or f"Episode {idx + 1}"
@@ -578,6 +762,8 @@ class CastManager:
         item_slice_offset = max(0, int(raw_item.get("sliceOffset") or 0))
         item_slice_length = max(0, int(raw_item.get("sliceLength") or 0))
         item_rar_meta = raw_item.get("rarMeta") if isinstance(raw_item.get("rarMeta"), dict) else None
+        item_ext_sub = self._persist_external_sub_file(cast_id, idx, raw_item.get("externalSub"))
+        item_sub_delay_ms = max(-30000, min(30000, int(raw_item.get("subtitleDelayMs") or 0)))
         safe_seg = urllib.parse.quote(item_title.replace("/", "_").replace("\\", "_"), safe=".-_")
         stream_url = f"http://127.0.0.1:{self.http_port}/api/cast/item/{cast_id}/{idx}/{safe_seg}"
         return {
@@ -591,6 +777,8 @@ class CastManager:
             "slice_offset": item_slice_offset,
             "slice_length": item_slice_length,
             "rar_meta": item_rar_meta,
+            "ext_sub": item_ext_sub,
+            "sub_delay_ms": item_sub_delay_ms,
             "streamUrl": stream_url,
         }
 
@@ -686,6 +874,7 @@ class CastManager:
             self.error = None
             self.sub_tracks = []
             self.audio_tracks = []
+            self._mpv_attached_ext_sub_indices = set()
             self._mpv_start_cleared = position_sec <= 1.0
 
         try:
@@ -706,7 +895,14 @@ class CastManager:
                         self._mpv_ipc_command(["loadfile", primary_url, "replace"])
                         self._mpv_ipc_command(["set_property", "force-media-title", active_item["title"]])
                     self._mpv_ipc_command(["set_property", "pause", False])
+                    if active_item.get("ext_sub") or active_item.get("sub_delay_ms"):
+                        threading.Thread(
+                            target=self._delayed_mpv_apply_ext_sub,
+                            args=(cast_id, initial_index),
+                            daemon=True,
+                        ).start()
                 else:
+                    active_ext_path = (active_item.get("ext_sub") or {}).get("path") if not is_multi else None
                     self._launch_mpv(
                         target_url=primary_url,
                         title=active_item["title"],
@@ -714,7 +910,17 @@ class CastManager:
                         fullscreen=fullscreen,
                         is_playlist=is_multi,
                         playlist_start=initial_index,
+                        sub_file=active_ext_path,
+                        sub_delay_ms=int(active_item.get("sub_delay_ms") or 0),
                     )
+                    if active_ext_path:
+                        self._mpv_attached_ext_sub_indices.add(initial_index)
+                    elif is_multi and (active_item.get("ext_sub") or active_item.get("sub_delay_ms")):
+                        threading.Thread(
+                            target=self._delayed_mpv_apply_ext_sub,
+                            args=(cast_id, initial_index),
+                            daemon=True,
+                        ).start()
             elif target_player == "vlc":
                 if can_reuse_vlc:
                     self._vlc_http_request("pl_empty")
@@ -726,7 +932,16 @@ class CastManager:
                             daemon=True,
                         ).start()
                 else:
-                    self._launch_vlc(primary_url, active_item["title"], position_sec, fullscreen, is_multi, initial_index)
+                    vlc_sub_path = (active_item.get("ext_sub") or {}).get("path") if not is_multi else None
+                    self._launch_vlc(
+                        primary_url,
+                        active_item["title"],
+                        position_sec,
+                        fullscreen,
+                        is_multi,
+                        initial_index,
+                        sub_file=vlc_sub_path,
+                    )
                     if is_multi and (initial_index > 0 or position_sec > 1.0):
                         threading.Thread(
                             target=self._delayed_vlc_init,
@@ -808,6 +1023,66 @@ class CastManager:
             return True
         return False
 
+    def _delayed_mpv_apply_ext_sub(self, expected_cast_id: str, item_index: int):
+        for _ in range(30):
+            time.sleep(0.18)
+            if self.cast_id != expected_cast_id or not self.active or self.player != "mpv":
+                return
+            dur_r = self._mpv_ipc_command(["get_property", "duration"])
+            if dur_r and isinstance(dur_r.get("data"), (int, float)) and dur_r["data"] > 0:
+                self._apply_mpv_item_subtitle_now(expected_cast_id, item_index)
+                return
+
+    def _apply_mpv_item_subtitle_now(self, expected_cast_id: str, item_index: int):
+        item = self.get_playlist_item(expected_cast_id, item_index)
+        if not item:
+            return
+        ext_sub = item.get("ext_sub")
+        delay_ms = int(item.get("sub_delay_ms") or 0)
+        if isinstance(ext_sub, dict) and ext_sub.get("path"):
+            self._mpv_ipc_command(["sub-add", ext_sub["path"], "select", ext_sub.get("label") or "External Subtitle"])
+            with self.lock:
+                self._mpv_attached_ext_sub_indices.add(item_index)
+        if delay_ms != 0:
+            self._mpv_ipc_command(["set_property", "sub-delay", round(delay_ms / 1000.0, 3)])
+
+    def attach_external_subtitle(self, filename: str, content: str, index: int | None = None, delay_ms: int | None = None) -> dict:
+        with self.lock:
+            if not self.active or not self.cast_id:
+                return {"ok": False, "error": "Tidak ada sesi Cast aktif"}
+            cid = self.cast_id
+            idx = self.current_index if index is None else max(0, min(len(self.playlist_items) - 1, int(index)))
+            item = self.playlist_items[idx] if 0 <= idx < len(self.playlist_items) else None
+            player = self.player
+        if not item:
+            return {"ok": False, "error": "Item playlist Cast tidak ditemukan"}
+        ext_sub = self._persist_external_sub_file(cid, idx, {"filename": filename, "content": content})
+        if not ext_sub:
+            return {"ok": False, "error": "Isi subtitle kosong atau gagal disimpan"}
+        with self.lock:
+            item["ext_sub"] = ext_sub
+            if delay_ms is not None:
+                item["sub_delay_ms"] = max(-30000, min(30000, int(delay_ms)))
+            eff_delay_ms = int(item.get("sub_delay_ms") or 0)
+            is_current = (idx == self.current_index)
+        if player == "mpv" and is_current:
+            self._mpv_ipc_command(["sub-add", ext_sub["path"], "select", ext_sub["label"]])
+            if eff_delay_ms != 0:
+                self._mpv_ipc_command(["set_property", "sub-delay", round(eff_delay_ms / 1000.0, 3)])
+            with self.lock:
+                self._mpv_attached_ext_sub_indices.add(idx)
+        elif player == "browser":
+            self._enqueue_browser_command(
+                "add_ext_sub",
+                payload={
+                    "index": idx,
+                    "vttUrl": ext_sub["vtt_url"],
+                    "label": ext_sub["label"],
+                    "delayMs": eff_delay_ms,
+                },
+            )
+        return {"ok": True, **self.get_status()}
+
     def _launch_mpv(
         self,
         target_url: str,
@@ -816,6 +1091,8 @@ class CastManager:
         fullscreen: bool,
         is_playlist: bool = False,
         playlist_start: int = 0,
+        sub_file: str | None = None,
+        sub_delay_ms: int = 0,
     ):
         mpv_bin = self.players.get("mpv")
         if not mpv_bin:
@@ -847,6 +1124,10 @@ class CastManager:
             cmd.append(f"--title={title} - Suzu Cast")
         if start_sec > 1.0:
             cmd.append(f"--start={int(start_sec)}")
+        if sub_file and os.path.isfile(sub_file):
+            cmd.append(f"--sub-file={sub_file}")
+        if sub_delay_ms != 0:
+            cmd.append(f"--sub-delay={sub_delay_ms / 1000.0:.3f}")
         if fullscreen:
             cmd.append("--fs")
         if not is_playlist:
@@ -868,6 +1149,7 @@ class CastManager:
         fullscreen: bool,
         is_playlist: bool = False,
         playlist_start: int = 0,
+        sub_file: str | None = None,
     ):
         vlc_bin = self.players.get("vlc")
         if not vlc_bin:
@@ -885,6 +1167,8 @@ class CastManager:
             cmd.append(f"--meta-title={title}")
         if fullscreen:
             cmd.append("--fullscreen")
+        if sub_file and os.path.isfile(sub_file):
+            cmd.append(f"--sub-file={sub_file}")
         cmd.append(url)
         # Untuk file tunggal gunakan opsi per-item (:start-time); untuk playlist ditangani _delayed_vlc_init
         if not is_playlist and start_sec > 1.0:
@@ -897,11 +1181,21 @@ class CastManager:
             stderr=subprocess.DEVNULL,
         )
 
+    def _build_browser_items(self, items: list[dict]) -> list[dict]:
+        out = []
+        for it in items:
+            ext_sub = it.get("ext_sub") if isinstance(it.get("ext_sub"), dict) else None
+            entry = {"title": it["title"], "streamUrl": it["streamUrl"], "isHls": it["isHls"]}
+            if ext_sub and ext_sub.get("vtt_url"):
+                entry["extSubVttUrl"] = ext_sub["vtt_url"]
+                entry["extSubLabel"] = ext_sub.get("label") or "External Subtitle"
+            if it.get("sub_delay_ms"):
+                entry["subDelayMs"] = int(it["sub_delay_ms"])
+            out.append(entry)
+        return out
+
     def _launch_browser(self, cast_id: str, items: list[dict], initial_index: int, start_sec: float):
-        browser_items = [
-            {"title": it["title"], "streamUrl": it["streamUrl"], "isHls": it["isHls"]}
-            for it in items
-        ]
+        browser_items = self._build_browser_items(items)
         self._enqueue_browser_command(
             "load",
             payload={
@@ -935,10 +1229,7 @@ class CastManager:
             if self.active and self.player == "browser" and self.playlist_items:
                 initial = {
                     "castId": self.cast_id,
-                    "items": [
-                        {"title": it["title"], "streamUrl": it["streamUrl"], "isHls": it["isHls"]}
-                        for it in self.playlist_items
-                    ],
+                    "items": self._build_browser_items(self.playlist_items),
                     "initialIndex": self.current_index,
                     "positionSec": self.position_sec,
                 }
@@ -1138,8 +1429,17 @@ class CastManager:
                     if pl_pos_r and isinstance(pl_pos_r.get("data"), int):
                         p_idx = pl_pos_r["data"]
                         if 0 <= p_idx < len(self.playlist_items):
+                            prev_idx = self.current_index
                             self.current_index = p_idx
                             self.title = self.playlist_items[p_idx]["title"]
+                            if p_idx != prev_idx and p_idx not in self._mpv_attached_ext_sub_indices:
+                                ep_item = self.playlist_items[p_idx]
+                                if ep_item.get("ext_sub") or ep_item.get("sub_delay_ms"):
+                                    threading.Thread(
+                                        target=self._delayed_mpv_apply_ext_sub,
+                                        args=(self.cast_id, p_idx),
+                                        daemon=True,
+                                    ).start()
                     if pos_r and isinstance(pos_r.get("data"), (int, float)):
                         self.position_sec = max(0.0, float(pos_r["data"]))
                     if dur_r and isinstance(dur_r.get("data"), (int, float)):
@@ -1293,6 +1593,14 @@ class CastManager:
                         self.sub_tracks = [{**t, "selected": t["id"] == str(sid_int)} for t in self.sub_tracks]
                     except ValueError:
                         pass
+            elif act == "sub_delay" and value is not None:
+                try:
+                    delay_sec = max(-30.0, min(30.0, float(value)))
+                    self._mpv_ipc_command(["set_property", "sub-delay", round(delay_sec, 3)])
+                    if 0 <= self.current_index < len(self.playlist_items):
+                        self.playlist_items[self.current_index]["sub_delay_ms"] = int(round(delay_sec * 1000.0))
+                except (TypeError, ValueError):
+                    pass
             elif act == "audio_track" and value is not None:
                 raw_aid = str(value).strip()
                 try:
@@ -1356,6 +1664,14 @@ class CastManager:
                 raw_sid = str(value).strip()
                 vlc_sid = -1 if raw_sid.lower() in ("no", "off", "none", "-1", "0") else int(raw_sid)
                 self._vlc_http_request("subtitle_track", {"val": str(vlc_sid)})
+            elif act == "sub_delay" and value is not None:
+                try:
+                    delay_sec = max(-30.0, min(30.0, float(value)))
+                    self._vlc_http_request("subdelay", {"val": f"{delay_sec:.2f}"})
+                    if 0 <= self.current_index < len(self.playlist_items):
+                        self.playlist_items[self.current_index]["sub_delay_ms"] = int(round(delay_sec * 1000.0))
+                except (TypeError, ValueError):
+                    pass
             elif act == "audio_track" and value is not None:
                 self._vlc_http_request("audio_track", {"val": str(int(str(value).strip()))})
         else:

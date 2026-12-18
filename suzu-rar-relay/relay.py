@@ -494,6 +494,21 @@ def make_handler(manager: RelayManager):
                 if not item:
                     self._send_json(404, {"error": "Item cast tidak ditemukan"})
                     return
+                if tail == "extsub.vtt":
+                    vtt_text = manager.cast.get_external_sub_vtt(cid, idx)
+                    if not vtt_text:
+                        self._send_json(404, {"error": "Subtitle eksternal tidak ditemukan"})
+                        return
+                    data = vtt_text.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/vtt; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if tail == "sub":
                     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                     sub_url = qs.get("u", [""])[0]
@@ -639,6 +654,16 @@ def make_handler(manager: RelayManager):
 
             if path == "/api/cast/command":
                 res = manager.cast.send_command(payload.get("action"), payload.get("value"))
+                self._send_json(200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/api/cast/subtitle":
+                res = manager.cast.attach_external_subtitle(
+                    filename=str(payload.get("filename") or "external.srt"),
+                    content=str(payload.get("content") or ""),
+                    index=payload.get("index"),
+                    delay_ms=payload.get("delayMs"),
+                )
                 self._send_json(200 if res.get("ok") else 400, res)
                 return
 

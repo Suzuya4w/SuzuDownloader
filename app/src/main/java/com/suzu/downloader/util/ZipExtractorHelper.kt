@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.scraper.RemoteRarReader
 import com.suzu.downloader.scraper.RemoteZipReader
+import com.suzu.downloader.sniffer.ArchiveSubtitleMatcher
 import com.suzu.downloader.sniffer.LocalZipStreamServer
 import com.suzu.downloader.ui.viewer.MediaSlide
 import kotlinx.coroutines.Dispatchers
@@ -178,11 +179,15 @@ object ZipExtractorHelper {
     ): List<MediaSlide> = withContext(Dispatchers.IO) {
         val localFile = resolveLocalArchiveFile(context, zipUri, displayName, "local_zip", "zip")
         if (!localFile.exists() || localFile.length() <= 22L) return@withContext emptyList()
-        val entries = RemoteZipReader.listMediaEntries(RemoteZipReader.LocalFileRangeSource(localFile))
-        entries.map { entry ->
+        val source = RemoteZipReader.LocalFileRangeSource(localFile)
+        val scan = RemoteZipReader.listMediaAndSubtitleEntries(source)
+        val subByPath = scan.subtitleEntries.associateBy { it.fileName }
+        val subPaths = scan.subtitleEntries.map { it.fileName }
+
+        scan.mediaEntries.map { entry ->
             val streamUrl = LocalZipStreamServer.registerLocalFileEntry(localFile, entry)
             val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
-            MediaSlide(
+            val slide = MediaSlide(
                 id = "${localFile.absolutePath}|${entry.fileName}".hashCode().toLong(),
                 fileName = entry.displayName,
                 mediaUri = streamUrl,
@@ -191,6 +196,23 @@ object ZipExtractorHelper {
                 timestamp = localFile.lastModified(),
                 fileSize = entry.uncompressedSize.coerceAtLeast(entry.compressedSize),
             )
+            if (isVid && subPaths.isNotEmpty()) {
+                val matchedPath = ArchiveSubtitleMatcher.matchBestSidecarSubtitle(entry.fileName, subPaths)
+                val subEntry = matchedPath?.let { subByPath[it] }
+                if (subEntry != null) {
+                    val subBytes = ArchiveSubtitleMatcher.extractZipEntryBytes(source, subEntry)
+                    if (subBytes != null && subBytes.isNotEmpty()) {
+                        ArchiveSubtitleMatcher.persistSidecarIfAbsent(
+                            context = context,
+                            slide = slide,
+                            isStreaming = false,
+                            subtitleBytes = subBytes,
+                            subtitleDisplayName = subEntry.displayName,
+                        )
+                    }
+                }
+            }
+            slide
         }
     }
 
@@ -201,11 +223,15 @@ object ZipExtractorHelper {
     ): List<MediaSlide> = withContext(Dispatchers.IO) {
         val localFile = resolveLocalArchiveFile(context, rarUri, displayName, "local_rar", "rar")
         if (!localFile.exists() || localFile.length() <= 16L) return@withContext emptyList()
-        val entries = RemoteRarReader.listPlayableMediaEntries(RemoteZipReader.LocalFileRangeSource(localFile))
-        entries.map { entry ->
+        val source = RemoteZipReader.LocalFileRangeSource(localFile)
+        val scan = RemoteRarReader.listPlayableMediaAndSubtitleEntries(source)
+        val subByPath = scan.subtitleEntries.associateBy { it.fileName }
+        val subPaths = scan.subtitleEntries.map { it.fileName }
+
+        scan.mediaEntries.map { entry ->
             val streamUrl = LocalZipStreamServer.registerLocalRarEntry(localFile, entry)
             val isVid = FileHosterResolver.inferIsVideo(entry.displayName)
-            MediaSlide(
+            val slide = MediaSlide(
                 id = "${localFile.absolutePath}|${entry.fileName}".hashCode().toLong(),
                 fileName = entry.displayName,
                 mediaUri = streamUrl,
@@ -214,6 +240,23 @@ object ZipExtractorHelper {
                 timestamp = localFile.lastModified(),
                 fileSize = entry.unpackedSize.coerceAtLeast(entry.packedSize),
             )
+            if (isVid && subPaths.isNotEmpty()) {
+                val matchedPath = ArchiveSubtitleMatcher.matchBestSidecarSubtitle(entry.fileName, subPaths)
+                val subEntry = matchedPath?.let { subByPath[it] }
+                if (subEntry != null) {
+                    val subBytes = ArchiveSubtitleMatcher.extractStoredRarEntryBytes(source, subEntry)
+                    if (subBytes != null && subBytes.isNotEmpty()) {
+                        ArchiveSubtitleMatcher.persistSidecarIfAbsent(
+                            context = context,
+                            slide = slide,
+                            isStreaming = false,
+                            subtitleBytes = subBytes,
+                            subtitleDisplayName = subEntry.displayName,
+                        )
+                    }
+                }
+            }
+            slide
         }
     }
 

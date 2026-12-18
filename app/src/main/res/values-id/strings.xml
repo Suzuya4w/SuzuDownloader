@@ -667,6 +667,24 @@
     <string name="player_external_subtitle_remove">Hapus subtitle eksternal</string>
     <string name="player_subtitle_import_failed">Gagal membaca atau mengonversi file subtitle</string>
     <string name="player_subtitle_converted_utf8">Subtitle dikonversi dari %1$s ke UTF-8</string>
+    <string name="player_search_online_subtitle">Cari Subtitle Online</string>
+    <string name="player_subtitle_search_title">Pencarian Subtitle Online</string>
+    <string name="player_subtitle_search_query_hint">Judul Film / Series / Anime (atau IMDb ID)</string>
+    <string name="player_subtitle_search_season_short">Season</string>
+    <string name="player_subtitle_search_episode_short">Episode</string>
+    <string name="player_subtitle_search_action">Cari</string>
+    <string name="player_subtitle_lang_id">Indonesia</string>
+    <string name="player_subtitle_lang_en">English</string>
+    <string name="player_subtitle_lang_all">Semua</string>
+    <string name="player_subtitle_lang_ms">Melayu</string>
+    <string name="player_subtitle_lang_ja">Jepang</string>
+    <string name="player_subtitle_search_matched">Cocok: %1$s (%2$s)</string>
+    <string name="player_subtitle_search_loading">Mencari subtitle dari berbagai sumber…</string>
+    <string name="player_subtitle_search_prompt">Ketik judul lalu tekan Cari</string>
+    <string name="player_subtitle_search_empty">Subtitle tidak ditemukan. Coba ubah judul atau filter bahasa.</string>
+    <string name="player_subtitle_search_download">Unduh &amp; pasang</string>
+    <string name="player_subtitle_search_download_failed">Gagal mengunduh file subtitle</string>
+    <string name="player_subtitle_search_applied">Subtitle terpasang: %1$s</string>
 
     <!-- Engine, Updater & Multi-Platform Auth -->
     <string name="error_audio_mux_failed">Gagal mengunduh atau menggabungkan trek audio. Unduhan dibatalkan agar video tidak tersimpan tanpa suara.</string>
