@@ -28,24 +28,39 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.roundToInt
 
+enum class LivePhotoTransitionStyle(val shaderId: Int) {
+    /** 0% blur: crossfade tajam halus + micro-zoom settle (1.03x -> 1.00x). */
+    CRISP_SETTLE(0),
+    /** 0% blur: kilatan cahaya lembut ala rana kamera (soft shutter bloom) lalu mengunci tajam. */
+    SHUTTER_FLASH(1),
+    /** 0% blur: tarikan zoom-out sinematik (1.09x -> 1.00x) saat mengunci foto sampul. */
+    ZOOM_SNAP(2),
+    /** Rack-focus lembut dengan blur tipis proporsional resolusi. */
+    SOFT_FOCUS(3),
+}
+
 /**
  * Encoder GPU (MediaCodec Decoder -> OpenGL ES 2.0 Dual-Texture Shader -> MediaCodec H.264 Encoder)
  * untuk "memanggang" (bake) efek transisi akhir ala iPhone Live Photo / Motion Photo flagship
  * langsung ke dalam klip `.mp4`:
  *
- * - Pada 380–450 ms terakhir klip, video diberi efek blur halus (Gaussian 9-tap berbentuk kurva lonceng)
- *   dan di-blend langsung menuju `uCoverTexture` (`GL_TEXTURE1`) menggunakan `mix(blurredVideo, coverColor, t)`.
- * - `gl_FragColor.a` selalu `1.0`, dan `GL_TEXTURE1` wajib memakai `GL_LINEAR` + `GL_CLAMP_TO_EDGE`
- *   sehingga tekstur NPOT (mis. 1080x1920) tidak pernah dianggap incomplete/hitam oleh OpenGL ES 2.0.
- * - Menambahkan beberapa frame penahan (hold frames) pada `uProgress = 1.0` di akhir klip
- *   sehingga frame terakhir MP4 identik dengan `cover.jpg` statis.
+ * - Mendukung 4 gaya modular (`CRISP_SETTLE`, `SHUTTER_FLASH`, `ZOOM_SNAP`, `SOFT_FOCUS`), dengan
+ *   3 gaya utama 0% blur agar detail foto sampul tetap 100% tajam dan bebas kesan kabur.
+ * - Mendukung foto sampul dari frame video maupun foto HD eksternal dari galeri (otomatis center-crop
+ *   proporsional agar tidak pernah gepeng/tertarik).
+ * - `GL_TEXTURE1` wajib memakai `GL_LINEAR` + `GL_CLAMP_TO_EDGE` sehingga tekstur NPOT (mis. 1080x1920)
+ *   tidak pernah dianggap incomplete/hitam oleh OpenGL ES 2.0.
+ * - `KEY_ROTATION` pada decoder direset ke `0` sebelum `decoder.configure(...)` agar `SurfaceTexture`
+ *   tidak merotasi ganda bersama `MediaMuxer.setOrientationHint`.
+ * - Menambahkan hold-frame `uProgress = 1.0` di akhir klip (audio berhenti tepat di akhir frame video
+ *   gerak agar tidak bocor selama frame diam).
  */
 object MotionPhotoLiveTransitionEncoder {
 
     private const val TAG = "MotionLiveEncoder"
     private const val EGL_RECORDABLE_ANDROID = 0x3142
-    private const val DEFAULT_TRANSITION_DURATION_US = 420_000L
-    private const val HOLD_FRAMES_COUNT = 4
+    const val DEFAULT_TRANSITION_DURATION_US = 900_000L
+    const val DEFAULT_HOLD_DURATION_US = 500_000L
     private const val MAX_ENCODE_DIM = 1920
     private const val CODEC_TIMEOUT_US = 10_000L
 
@@ -64,10 +79,16 @@ object MotionPhotoLiveTransitionEncoder {
         transitionDurationUs: Long = DEFAULT_TRANSITION_DURATION_US,
     ): Float {
         if (clipDurationUs <= 0L) return 0f
-        val effTransUs = transitionDurationUs.coerceIn(150_000L, (clipDurationUs / 2L).coerceAtLeast(150_000L))
+        val maxAllowedUs = ((clipDurationUs * 7L) / 10L).coerceAtLeast(150_000L)
+        val effTransUs = transitionDurationUs.coerceIn(150_000L, maxAllowedUs)
         val transStartUs = (clipDurationUs - effTransUs).coerceAtLeast(0L)
         if (relPtsUs <= transStartUs) return 0f
         return ((relPtsUs - transStartUs).toFloat() / effTransUs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    internal fun computeHoldFrameCount(holdDurationUs: Long, frameStepUs: Long): Int {
+        if (holdDurationUs <= 0L || frameStepUs <= 0L) return 3
+        return ((holdDurationUs + frameStepUs / 2L) / frameStepUs).toInt().coerceIn(3, 60)
     }
 
     /**
@@ -115,6 +136,9 @@ object MotionPhotoLiveTransitionEncoder {
         startUs: Long,
         endUs: Long,
         transitionDurationUs: Long = DEFAULT_TRANSITION_DURATION_US,
+        holdDurationUs: Long = DEFAULT_HOLD_DURATION_US,
+        transitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
+        isExternalGalleryCover: Boolean = false,
         onProgress: (Float) -> Unit = {},
     ): EncodeResult {
         val videoExtractor = MediaExtractor()
@@ -176,7 +200,7 @@ object MotionPhotoLiveTransitionEncoder {
             }
             val expectedSpanUs = (safeEndUs - safeStartUs).coerceAtLeast(500_000L)
 
-            // Siapkan cover bitmap agar rotasi, ukuran, & format ARGB_8888 100% cocok dengan frame decoder
+            // Siapkan cover bitmap agar rotasi, rasio (center-crop untuk foto galeri), & format ARGB_8888 cocok 100%
             alignedCoverBitmap = prepareAlignedCoverBitmap(
                 coverDisplay = coverBitmapDisplay,
                 videoRotation = videoRotation,
@@ -184,6 +208,7 @@ object MotionPhotoLiveTransitionEncoder {
                 rawH = rawH,
                 targetW = encW,
                 targetH = encH,
+                isExternalGalleryCover = isExternalGalleryCover,
             )
 
             // 1. Konfigurasi H.264 Hardware Encoder
@@ -202,7 +227,7 @@ object MotionPhotoLiveTransitionEncoder {
             eglSurface = EglInputSurface(encoderInputSurface)
             eglSurface.makeCurrent()
 
-            glRenderer = LiveTransitionGlRenderer(alignedCoverBitmap)
+            glRenderer = LiveTransitionGlRenderer(alignedCoverBitmap, transitionStyle.shaderId)
             val videoTexId = glRenderer.videoTextureId
 
             // 3. Siapkan SurfaceTexture + HandlerThread khusus agar OnFrameAvailable tidak pernah deadlock
@@ -216,6 +241,11 @@ object MotionPhotoLiveTransitionEncoder {
             decoderSurface = Surface(surfaceTexture)
 
             // 4. Konfigurasi Video Decoder menuju SurfaceTexture
+            // Reset KEY_ROTATION ke 0 agar MediaCodec + SurfaceTexture tidak ikut merotasi frame mentah
+            // (rotasi akhir ditangani konsisten oleh alignedCoverBitmap + muxer.setOrientationHint).
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                videoFormat.setInteger(MediaFormat.KEY_ROTATION, 0)
+            }
             val videoMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: return EncodeResult(false)
             decoder = MediaCodec.createDecoderByType(videoMime)
             decoder.configure(videoFormat, decoderSurface, null, 0)
@@ -359,32 +389,35 @@ object MotionPhotoLiveTransitionEncoder {
                 return EncodeResult(false)
             }
 
-            // Render beberapa hold-frame cover statis (uProgress = 1.0f) di ujung klip agar
-            // frame terakhir MP4 100% tajam dan identik dengan cover.jpg!
+            // Render hold-frame cover statis (uProgress = 1.0f) di ujung klip sesuai holdDurationUs
+            // agar foto sampul tertahan mantap dan terasa seperti Live Photo asli!
             val frameStepUs = (1_000_000L / fps).coerceIn(16_667L, 50_000L)
-            for (h in 1..HOLD_FRAMES_COUNT) {
+            val holdFrames = computeHoldFrameCount(holdDurationUs, frameStepUs)
+            for (h in 1..holdFrames) {
                 val holdPtsUs = lastRenderedRelPtsUs + (h * frameStepUs)
                 glRenderer.drawFrame(stMatrix, 1.0f, encW, encH)
                 eglSurface.setPresentationTime(holdPtsUs * 1000L)
                 eglSurface.swapBuffers()
                 drainEncoder(endOfStream = false)
             }
-            val finalVideoDurationUs = lastRenderedRelPtsUs + (HOLD_FRAMES_COUNT * frameStepUs)
+            val finalVideoDurationUs = lastRenderedRelPtsUs + (holdFrames * frameStepUs)
 
             if (!encoderDone) {
                 drainEncoder(endOfStream = true)
             }
             onProgress(0.94f)
 
-            // 6. Salin trek audio lossless pada rentang yang sama
+            // 6. Salin trek audio lossless HANYA sampai akhir frame video gerak (bukan melewati hold-frame)
+            // agar suara video di luar batas potongan tidak bocor saat gambar sudah membeku jadi foto sampul.
             val actualStart = firstRenderedPtsUs ?: safeStartUs
-            if (muxerStarted && muxerAudioTrack >= 0) {
+            val audioEndUs = minOf(safeEndUs, actualStart + lastRenderedRelPtsUs)
+            if (muxerStarted && muxerAudioTrack >= 0 && audioEndUs > actualStart) {
                 copyAudioTrackLossless(
                     audioExtractor = audioExtractor,
                     muxer = muxer,
                     muxerAudioTrack = muxerAudioTrack,
                     startUs = actualStart,
-                    endUs = actualStart + finalVideoDurationUs,
+                    endUs = audioEndUs,
                 )
             }
 
@@ -482,7 +515,40 @@ object MotionPhotoLiveTransitionEncoder {
         rawH: Int,
         targetW: Int,
         targetH: Int,
+        isExternalGalleryCover: Boolean = false,
     ): Bitmap {
+        val normRot = ((videoRotation % 360) + 360) % 360
+        // Untuk foto galeri eksternal, selalu tampil upright di layar sehingga perlu diputar balik ke koordinat raw encoder
+        // terlebih dulu setelah di-center-crop ke orientasi display video (agar rasio tidak gepeng!).
+        if (isExternalGalleryCover) {
+            val displayW = if (normRot == 90 || normRot == 270) targetH else targetW
+            val displayH = if (normRot == 90 || normRot == 270) targetW else targetH
+            val croppedDisplay = centerCropBitmapToAspect(coverDisplay, displayW, displayH)
+            val invRot = (360 - normRot) % 360
+            val rotated = if (invRot != 0) {
+                val matrix = Matrix().apply { postRotate(invRot.toFloat()) }
+                Bitmap.createBitmap(croppedDisplay, 0, 0, croppedDisplay.width, croppedDisplay.height, matrix, true).also {
+                    if (croppedDisplay !== coverDisplay) croppedDisplay.recycle()
+                }
+            } else {
+                croppedDisplay
+            }
+            val scaled = if (rotated.width != targetW || rotated.height != targetH) {
+                Bitmap.createScaledBitmap(rotated, targetW, targetH, true).also {
+                    if (rotated !== coverDisplay) rotated.recycle()
+                }
+            } else {
+                rotated
+            }
+            return if (scaled.config == Bitmap.Config.ARGB_8888 && scaled !== coverDisplay) {
+                scaled
+            } else {
+                val copy = scaled.copy(Bitmap.Config.ARGB_8888, false)
+                if (scaled !== coverDisplay) scaled.recycle()
+                copy
+            }
+        }
+
         val invRot = computeInverseCoverRotationDegrees(
             videoRotationDegrees = videoRotation,
             coverWidth = coverDisplay.width,
@@ -509,6 +575,43 @@ object MotionPhotoLiveTransitionEncoder {
             val copy = scaled.copy(Bitmap.Config.ARGB_8888, false)
             if (scaled !== coverDisplay) scaled.recycle()
             copy
+        }
+    }
+
+    internal fun computeCenterCropRect(
+        srcW: Int,
+        srcH: Int,
+        targetW: Int,
+        targetH: Int,
+    ): IntArray {
+        val safeSrcW = srcW.coerceAtLeast(1)
+        val safeSrcH = srcH.coerceAtLeast(1)
+        val targetAspect = targetW.coerceAtLeast(1).toFloat() / targetH.coerceAtLeast(1).toFloat()
+        val srcAspect = safeSrcW.toFloat() / safeSrcH.toFloat()
+        return if (srcAspect > targetAspect) {
+            val cropW = (safeSrcH * targetAspect).roundToInt().coerceIn(1, safeSrcW)
+            val left = ((safeSrcW - cropW) / 2).coerceAtLeast(0)
+            intArrayOf(left, 0, cropW, safeSrcH)
+        } else {
+            val cropH = (safeSrcW / targetAspect).roundToInt().coerceIn(1, safeSrcH)
+            val top = ((safeSrcH - cropH) / 2).coerceAtLeast(0)
+            intArrayOf(0, top, safeSrcW, cropH)
+        }
+    }
+
+    private fun centerCropBitmapToAspect(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val rect = computeCenterCropRect(src.width, src.height, targetW, targetH)
+        val cropped = if (rect[0] == 0 && rect[1] == 0 && rect[2] == src.width && rect[3] == src.height) {
+            src
+        } else {
+            Bitmap.createBitmap(src, rect[0], rect[1], rect[2], rect[3])
+        }
+        return if (cropped.width == targetW && cropped.height == targetH) {
+            cropped
+        } else {
+            Bitmap.createScaledBitmap(cropped, targetW, targetH, true).also {
+                if (cropped !== src) cropped.recycle()
+            }
         }
     }
 
@@ -608,7 +711,10 @@ object MotionPhotoLiveTransitionEncoder {
         }
     }
 
-    private class LiveTransitionGlRenderer(coverBitmapArgb: Bitmap) {
+    private class LiveTransitionGlRenderer(
+        coverBitmapArgb: Bitmap,
+        private val styleId: Int,
+    ) {
         val videoTextureId: Int
         private val coverTextureId: Int
         private val program: Int
@@ -619,6 +725,7 @@ object MotionPhotoLiveTransitionEncoder {
         private val uCoverTexLoc: Int
         private val uProgressLoc: Int
         private val uTexelSizeLoc: Int
+        private val uStyleLoc: Int
 
         private val quadVertices: FloatBuffer = ByteBuffer.allocateDirect(QUAD_DATA.size * 4)
             .order(ByteOrder.nativeOrder())
@@ -637,6 +744,7 @@ object MotionPhotoLiveTransitionEncoder {
             uCoverTexLoc = GLES20.glGetUniformLocation(program, "uCoverTexture")
             uProgressLoc = GLES20.glGetUniformLocation(program, "uProgress")
             uTexelSizeLoc = GLES20.glGetUniformLocation(program, "uTexelSize")
+            uStyleLoc = GLES20.glGetUniformLocation(program, "uStyle")
 
             val textures = IntArray(2)
             GLES20.glGenTextures(2, textures, 0)
@@ -683,7 +791,12 @@ object MotionPhotoLiveTransitionEncoder {
 
             GLES20.glUniformMatrix4fv(uSTMatrixLoc, 1, false, stMatrix, 0)
             GLES20.glUniform1f(uProgressLoc, progress.coerceIn(0f, 1f))
-            GLES20.glUniform2f(uTexelSizeLoc, 1f / width.coerceAtLeast(1), 1f / height.coerceAtLeast(1))
+            GLES20.glUniform1i(uStyleLoc, styleId)
+            // Skala blur proporsional terhadap dimensi video (acuan 1080p) agar 480p/720p/1080p konsisten
+            val safeW = width.coerceAtLeast(1).toFloat()
+            val safeH = height.coerceAtLeast(1).toFloat()
+            val blurResScale = (minOf(safeW, safeH) / 1080f).coerceIn(0.35f, 1.5f)
+            GLES20.glUniform2f(uTexelSizeLoc, blurResScale / safeW, blurResScale / safeH)
 
             quadVertices.position(0)
             GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 4 * 4, quadVertices)
@@ -730,34 +843,106 @@ object MotionPhotoLiveTransitionEncoder {
                 uniform sampler2D uCoverTexture;
                 uniform float uProgress;
                 uniform vec2 uTexelSize;
+                uniform int uStyle;
                 varying vec2 vVideoTexCoord;
                 varying vec2 vCoverTexCoord;
+
+                vec3 sampleVideoBlur(vec2 uv, vec2 stepUv) {
+                    vec3 c = texture2D(uVideoTexture, uv).rgb * 0.25;
+                    c += texture2D(uVideoTexture, uv + vec2(stepUv.x, 0.0)).rgb * 0.125;
+                    c += texture2D(uVideoTexture, uv - vec2(stepUv.x, 0.0)).rgb * 0.125;
+                    c += texture2D(uVideoTexture, uv + vec2(0.0, stepUv.y)).rgb * 0.125;
+                    c += texture2D(uVideoTexture, uv - vec2(0.0, stepUv.y)).rgb * 0.125;
+                    c += texture2D(uVideoTexture, uv + vec2(stepUv.x, stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uVideoTexture, uv + vec2(-stepUv.x, stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uVideoTexture, uv + vec2(stepUv.x, -stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uVideoTexture, uv + vec2(-stepUv.x, -stepUv.y)).rgb * 0.0625;
+                    return c;
+                }
+
+                vec3 sampleCoverBlur(vec2 uv, vec2 stepUv) {
+                    vec3 c = texture2D(uCoverTexture, uv).rgb * 0.25;
+                    c += texture2D(uCoverTexture, uv + vec2(stepUv.x, 0.0)).rgb * 0.125;
+                    c += texture2D(uCoverTexture, uv - vec2(stepUv.x, 0.0)).rgb * 0.125;
+                    c += texture2D(uCoverTexture, uv + vec2(0.0, stepUv.y)).rgb * 0.125;
+                    c += texture2D(uCoverTexture, uv - vec2(0.0, stepUv.y)).rgb * 0.125;
+                    c += texture2D(uCoverTexture, uv + vec2(stepUv.x, stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uCoverTexture, uv + vec2(-stepUv.x, stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uCoverTexture, uv + vec2(stepUv.x, -stepUv.y)).rgb * 0.0625;
+                    c += texture2D(uCoverTexture, uv + vec2(-stepUv.x, -stepUv.y)).rgb * 0.0625;
+                    return c;
+                }
+
                 void main() {
-                    vec4 coverColor = texture2D(uCoverTexture, vCoverTexCoord);
                     if (uProgress <= 0.001) {
                         gl_FragColor = vec4(texture2D(uVideoTexture, vVideoTexCoord).rgb, 1.0);
                         return;
                     }
                     if (uProgress >= 0.999) {
-                        gl_FragColor = vec4(coverColor.rgb, 1.0);
+                        gl_FragColor = vec4(texture2D(uCoverTexture, vCoverTexCoord).rgb, 1.0);
                         return;
                     }
-                    float t = uProgress * uProgress * (3.0 - 2.0 * uProgress);
-                    float blurRadius = sin(t * 3.14159265) * 4.5;
+
+                    // Style 0: CRISP_SETTLE (0% blur, tajam halus + micro-zoom settle)
+                    if (uStyle == 0) {
+                        float t = smoothstep(0.20, 0.78, uProgress);
+                        float settle = 1.0 - smoothstep(0.35, 1.0, uProgress);
+                        vec2 covUv = (vCoverTexCoord - vec2(0.5)) / (1.0 + settle * 0.028) + vec2(0.5);
+                        vec3 vid = texture2D(uVideoTexture, vVideoTexCoord).rgb;
+                        vec3 cov = texture2D(uCoverTexture, covUv).rgb;
+                        gl_FragColor = vec4(mix(vid, cov, t), 1.0);
+                        return;
+                    }
+
+                    // Style 1: SHUTTER_FLASH (0% blur, kilatan cahaya rana lembut + snap tajam ke foto)
+                    if (uStyle == 1) {
+                        float t = smoothstep(0.38, 0.62, uProgress);
+                        float settle = 1.0 - smoothstep(0.45, 1.0, uProgress);
+                        vec2 covUv = (vCoverTexCoord - vec2(0.5)) / (1.0 + settle * 0.020) + vec2(0.5);
+                        vec3 vid = texture2D(uVideoTexture, vVideoTexCoord).rgb;
+                        vec3 cov = texture2D(uCoverTexture, covUv).rgb;
+                        vec3 base = mix(vid, cov, t);
+                        float flashEnv = sin(clamp((uProgress - 0.18) / 0.64, 0.0, 1.0) * 3.14159265);
+                        float flash = flashEnv * flashEnv * 0.24;
+                        vec3 bloomed = mix(base, vec3(1.0, 0.99, 0.96), flash);
+                        gl_FragColor = vec4(bloomed, 1.0);
+                        return;
+                    }
+
+                    // Style 2: ZOOM_SNAP (0% blur, tarikan zoom-out sinematik 1.09x -> 1.00x)
+                    if (uStyle == 2) {
+                        float t = smoothstep(0.24, 0.72, uProgress);
+                        float settle = 1.0 - smoothstep(0.28, 1.0, uProgress);
+                        float easeSettle = settle * settle;
+                        vec2 covUv = (vCoverTexCoord - vec2(0.5)) / (1.0 + easeSettle * 0.09) + vec2(0.5);
+                        vec3 vid = texture2D(uVideoTexture, vVideoTexCoord).rgb;
+                        vec3 cov = texture2D(uCoverTexture, covUv).rgb;
+                        gl_FragColor = vec4(mix(vid, cov, t), 1.0);
+                        return;
+                    }
+
+                    // Style 3: SOFT_FOCUS (blur tipis elegan ala rack-focus)
+                    float coverMix = smoothstep(0.38, 0.68, uProgress);
+                    float blurEnv = sin(clamp(uProgress, 0.0, 1.0) * 3.14159265);
+                    float blurRadius = blurEnv * blurEnv * 4.5;
                     vec2 stepUv = uTexelSize * blurRadius;
 
-                    vec3 vid = texture2D(uVideoTexture, vVideoTexCoord).rgb * 0.25;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(stepUv.x, 0.0)).rgb * 0.125;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord - vec2(stepUv.x, 0.0)).rgb * 0.125;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(0.0, stepUv.y)).rgb * 0.125;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord - vec2(0.0, stepUv.y)).rgb * 0.125;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(stepUv.x, stepUv.y)).rgb * 0.0625;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(-stepUv.x, stepUv.y)).rgb * 0.0625;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(stepUv.x, -stepUv.y)).rgb * 0.0625;
-                    vid += texture2D(uVideoTexture, vVideoTexCoord + vec2(-stepUv.x, -stepUv.y)).rgb * 0.0625;
+                    float settle = 1.0 - smoothstep(0.55, 1.0, uProgress);
+                    vec2 centeredCover = (vCoverTexCoord - vec2(0.5)) / (1.0 + settle * 0.022) + vec2(0.5);
 
-                    vec3 blended = mix(vid, coverColor.rgb, t);
-                    gl_FragColor = vec4(blended, 1.0);
+                    vec3 outRgb;
+                    if (coverMix <= 0.001) {
+                        outRgb = sampleVideoBlur(vVideoTexCoord, stepUv);
+                    } else if (coverMix >= 0.999) {
+                        outRgb = (blurRadius > 0.25)
+                            ? sampleCoverBlur(centeredCover, stepUv)
+                            : texture2D(uCoverTexture, centeredCover).rgb;
+                    } else {
+                        vec3 vidCol = sampleVideoBlur(vVideoTexCoord, stepUv);
+                        vec3 covCol = sampleCoverBlur(centeredCover, stepUv);
+                        outRgb = mix(vidCol, covCol, coverMix);
+                    }
+                    gl_FragColor = vec4(outRgb, 1.0);
                 }
             """
 

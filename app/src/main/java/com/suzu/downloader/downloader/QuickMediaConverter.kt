@@ -61,6 +61,35 @@ enum class MotionKeyPhotoPosition {
     END,
 }
 
+enum class MotionCoverSource {
+    /** Otomatis memindai beberapa frame kandidat di sekitar target dan memilih yang paling tajam. */
+    AUTO_SHARPEST,
+    /** Pilih frame video secara manual (slider / fine-step per-frame / preview). */
+    VIDEO_FRAME,
+    /** Pakai foto HD terpisah dari galeri HP sebagai foto sampul & target akhir transisi. */
+    CUSTOM_GALLERY_IMAGE,
+}
+
+enum class CoverSharpenLevel(
+    val amount: Float,
+    val noiseThreshold: Int,
+) {
+    OFF(amount = 0f, noiseThreshold = 0),
+    LIGHT(amount = 0.55f, noiseThreshold = 7),
+    MEDIUM(amount = 1.05f, noiseThreshold = 6),
+    STRONG(amount = 1.65f, noiseThreshold = 5),
+}
+
+enum class LivePhotoTransitionPreset(
+    val transitionDurationMs: Long,
+    val holdDurationMs: Long,
+) {
+    FAST(transitionDurationMs = 500L, holdDurationMs = 300L),
+    NORMAL(transitionDurationMs = 900L, holdDurationMs = 500L),
+    CINEMATIC(transitionDurationMs = 1_400L, holdDurationMs = 750L),
+    EXTRA_SLOW(transitionDurationMs = 2_000L, holdDurationMs = 1_000L),
+}
+
 data class QuickConvertOptions(
     val startMs: Long = 0L,
     val durationMs: Long = 3_000L,
@@ -71,7 +100,12 @@ data class QuickConvertOptions(
     val audioDurationMs: Long = 15_000L,
     val motionKeyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
     val motionKeyPhotoOffsetMs: Long? = null,
+    val motionCoverSource: MotionCoverSource = MotionCoverSource.AUTO_SHARPEST,
+    val customCoverImageUri: String? = null,
+    val coverSharpenLevel: CoverSharpenLevel = CoverSharpenLevel.OFF,
     val enableLivePhotoTransition: Boolean = true,
+    val livePhotoTransitionPreset: LivePhotoTransitionPreset = LivePhotoTransitionPreset.NORMAL,
+    val livePhotoTransitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
     val slideshowImageUris: List<String> = emptyList(),
     val slideshowAspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
     val slideshowTransition: SlideshowTransition = SlideshowTransition.CROSSFADE,
@@ -225,6 +259,311 @@ object QuickMediaConverter {
             )
         } else {
             QuickConvertMediaProbe()
+        }
+    }
+
+    /**
+     * Scrubber frame persisten yang menahan satu instance [MediaMetadataRetriever] tetap terbuka
+     * sehingga geser mikro di UI menampilkan preview hampir instan (~15–30 ms per frame) tanpa
+     * berulang kali memanggil `setDataSource`.
+     */
+    class PersistentVideoFrameScrubber(
+        private val context: Context,
+        private val mediaUri: String,
+    ) {
+        private val lock = Any()
+        private var retriever: MediaMetadataRetriever? = null
+        private var closed = false
+
+        private fun ensureOpenLocked(): MediaMetadataRetriever? {
+            if (closed) return null
+            retriever?.let { return it }
+            return try {
+                val r = MediaMetadataRetriever()
+                setRetrieverDataSource(context, r, mediaUri)
+                retriever = r
+                r
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        suspend fun extractFrame(timeMs: Long, maxDim: Int = 320): Bitmap? = withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                val r = ensureOpenLocked() ?: return@withContext null
+                try {
+                    val timeUs = timeMs.coerceAtLeast(0L) * 1000L
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, maxDim, maxDim)
+                            ?: r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxDim, maxDim)
+                    } else {
+                        val raw = r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                            ?: r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?: return@withContext null
+                        val longEdge = maxOf(raw.width, raw.height).coerceAtLeast(1)
+                        if (longEdge <= maxDim) {
+                            raw
+                        } else {
+                            val scale = maxDim.toFloat() / longEdge.toFloat()
+                            val scaled = Bitmap.createScaledBitmap(
+                                raw,
+                                (raw.width * scale).roundToInt().coerceAtLeast(16),
+                                (raw.height * scale).roundToInt().coerceAtLeast(16),
+                                true,
+                            )
+                            if (scaled !== raw) raw.recycle()
+                            scaled
+                        }
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+        fun close() {
+            synchronized(lock) {
+                closed = true
+                runCatching { retriever?.release() }
+                retriever = null
+            }
+        }
+    }
+
+    /**
+     * Penajaman foto sampul dengan **Adaptive Unsharp Mask (3x3 Gaussian + Noise Threshold)**:
+     * - Memperkuat tepi/detail (mata, rambut, teks) menggunakan aritmatika integer fixed-point cepat.
+     * - Melewati area halus dengan `|diff| <= noiseThreshold` agar kulit/langit tetap bersih tanpa bintik.
+     */
+    internal fun applyAdaptiveUnsharpMask(
+        srcPixels: IntArray,
+        width: Int,
+        height: Int,
+        amount: Float,
+        noiseThreshold: Int,
+    ): IntArray {
+        if (width < 3 || height < 3 || srcPixels.size < width * height || amount <= 0.01f) {
+            return srcPixels.copyOf()
+        }
+        val out = srcPixels.copyOf()
+        val amount256 = (amount * 256f).roundToInt()
+        val thr = noiseThreshold.coerceAtLeast(0)
+
+        for (y in 1 until height - 1) {
+            val row = y * width
+            val rowUp = row - width
+            val rowDn = row + width
+            for (x in 1 until width - 1) {
+                val idx = row + x
+                val pC = srcPixels[idx]
+                val pL = srcPixels[idx - 1]
+                val pR = srcPixels[idx + 1]
+                val pT = srcPixels[rowUp + x]
+                val pB = srcPixels[rowDn + x]
+                val pTL = srcPixels[rowUp + x - 1]
+                val pTR = srcPixels[rowUp + x + 1]
+                val pBL = srcPixels[rowDn + x - 1]
+                val pBR = srcPixels[rowDn + x + 1]
+
+                val a = pC ushr 24
+
+                val rC = (pC shr 16) and 0xFF
+                val rBlur = (
+                    ((pTL shr 16) and 0xFF) + (((pT shr 16) and 0xFF) shl 1) + ((pTR shr 16) and 0xFF) +
+                    (((pL shr 16) and 0xFF) shl 1) + (rC shl 2) + (((pR shr 16) and 0xFF) shl 1) +
+                    ((pBL shr 16) and 0xFF) + (((pB shr 16) and 0xFF) shl 1) + ((pBR shr 16) and 0xFF) + 8
+                ) shr 4
+                val rDiff = rC - rBlur
+                val rOut = if (kotlin.math.abs(rDiff) > thr) {
+                    (rC + ((rDiff * amount256) shr 8)).coerceIn(0, 255)
+                } else rC
+
+                val gC = (pC shr 8) and 0xFF
+                val gBlur = (
+                    ((pTL shr 8) and 0xFF) + (((pT shr 8) and 0xFF) shl 1) + ((pTR shr 8) and 0xFF) +
+                    (((pL shr 8) and 0xFF) shl 1) + (gC shl 2) + (((pR shr 8) and 0xFF) shl 1) +
+                    ((pBL shr 8) and 0xFF) + (((pB shr 8) and 0xFF) shl 1) + ((pBR shr 8) and 0xFF) + 8
+                ) shr 4
+                val gDiff = gC - gBlur
+                val gOut = if (kotlin.math.abs(gDiff) > thr) {
+                    (gC + ((gDiff * amount256) shr 8)).coerceIn(0, 255)
+                } else gC
+
+                val bC = pC and 0xFF
+                val bBlur = (
+                    (pTL and 0xFF) + ((pT and 0xFF) shl 1) + (pTR and 0xFF) +
+                    ((pL and 0xFF) shl 1) + (bC shl 2) + ((pR and 0xFF) shl 1) +
+                    (pBL and 0xFF) + ((pB and 0xFF) shl 1) + (pBR and 0xFF) + 8
+                ) shr 4
+                val bDiff = bC - bBlur
+                val bOut = if (kotlin.math.abs(bDiff) > thr) {
+                    (bC + ((bDiff * amount256) shr 8)).coerceIn(0, 255)
+                } else bC
+
+                out[idx] = (a shl 24) or (rOut shl 16) or (gOut shl 8) or bOut
+            }
+        }
+        return out
+    }
+
+    suspend fun sharpenCoverBitmap(
+        source: Bitmap,
+        level: CoverSharpenLevel,
+    ): Bitmap = withContext(Dispatchers.Default) {
+        if (level == CoverSharpenLevel.OFF || source.width < 3 || source.height < 3) {
+            return@withContext source
+        }
+        val argb = if (source.config == Bitmap.Config.ARGB_8888) {
+            source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        try {
+            val w = argb.width
+            val h = argb.height
+            val pixels = IntArray(w * h)
+            argb.getPixels(pixels, 0, w, 0, 0, w, h)
+            val sharpened = applyAdaptiveUnsharpMask(pixels, w, h, level.amount, level.noiseThreshold)
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                setPixels(sharpened, 0, w, 0, 0, w, h)
+            }
+        } finally {
+            if (argb !== source) argb.recycle()
+        }
+    }
+
+    /**
+     * Menghitung skor ketajaman Laplacian variance dari array luma grayscale [w] x [h].
+     * Semakin tinggi nilainya, semakin tajam tepi gambar (semakin kecil motion blur).
+     */
+    internal fun computeLaplacianSharpness(luma: IntArray, w: Int, h: Int): Double {
+        if (w < 3 || h < 3 || luma.size < w * h) return 0.0
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val idx = row + x
+                val lap = (-4 * luma[idx]) + luma[idx - 1] + luma[idx + 1] + luma[idx - w] + luma[idx + w]
+                val d = lap.toDouble()
+                sum += d
+                sumSq += d * d
+                count++
+            }
+        }
+        if (count == 0) return 0.0
+        val mean = sum / count
+        return (sumSq / count) - (mean * mean)
+    }
+
+    private fun scoreBitmapSharpness(bmp: Bitmap): Double {
+        val maxSample = 96
+        val longEdge = maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+        val scale = if (longEdge > maxSample) maxSample.toFloat() / longEdge.toFloat() else 1f
+        val sw = (bmp.width * scale).roundToInt().coerceAtLeast(8)
+        val sh = (bmp.height * scale).roundToInt().coerceAtLeast(8)
+        val sampled = if (sw != bmp.width || sh != bmp.height) {
+            Bitmap.createScaledBitmap(bmp, sw, sh, true)
+        } else {
+            bmp
+        }
+        return try {
+            val pixels = IntArray(sw * sh)
+            sampled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+            val luma = IntArray(pixels.size) { i ->
+                val p = pixels[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                (r * 77 + g * 150 + b * 29) shr 8
+            }
+            computeLaplacianSharpness(luma, sw, sh)
+        } finally {
+            if (sampled !== bmp) sampled.recycle()
+        }
+    }
+
+    /**
+     * Memindai beberapa frame kandidat di sekitar [targetMs] (rentang +/- 360 ms) dan mengembalikan
+     * frame dengan ketajaman Laplacian tertinggi agar bebas motion blur.
+     */
+    private fun extractSharpestFrameNear(
+        retriever: MediaMetadataRetriever,
+        targetMs: Long,
+        minMs: Long,
+        maxMs: Long,
+    ): Pair<Bitmap, Long>? {
+        val offsets = longArrayOf(0L, -120L, 120L, -240L, 240L, -360L, 360L)
+        val candidatesMs = offsets
+            .map { (targetMs + it).coerceIn(minMs, maxMs.coerceAtLeast(minMs)) }
+            .distinct()
+        var bestBmp: Bitmap? = null
+        var bestMs = targetMs.coerceIn(minMs, maxMs.coerceAtLeast(minMs))
+        var bestScore = -1.0
+        for (candMs in candidatesMs) {
+            val bmp = retriever.getFrameAtTime(candMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: continue
+            val score = scoreBitmapSharpness(bmp)
+            if (bestBmp == null || score > bestScore) {
+                bestBmp?.recycle()
+                bestBmp = bmp
+                bestMs = candMs
+                bestScore = score
+            } else {
+                bmp.recycle()
+            }
+        }
+        if (bestBmp != null) return bestBmp to bestMs
+        val fallback = retriever.getFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: return null
+        return fallback to targetMs.coerceAtLeast(0L)
+    }
+
+    /**
+     * Memuat gambar sampul HD kustom dari URI galeri (menghormati orientasi EXIF & batas 2560px agar hemat RAM).
+     */
+    suspend fun decodeCustomCoverBitmap(
+        context: Context,
+        imageUri: String,
+        maxDim: Int = 2560,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val parsed = runCatching { Uri.parse(imageUri) }.getOrNull() ?: return@withContext null
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = if (parsed.scheme.equals("file", ignoreCase = true) && !parsed.path.isNullOrBlank()) {
+                    android.graphics.ImageDecoder.createSource(File(parsed.path!!))
+                } else {
+                    android.graphics.ImageDecoder.createSource(context.contentResolver, parsed)
+                }
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val longEdge = maxOf(w, h)
+                    if (longEdge > maxDim) {
+                        val scale = maxDim.toFloat() / longEdge.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).roundToInt().coerceAtLeast(16),
+                            (h * scale).roundToInt().coerceAtLeast(16),
+                        )
+                    }
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                val longEdge = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (longEdge / (sample * 2) >= maxDim) sample *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                context.contentResolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -695,6 +1034,7 @@ object QuickMediaConverter {
                     onProgress(0.20f)
                     val outFile = File(workDir, "motion_out.jpg")
                     convertVideoToMotionPhoto(
+                        context = context,
                         sourceVideo = srcFile,
                         outputFile = outFile,
                         workDir = workDir,
@@ -702,7 +1042,12 @@ object QuickMediaConverter {
                         durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_MOTION_DURATION_MS),
                         keyPhotoPosition = options.motionKeyPhotoPosition,
                         keyPhotoOffsetMs = options.motionKeyPhotoOffsetMs,
+                        coverSource = options.motionCoverSource,
+                        customCoverImageUri = options.customCoverImageUri,
+                        coverSharpenLevel = options.coverSharpenLevel,
                         enableLivePhotoTransition = options.enableLivePhotoTransition,
+                        transitionPreset = options.livePhotoTransitionPreset,
+                        transitionStyle = options.livePhotoTransitionStyle,
                         onProgress = { p -> onProgress(0.20f + p * 0.70f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
@@ -893,6 +1238,7 @@ object QuickMediaConverter {
     }
 
     private suspend fun convertVideoToMotionPhoto(
+        context: Context,
         sourceVideo: File,
         outputFile: File,
         workDir: File,
@@ -900,16 +1246,22 @@ object QuickMediaConverter {
         durationMs: Long,
         keyPhotoPosition: MotionKeyPhotoPosition = MotionKeyPhotoPosition.MIDDLE,
         keyPhotoOffsetMs: Long? = null,
+        coverSource: MotionCoverSource = MotionCoverSource.AUTO_SHARPEST,
+        customCoverImageUri: String? = null,
+        coverSharpenLevel: CoverSharpenLevel = CoverSharpenLevel.OFF,
         enableLivePhotoTransition: Boolean = true,
+        transitionPreset: LivePhotoTransitionPreset = LivePhotoTransitionPreset.NORMAL,
+        transitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
         onProgress: (Float) -> Unit,
     ) {
         coroutineContext.ensureActive()
         val retriever = MediaMetadataRetriever()
         val videoTotalDurMs: Long
-        val coverOffsetInClipMs: Long
-        val absoluteCoverMs: Long
+        var coverOffsetInClipMs: Long
+        var absoluteCoverMs: Long
         val coverFile = File(workDir, "cover.jpg")
         var coverBitmap: Bitmap? = null
+        var usedExternalGalleryCover = false
         try {
             try {
                 retriever.setDataSource(sourceVideo.absolutePath)
@@ -921,7 +1273,11 @@ object QuickMediaConverter {
                 } else {
                     durationMs
                 }
-                coverOffsetInClipMs = if (keyPhotoOffsetMs != null) {
+                val clipMinMs = startMs.coerceAtLeast(0L)
+                val clipMaxMs = (startMs + effectiveClipDurMs - 80L)
+                    .let { if (videoTotalDurMs > 0L) it.coerceIn(clipMinMs, (videoTotalDurMs - 80L).coerceAtLeast(clipMinMs)) else it.coerceAtLeast(clipMinMs) }
+
+                coverOffsetInClipMs = if (coverSource == MotionCoverSource.VIDEO_FRAME && keyPhotoOffsetMs != null) {
                     keyPhotoOffsetMs.coerceIn(0L, (effectiveClipDurMs - 80L).coerceAtLeast(0L))
                 } else {
                     when (keyPhotoPosition) {
@@ -932,14 +1288,44 @@ object QuickMediaConverter {
                 }
                 absoluteCoverMs = (startMs + coverOffsetInClipMs)
                     .let { if (videoTotalDurMs > 0L) it.coerceIn(0L, (videoTotalDurMs - 80L).coerceAtLeast(0L)) else it }
-                val frameTimeUs = absoluteCoverMs * 1000L
-                val bmp = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: throw IOException("Unable to capture cover frame from video")
-                coverBitmap = bmp
+
+                val bmp: Bitmap = if (coverSource == MotionCoverSource.CUSTOM_GALLERY_IMAGE && !customCoverImageUri.isNullOrBlank()) {
+                    val customBmp = decodeCustomCoverBitmap(context, customCoverImageUri, maxDim = 2560)
+                    if (customBmp != null) {
+                        usedExternalGalleryCover = true
+                        customBmp
+                    } else {
+                        extractSharpestFrameNear(retriever, absoluteCoverMs, clipMinMs, clipMaxMs)?.let { (b, bestMs) ->
+                            absoluteCoverMs = bestMs
+                            coverOffsetInClipMs = (bestMs - startMs).coerceAtLeast(0L)
+                            b
+                        } ?: throw IOException("Unable to capture cover frame from video")
+                    }
+                } else if (coverSource == MotionCoverSource.AUTO_SHARPEST) {
+                    val (sharpBmp, sharpMs) = extractSharpestFrameNear(retriever, absoluteCoverMs, clipMinMs, clipMaxMs)
+                        ?: throw IOException("Unable to capture cover frame from video")
+                    absoluteCoverMs = sharpMs
+                    coverOffsetInClipMs = (sharpMs - startMs).coerceAtLeast(0L)
+                    sharpBmp
+                } else {
+                    val frameTimeUs = absoluteCoverMs * 1000L
+                    retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: throw IOException("Unable to capture cover frame from video")
+                }
+
+                val finalBmp = if (coverSharpenLevel != CoverSharpenLevel.OFF) {
+                    val sharp = sharpenCoverBitmap(bmp, coverSharpenLevel)
+                    if (sharp !== bmp) bmp.recycle()
+                    sharp
+                } else {
+                    bmp
+                }
+
+                coverBitmap = finalBmp
                 FileOutputStream(coverFile).use { fos ->
-                    if (!bmp.compress(Bitmap.CompressFormat.JPEG, 94, fos)) {
+                    if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, 95, fos)) {
                         throw IOException("Failed to encode cover JPEG")
                     }
                 }
@@ -964,11 +1350,16 @@ object QuickMediaConverter {
                     outputMp4 = gpuClip,
                     startUs = startMs * 1000L,
                     endUs = endMs * 1000L,
+                    transitionDurationUs = transitionPreset.transitionDurationMs * 1000L,
+                    holdDurationUs = transitionPreset.holdDurationMs * 1000L,
+                    transitionStyle = transitionStyle,
+                    isExternalGalleryCover = usedExternalGalleryCover,
                     onProgress = { p -> onProgress(0.25f + p * 0.60f) },
                 )
                 if (gpuRes.success && gpuClip.exists() && gpuClip.length() > 1024L) {
-                    val absCoverUs = absoluteCoverMs * 1000L
-                    presentationTimestampUs = (absCoverUs - gpuRes.actualStartUs)
+                    // Cover sudah di-bake & di-hold di ujung akhir MP4: arahkan presentationTimestampUs ke tengah segmen hold
+                    val holdUs = transitionPreset.holdDurationMs * 1000L
+                    presentationTimestampUs = (gpuRes.encodedDurationUs - holdUs / 2L)
                         .coerceIn(0L, gpuRes.encodedDurationUs.coerceAtLeast(0L))
                     gpuClip
                 } else {
@@ -982,9 +1373,11 @@ object QuickMediaConverter {
                             presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
                             clipFile
                         } else {
+                            presentationTimestampUs = absoluteCoverMs * 1000L
                             sourceVideo
                         }
                     } else {
+                        presentationTimestampUs = absoluteCoverMs * 1000L
                         sourceVideo
                     }
                 }
@@ -998,9 +1391,11 @@ object QuickMediaConverter {
                         presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
                         clipFile
                     } else {
+                        presentationTimestampUs = absoluteCoverMs * 1000L
                         sourceVideo
                     }
                 } else {
+                    presentationTimestampUs = absoluteCoverMs * 1000L
                     sourceVideo
                 }
             }

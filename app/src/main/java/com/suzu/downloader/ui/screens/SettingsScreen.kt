@@ -81,6 +81,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -93,6 +94,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
@@ -215,6 +219,20 @@ fun SettingsScreen(
     var showSearchEngineDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
+    val settingsContext = LocalContext.current
+    val settingsLifecycleOwner = LocalLifecycleOwner.current
+    var hasAllFilesAccess by remember {
+        mutableStateOf(com.suzu.downloader.util.StoragePermissionHelper.hasAllFilesAccess())
+    }
+    DisposableEffect(settingsLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasAllFilesAccess = com.suzu.downloader.util.StoragePermissionHelper.hasAllFilesAccess()
+            }
+        }
+        settingsLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -800,6 +818,49 @@ fun SettingsScreen(
                         onRequestSelectFolder()
                     },
                 )
+            }
+            if (com.suzu.downloader.util.StoragePermissionHelper.needsAllFilesAccessPrompt()) {
+                item {
+                    ListItem(
+                        headlineContent = {
+                            Text(stringResource(R.string.all_files_access_title))
+                        },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(
+                                    if (hasAllFilesAccess) R.string.all_files_access_granted
+                                    else R.string.all_files_access_missing
+                                ),
+                                color = if (hasAllFilesAccess) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = if (hasAllFilesAccess) Icons.Outlined.CheckCircle else Icons.Outlined.Storage,
+                                contentDescription = null,
+                                tint = if (hasAllFilesAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                            )
+                        },
+                        trailingContent = {
+                            if (!hasAllFilesAccess) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        com.suzu.downloader.util.StoragePermissionHelper.openAllFilesAccessSettings(settingsContext)
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.music_auto_restore_grant_access))
+                                }
+                            }
+                        },
+                        modifier = Modifier.clickable {
+                            com.suzu.downloader.util.StoragePermissionHelper.openAllFilesAccessSettings(settingsContext)
+                        },
+                    )
+                }
             }
             item {
                 ListItem(

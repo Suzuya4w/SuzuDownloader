@@ -179,10 +179,12 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_PLAYLIST_AUTO_BACKUP_TS = "music_playlist_auto_backup_ts"
         private const val KEY_MUSIC_PLAYLIST_AUTO_RESTORE = "music_playlist_auto_restore_enabled"
         private const val KEY_MUSIC_PLAYLIST_AUTO_RESTORE_DONE = "music_playlist_auto_restore_done"
+        private const val KEY_MUSIC_COLLECTION_EXPLICITLY_CLEARED = "music_collection_explicitly_cleared"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_LIVE_PHOTO_DOWNLOAD_MODE = "live_photo_download_mode"
+        private const val KEY_MOTION_PHOTO_LOOP = "motion_photo_loop_enabled"
         private const val KEY_BROWSER_SEARCH_ENGINE = "browser_search_engine"
         private const val KEY_HAS_SEEN_SIGNATURE_INTRO = "has_seen_signature_intro"
         private const val KEY_MUSIC_VOLUME = "music_player_volume"
@@ -881,6 +883,22 @@ class UserPreferencesRepository(
             } catch (_: Exception) {}
         }
 
+        fun isMusicCollectionExplicitlyClearedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MUSIC_COLLECTION_EXPLICITLY_CLEARED, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun setMusicCollectionExplicitlyClearedSync(context: Context, cleared: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MUSIC_COLLECTION_EXPLICITLY_CLEARED, cleared).apply()
+            } catch (_: Exception) {}
+        }
+
         fun getMusicPlaylistAutoBackupTsSync(context: Context): Long {
             return try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1174,6 +1192,22 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_LIVE_PHOTO_DOWNLOAD_MODE, mode.name).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isMotionPhotoLoopEnabledSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_MOTION_PHOTO_LOOP, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun saveMotionPhotoLoopEnabledSync(context: Context, enabled: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_MOTION_PHOTO_LOOP, enabled).apply()
             } catch (_: Exception) {}
         }
 

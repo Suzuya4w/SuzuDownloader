@@ -3,6 +3,7 @@ package com.suzu.downloader.data.repository
 import android.content.Context
 import android.util.Log
 import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.model.AudioQueueItem
 import com.suzu.downloader.data.model.LinkedLocalMusicFolder
 import com.suzu.downloader.data.model.MusicArtistLink
@@ -317,12 +318,12 @@ object MusicRadioRepository {
     }
 
     @Synchronized
-    fun recordLikedSeed(seedText: String) {
+    fun recordLikedSeed(seedText: String, persist: Boolean = true) {
         val clean = seedText.trim()
         if (clean.isBlank()) return
         val withoutDup = _likedSeeds.value.filterNot { it.equals(clean, ignoreCase = true) }
         _likedSeeds.value = (listOf(clean) + withoutDup).take(30)
-        saveToDisk()
+        if (persist) saveToDisk()
     }
 
     @Synchronized
@@ -334,6 +335,7 @@ object MusicRadioRepository {
             items = items,
         )
         _savedPlaylists.value = listOf(playlist) + _savedPlaylists.value
+        appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, false) }
         saveToDisk()
         return playlist
     }
@@ -404,13 +406,17 @@ object MusicRadioRepository {
         }
         return if (existingIdx >= 0) {
             _likedSongs.value = _likedSongs.value.toMutableList().apply { removeAt(existingIdx) }
+            if (_likedSongs.value.isEmpty() && _savedPlaylists.value.isEmpty()) {
+                appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, true) }
+            }
             saveToDisk()
             false
         } else {
             val cleanItem = item.copy(id = java.util.UUID.randomUUID().toString())
             _likedSongs.value = listOf(cleanItem) + _likedSongs.value
-            recordLikedSeed(item.displayTitle)
+            recordLikedSeed(item.displayTitle, persist = false)
             recordFullPlay(item.artist)
+            appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, false) }
             saveToDisk()
             true
         }
@@ -496,6 +502,9 @@ object MusicRadioRepository {
         val updated = _savedPlaylists.value.filterNot { it.id == playlistId }
         if (updated.size != _savedPlaylists.value.size) {
             _savedPlaylists.value = updated
+            if (_likedSongs.value.isEmpty() && _savedPlaylists.value.isEmpty()) {
+                appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, true) }
+            }
             saveToDisk()
         }
     }
@@ -607,6 +616,9 @@ object MusicRadioRepository {
             if (incomingRadioMood != null) {
                 _radioMood.value = incomingRadioMood
             }
+            if (_savedPlaylists.value.isNotEmpty() || _likedSongs.value.isNotEmpty()) {
+                appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, false) }
+            }
             saveToDisk()
             return ImportStats(
                 playlistsImported = cleanedPlaylists.size,
@@ -701,6 +713,9 @@ object MusicRadioRepository {
 
         _savedPlaylists.value = mergedPlaylists
         _likedSongs.value = mergedLiked
+        if (mergedPlaylists.isNotEmpty() || mergedLiked.isNotEmpty()) {
+            appContext?.let { UserPreferencesRepository.setMusicCollectionExplicitlyClearedSync(it, false) }
+        }
         saveToDisk()
 
         return ImportStats(

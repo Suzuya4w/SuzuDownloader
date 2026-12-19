@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SlowMotionVideo
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +99,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -108,7 +112,11 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.downloader.CoverSharpenLevel
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.downloader.LivePhotoTransitionPreset
+import com.suzu.downloader.downloader.LivePhotoTransitionStyle
+import com.suzu.downloader.downloader.MotionCoverSource
 import com.suzu.downloader.downloader.MotionKeyPhotoPosition
 import com.suzu.downloader.downloader.MotionPhotoMuxer
 import com.suzu.downloader.downloader.QuickConvertAction
@@ -123,6 +131,7 @@ import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -151,12 +160,66 @@ fun QuickConvertBottomSheet(
     var probe by remember(target.mediaUri) { mutableStateOf<QuickConvertMediaProbe?>(null) }
     var selectedAction by remember(target.mediaUri) { mutableStateOf<QuickConvertAction?>(null) }
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
+    var livePreviewPosMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
-    var useKeyPhotoMode by remember(target.mediaUri) { mutableStateOf(false) }
+    var motionCoverSource by remember(target.mediaUri) { mutableStateOf(MotionCoverSource.AUTO_SHARPEST) }
+    var coverSharpenLevel by remember(target.mediaUri) { mutableStateOf(CoverSharpenLevel.OFF) }
+    var customGalleryCoverUri by remember(target.mediaUri) { mutableStateOf<String?>(null) }
+    var customGalleryCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var enableLivePhotoTransition by remember(target.mediaUri) { mutableStateOf(true) }
-    var motionKeyPhotoFraction by remember(target.mediaUri) { mutableFloatStateOf(0.5f) }
+    var liveTransitionStyle by remember(target.mediaUri) { mutableStateOf(LivePhotoTransitionStyle.CRISP_SETTLE) }
+    var liveTransitionPreset by remember(target.mediaUri) { mutableStateOf(LivePhotoTransitionPreset.NORMAL) }
+    var motionKeyPhotoFraction by remember(target.mediaUri) { mutableFloatStateOf(1f) }
     var customCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
+    var sharpenedVideoCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
+    var sharpenedGalleryCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
+    var showCoverPreviewDialog by remember(target.mediaUri) { mutableStateOf(false) }
     var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
+
+    val frameScrubber = remember(target.mediaUri) {
+        QuickMediaConverter.PersistentVideoFrameScrubber(context, target.mediaUri)
+    }
+    DisposableEffect(frameScrubber) {
+        onDispose { frameScrubber.close() }
+    }
+
+    val pickCustomCoverLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        customGalleryCoverUri = uri.toString()
+        motionCoverSource = MotionCoverSource.CUSTOM_GALLERY_IMAGE
+    }
+
+    LaunchedEffect(customGalleryCoverUri) {
+        val uriStr = customGalleryCoverUri
+        customGalleryCoverPreview = if (!uriStr.isNullOrBlank()) {
+            QuickMediaConverter.decodeCustomCoverBitmap(context, uriStr, maxDim = 960)
+        } else {
+            null
+        }
+    }
+
+    LaunchedEffect(customCoverPreview, coverSharpenLevel) {
+        val raw = customCoverPreview
+        sharpenedVideoCoverPreview = when {
+            raw == null -> null
+            coverSharpenLevel == CoverSharpenLevel.OFF -> raw
+            else -> QuickMediaConverter.sharpenCoverBitmap(raw, coverSharpenLevel)
+        }
+    }
+
+    LaunchedEffect(customGalleryCoverPreview, coverSharpenLevel) {
+        val raw = customGalleryCoverPreview
+        sharpenedGalleryCoverPreview = when {
+            raw == null -> null
+            coverSharpenLevel == CoverSharpenLevel.OFF -> raw
+            else -> QuickMediaConverter.sharpenCoverBitmap(raw, coverSharpenLevel)
+        }
+    }
     var selectedAudio by remember(target.mediaUri) { mutableStateOf<SavedAudioPickItem?>(null) }
     var audioStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var audioDurationSec by remember(target.mediaUri) { mutableIntStateOf(15) }
@@ -313,6 +376,7 @@ fun QuickConvertBottomSheet(
                         loopSegment = isRangeMode,
                         defaultMuted = selectedAction == QuickConvertAction.VIDEO_TO_GIF,
                         pausePreview = isConverting,
+                        onPreviewPositionChanged = { pos -> livePreviewPosMs = pos },
                     )
                 } else if (currentProbe.isImage) {
                     QuickConvertImagePreviewBox(
@@ -377,15 +441,18 @@ fun QuickConvertBottomSheet(
                         } else {
                             capSec
                         }
-                        if (clipDurationSec > maxAllowedSec) clipDurationSec = maxAllowedSec
-                        if (clipDurationSec < 2) clipDurationSec = 2
+                        val effectiveClipDurSec = clipDurationSec.coerceIn(2, maxAllowedSec)
+                        val maxStartMs = (totalDurMs - effectiveClipDurSec * 1000L).coerceAtLeast(0L)
+                        LaunchedEffect(maxAllowedSec, maxStartMs) {
+                            if (clipDurationSec > maxAllowedSec) clipDurationSec = maxAllowedSec
+                            if (clipDurationSec < 2) clipDurationSec = 2
+                            if (startMs > maxStartMs) startMs = maxStartMs
+                        }
 
                         val durationChoices = if (isGif) listOf(2, 4, 6, 8) else listOf(3, 5, 10, 15, 30)
                         val maxFullMotionSec = if (!isGif && totalDurMs in 2_000L..60_000L) {
                             ((totalDurMs + 500L) / 1000L).toInt().coerceIn(2, 60)
                         } else null
-                        val maxStartMs = (totalDurMs - clipDurationSec * 1000L).coerceAtLeast(0L)
-                        if (startMs > maxStartMs) startMs = maxStartMs
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -504,8 +571,27 @@ fun QuickConvertBottomSheet(
                                         enabled = !isConverting,
                                         dialogTitle = stringResource(R.string.convert_jump_to_time_title),
                                         buttonPrefix = stringResource(R.string.convert_jump_to_time_short),
+                                        stepSmallMs = 100L,
+                                        stepLargeMs = 500L,
+                                        showSubSecond = true,
                                         onValueMsChanged = { ms -> startMs = ms.coerceIn(0L, maxStartMs) },
                                     )
+                                    OutlinedButton(
+                                        onClick = {
+                                            startMs = livePreviewPosMs.coerceIn(0L, maxStartMs)
+                                        },
+                                        enabled = !isConverting,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.convert_use_preview_start_pos,
+                                                String.format(java.util.Locale.US, "%.1fs", livePreviewPosMs / 1000.0),
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
                                 }
 
                                 if (!isGif) {
@@ -516,41 +602,147 @@ fun QuickConvertBottomSheet(
                                     }
                                     val customCoverOffsetMs = (motionKeyPhotoFraction.coerceIn(0f, 1f) * clipSpanMs).roundToLong()
 
-                                    LaunchedEffect(useKeyPhotoMode, target.mediaUri, startMs, customCoverOffsetMs) {
-                                        if (!useKeyPhotoMode) return@LaunchedEffect
-                                        delay(140L)
-                                        customCoverPreview = QuickMediaConverter.extractVideoFramePreview(
-                                            context = context,
-                                            mediaUri = target.mediaUri,
-                                            timeMs = startMs + customCoverOffsetMs,
-                                            maxDim = 240,
+                                    // Live micro-scrubbing tanpa debounce blocking: pakai conflate() + PersistentVideoFrameScrubber
+                                    // sehingga geser mikro langsung menampilkan frame real-time (~15-30 ms per frame)!
+                                    LaunchedEffect(target.mediaUri, motionCoverSource, showCoverPreviewDialog) {
+                                        if (motionCoverSource != MotionCoverSource.VIDEO_FRAME) return@LaunchedEffect
+                                        val targetDim = if (showCoverPreviewDialog) 760 else 320
+                                        snapshotFlow {
+                                            val span = if (totalDurMs > 0L) {
+                                                minOf(clipDurationSec * 1000L, (totalDurMs - startMs).coerceAtLeast(500L))
+                                            } else {
+                                                clipDurationSec * 1000L
+                                            }
+                                            startMs + (motionKeyPhotoFraction.coerceIn(0f, 1f) * span).roundToLong()
+                                        }
+                                            .conflate()
+                                            .collect { absTimeMs ->
+                                                val bmp = frameScrubber.extractFrame(absTimeMs, maxDim = targetDim)
+                                                if (bmp != null) {
+                                                    customCoverPreview = bmp
+                                                }
+                                            }
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.convert_motion_cover_source_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = motionCoverSource == MotionCoverSource.AUTO_SHARPEST,
+                                            enabled = !isConverting,
+                                            onClick = { motionCoverSource = MotionCoverSource.AUTO_SHARPEST },
+                                            label = { Text(stringResource(R.string.convert_motion_cover_auto_sharp)) },
+                                        )
+                                        FilterChip(
+                                            selected = motionCoverSource == MotionCoverSource.VIDEO_FRAME,
+                                            enabled = !isConverting,
+                                            onClick = { motionCoverSource = MotionCoverSource.VIDEO_FRAME },
+                                            label = { Text(stringResource(R.string.convert_motion_cover_pick_frame)) },
+                                        )
+                                        FilterChip(
+                                            selected = motionCoverSource == MotionCoverSource.CUSTOM_GALLERY_IMAGE,
+                                            enabled = !isConverting,
+                                            onClick = {
+                                                if (customGalleryCoverUri == null) {
+                                                    pickCustomCoverLauncher.launch(arrayOf("image/*"))
+                                                } else {
+                                                    motionCoverSource = MotionCoverSource.CUSTOM_GALLERY_IMAGE
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.convert_motion_cover_gallery)) },
+                                        )
+                                    }
+                                    if (motionCoverSource == MotionCoverSource.AUTO_SHARPEST) {
+                                        Text(
+                                            text = stringResource(R.string.convert_motion_cover_auto_sharp_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = stringResource(R.string.convert_motion_key_photo_mode_title),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.convert_motion_key_photo_mode_desc),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                    AnimatedVisibility(visible = motionCoverSource == MotionCoverSource.CUSTOM_GALLERY_IMAGE) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color.Black,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                                modifier = Modifier
+                                                    .size(76.dp)
+                                                    .clickable(enabled = customGalleryCoverPreview != null) {
+                                                        showCoverPreviewDialog = true
+                                                    },
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    val gBmp = sharpenedGalleryCoverPreview ?: customGalleryCoverPreview
+                                                    if (gBmp != null) {
+                                                        Image(
+                                                            bitmap = gBmp.asImageBitmap(),
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = Color.Black.copy(alpha = 0.6f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(4.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.ZoomIn,
+                                                                contentDescription = null,
+                                                                tint = Color.White,
+                                                                modifier = Modifier
+                                                                    .padding(3.dp)
+                                                                    .size(14.dp),
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Image,
+                                                            contentDescription = null,
+                                                            tint = Color.White.copy(alpha = 0.6f),
+                                                            modifier = Modifier.size(26.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.convert_motion_cover_gallery_desc),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                OutlinedButton(
+                                                    onClick = { pickCustomCoverLauncher.launch(arrayOf("image/*")) },
+                                                    enabled = !isConverting,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            if (customGalleryCoverUri == null) R.string.convert_motion_cover_pick_image_btn
+                                                            else R.string.convert_motion_cover_change_image_btn
+                                                        ),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                    )
+                                                }
+                                            }
                                         }
-                                        Switch(
-                                            checked = useKeyPhotoMode,
-                                            enabled = !isConverting,
-                                            onCheckedChange = { useKeyPhotoMode = it },
-                                        )
                                     }
-                                    AnimatedVisibility(visible = useKeyPhotoMode) {
+
+                                    AnimatedVisibility(visible = motionCoverSource == MotionCoverSource.VIDEO_FRAME) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -573,6 +765,15 @@ fun QuickConvertBottomSheet(
                                                     onClick = { motionKeyPhotoFraction = 1f },
                                                     label = { Text(stringResource(R.string.convert_motion_key_end)) },
                                                 )
+                                                FilterChip(
+                                                    selected = false,
+                                                    enabled = !isConverting && clipSpanMs > 0L,
+                                                    onClick = {
+                                                        val offsetInClip = (livePreviewPosMs - startMs).coerceIn(0L, clipSpanMs)
+                                                        motionKeyPhotoFraction = (offsetInClip.toFloat() / clipSpanMs.toFloat()).coerceIn(0f, 1f)
+                                                    },
+                                                    label = { Text(stringResource(R.string.convert_motion_key_capture_preview)) },
+                                                )
                                             }
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -580,26 +781,46 @@ fun QuickConvertBottomSheet(
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(10.dp),
                                                     color = Color.Black,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                                                    modifier = Modifier.size(56.dp),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                                    modifier = Modifier
+                                                        .size(76.dp)
+                                                        .clickable(enabled = customCoverPreview != null) {
+                                                            showCoverPreviewDialog = true
+                                                        },
                                                 ) {
-                                                    val previewBmp = customCoverPreview
-                                                    if (previewBmp != null) {
-                                                        Image(
-                                                            bitmap = previewBmp.asImageBitmap(),
-                                                            contentDescription = null,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                        )
-                                                    } else {
-                                                        Box(contentAlignment = Alignment.Center) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        val previewBmp = sharpenedVideoCoverPreview ?: customCoverPreview
+                                                        if (previewBmp != null) {
+                                                            Image(
+                                                                bitmap = previewBmp.asImageBitmap(),
+                                                                contentDescription = stringResource(R.string.convert_motion_cover_zoom_hint),
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = Color.Black.copy(alpha = 0.6f),
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .padding(4.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.ZoomIn,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier
+                                                                        .padding(3.dp)
+                                                                        .size(14.dp),
+                                                                )
+                                                            }
+                                                        } else {
                                                             Icon(
                                                                 imageVector = Icons.Default.Image,
                                                                 contentDescription = null,
                                                                 tint = Color.White.copy(alpha = 0.6f),
-                                                                modifier = Modifier.size(22.dp),
+                                                                modifier = Modifier.size(26.dp),
                                                             )
                                                         }
                                                     }
@@ -617,7 +838,7 @@ fun QuickConvertBottomSheet(
                                                         Text(
                                                             text = String.format(
                                                                 java.util.Locale.US,
-                                                                "%.1fs",
+                                                                "%.2fs",
                                                                 customCoverOffsetMs / 1000.0,
                                                             ),
                                                             style = MaterialTheme.typography.labelMedium,
@@ -631,6 +852,37 @@ fun QuickConvertBottomSheet(
                                                         valueRange = 0f..1f,
                                                         enabled = !isConverting,
                                                     )
+                                                    Text(
+                                                        text = stringResource(R.string.convert_motion_cover_zoom_hint),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                            // Tombol geser mikro per-frame (~33 ms) & sub-detik
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                listOf(
+                                                    -100L to "-0.1s",
+                                                    -33L to "-1f",
+                                                    33L to "+1f",
+                                                    100L to "+0.1s",
+                                                ).forEach { (deltaMs, lbl) ->
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            val nextMs = (customCoverOffsetMs + deltaMs).coerceIn(0L, clipSpanMs)
+                                                            motionKeyPhotoFraction = if (clipSpanMs > 0L) {
+                                                                (nextMs.toFloat() / clipSpanMs.toFloat()).coerceIn(0f, 1f)
+                                                            } else 0f
+                                                        },
+                                                        enabled = !isConverting && clipSpanMs > 0L,
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
+                                                        Text(lbl, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                    }
                                                 }
                                             }
                                             TimePrecisionControlBar(
@@ -651,6 +903,154 @@ fun QuickConvertBottomSheet(
                                             )
                                         }
                                     }
+
+                                    // Opsi Pertajam Foto Sampul (Adaptive Unsharp Mask — berlaku pada cover.jpg & target akhir MP4)
+                                    Text(
+                                        text = stringResource(R.string.convert_motion_cover_sharpen_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        val sharpenOptions = listOf(
+                                            CoverSharpenLevel.OFF to R.string.convert_motion_sharpen_off,
+                                            CoverSharpenLevel.LIGHT to R.string.convert_motion_sharpen_light,
+                                            CoverSharpenLevel.MEDIUM to R.string.convert_motion_sharpen_medium,
+                                            CoverSharpenLevel.STRONG to R.string.convert_motion_sharpen_strong,
+                                        )
+                                        sharpenOptions.forEach { (lvl, labelRes) ->
+                                            FilterChip(
+                                                selected = coverSharpenLevel == lvl,
+                                                enabled = !isConverting,
+                                                onClick = { coverSharpenLevel = lvl },
+                                                label = { Text(stringResource(labelRes)) },
+                                            )
+                                        }
+                                    }
+
+                                    // Lightbox Preview Besar untuk memeriksa ketajaman foto sampul & geser mikro live
+                                    if (showCoverPreviewDialog) {
+                                        val isVideoFrameMode = motionCoverSource == MotionCoverSource.VIDEO_FRAME
+                                        val activePreviewBmp = if (isVideoFrameMode) {
+                                            sharpenedVideoCoverPreview ?: customCoverPreview
+                                        } else {
+                                            sharpenedGalleryCoverPreview ?: customGalleryCoverPreview
+                                        }
+                                        Dialog(
+                                            onDismissRequest = { showCoverPreviewDialog = false },
+                                            properties = DialogProperties(usePlatformDefaultWidth = false),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp),
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    ) {
+                                                        Text(
+                                                            text = if (isVideoFrameMode) {
+                                                                "${stringResource(R.string.convert_motion_cover_lightbox_title)} · ${
+                                                                    String.format(java.util.Locale.US, "%.2fs", customCoverOffsetMs / 1000.0)
+                                                                }"
+                                                            } else {
+                                                                stringResource(R.string.convert_motion_cover_lightbox_title)
+                                                            },
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                        IconButton(onClick = { showCoverPreviewDialog = false }) {
+                                                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                                                        }
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(340.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(Color.Black),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (activePreviewBmp != null) {
+                                                            Image(
+                                                                bitmap = activePreviewBmp.asImageBitmap(),
+                                                                contentDescription = null,
+                                                                contentScale = ContentScale.Fit,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                        } else {
+                                                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                                        }
+                                                    }
+                                                    if (isVideoFrameMode) {
+                                                        Slider(
+                                                            value = motionKeyPhotoFraction,
+                                                            onValueChange = { motionKeyPhotoFraction = it.coerceIn(0f, 1f) },
+                                                            valueRange = 0f..1f,
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        ) {
+                                                            listOf(
+                                                                -500L to "-0.5s",
+                                                                -100L to "-0.1s",
+                                                                -33L to "-1f",
+                                                                33L to "+1f",
+                                                                100L to "+0.1s",
+                                                                500L to "+0.5s",
+                                                            ).forEach { (deltaMs, lbl) ->
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        val nextMs = (customCoverOffsetMs + deltaMs).coerceIn(0L, clipSpanMs)
+                                                                        motionKeyPhotoFraction = if (clipSpanMs > 0L) {
+                                                                            (nextMs.toFloat() / clipSpanMs.toFloat()).coerceIn(0f, 1f)
+                                                                        } else 0f
+                                                                    },
+                                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                                                    modifier = Modifier.weight(1f),
+                                                                ) {
+                                                                    Text(lbl, fontSize = 11.sp, maxLines = 1)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        listOf(
+                                                            CoverSharpenLevel.OFF to R.string.convert_motion_sharpen_off,
+                                                            CoverSharpenLevel.LIGHT to R.string.convert_motion_sharpen_light,
+                                                            CoverSharpenLevel.MEDIUM to R.string.convert_motion_sharpen_medium,
+                                                            CoverSharpenLevel.STRONG to R.string.convert_motion_sharpen_strong,
+                                                        ).forEach { (lvl, labelRes) ->
+                                                            FilterChip(
+                                                                selected = coverSharpenLevel == lvl,
+                                                                onClick = { coverSharpenLevel = lvl },
+                                                                label = { Text(stringResource(labelRes), fontSize = 11.sp) },
+                                                            )
+                                                        }
+                                                    }
+                                                    Button(
+                                                        onClick = { showCoverPreviewDialog = false },
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    ) {
+                                                        Text(stringResource(R.string.convert_motion_cover_lightbox_done))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -673,6 +1073,56 @@ fun QuickConvertBottomSheet(
                                             enabled = !isConverting,
                                             onCheckedChange = { enableLivePhotoTransition = it },
                                         )
+                                    }
+                                    AnimatedVisibility(visible = enableLivePhotoTransition) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_live_style_label),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                val styleOptions = listOf(
+                                                    LivePhotoTransitionStyle.CRISP_SETTLE to R.string.convert_motion_style_crisp,
+                                                    LivePhotoTransitionStyle.SHUTTER_FLASH to R.string.convert_motion_style_shutter,
+                                                    LivePhotoTransitionStyle.ZOOM_SNAP to R.string.convert_motion_style_zoom,
+                                                    LivePhotoTransitionStyle.SOFT_FOCUS to R.string.convert_motion_style_soft_blur,
+                                                )
+                                                styleOptions.forEach { (style, labelRes) ->
+                                                    FilterChip(
+                                                        selected = liveTransitionStyle == style,
+                                                        enabled = !isConverting,
+                                                        onClick = { liveTransitionStyle = style },
+                                                        label = { Text(stringResource(labelRes)) },
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = stringResource(R.string.convert_motion_live_duration_label),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                val speedPresets = listOf(
+                                                    LivePhotoTransitionPreset.FAST to R.string.convert_motion_live_speed_fast,
+                                                    LivePhotoTransitionPreset.NORMAL to R.string.convert_motion_live_speed_normal,
+                                                    LivePhotoTransitionPreset.CINEMATIC to R.string.convert_motion_live_speed_cinematic,
+                                                    LivePhotoTransitionPreset.EXTRA_SLOW to R.string.convert_motion_live_speed_extra_slow,
+                                                )
+                                                speedPresets.forEach { (preset, labelRes) ->
+                                                    FilterChip(
+                                                        selected = liveTransitionPreset == preset,
+                                                        enabled = !isConverting,
+                                                        onClick = { liveTransitionPreset = preset },
+                                                        label = { Text(stringResource(labelRes)) },
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1148,8 +1598,12 @@ fun QuickConvertBottomSheet(
                                         audioUri = selectedAudio?.mediaUri,
                                         audioStartMs = audioStartMs,
                                         audioDurationMs = resolvedAudioDurMs,
-                                        motionKeyPhotoPosition = MotionKeyPhotoPosition.START,
-                                        motionKeyPhotoOffsetMs = if (useKeyPhotoMode) {
+                                        motionKeyPhotoPosition = if (enableLivePhotoTransition) {
+                                            MotionKeyPhotoPosition.END
+                                        } else {
+                                            MotionKeyPhotoPosition.MIDDLE
+                                        },
+                                        motionKeyPhotoOffsetMs = if (motionCoverSource == MotionCoverSource.VIDEO_FRAME) {
                                             val totalDur = currentProbe.durationMs
                                             val effSpan = if (totalDur > 0L) {
                                                 minOf(resolvedClipDurMs, (totalDur - startMs).coerceAtLeast(500L))
@@ -1160,7 +1614,16 @@ fun QuickConvertBottomSheet(
                                         } else {
                                             null
                                         },
+                                        motionCoverSource = motionCoverSource,
+                                        customCoverImageUri = if (motionCoverSource == MotionCoverSource.CUSTOM_GALLERY_IMAGE) {
+                                            customGalleryCoverUri
+                                        } else {
+                                            null
+                                        },
+                                        coverSharpenLevel = coverSharpenLevel,
                                         enableLivePhotoTransition = enableLivePhotoTransition,
+                                        livePhotoTransitionPreset = liveTransitionPreset,
+                                        livePhotoTransitionStyle = liveTransitionStyle,
                                         slideshowImageUris = if (act == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
                                             slideshowPhotoUris
                                         } else {
@@ -1208,6 +1671,7 @@ private fun QuickConvertVideoPreviewBox(
     loopSegment: Boolean,
     defaultMuted: Boolean,
     pausePreview: Boolean,
+    onPreviewPositionChanged: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     var isMuted by remember(mediaUri, defaultMuted) { mutableStateOf(defaultMuted) }
@@ -1221,6 +1685,7 @@ private fun QuickConvertVideoPreviewBox(
             .build()
         ExoPlayer.Builder(context)
             .setAudioAttributes(videoAttrs, false)
+            .setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
@@ -1254,23 +1719,26 @@ private fun QuickConvertVideoPreviewBox(
 
     // Loncat langsung ke posisi startMs begitu user menggeser slider / mengubah durasi
     LaunchedEffect(previewPlayer, startMs, clipDurationMs, loopSegment) {
-        previewPlayer.seekTo(startMs.coerceAtLeast(0L))
+        val safeStart = startMs.coerceAtLeast(0L)
+        previewPlayer.seekTo(safeStart)
+        onPreviewPositionChanged(safeStart)
         loopFraction = 0f
     }
 
-    // Loop presisi di rentang [startMs .. effectiveEndMs] + progress bar mini
+    // Loop presisi di rentang [startMs .. effectiveEndMs] + progress bar mini + laporan posisi presisi
     LaunchedEffect(previewPlayer, startMs, effectiveEndMs, loopSegment, pausePreview, isPausedByUser) {
-        if (pausePreview || isPausedByUser) return@LaunchedEffect
+        if (pausePreview) return@LaunchedEffect
         val segSpan = (effectiveEndMs - startMs).coerceAtLeast(500L)
         while (true) {
             val pos = previewPlayer.currentPosition.coerceAtLeast(0L)
-            if (loopSegment && effectiveEndMs > startMs + 300L && pos >= effectiveEndMs) {
+            onPreviewPositionChanged(pos)
+            if (!isPausedByUser && loopSegment && effectiveEndMs > startMs + 300L && pos >= effectiveEndMs) {
                 previewPlayer.seekTo(startMs)
                 loopFraction = 0f
             } else {
                 loopFraction = ((pos - startMs).toFloat() / segSpan.toFloat()).coerceIn(0f, 1f)
             }
-            delay(80L)
+            delay(60L)
         }
     }
 
@@ -1572,29 +2040,8 @@ private fun QuickConvertImagePreviewBox(
                     pv.alpha = motionOverlayAlpha
                     pv.scaleX = motionOverlayScale
                     pv.scaleY = motionOverlayScale
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        val blurPx = if (!showMotionVideo && motionOverlayAlpha in 0.02f..0.98f) {
-                            (kotlin.math.sin((1f - motionOverlayAlpha) * Math.PI).toFloat() * 14f).coerceAtLeast(0f)
-                        } else {
-                            0f
-                        }
-                        pv.setRenderEffect(
-                            if (blurPx >= 0.6f) {
-                                android.graphics.RenderEffect.createBlurEffect(
-                                    blurPx,
-                                    blurPx,
-                                    android.graphics.Shader.TileMode.CLAMP,
-                                )
-                            } else {
-                                null
-                            }
-                        )
-                    }
                 },
                 onRelease = { pv ->
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        pv.setRenderEffect(null)
-                    }
                     pv.player = null
                 },
             )

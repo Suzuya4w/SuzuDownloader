@@ -265,6 +265,7 @@ fun ImageCarouselSlide(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var showControls by remember { mutableStateOf(true) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -274,6 +275,9 @@ fun ImageCarouselSlide(
     var showQuickConvertSheet by remember { mutableStateOf(false) }
     var motionVideoFile by remember { mutableStateOf<File?>(null) }
     var isPlayingMotion by remember { mutableStateOf(false) }
+    var isMotionLoopEnabled by remember {
+        mutableStateOf(UserPreferencesRepository.isMotionPhotoLoopEnabledSync(context))
+    }
     var hasRenderedMotionFrame by remember { mutableStateOf(false) }
     var isMotionFadingOut by remember { mutableStateOf(false) }
     val showMotionVideo = isPlayingMotion && hasRenderedMotionFrame && !isMotionFadingOut
@@ -302,6 +306,9 @@ fun ImageCarouselSlide(
             MotionPhotoMuxer.extractMotionVideoToCache(context, currentSlide.mediaUri)
         }
         motionVideoFile = extracted
+        if (extracted != null && isMotionLoopEnabled && !isCurrentImageZoomed && !isSlideshowActive) {
+            isPlayingMotion = true
+        }
     }
 
     // ExoPlayer ringan khusus pratinjau Motion Photo (USAGE_MEDIA agar volume penuh sesuai Dolby/sistem)
@@ -314,8 +321,19 @@ fun ImageCarouselSlide(
             .setAudioAttributes(motionAttrs, false)
             .build()
             .apply {
-                repeatMode = Player.REPEAT_MODE_OFF
+                repeatMode = if (isMotionLoopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             }
+    }
+
+    LaunchedEffect(isMotionLoopEnabled) {
+        motionExoPlayer.repeatMode = if (isMotionLoopEnabled) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        if (isMotionLoopEnabled) {
+            isMotionFadingOut = false
+        }
     }
 
     DisposableEffect(motionExoPlayer) {
@@ -325,7 +343,7 @@ fun ImageCarouselSlide(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_ENDED && !isMotionLoopEnabled) {
                     isPlayingMotion = false
                 }
             }
@@ -343,10 +361,35 @@ fun ImageCarouselSlide(
         }
     }
 
-    // Mulai crossfade halus kembali ke Key Photo pada ~420 ms terakhir agar transisi terasa mulus seperti Live Photo
-    LaunchedEffect(isPlayingMotion, hasRenderedMotionFrame) {
+    // Jeda pemutaran Motion Photo saat aplikasi ke latar belakang agar suara tidak bocor saat mode Putar Terus aktif
+    DisposableEffect(lifecycleOwner, motionExoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    motionExoPlayer.pause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (isPlayingMotion && motionVideoFile != null && !isCurrentImageZoomed) {
+                        motionExoPlayer.play()
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Mulai crossfade halus kembali ke Key Photo pada ~420 ms terakhir (hanya untuk mode putar sekali)
+    LaunchedEffect(isPlayingMotion, hasRenderedMotionFrame, isMotionLoopEnabled) {
+        if (isMotionLoopEnabled) {
+            isMotionFadingOut = false
+            return@LaunchedEffect
+        }
         if (!isPlayingMotion || !hasRenderedMotionFrame) return@LaunchedEffect
-        while (isPlayingMotion) {
+        while (isPlayingMotion && !isMotionLoopEnabled) {
             val dur = motionExoPlayer.duration
             val pos = motionExoPlayer.currentPosition
             if (dur > 300L) {
@@ -420,7 +463,7 @@ fun ImageCarouselSlide(
                 ZoomableImage(
                     mediaUri = slide.mediaUri,
                     onTap = {
-                        if (isPlayingMotion) {
+                        if (isPlayingMotion && !isMotionLoopEnabled) {
                             isPlayingMotion = false
                         } else if (isSlideshowActive) {
                             isSlideshowActive = false
@@ -465,29 +508,8 @@ fun ImageCarouselSlide(
                             pv.alpha = motionOverlayAlpha
                             pv.scaleX = motionOverlayScale
                             pv.scaleY = motionOverlayScale
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                val blurPx = if (!showMotionVideo && motionOverlayAlpha in 0.02f..0.98f) {
-                                    (kotlin.math.sin((1f - motionOverlayAlpha) * Math.PI).toFloat() * 14f).coerceAtLeast(0f)
-                                } else {
-                                    0f
-                                }
-                                pv.setRenderEffect(
-                                    if (blurPx >= 0.6f) {
-                                        android.graphics.RenderEffect.createBlurEffect(
-                                            blurPx,
-                                            blurPx,
-                                            android.graphics.Shader.TileMode.CLAMP,
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                )
-                            }
                         },
                         onRelease = { pv ->
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                pv.setRenderEffect(null)
-                            }
                             pv.player = null
                         },
                     )
@@ -495,9 +517,9 @@ fun ImageCarouselSlide(
             }
         }
 
-        // Pill "Motion" ringkas (mirip Google Photos / Live Photo) untuk memutar/menghentikan foto bergerak
+        // Pill "Motion" & "Putar Terus" (Loop) untuk memutar/menghentikan atau meloop foto bergerak
         AnimatedVisibility(
-            visible = motionVideoFile != null && (showControls || isPlayingMotion) && !isCurrentImageZoomed,
+            visible = motionVideoFile != null && (showControls || (isPlayingMotion && !isMotionLoopEnabled)) && !isCurrentImageZoomed,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -509,49 +531,107 @@ fun ImageCarouselSlide(
                 )
                 .padding(start = 16.dp, bottom = if (slides.size > 1 && showControls) 64.dp else 24.dp),
         ) {
-            Surface(
-                onClick = {
-                    if (isPlayingMotion) {
-                        isPlayingMotion = false
-                    } else {
-                        isSlideshowActive = false
-                        isPlayingMotion = true
-                    }
-                },
-                shape = RoundedCornerShape(50),
-                color = if (isPlayingMotion) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                } else {
-                    Color.Black.copy(alpha = 0.65f)
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isPlayingMotion) {
-                        Color.White.copy(alpha = 0.6f)
-                    } else {
-                        Color.White.copy(alpha = 0.25f)
-                    },
-                ),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Surface(
+                    onClick = {
+                        if (isPlayingMotion) {
+                            isPlayingMotion = false
+                        } else {
+                            isSlideshowActive = false
+                            isPlayingMotion = true
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = if (isPlayingMotion) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                    } else {
+                        Color.Black.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isPlayingMotion) {
+                            Color.White.copy(alpha = 0.6f)
+                        } else {
+                            Color.White.copy(alpha = 0.25f)
+                        },
+                    ),
                 ) {
-                    Icon(
-                        imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
-                        contentDescription = stringResource(
-                            if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
-                        ),
-                        tint = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.photo_motion_badge),
-                        color = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
+                            contentDescription = stringResource(
+                                if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
+                            ),
+                            tint = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.photo_motion_badge),
+                            color = if (isPlayingMotion) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val nextLoop = !isMotionLoopEnabled
+                        isMotionLoopEnabled = nextLoop
+                        UserPreferencesRepository.saveMotionPhotoLoopEnabledSync(context, nextLoop)
+                        if (nextLoop && !isPlayingMotion) {
+                            isSlideshowActive = false
+                            isPlayingMotion = true
+                        }
+                        val locCtx = com.suzu.downloader.ui.util.LocaleHelper.getLocalizedContext(context)
+                        Toast.makeText(
+                            context,
+                            locCtx.getString(
+                                if (nextLoop) R.string.photo_motion_loop_on else R.string.photo_motion_loop_off
+                            ),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = if (isMotionLoopEnabled) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                    } else {
+                        Color.Black.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isMotionLoopEnabled) {
+                            Color.White.copy(alpha = 0.6f)
+                        } else {
+                            Color.White.copy(alpha = 0.25f)
+                        },
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isMotionLoopEnabled) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            contentDescription = stringResource(R.string.photo_motion_loop),
+                            tint = if (isMotionLoopEnabled) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.photo_motion_loop),
+                            color = if (isMotionLoopEnabled) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -647,28 +727,7 @@ fun ImageCarouselSlide(
                             overflow = TextOverflow.Ellipsis,
                         )
 
-                        if (motionVideoFile != null) {
-                        IconButton(
-                            onClick = {
-                                if (isPlayingMotion) {
-                                    isPlayingMotion = false
-                                } else {
-                                    isSlideshowActive = false
-                                    isPlayingMotion = true
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingMotion) Icons.Default.PauseCircle else Icons.Default.SlowMotionVideo,
-                                contentDescription = stringResource(
-                                    if (isPlayingMotion) R.string.photo_motion_stop else R.string.photo_motion_play
-                                ),
-                                tint = if (isPlayingMotion) MaterialTheme.colorScheme.primary else Color.White,
-                            )
-                        }
-                    }
-
-                    if (slides.size > 1) {
+                        if (slides.size > 1) {
                             Text(
                                 text = stringResource(
                                     R.string.carousel_slide_indicator,

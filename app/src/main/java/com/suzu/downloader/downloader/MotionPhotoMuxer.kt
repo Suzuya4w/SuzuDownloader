@@ -33,7 +33,7 @@ object MotionPhotoMuxer {
         """<Container:Item\b[^>]*Item:Mime\s*=\s*"video/mp4"[^>]*Item:Length\s*=\s*"(\d+)"[^>]*/?>|<Container:Item\b[^>]*Item:Length\s*=\s*"(\d+)"[^>]*Item:Mime\s*=\s*"video/mp4"[^>]*/?>""",
         setOf(RegexOption.DOT_MATCHES_ALL),
     )
-    private const val MAX_HEADER_SCAN_BYTES = 128 * 1024
+    private const val MAX_HEADER_SCAN_BYTES = 256 * 1024
     private const val MAX_CACHED_PREVIEW_FILES = 6
 
     fun wrapMotionVideoUrl(videoUrl: String): String = "$MOTION_VIDEO_URL_PREFIX${videoUrl.trim()}"
@@ -315,10 +315,16 @@ object MotionPhotoMuxer {
 
     private fun isFtypBoxAt(bytes: ByteArray, start: Int): Boolean {
         if (start < 0 || start + 8 > bytes.size) return false
-        return bytes[start + 4] == FTYP_BYTES[0] &&
+        val isFtypSig = bytes[start + 4] == FTYP_BYTES[0] &&
             bytes[start + 5] == FTYP_BYTES[1] &&
             bytes[start + 6] == FTYP_BYTES[2] &&
             bytes[start + 7] == FTYP_BYTES[3]
+        if (!isFtypSig) return false
+        val boxSize = ((bytes[start].toLong() and 0xFFL) shl 24) or
+            ((bytes[start + 1].toLong() and 0xFFL) shl 16) or
+            ((bytes[start + 2].toLong() and 0xFFL) shl 8) or
+            (bytes[start + 3].toLong() and 0xFFL)
+        return boxSize in 16L..4096L
     }
 
     private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int = 0): Int {

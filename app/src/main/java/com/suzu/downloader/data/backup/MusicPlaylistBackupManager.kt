@@ -21,12 +21,15 @@ import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.music.SmartRadioEngine
 import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.ui.util.AppStrings
+import com.suzu.downloader.util.StoragePermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -58,6 +61,7 @@ object MusicPlaylistBackupManager {
     private const val TAG = "MusicPlaylistBackup"
 
     private val autoBackupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoRestoreMutex = Mutex()
     @Volatile
     private var pendingAutoBackupJob: Job? = null
     @Volatile
@@ -851,7 +855,7 @@ object MusicPlaylistBackupManager {
     }
 
     /**
-     * Menjadwalkan pembaruan snapshot auto-backup dengan debounce 800ms di background
+     * Menjadwalkan pembaruan snapshot auto-backup dengan debounce 400ms di background
      * agar drag-reorder atau perubahan beruntun hanya menulis 1 kali ke penyimpanan publik.
      */
     fun scheduleAutoBackup(context: Context) {
@@ -859,7 +863,7 @@ object MusicPlaylistBackupManager {
         if (!UserPreferencesRepository.isMusicPlaylistAutoBackupEnabledSync(appContext)) return
         pendingAutoBackupJob?.cancel()
         pendingAutoBackupJob = autoBackupScope.launch {
-            delay(800L)
+            delay(400L)
             writeAutoBackupSnapshotNow(appContext)
         }
     }
@@ -906,8 +910,13 @@ object MusicPlaylistBackupManager {
                 }
             }
 
-            // 2. Tulis ke penyimpanan publik Download/SuzuDownloader (aman Scoped Storage Android 10+)
-            val publicWritten = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // 2. Tulis ke penyimpanan publik Download/SuzuDownloader:
+            //    - Jika izin All Files Access aktif di Android 11+, tulis langsung ke file kanonik agar tidak
+            //      menumpuk salinan `(1).json`, `(2).json` akibat perbedaan UID MediaStore pasca install ulang.
+            //    - Jika belum aktif di Android 10+, gunakan MediaStore.Downloads.
+            val publicWritten = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && StoragePermissionHelper.hasAllFilesAccess()) {
+                writeAutoBackupToLegacyPublic(jsonText) || writeAutoBackupToMediaStoreDownloads(appContext, jsonText)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 writeAutoBackupToMediaStoreDownloads(appContext, jsonText)
             } else {
                 writeAutoBackupToLegacyPublic(jsonText)
@@ -930,17 +939,23 @@ object MusicPlaylistBackupManager {
         }
     }
 
+    internal fun matchesAutoBackupFileName(fileName: String): Boolean {
+        val clean = fileName.trim()
+        return clean.startsWith("suzu_music_playlists_auto", ignoreCase = true) &&
+            clean.endsWith(".json", ignoreCase = true)
+    }
+
     internal fun shouldAutoRestoreOnStartup(
         autoRestoreEnabled: Boolean,
         alreadyAttempted: Boolean,
-        hasLocalStorageFile: Boolean,
+        explicitlyCleared: Boolean,
         localPlaylistsEmpty: Boolean,
         localLikedEmpty: Boolean,
         lastAutoBackupTs: Long,
     ): Boolean {
         if (!autoRestoreEnabled) return false
         if (alreadyAttempted) return false
-        if (hasLocalStorageFile) return false
+        if (explicitlyCleared) return false
         if (!localPlaylistsEmpty || !localLikedEmpty) return false
         if (lastAutoBackupTs > 0L) return false
         return true
@@ -948,41 +963,44 @@ object MusicPlaylistBackupManager {
 
     /**
      * Memulihkan otomatis koleksi playlist & lagu disukai dari snapshot auto-backup
-     * hanya pada instalasi bersih (belum memiliki berkas lokal) ketika opsi Auto-Restore aktif.
-     * Aman dari efek "bangkit kembali" setelah pengguna sengaja menghapus seluruh playlist/like.
+     * hanya pada instalasi bersih (koleksi musik masih kosong dan belum pernah dihapus sengaja)
+     * ketika opsi Auto-Restore aktif.
+     * Aman dipanggil ulang setelah pengguna memberi izin storage / All Files Access / folder SAF.
      */
     suspend fun autoRestoreOnFreshInstallIfEnabled(context: Context): MusicImportSummary? = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
-        MusicRadioRepository.init(appContext)
-        val shouldRun = shouldAutoRestoreOnStartup(
-            autoRestoreEnabled = UserPreferencesRepository.isMusicPlaylistAutoRestoreEnabledSync(appContext),
-            alreadyAttempted = UserPreferencesRepository.isMusicPlaylistAutoRestoreDoneSync(appContext),
-            hasLocalStorageFile = MusicRadioRepository.hasLocalStorageFile(),
-            localPlaylistsEmpty = MusicRadioRepository.savedPlaylists.value.isEmpty(),
-            localLikedEmpty = MusicRadioRepository.likedSongs.value.isEmpty(),
-            lastAutoBackupTs = UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(appContext),
-        )
-        if (!shouldRun) return@withContext null
-
-        val snap = findLatestAutoBackupSnapshot(appContext) ?: return@withContext null
-        if (snap.payload.savedPlaylists.isEmpty() && snap.payload.likedSongs.isEmpty()) {
-            return@withContext null
-        }
-
-        val res = applyImportedPayload(
-            context = appContext,
-            payload = snap.payload,
-            mergeExisting = true,
-        )
-        val summary = res.getOrNull()
-        if (summary != null) {
-            UserPreferencesRepository.markMusicPlaylistAutoRestoreDoneSync(appContext, true)
-            Log.i(
-                TAG,
-                "Auto-restore playlist saat startup berhasil: ${summary.playlistsImported} playlist, ${summary.likedSongsAdded} lagu disukai",
+        autoRestoreMutex.withLock {
+            val appContext = context.applicationContext
+            MusicRadioRepository.init(appContext)
+            val shouldRun = shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = UserPreferencesRepository.isMusicPlaylistAutoRestoreEnabledSync(appContext),
+                alreadyAttempted = UserPreferencesRepository.isMusicPlaylistAutoRestoreDoneSync(appContext),
+                explicitlyCleared = UserPreferencesRepository.isMusicCollectionExplicitlyClearedSync(appContext),
+                localPlaylistsEmpty = MusicRadioRepository.savedPlaylists.value.isEmpty(),
+                localLikedEmpty = MusicRadioRepository.likedSongs.value.isEmpty(),
+                lastAutoBackupTs = UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(appContext),
             )
+            if (!shouldRun) return@withLock null
+
+            val snap = findLatestAutoBackupSnapshot(appContext) ?: return@withLock null
+            if (snap.payload.savedPlaylists.isEmpty() && snap.payload.likedSongs.isEmpty()) {
+                return@withLock null
+            }
+
+            val res = applyImportedPayload(
+                context = appContext,
+                payload = snap.payload,
+                mergeExisting = true,
+            )
+            val summary = res.getOrNull()
+            if (summary != null) {
+                UserPreferencesRepository.markMusicPlaylistAutoRestoreDoneSync(appContext, true)
+                Log.i(
+                    TAG,
+                    "Auto-restore playlist berhasil: ${summary.playlistsImported} playlist, ${summary.likedSongsAdded} lagu disukai",
+                )
+            }
+            summary
         }
-        summary
     }
 
     /**
@@ -1008,9 +1026,11 @@ object MusicPlaylistBackupManager {
             }
         }
 
-        // 3. Legacy public Downloads (Android 8–9 atau akses file langsung)
-        readAutoBackupFromLegacyPublic()?.let { raw ->
-            candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME" to raw)
+        // 3. Akses file langsung Download/SuzuDownloader (Android 8–9, atau Android 11+ dengan All Files Access)
+        //    Memindai semua varian `suzu_music_playlists_auto*.json` termasuk `(1).json`, `(2).json` agar selalu
+        //    memilih snapshot dengan `exportedAt` paling baru.
+        readAutoBackupsFromLegacyPublic().forEach { (fileName, raw) ->
+            candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$fileName" to raw)
         }
 
         selectLatestAutoBackupCandidate(candidates)
@@ -1242,20 +1262,29 @@ object MusicPlaylistBackupManager {
     }
 
     @Suppress("DEPRECATION")
-    private fun readAutoBackupFromLegacyPublic(): String? {
-        return try {
-            val file = File(
-                File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "SuzuDownloader",
-                ),
-                AUTO_BACKUP_FILE_NAME,
+    private fun readAutoBackupsFromLegacyPublic(): List<Pair<String, String>> {
+        val results = mutableListOf<Pair<String, String>>()
+        try {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "SuzuDownloader",
             )
-            if (file.exists() && file.canRead() && file.length() > 0L) {
-                file.readText(Charsets.UTF_8)
-            } else null
+            if (!dir.exists() || !dir.isDirectory) return emptyList()
+            val files = dir.listFiles() ?: arrayOf(File(dir, AUTO_BACKUP_FILE_NAME))
+            for (file in files) {
+                if (!file.isFile || !matchesAutoBackupFileName(file.name)) continue
+                try {
+                    if (file.canRead() && file.length() > 0L) {
+                        val content = file.readText(Charsets.UTF_8)
+                        if (content.isNotBlank()) {
+                            results.add(file.name to content)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
         } catch (_: Exception) {
-            null
         }
+        return results
     }
 }

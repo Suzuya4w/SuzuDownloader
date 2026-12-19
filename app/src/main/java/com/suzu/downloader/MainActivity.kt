@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
 import com.suzu.downloader.data.model.DownloadHistoryItem
@@ -94,6 +95,7 @@ import com.suzu.downloader.ui.viewer.PiPResumeStore
 import com.suzu.downloader.ui.viewer.ViewerSession
 import com.suzu.downloader.ui.viewer.findMainActivity
 import com.suzu.downloader.service.StandbyService
+import com.suzu.downloader.util.StoragePermissionHelper
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -538,6 +540,23 @@ fun MainApp(
         perms.toTypedArray()
     }
 
+    fun triggerMusicAutoRestoreIfEligible() {
+        lifecycleOwner.lifecycleScope.launch {
+            val summary = MusicPlaylistBackupManager.autoRestoreOnFreshInstallIfEnabled(context)
+            if (summary != null && (summary.playlistsImported > 0 || summary.likedSongsAdded > 0)) {
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        R.string.music_auto_restore_success_toast,
+                        summary.playlistsImported,
+                        summary.likedSongsAdded,
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -557,6 +576,9 @@ fun MainApp(
         homeViewModel.onStoragePermissionStateChanged(
             forceRestoreIfGranted = storageGranted || permissions.values.any { it }
         )
+        if (storageGranted) {
+            triggerMusicAutoRestoreIfEligible()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             permissions[Manifest.permission.POST_NOTIFICATIONS] == true &&
             settingsUiState.standbyNotificationEnabled
@@ -573,7 +595,9 @@ fun MainApp(
             try {
                 context.contentResolver.takePersistableUriPermission(uri, takeFlags)
             } catch (_: Exception) {}
+            UserPreferencesRepository.saveCustomDownloadFolderUriSync(context, uri.toString())
             settingsViewModel.setCustomDownloadFolder(uri.toString())
+            triggerMusicAutoRestoreIfEligible()
         }
     }
 
@@ -704,6 +728,9 @@ fun MainApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 homeViewModel.onStoragePermissionStateChanged(forceRestoreIfGranted = false)
+                if (StoragePermissionHelper.hasAllFilesAccess()) {
+                    triggerMusicAutoRestoreIfEligible()
+                }
                 val queuedApkPath = pendingUpdateApkPath
                 if (!queuedApkPath.isNullOrBlank()) {
                     val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||

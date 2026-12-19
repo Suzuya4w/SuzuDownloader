@@ -494,7 +494,7 @@ class MusicPlaylistBackupTest {
             MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
                 autoRestoreEnabled = true,
                 alreadyAttempted = false,
-                hasLocalStorageFile = false,
+                explicitlyCleared = false,
                 localPlaylistsEmpty = true,
                 localLikedEmpty = true,
                 lastAutoBackupTs = 0L,
@@ -505,7 +505,7 @@ class MusicPlaylistBackupTest {
             MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
                 autoRestoreEnabled = false,
                 alreadyAttempted = false,
-                hasLocalStorageFile = false,
+                explicitlyCleared = false,
                 localPlaylistsEmpty = true,
                 localLikedEmpty = true,
                 lastAutoBackupTs = 0L,
@@ -516,18 +516,18 @@ class MusicPlaylistBackupTest {
             MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
                 autoRestoreEnabled = true,
                 alreadyAttempted = true,
-                hasLocalStorageFile = false,
+                explicitlyCleared = false,
                 localPlaylistsEmpty = true,
                 localLikedEmpty = true,
                 lastAutoBackupTs = 0L,
             )
         )
-        // Local storage file already exists -> user intentionally cleared playlists/likes, must NOT resurrect
+        // User intentionally cleared playlists/likes -> must NOT resurrect
         assertFalse(
             MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
                 autoRestoreEnabled = true,
                 alreadyAttempted = false,
-                hasLocalStorageFile = true,
+                explicitlyCleared = true,
                 localPlaylistsEmpty = true,
                 localLikedEmpty = true,
                 lastAutoBackupTs = 0L,
@@ -538,11 +538,66 @@ class MusicPlaylistBackupTest {
             MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
                 autoRestoreEnabled = true,
                 alreadyAttempted = false,
-                hasLocalStorageFile = false,
+                explicitlyCleared = false,
                 localPlaylistsEmpty = true,
                 localLikedEmpty = true,
                 lastAutoBackupTs = 1_700_000_000_000L,
             )
         )
+        // Already has liked songs -> must NOT run auto-restore
+        assertFalse(
+            MusicPlaylistBackupManager.shouldAutoRestoreOnStartup(
+                autoRestoreEnabled = true,
+                alreadyAttempted = false,
+                explicitlyCleared = false,
+                localPlaylistsEmpty = true,
+                localLikedEmpty = false,
+                lastAutoBackupTs = 0L,
+            )
+        )
+    }
+
+    @Test
+    fun matchesAutoBackupFileName_matchesCanonicalAndNumberedVariantsOnly() {
+        assertTrue(MusicPlaylistBackupManager.matchesAutoBackupFileName("suzu_music_playlists_auto.json"))
+        assertTrue(MusicPlaylistBackupManager.matchesAutoBackupFileName("suzu_music_playlists_auto (1).json"))
+        assertTrue(MusicPlaylistBackupManager.matchesAutoBackupFileName("SUZU_MUSIC_PLAYLISTS_AUTO (2).JSON"))
+        assertFalse(MusicPlaylistBackupManager.matchesAutoBackupFileName("suzu_music_playlists_auto.json.tmp"))
+        assertFalse(MusicPlaylistBackupManager.matchesAutoBackupFileName("suzu_history_index.json"))
+        assertFalse(MusicPlaylistBackupManager.matchesAutoBackupFileName("suzu_browser_bookmarks_auto.json"))
+    }
+
+    @Test
+    fun selectLatestAutoBackupCandidate_picksNewerLikedSongsSnapshotOverOlderFile() {
+        val olderJson = MusicPlaylistBackupManager.buildBackupJson(
+            playlists = emptyList(),
+            likedSongs = listOf(
+                AudioQueueItem(title = "Old Liked", artist = "Artist 1", sourceUrl = "https://youtu.be/11111111111")
+            ),
+            includesLikedSongs = true,
+            exportedAt = 1700000001000L,
+        ).toString()
+
+        val newerNumberedJson = MusicPlaylistBackupManager.buildBackupJson(
+            playlists = emptyList(),
+            likedSongs = listOf(
+                AudioQueueItem(title = "Old Liked", artist = "Artist 1", sourceUrl = "https://youtu.be/11111111111"),
+                AudioQueueItem(title = "New Liked", artist = "Artist 2", sourceUrl = "https://youtu.be/22222222222"),
+            ),
+            includesLikedSongs = true,
+            exportedAt = 1700000050000L,
+        ).toString()
+
+        val selected = MusicPlaylistBackupManager.selectLatestAutoBackupCandidate(
+            listOf(
+                "Download/SuzuDownloader/suzu_music_playlists_auto.json" to olderJson,
+                "Download/SuzuDownloader/suzu_music_playlists_auto (1).json" to newerNumberedJson,
+            )
+        )
+
+        assertTrue(selected != null)
+        assertEquals("Download/SuzuDownloader/suzu_music_playlists_auto (1).json", selected!!.locationLabel)
+        assertEquals(2, selected.payload.likedSongs.size)
+        assertEquals("New Liked", selected.payload.likedSongs[1].title)
     }
 }

@@ -379,6 +379,9 @@ fun MusicHubScreen(
         mutableStateOf<MusicPlaylistBackupManager.AutoBackupSnapshot?>(null)
     }
     var isAutoBackupBusy by remember { mutableStateOf(false) }
+    var hasAllFilesAccess by remember {
+        mutableStateOf(com.suzu.downloader.util.StoragePermissionHelper.hasAllFilesAccess())
+    }
     var isLocalMusicBusy by remember { mutableStateOf(false) }
 
     var showBatteryWarningBanner by remember { mutableStateOf(false) }
@@ -402,6 +405,26 @@ fun MusicHubScreen(
                 }
                 if (!batteryWarningDismissed) {
                     showBatteryWarningBanner = BatteryOptimizationHelper.isBatteryOptimized(context)
+                }
+                val granted = com.suzu.downloader.util.StoragePermissionHelper.hasAllFilesAccess()
+                hasAllFilesAccess = granted
+                scope.launch {
+                    if (granted) {
+                        val summary = MusicPlaylistBackupManager.autoRestoreOnFreshInstallIfEnabled(context)
+                        if (summary != null && (summary.playlistsImported > 0 || summary.likedSongsAdded > 0)) {
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.music_auto_restore_success_toast,
+                                    summary.playlistsImported,
+                                    summary.likedSongsAdded,
+                                ),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                    lastAutoBackupTs = UserPreferencesRepository.getMusicPlaylistAutoBackupTsSync(context)
+                    detectedAutoBackupSnapshot = MusicPlaylistBackupManager.findLatestAutoBackupSnapshot(context)
                 }
             }
         }
@@ -2627,10 +2650,15 @@ fun MusicHubScreen(
                         )
                     } else {
                         val hasAutoRestoreBanner = savedPlaylists.isEmpty() && likedSongs.isEmpty() && detectedAutoBackupSnapshot != null
+                        val showAllFilesRestorePrompt = savedPlaylists.isEmpty() &&
+                            likedSongs.isEmpty() &&
+                            detectedAutoBackupSnapshot == null &&
+                            com.suzu.downloader.util.StoragePermissionHelper.needsAllFilesAccessPrompt() &&
+                            !hasAllFilesAccess
                         val canReorderPlaylists = savedPlaylists.size > 1
                         val playlistDragState = rememberSectionDragReorderState(
                             listState = savedListState,
-                            sectionStartIndex = if (hasAutoRestoreBanner) 3 else 2,
+                            sectionStartIndex = if (hasAutoRestoreBanner || showAllFilesRestorePrompt) 3 else 2,
                             itemCount = savedPlaylists.size,
                             onMove = { fromIndex, toIndex ->
                                 MusicRadioRepository.moveSavedPlaylist(fromIndex, toIndex, persist = false)
@@ -2735,6 +2763,82 @@ fun MusicHubScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (showAllFilesRestorePrompt) {
+                                item(key = "all_files_restore_prompt_banner") {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Restore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = stringResource(R.string.music_auto_restore_all_files_title),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.music_auto_restore_all_files_desc),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        com.suzu.downloader.util.StoragePermissionHelper.openAllFilesAccessSettings(context)
+                                                    },
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.music_auto_restore_grant_access),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        importMusicBackupLauncher.launch(
+                                                            arrayOf("application/json", "*/*")
+                                                        )
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.music_auto_restore_pick_file),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -3428,6 +3532,34 @@ fun MusicHubScreen(
                                                     UserPreferencesRepository.saveMusicPlaylistAutoRestoreEnabledSync(context, enabled)
                                                 },
                                             )
+                                        }
+
+                                        if (com.suzu.downloader.util.StoragePermissionHelper.needsAllFilesAccessPrompt() && !hasAllFilesAccess) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.music_auto_restore_all_files_hint),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        com.suzu.downloader.util.StoragePermissionHelper.openAllFilesAccessSettings(context)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.music_auto_restore_grant_access),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
                                         }
 
                                         val effectiveTs = maxOf(lastAutoBackupTs, detectedAutoBackupSnapshot?.exportedAtMs ?: 0L)
