@@ -8,6 +8,7 @@ import android.net.Uri
 import com.suzu.downloader.data.local.dao.DownloadHistoryDao
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
 import com.suzu.downloader.data.media.MediaStoreManager
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.data.repository.MusicRadioRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
@@ -138,12 +139,34 @@ object HistoryBackupManager {
 
     private const val BACKUP_FORMAT_ID = "suzu_full_backup"
     private const val BACKUP_VERSION = 2
+    private const val BACKUP_VERSION_UNIFIED = 3
     private const val FILE_MUSIC_RADIO = "suzu_music_radio.json"
     private const val FILE_LYRICS_OFFSETS = "lyrics_offsets_v1.json"
     private const val FILE_WATCH_QUEUE = "stream_watch_queue.json"
     private const val FILE_BROWSER_BOOKMARKS = "browser_bookmarks.json"
     private const val FILE_AUDIO_EFFECTS = "suzu_audio_effects.json"
     private const val FILE_VIDEO_RESUME = "video_resume_positions.json"
+
+    data class BackupSelection(
+        val includeHistory: Boolean = true,
+        val includeMusic: Boolean = true,
+        val includeBookmarks: Boolean = true,
+        val includeSettings: Boolean = true,
+    ) {
+        val hasAnySelected: Boolean
+            get() = includeHistory || includeMusic || includeBookmarks || includeSettings
+    }
+
+    data class UnifiedBackupSummary(
+        val historyCount: Int = 0,
+        val musicPlaylistsCount: Int = 0,
+        val bookmarksCount: Int = 0,
+        val watchQueueCount: Int = 0,
+        val settingsIncluded: Boolean = false,
+    ) {
+        val totalItems: Int
+            get() = historyCount + musicPlaylistsCount + bookmarksCount + watchQueueCount + if (settingsIncluded) 1 else 0
+    }
 
     internal data class FullBackupExtras(
         val musicRadio: JSONObject? = null,
@@ -152,6 +175,7 @@ object HistoryBackupManager {
         val browserBookmarks: JSONArray? = null,
         val audioEffects: JSONObject? = null,
         val videoResumePositions: JSONArray? = null,
+        val appSettings: JSONObject? = null,
     )
 
     internal fun buildFullBackupEnvelope(
@@ -159,9 +183,10 @@ object HistoryBackupManager {
         extras: FullBackupExtras = FullBackupExtras(),
         exportedAt: Long = System.currentTimeMillis(),
     ): JSONObject {
+        val resolvedVersion = if (extras.appSettings != null) BACKUP_VERSION_UNIFIED else BACKUP_VERSION
         return JSONObject().apply {
             put("format", BACKUP_FORMAT_ID)
-            put("version", BACKUP_VERSION)
+            put("version", resolvedVersion)
             put("exportedAt", exportedAt)
             put("history", serializeHistoryToJsonArray(historyList))
             extras.musicRadio?.let { put("musicRadio", it) }
@@ -170,6 +195,7 @@ object HistoryBackupManager {
             extras.browserBookmarks?.let { put("browserBookmarks", it) }
             extras.audioEffects?.let { put("audioEffects", it) }
             extras.videoResumePositions?.let { put("videoResumePositions", it) }
+            extras.appSettings?.let { put("appSettings", it) }
         }
     }
 
@@ -199,6 +225,7 @@ object HistoryBackupManager {
             browserBookmarks = root.optJSONArray("browserBookmarks"),
             audioEffects = root.optJSONObject("audioEffects"),
             videoResumePositions = root.optJSONArray("videoResumePositions"),
+            appSettings = root.optJSONObject("appSettings"),
         )
         return historyArr to extras
     }
@@ -235,128 +262,215 @@ object HistoryBackupManager {
     }
 
     /**
-     * Mengekspor backup penuh aplikasi (riwayat unduhan, playlist/selera musik, offset lirik,
-     * Watch Queue, bookmark browser, dan konfigurasi EQ) ke berkas JSON v2.
+     * Mengekspor Unified 1-Click Backup aplikasi (Riwayat + Musik & Playlist + Bookmark Browser +
+     * Pengaturan Aplikasi) ke satu berkas JSON v3 yang tetap kompatibel balik dengan v1/v2.
      */
-    suspend fun exportHistoryToJson(
+    suspend fun exportUnifiedBackupToJson(
         context: Context,
         destinationUri: Uri,
         historyList: List<DownloadHistoryEntity>,
-    ): Result<Int> = withContext(Dispatchers.IO) {
+        preferencesRepository: UserPreferencesRepository? = null,
+        selection: BackupSelection = BackupSelection(),
+    ): Result<UnifiedBackupSummary> = withContext(Dispatchers.IO) {
         try {
-            val filesDir = context.applicationContext.filesDir
+            val appCtx = context.applicationContext
+            val filesDir = appCtx.filesDir
+            val selectedHistory = if (selection.includeHistory) historyList else emptyList()
+            val musicRadio = if (selection.includeMusic) readJsonObjectFile(filesDir, FILE_MUSIC_RADIO) else null
+            val lyricsOffsets = if (selection.includeMusic) readJsonObjectFile(filesDir, FILE_LYRICS_OFFSETS) else null
+            val audioEffects = if (selection.includeMusic) readJsonObjectFile(filesDir, FILE_AUDIO_EFFECTS) else null
+            val watchQueue = if (selection.includeHistory) readJsonArrayFile(filesDir, FILE_WATCH_QUEUE) else null
+            val videoResume = if (selection.includeHistory) readJsonArrayFile(filesDir, FILE_VIDEO_RESUME) else null
+            val bookmarks = if (selection.includeBookmarks) readJsonArrayFile(filesDir, FILE_BROWSER_BOOKMARKS) else null
+            val appSettingsJson = if (selection.includeSettings) {
+                val snapshot = AppSettingsBackupHelper.captureFrom(appCtx, preferencesRepository)
+                AppSettingsBackupHelper.toJson(snapshot)
+            } else {
+                null
+            }
+
             val extras = FullBackupExtras(
-                musicRadio = readJsonObjectFile(filesDir, FILE_MUSIC_RADIO),
-                lyricsOffsets = readJsonObjectFile(filesDir, FILE_LYRICS_OFFSETS),
-                watchQueue = readJsonArrayFile(filesDir, FILE_WATCH_QUEUE),
-                browserBookmarks = readJsonArrayFile(filesDir, FILE_BROWSER_BOOKMARKS),
-                audioEffects = readJsonObjectFile(filesDir, FILE_AUDIO_EFFECTS),
-                videoResumePositions = readJsonArrayFile(filesDir, FILE_VIDEO_RESUME),
+                musicRadio = musicRadio,
+                lyricsOffsets = lyricsOffsets,
+                watchQueue = watchQueue,
+                browserBookmarks = bookmarks,
+                audioEffects = audioEffects,
+                videoResumePositions = videoResume,
+                appSettings = appSettingsJson,
             )
-            val envelope = buildFullBackupEnvelope(historyList, extras)
+            val envelope = buildFullBackupEnvelope(selectedHistory, extras)
             val jsonString = envelope.toString(2)
             context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
                 OutputStreamWriter(outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(jsonString)
                     writer.flush()
                 }
-            } ?: return@withContext Result.failure(Exception(AppStrings.get(R.string.err_backup_open_output, "Failed to open OutputStream for %s", destinationUri.toString())))
+            } ?: return@withContext Result.failure(
+                Exception(AppStrings.get(R.string.err_backup_open_output, "Failed to open OutputStream for %s", destinationUri.toString()))
+            )
 
-            val totalExported = historyList.size +
-                (extras.watchQueue?.length() ?: 0) +
-                (extras.browserBookmarks?.length() ?: 0) +
-                (extras.musicRadio?.optJSONArray("savedPlaylists")?.length() ?: 0)
-            Result.success(totalExported)
+            Result.success(
+                UnifiedBackupSummary(
+                    historyCount = selectedHistory.size,
+                    musicPlaylistsCount = musicRadio?.optJSONArray("savedPlaylists")?.length() ?: 0,
+                    bookmarksCount = bookmarks?.length() ?: 0,
+                    watchQueueCount = watchQueue?.length() ?: 0,
+                    settingsIncluded = appSettingsJson != null,
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     /**
-     * Mengimpor backup JSON (mendukung format lama v1 berupa JSONArray riwayat maupun format v2 Full Backup).
-     * Memeriksa keberadaan file fisik di perangkat baru:
-     * Jika file tidak ditemukan (URI MediaStore lama mati di perangkat baru),
-     * mediaUri dikosongkan agar UI menampilkan tombol "Unduh Ulang".
+     * Mengekspor backup penuh aplikasi (kompatibilitas panggilan lama).
      */
-    suspend fun importHistoryFromJson(
+    suspend fun exportHistoryToJson(
+        context: Context,
+        destinationUri: Uri,
+        historyList: List<DownloadHistoryEntity>,
+    ): Result<Int> = exportUnifiedBackupToJson(
+        context = context,
+        destinationUri = destinationUri,
+        historyList = historyList,
+        preferencesRepository = null,
+        selection = BackupSelection(),
+    ).map { it.totalItems }
+
+    /**
+     * Mengimpor Unified Backup JSON (mendukung format v1 array riwayat, v2 Full Backup, dan v3 Unified
+     * dengan Pengaturan Aplikasi) sesuai kategori [selection].
+     */
+    suspend fun importUnifiedBackupFromJson(
         context: Context,
         sourceUri: Uri,
         dao: DownloadHistoryDao,
+        preferencesRepository: UserPreferencesRepository? = null,
+        selection: BackupSelection = BackupSelection(),
         mediaStoreManager: MediaStoreManager = MediaStoreManager(context),
-    ): Result<Int> = withContext(Dispatchers.IO) {
+    ): Result<UnifiedBackupSummary> = withContext(Dispatchers.IO) {
         try {
             val appContext = context.applicationContext
             val jsonString = context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
                 BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { reader ->
                     reader.readText()
                 }
-            } ?: return@withContext Result.failure(Exception(AppStrings.get(R.string.err_backup_open_input, "Failed to open InputStream from %s", sourceUri.toString())))
+            } ?: return@withContext Result.failure(
+                Exception(AppStrings.get(R.string.err_backup_open_input, "Failed to open InputStream from %s", sourceUri.toString()))
+            )
 
             val (rootArray, extras) = parseBackupEnvelope(jsonString)
-            val vaultDir = VaultManager.getVaultDir(appContext)
-            val entitiesToInsert = parseHistoryFromJsonArray(rootArray) { fileName, originalMediaUri, isVault ->
-                if (isVault) {
-                    val candidate = VaultManager.resolveSafeVaultChild(vaultDir, fileName)
-                    if (candidate != null && candidate.exists()) Uri.fromFile(candidate).toString() else ""
-                } else {
-                    mediaStoreManager.findMediaStoreUri(originalMediaUri, fileName)?.toString() ?: ""
-                }
-            }
-
-            if (entitiesToInsert.isNotEmpty()) {
-                dao.insertAll(entitiesToInsert.sortedByDescending { it.timestamp })
-            }
-
-            var extraRestoredCount = 0
             val filesDir = appContext.filesDir
 
-            extras.musicRadio?.let { musicObj ->
-                val parsedMusic = MusicPlaylistBackupManager.parsePayloadFromJsonObject(musicObj)
-                val allLocalHistory = try {
-                    dao.getAllHistoryList()
-                } catch (_: Exception) {
-                    entitiesToInsert
+            var restoredHistoryCount = 0
+            var restoredWatchQueueCount = 0
+            var restoredMusicPlaylistsCount = 0
+            var restoredBookmarksCount = 0
+            var restoredSettings = false
+
+            val entitiesToInsert = if (selection.includeHistory) {
+                val vaultDir = VaultManager.getVaultDir(appContext)
+                parseHistoryFromJsonArray(rootArray) { fileName, originalMediaUri, isVault ->
+                    if (isVault) {
+                        val candidate = VaultManager.resolveSafeVaultChild(vaultDir, fileName)
+                        if (candidate != null && candidate.exists()) Uri.fromFile(candidate).toString() else ""
+                    } else {
+                        mediaStoreManager.findMediaStoreUri(originalMediaUri, fileName)?.toString() ?: ""
+                    }
                 }
-                val summary = MusicPlaylistBackupManager.applyImportedPayload(
-                    context = appContext,
-                    payload = parsedMusic,
-                    mergeExisting = true,
-                    localHistoryOverride = allLocalHistory,
-                ).getOrNull()
-                extraRestoredCount += summary?.playlistsImported
-                    ?: (musicObj.optJSONArray("savedPlaylists")?.length() ?: 0)
+            } else {
+                emptyList()
             }
 
-            extras.lyricsOffsets?.let { offsetsObj ->
-                writeFileAtomically(filesDir, FILE_LYRICS_OFFSETS, offsetsObj.toString(2))
-                LyricsClient.reloadOffsetsFromDisk(appContext)
+            if (selection.includeHistory && entitiesToInsert.isNotEmpty()) {
+                dao.insertAll(entitiesToInsert.sortedByDescending { it.timestamp })
+                restoredHistoryCount = entitiesToInsert.size
             }
 
-            extras.watchQueue?.let { queueArr ->
-                writeFileAtomically(filesDir, FILE_WATCH_QUEUE, sanitizeWatchQueueArray(queueArr).toString(2))
-                StreamPlaylistRepository.reloadFromDisk(appContext)
-                extraRestoredCount += queueArr.length()
+            if (selection.includeHistory) {
+                extras.watchQueue?.let { queueArr ->
+                    writeFileAtomically(filesDir, FILE_WATCH_QUEUE, sanitizeWatchQueueArray(queueArr).toString(2))
+                    StreamPlaylistRepository.reloadFromDisk(appContext)
+                    restoredWatchQueueCount = queueArr.length()
+                }
+                extras.videoResumePositions?.let { resumeArr ->
+                    writeFileAtomically(filesDir, FILE_VIDEO_RESUME, resumeArr.toString())
+                    VideoPlaybackPositionRepository.reloadFromDisk(appContext)
+                }
             }
 
-            extras.browserBookmarks?.let { bmArr ->
-                BrowserBookmarkRepository.init(appContext)
-                val parsed = BrowserBookmarkRepository.parseBookmarks(bmArr.toString())
-                extraRestoredCount += BrowserBookmarkRepository.replaceAllForImport(parsed, mergeExisting = true)
+            if (selection.includeMusic) {
+                extras.musicRadio?.let { musicObj ->
+                    val parsedMusic = MusicPlaylistBackupManager.parsePayloadFromJsonObject(musicObj)
+                    val allLocalHistory = try {
+                        dao.getAllHistoryList()
+                    } catch (_: Exception) {
+                        entitiesToInsert
+                    }
+                    val summary = MusicPlaylistBackupManager.applyImportedPayload(
+                        context = appContext,
+                        payload = parsedMusic,
+                        mergeExisting = true,
+                        localHistoryOverride = allLocalHistory,
+                    ).getOrNull()
+                    restoredMusicPlaylistsCount = summary?.playlistsImported
+                        ?: (musicObj.optJSONArray("savedPlaylists")?.length() ?: 0)
+                }
+                extras.lyricsOffsets?.let { offsetsObj ->
+                    writeFileAtomically(filesDir, FILE_LYRICS_OFFSETS, offsetsObj.toString(2))
+                    LyricsClient.reloadOffsetsFromDisk(appContext)
+                }
+                extras.audioEffects?.let { eqObj ->
+                    writeFileAtomically(filesDir, FILE_AUDIO_EFFECTS, eqObj.toString(2))
+                    AudioEffectsController.reloadFromDisk(appContext)
+                }
             }
 
-            extras.audioEffects?.let { eqObj ->
-                writeFileAtomically(filesDir, FILE_AUDIO_EFFECTS, eqObj.toString(2))
-                AudioEffectsController.reloadFromDisk(appContext)
+            if (selection.includeBookmarks) {
+                extras.browserBookmarks?.let { bmArr ->
+                    BrowserBookmarkRepository.init(appContext)
+                    val parsed = BrowserBookmarkRepository.parseBookmarks(bmArr.toString())
+                    restoredBookmarksCount = BrowserBookmarkRepository.replaceAllForImport(parsed, mergeExisting = true)
+                }
             }
 
-            extras.videoResumePositions?.let { resumeArr ->
-                writeFileAtomically(filesDir, FILE_VIDEO_RESUME, resumeArr.toString())
-                VideoPlaybackPositionRepository.reloadFromDisk(appContext)
+            if (selection.includeSettings) {
+                extras.appSettings?.let { settingsObj ->
+                    val snapshot = AppSettingsBackupHelper.fromJson(settingsObj)
+                    AppSettingsBackupHelper.applyTo(appContext, preferencesRepository, snapshot)
+                    restoredSettings = true
+                }
             }
 
-            Result.success(entitiesToInsert.size + extraRestoredCount)
+            Result.success(
+                UnifiedBackupSummary(
+                    historyCount = restoredHistoryCount,
+                    musicPlaylistsCount = restoredMusicPlaylistsCount,
+                    bookmarksCount = restoredBookmarksCount,
+                    watchQueueCount = restoredWatchQueueCount,
+                    settingsIncluded = restoredSettings,
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+
+    /**
+     * Mengimpor backup JSON (kompatibilitas panggilan lama).
+     */
+    suspend fun importHistoryFromJson(
+        context: Context,
+        sourceUri: Uri,
+        dao: DownloadHistoryDao,
+        mediaStoreManager: MediaStoreManager = MediaStoreManager(context),
+    ): Result<Int> = importUnifiedBackupFromJson(
+        context = context,
+        sourceUri = sourceUri,
+        dao = dao,
+        preferencesRepository = null,
+        selection = BackupSelection(),
+        mediaStoreManager = mediaStoreManager,
+    ).map { it.totalItems }
 }

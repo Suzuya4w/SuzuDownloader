@@ -361,7 +361,7 @@
     <string name="tile_downloading_batch">Enqueued %d links from clipboard</string>
 
     <string name="backup_history_title">Full App Backup (JSON)</string>
-    <string name="backup_history_desc">Export history, music playlists, lyrics offsets, watch queue, bookmarks &amp; EQ to JSON</string>
+    <string name="backup_history_desc">Export history, music playlists, browser bookmarks &amp; app settings in one JSON file</string>
     <string name="restore_history_title">Restore Backup (JSON)</string>
     <string name="restore_history_desc">Import full app backup (or legacy history backup) from a JSON file</string>
     <string name="backup_success">Backed up %d items successfully</string>
@@ -1799,4 +1799,28 @@
     <!-- Automatic Subtitle Sniffer -->
     <string name="sniffer_type_subtitle">Subtitle</string>
     <string name="sniffer_subtitle_auto_attached">Subtitle auto-attached: %1$s</string>
+
+    <!-- Unified 1-Click Backup & Restore -->
+    <string name="unified_backup_dialog_title">Full App Backup</string>
+    <string name="unified_backup_dialog_desc">Choose which data to include in one unified JSON backup file:</string>
+    <string name="unified_restore_dialog_title">Restore Backup</string>
+    <string name="unified_restore_dialog_desc">Choose which categories to restore from the JSON backup file (supports legacy v1/v2 files):</string>
+    <string name="unified_backup_cat_history">Download History &amp; Watch Queue</string>
+    <string name="unified_backup_cat_history_desc">Completed downloads, watch queue, and video resume timestamps</string>
+    <string name="unified_backup_cat_music">Music Playlists &amp; Audio EQ</string>
+    <string name="unified_backup_cat_music_desc">Saved playlists, liked songs, lyrics offsets, and equalizer presets</string>
+    <string name="unified_backup_cat_bookmarks">Browser Bookmarks</string>
+    <string name="unified_backup_cat_bookmarks_desc">All saved In-App Browser bookmarks</string>
+    <string name="unified_backup_cat_settings">App Settings</string>
+    <string name="unified_backup_cat_settings_desc">Theme, language, network (DoH/Proxy/speed limit), player, SponsorBlock &amp; PC Relay preferences</string>
+    <string name="unified_backup_privacy_note">For your privacy, sensitive credentials (proxy password, API keys, account cookies, PC Relay PIN) are never exported.</string>
+    <string name="unified_backup_confirm_btn">Save Backup</string>
+    <string name="unified_restore_confirm_btn">Choose File</string>
+    <string name="unified_backup_success_detail">Backup saved: %1$s</string>
+    <string name="unified_restore_success_detail">Restored: %1$s</string>
+    <string name="unified_summary_history">%1$d history</string>
+    <string name="unified_summary_music">%1$d playlists</string>
+    <string name="unified_summary_bookmarks">%1$d bookmarks</string>
+    <string name="unified_summary_settings">App Settings</string>
+    <string name="unified_summary_items_generic">%1$d items</string>
 </resources>

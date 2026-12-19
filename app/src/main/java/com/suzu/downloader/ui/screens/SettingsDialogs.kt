@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -1093,4 +1094,144 @@ internal fun SupportDevelopmentBottomSheet(
             }
         }
     }
+}
+
+@Composable
+internal fun UnifiedBackupRestoreDialog(
+    isRestore: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection) -> Unit,
+) {
+    var includeHistory by remember { mutableStateOf(true) }
+    var includeMusic by remember { mutableStateOf(true) }
+    var includeBookmarks by remember { mutableStateOf(true) }
+    var includeSettings by remember { mutableStateOf(true) }
+    val selection = com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection(
+        includeHistory = includeHistory,
+        includeMusic = includeMusic,
+        includeBookmarks = includeBookmarks,
+        includeSettings = includeSettings,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    if (isRestore) R.string.unified_restore_dialog_title
+                    else R.string.unified_backup_dialog_title
+                )
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isRestore) R.string.unified_restore_dialog_desc
+                        else R.string.unified_backup_dialog_desc
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                @Composable
+                fun CategoryRow(
+                    checked: Boolean,
+                    titleRes: Int,
+                    descRes: Int,
+                    onToggle: (Boolean) -> Unit,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggle(!checked) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = onToggle,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(titleRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(descRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                CategoryRow(
+                    checked = includeHistory,
+                    titleRes = R.string.unified_backup_cat_history,
+                    descRes = R.string.unified_backup_cat_history_desc,
+                    onToggle = { includeHistory = it },
+                )
+                CategoryRow(
+                    checked = includeMusic,
+                    titleRes = R.string.unified_backup_cat_music,
+                    descRes = R.string.unified_backup_cat_music_desc,
+                    onToggle = { includeMusic = it },
+                )
+                CategoryRow(
+                    checked = includeBookmarks,
+                    titleRes = R.string.unified_backup_cat_bookmarks,
+                    descRes = R.string.unified_backup_cat_bookmarks_desc,
+                    onToggle = { includeBookmarks = it },
+                )
+                CategoryRow(
+                    checked = includeSettings,
+                    titleRes = R.string.unified_backup_cat_settings,
+                    descRes = R.string.unified_backup_cat_settings_desc,
+                    onToggle = { includeSettings = it },
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.unified_backup_privacy_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selection.hasAnySelected,
+                onClick = { onConfirm(selection) },
+            ) {
+                Text(
+                    stringResource(
+                        if (isRestore) R.string.unified_restore_confirm_btn
+                        else R.string.unified_backup_confirm_btn
+                    )
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }

@@ -649,16 +649,23 @@ fun MainApp(
         }
     }
 
+    var pendingBackupSelection by remember {
+        mutableStateOf(com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection())
+    }
+    var pendingRestoreSelection by remember {
+        mutableStateOf(com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection())
+    }
+
     val backupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        uri?.let { settingsViewModel.backupHistory(it) }
+        uri?.let { settingsViewModel.backupHistory(it, pendingBackupSelection) }
     }
 
     val restoreLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        uri?.let { settingsViewModel.restoreHistory(it) }
+        uri?.let { settingsViewModel.restoreHistory(it, pendingRestoreSelection) }
     }
 
     var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -1184,11 +1191,13 @@ fun MainApp(
                             onUpdateAdblockFilters = settingsViewModel::updateAdblockFilters,
                             playerSkipDurationMs = settingsUiState.playerSkipDurationMs,
                             onPlayerSkipDurationChange = settingsViewModel::setPlayerSkipDurationMs,
-                            onBackupHistory = {
+                            onBackupHistory = { selection ->
+                                pendingBackupSelection = selection
                                 val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-                                backupLauncher.launch("SuzuDownloader_Backup_$timeStamp.json")
+                                backupLauncher.launch("SuzuDownloader_FullBackup_$timeStamp.json")
                             },
-                            onRestoreHistory = {
+                            onRestoreHistory = { selection ->
+                                pendingRestoreSelection = selection
                                 restoreLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
                             },
                             onOpenUpdateUrl = { url ->

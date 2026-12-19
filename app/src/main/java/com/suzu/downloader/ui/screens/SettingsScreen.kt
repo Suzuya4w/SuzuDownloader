@@ -204,8 +204,8 @@ fun SettingsScreen(
     onUpdateAdblockFilters: () -> Unit = {},
     playerSkipDurationMs: Long = 10000L,
     onPlayerSkipDurationChange: (Long) -> Unit = {},
-    onBackupHistory: () -> Unit = {},
-    onRestoreHistory: () -> Unit = {},
+    onBackupHistory: (com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection) -> Unit = {},
+    onRestoreHistory: (com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection) -> Unit = {},
 ) {
     var showThemeDialog by remember { mutableStateOf(value = false) }
     var showLanguageDialog by remember { mutableStateOf(value = false) }
@@ -223,6 +223,8 @@ fun SettingsScreen(
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
     var showSupportSheet by remember { mutableStateOf(false) }
+    var showUnifiedBackupDialog by remember { mutableStateOf(false) }
+    var showUnifiedRestoreDialog by remember { mutableStateOf(false) }
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -2523,52 +2525,52 @@ fun SettingsScreen(
                 }
                 if (showBackupHistoryItem) {
                     item(key = "setting_backup_history") {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.backup_history_title))
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.backup_history_desc))
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Backup,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.backup_history_title))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.backup_history_desc))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Backup,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                FilledTonalButton(onClick = { showUnifiedBackupDialog = true }) {
+                                    Text(stringResource(R.string.action_save))
+                                }
+                            },
+                            modifier = Modifier.clickable { showUnifiedBackupDialog = true },
                         )
-                    },
-                    trailingContent = {
-                        FilledTonalButton(onClick = onBackupHistory) {
-                            Text(stringResource(R.string.action_save))
-                        }
-                    },
-                    modifier = Modifier.clickable { onBackupHistory() },
-                )
                     }
                 }
                 if (showRestoreHistoryItem) {
                     item(key = "setting_restore_history") {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.restore_history_title))
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.restore_history_desc))
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Restore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.restore_history_title))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.restore_history_desc))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Restore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                FilledTonalButton(onClick = { showUnifiedRestoreDialog = true }) {
+                                    Text(stringResource(R.string.scan))
+                                }
+                            },
+                            modifier = Modifier.clickable { showUnifiedRestoreDialog = true },
                         )
-                    },
-                    trailingContent = {
-                        FilledTonalButton(onClick = onRestoreHistory) {
-                            Text(stringResource(R.string.scan))
-                        }
-                    },
-                    modifier = Modifier.clickable { onRestoreHistory() },
-                )
                     }
                 }
                 if (showClearHistoryItem) {
@@ -2702,6 +2704,28 @@ fun SettingsScreen(
     if (showSupportSheet) {
         SupportDevelopmentBottomSheet(
             onDismiss = { showSupportSheet = false },
+        )
+    }
+
+    if (showUnifiedBackupDialog) {
+        UnifiedBackupRestoreDialog(
+            isRestore = false,
+            onDismiss = { showUnifiedBackupDialog = false },
+            onConfirm = { selection ->
+                showUnifiedBackupDialog = false
+                onBackupHistory(selection)
+            },
+        )
+    }
+
+    if (showUnifiedRestoreDialog) {
+        UnifiedBackupRestoreDialog(
+            isRestore = true,
+            onDismiss = { showUnifiedRestoreDialog = false },
+            onConfirm = { selection ->
+                showUnifiedRestoreDialog = false
+                onRestoreHistory(selection)
+            },
         )
     }
 

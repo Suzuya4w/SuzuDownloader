@@ -509,32 +509,76 @@ class SettingsViewModel(
         }
     }
 
-    fun backupHistory(uri: android.net.Uri) {
+    fun backupHistory(
+        uri: android.net.Uri,
+        selection: com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection =
+            com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection(),
+    ) {
         val app = application ?: return
         viewModelScope.launch {
-            val list = downloadRepository.getAllHistoryList()
-            val result = com.suzu.downloader.data.backup.HistoryBackupManager.exportHistoryToJson(app, uri, list)
-            result.onSuccess { count ->
-                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.backup_success, listOf(count)))
+            val list = if (selection.includeHistory) downloadRepository.getAllHistoryList() else emptyList()
+            val result = com.suzu.downloader.data.backup.HistoryBackupManager.exportUnifiedBackupToJson(
+                context = app,
+                destinationUri = uri,
+                historyList = list,
+                preferencesRepository = preferencesRepository,
+                selection = selection,
+            )
+            result.onSuccess { summary ->
+                val detail = formatUnifiedBackupSummary(app, summary)
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.unified_backup_success_detail, listOf(detail)))
             }.onFailure { e ->
                 _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.backup_failed, listOf(e.message ?: "Unknown error")))
             }
         }
     }
 
-    fun restoreHistory(uri: android.net.Uri) {
+    fun restoreHistory(
+        uri: android.net.Uri,
+        selection: com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection =
+            com.suzu.downloader.data.backup.HistoryBackupManager.BackupSelection(),
+    ) {
         val app = application ?: return
         viewModelScope.launch {
-            val result = com.suzu.downloader.data.backup.HistoryBackupManager.importHistoryFromJson(
+            val result = com.suzu.downloader.data.backup.HistoryBackupManager.importUnifiedBackupFromJson(
                 context = app,
                 sourceUri = uri,
                 dao = downloadRepository.getDao(),
+                preferencesRepository = preferencesRepository,
+                selection = selection,
             )
-            result.onSuccess { count ->
-                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.restore_success, listOf(count)))
+            result.onSuccess { summary ->
+                val detail = formatUnifiedBackupSummary(app, summary)
+                _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.unified_restore_success_detail, listOf(detail)))
             }.onFailure {
                 _uiEvent.emit(SettingsUiEvent.ShowToastRes(R.string.restore_failed))
             }
+        }
+    }
+
+    private fun formatUnifiedBackupSummary(
+        context: android.content.Context,
+        summary: com.suzu.downloader.data.backup.HistoryBackupManager.UnifiedBackupSummary,
+    ): String {
+        val locCtx = com.suzu.downloader.ui.util.LocaleHelper.getLocalizedContext(context)
+        val parts = buildList {
+            if (summary.historyCount > 0) {
+                add(locCtx.getString(R.string.unified_summary_history, summary.historyCount))
+            }
+            if (summary.musicPlaylistsCount > 0) {
+                add(locCtx.getString(R.string.unified_summary_music, summary.musicPlaylistsCount))
+            }
+            if (summary.bookmarksCount > 0) {
+                add(locCtx.getString(R.string.unified_summary_bookmarks, summary.bookmarksCount))
+            }
+            if (summary.settingsIncluded) {
+                add(locCtx.getString(R.string.unified_summary_settings))
+            }
+        }
+        return if (parts.isNotEmpty()) {
+            parts.joinToString(", ")
+        } else {
+            locCtx.getString(R.string.unified_summary_items_generic, summary.totalItems)
         }
     }
 

@@ -159,8 +159,8 @@ object SettingsSearchKeywords {
 
     const val CLEAR_CACHE = "cache temp sementara bersihkan hapus ruang storage"
     const val RESTORE_DOWNLOADS = "scan pindai restore pulihkan file unduhan hilang lokal"
-    const val BACKUP_HISTORY = "backup cadangkan ekspor export riwayat history json simpan"
-    const val RESTORE_HISTORY = "restore impor import pulihkan cadangan riwayat history json"
+    const val BACKUP_HISTORY = "backup cadangkan ekspor export unified full semua data riwayat history playlist musik bookmark pengaturan settings json simpan"
+    const val RESTORE_HISTORY = "restore impor import pulihkan cadangan unified full semua data riwayat history playlist musik bookmark pengaturan settings json"
     const val CLEAR_HISTORY = "clear delete hapus semua riwayat history bersihkan"
 
     const val APP_VERSION = "version versi update pembaruan cek apk build rilis release"

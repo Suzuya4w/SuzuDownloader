@@ -361,7 +361,7 @@
     <string name="tile_downloading_batch">Mulai mengunduh %d tautan dari papan klip</string>
 
     <string name="backup_history_title">Cadangkan Data Penuh (JSON)</string>
-    <string name="backup_history_desc">Ekspor riwayat, playlist musik, offset lirik, antrian tonton, bookmark &amp; EQ ke JSON</string>
+    <string name="backup_history_desc">Ekspor riwayat, playlist musik, bookmark browser &amp; pengaturan aplikasi dalam satu berkas JSON</string>
     <string name="restore_history_title">Pulihkan Cadangan (JSON)</string>
     <string name="restore_history_desc">Impor cadangan penuh aplikasi (atau cadangan riwayat lama) dari berkas JSON</string>
     <string name="backup_success">Berhasil mencadangkan %d riwayat ke file</string>
@@ -1797,4 +1797,28 @@
     <!-- Automatic Subtitle Sniffer -->
     <string name="sniffer_type_subtitle">Subtitle</string>
     <string name="sniffer_subtitle_auto_attached">Subtitle otomatis terpasang: %1$s</string>
+
+    <!-- Unified 1-Click Backup & Restore -->
+    <string name="unified_backup_dialog_title">Cadangkan Data Penuh</string>
+    <string name="unified_backup_dialog_desc">Pilih kategori data yang ingin disimpan ke satu berkas JSON cadangan:</string>
+    <string name="unified_restore_dialog_title">Pulihkan Cadangan</string>
+    <string name="unified_restore_dialog_desc">Pilih kategori data yang ingin dipulihkan dari berkas JSON (mendukung berkas backup v1/v2 lama):</string>
+    <string name="unified_backup_cat_history">Riwayat Unduhan &amp; Antrean Tonton</string>
+    <string name="unified_backup_cat_history_desc">Daftar riwayat unduhan, Watch Queue, dan posisi terakhir video</string>
+    <string name="unified_backup_cat_music">Playlist Musik &amp; Equalizer</string>
+    <string name="unified_backup_cat_music_desc">Playlist tersimpan, lagu disukai, offset lirik, dan preset EQ</string>
+    <string name="unified_backup_cat_bookmarks">Bookmark Browser</string>
+    <string name="unified_backup_cat_bookmarks_desc">Semua bookmark In-App Browser yang tersimpan</string>
+    <string name="unified_backup_cat_settings">Pengaturan Aplikasi</string>
+    <string name="unified_backup_cat_settings_desc">Tema, bahasa, jaringan (DoH/Proxy/batas kecepatan), pemutar, SponsorBlock &amp; preferensi PC Relay</string>
+    <string name="unified_backup_privacy_note">Demi keamanan, data sensitif (password proxy, API key, cookie akun, PIN PC Relay) tidak pernah disertakan dalam berkas cadangan.</string>
+    <string name="unified_backup_confirm_btn">Simpan Cadangan</string>
+    <string name="unified_restore_confirm_btn">Pilih Berkas</string>
+    <string name="unified_backup_success_detail">Cadangan tersimpan: %1$s</string>
+    <string name="unified_restore_success_detail">Berhasil dipulihkan: %1$s</string>
+    <string name="unified_summary_history">%1$d riwayat</string>
+    <string name="unified_summary_music">%1$d playlist</string>
+    <string name="unified_summary_bookmarks">%1$d bookmark</string>
+    <string name="unified_summary_settings">Pengaturan</string>
+    <string name="unified_summary_items_generic">%1$d item</string>
 </resources>
