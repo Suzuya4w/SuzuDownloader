@@ -288,4 +288,75 @@ class WebMediaSnifferTest {
         )
         assertEquals(listOf("3"), searchQuery.map { it.id })
     }
+
+    @Test
+    fun removeItem_activatesDeletedCooldownAndSuppressesImmediateRedetection() {
+        val detected = mutableListOf<SniffedMediaItem>()
+        val sniffer = WebMediaSniffer(onMediaDetected = { detected.add(it) })
+        val itemUrl = "https://cdn.example.com/video/ep1.mp4?token=abc123"
+        val now = 10_000_000L
+
+        val first = sniffer.interceptResponse(
+            finalUrl = itemUrl,
+            contentType = "video/mp4",
+            rawHeaders = mapOf("Referer" to "https://example.com/watch"),
+            pageUrl = "https://example.com/watch",
+            pageTitle = "Episode 1",
+        )
+        org.junit.Assert.assertNotNull(first)
+        assertEquals(1, detected.size)
+
+        sniffer.removeItem(first!!, nowMs = now)
+        assertTrue(sniffer.isRecentlyDeleted(itemUrl, nowMs = now + 1_000L))
+        assertTrue(sniffer.isRecentlyDeleted("https://cdn.example.com/video/ep1.mp4?token=other999", nowMs = now + 1_000L))
+        assertFalse(sniffer.isRecentlyDeleted(itemUrl, nowMs = now + WebMediaSniffer.DELETED_COOLDOWN_MS + 1L))
+
+        // Cooldown aktif (waktu nyata): probe/response in-flight yang baru selesai harus diabaikan
+        val currentNow = System.currentTimeMillis()
+        sniffer.removeItem(first, nowMs = currentNow)
+        val zombieAttempt = sniffer.interceptResponse(
+            finalUrl = "https://cdn.example.com/video/ep1.mp4?token=late_probe",
+            contentType = "video/mp4",
+            rawHeaders = mapOf("Referer" to "https://example.com/watch"),
+            pageUrl = "https://example.com/watch",
+            pageTitle = "Episode 1",
+        )
+        org.junit.Assert.assertNull(zombieAttempt)
+        assertEquals(1, detected.size)
+
+        // Setelah unmarkDeleted (Undo) atau clearDeletedCooldown (Rescan), URL dapat dideteksi kembali
+        sniffer.unmarkDeleted(itemUrl)
+        assertFalse(sniffer.isRecentlyDeleted(itemUrl, nowMs = currentNow + 100L))
+        val afterUndo = sniffer.interceptResponse(
+            finalUrl = itemUrl,
+            contentType = "video/mp4",
+            rawHeaders = mapOf("Referer" to "https://example.com/watch"),
+            pageUrl = "https://example.com/watch",
+            pageTitle = "Episode 1",
+        )
+        org.junit.Assert.assertNotNull(afterUndo)
+        assertEquals(2, detected.size)
+    }
+
+    @Test
+    fun clear_recordsDeletedCooldownForExistingItems() {
+        val sniffer = WebMediaSniffer()
+        val url = "https://cdn.example.com/stream/master.m3u8"
+        val item = sniffer.interceptResponse(
+            finalUrl = url,
+            contentType = "application/x-mpegURL",
+            rawHeaders = null,
+            pageUrl = "https://example.com",
+            pageTitle = "Stream",
+        )
+        org.junit.Assert.assertNotNull(item)
+
+        val now = 20_000_000L
+        sniffer.clear(nowMs = now)
+        assertTrue(sniffer.getDetectedItems().isEmpty())
+        assertTrue(sniffer.isRecentlyDeleted(url, nowMs = now + 500L))
+
+        sniffer.clearDeletedCooldown()
+        assertFalse(sniffer.isRecentlyDeleted(url, nowMs = now + 500L))
+    }
 }

@@ -117,4 +117,52 @@ class SnifferCacheRepositoryTest {
         assertEquals(403, restored.httpStatusCode)
         assertTrue(restored.isLinkExpired)
     }
+
+    @Test
+    fun updateIfPresentInList_returnsNullWhenItemAlreadyDeleted() {
+        val now = 3_000_000_000L
+        val current = listOf(
+            makeItem("keep", "https://cdn.example.com/keep.mp4", now - 1_000L, title = "Keep"),
+        )
+        val deletedResolved = makeItem("deleted", "https://cdn.example.com/deleted.mp4", now, title = "Deleted Full Info", quality = "1080p FHD")
+            .copy(sizeBytes = 99_000_000L, durationMs = 600_000L)
+
+        val result = SnifferCacheRepository.updateIfPresentInList(current, deletedResolved, nowMs = now)
+
+        org.junit.Assert.assertNull(result)
+    }
+
+    @Test
+    fun updateIfPresentInList_updatesMetadataAndPreservesUserCustomGroupAndVariant() {
+        val now = 3_000_000_000L
+        val existing = listOf(
+            makeItem("1", "https://cdn.example.com/master.m3u8", now - 5_000L, title = "Anime Ep 1")
+                .copy(
+                    customGroup = "Favorit",
+                    selectedVariantUrl = "https://cdn.example.com/720p.m3u8",
+                    isResolvingMetadata = true,
+                )
+        )
+        val resolved = makeItem("1", "https://cdn.example.com/master.m3u8", now, title = "Anime Ep 1", quality = "1080p FHD")
+            .copy(
+                sizeBytes = 120_000_000L,
+                durationMs = 1_420_000L,
+                hlsVariants = listOf(
+                    HlsVariantOption("1080p FHD", "https://cdn.example.com/1080p.m3u8", 5_000_000L),
+                    HlsVariantOption("720p HD", "https://cdn.example.com/720p.m3u8", 2_500_000L),
+                ),
+            )
+
+        val updated = SnifferCacheRepository.updateIfPresentInList(existing, resolved, nowMs = now)
+
+        org.junit.Assert.assertNotNull(updated)
+        assertEquals(1, updated!!.size)
+        val item = updated.first()
+        assertEquals(120_000_000L, item.sizeBytes)
+        assertEquals(1_420_000L, item.durationMs)
+        assertEquals("1080p FHD", item.quality)
+        assertEquals("Favorit", item.customGroup)
+        assertEquals("https://cdn.example.com/720p.m3u8", item.selectedVariantUrl)
+        assertFalse(item.isResolvingMetadata)
+    }
 }

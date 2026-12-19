@@ -267,7 +267,79 @@ fun BrowserScreen(
     val probeSemaphore = remember { Semaphore(2) }
     val metadataSemaphore = remember { Semaphore(2) }
     val frameExtractSemaphore = remember { Semaphore(1) }
+    val metadataResolveJobs = remember { mutableMapOf<String, kotlinx.coroutines.Job>() }
+    val deletedSnifferIds = remember { java.util.Collections.synchronizedSet(mutableSetOf<String>()) }
     var shieldsEnabled by remember { mutableStateOf(true) }
+
+    fun cancelMetadataJob(itemId: String) {
+        metadataResolveJobs.remove(itemId)?.cancel()
+    }
+
+    fun cancelAllMetadataJobs() {
+        metadataResolveJobs.values.forEach { it.cancel() }
+        metadataResolveJobs.clear()
+    }
+
+    fun registerMetadataJob(itemId: String, job: kotlinx.coroutines.Job) {
+        metadataResolveJobs.put(itemId, job)?.cancel()
+        job.invokeOnCompletion {
+            mainHandler.post {
+                if (metadataResolveJobs[itemId] === job) {
+                    metadataResolveJobs.remove(itemId)
+                }
+            }
+        }
+    }
+
+    fun mergeResolvedMetadata(current: SniffedMediaItem, resolved: SniffedMediaItem): SniffedMediaItem {
+        val mergedTitle = if (current.title.isNotBlank() && current.title != resolved.title) {
+            selectBetterMediaTitle(current.title, resolved.title)
+        } else {
+            resolved.title.ifBlank { current.title }
+        }
+        return current.copy(
+            title = mergedTitle,
+            mimeType = resolved.mimeType ?: current.mimeType,
+            isHls = resolved.isHls,
+            isDash = resolved.isDash,
+            isVideo = resolved.isVideo,
+            sizeBytes = resolved.sizeBytes?.takeIf { it > 0L } ?: current.sizeBytes,
+            quality = resolved.quality?.takeIf { it.isNotBlank() } ?: current.quality,
+            durationMs = resolved.durationMs?.takeIf { it > 0L } ?: current.durationMs,
+            thumbnailUri = resolved.thumbnailUri?.takeIf { it.isNotBlank() } ?: current.thumbnailUri,
+            hlsVariants = resolved.hlsVariants.ifEmpty { current.hlsVariants },
+            selectedVariantUrl = current.selectedVariantUrl ?: resolved.selectedVariantUrl,
+            httpStatusCode = resolved.httpStatusCode ?: current.httpStatusCode,
+            customGroup = current.customGroup ?: resolved.customGroup,
+            isResolvingMetadata = false,
+        )
+    }
+
+    fun applyResolvedMetadataIfAlive(
+        targetTab: BrowserTab?,
+        itemId: String,
+        resolved: SniffedMediaItem,
+    ): Boolean {
+        if (itemId in deletedSnifferIds) return false
+        var updatedInTabs = false
+        var finalItem = resolved.copy(isResolvingMetadata = false)
+        val candidateTabs = if (targetTab != null) listOf(targetTab) else tabs.toList()
+        candidateTabs.forEach { tab ->
+            val idx = tab.detectedMediaList.indexOfFirst { it.id == itemId }
+            if (idx >= 0) {
+                val merged = mergeResolvedMetadata(tab.detectedMediaList[idx], finalItem)
+                tab.detectedMediaList[idx] = merged
+                finalItem = merged
+                updatedInTabs = true
+            }
+        }
+        val updatedInCache = SnifferCacheRepository.updateIfPresent(finalItem)
+        if (updatedInTabs || updatedInCache) {
+            com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(finalItem)
+            return true
+        }
+        return false
+    }
     val shieldsEnabledRef = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
     androidx.compose.runtime.SideEffect {
         shieldsEnabledRef.set(shieldsEnabled)
@@ -518,23 +590,26 @@ fun BrowserScreen(
 
     androidx.compose.runtime.LaunchedEffect(showSnifferSheet, activeTabId, pendingFrameIds) {
         if (!showSnifferSheet) return@LaunchedEffect
-        liveWebViews[activeTab.id]?.evaluateJavascript(
+        val targetTab = activeTab
+        liveWebViews[targetTab.id]?.evaluateJavascript(
             "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.pause();}catch(e){}});})();",
             null,
         )
         if (pendingFrameIds.isEmpty()) return@LaunchedEffect
 
-        val targets = activeTab.detectedMediaList.filter { it.id in pendingFrameIds }
+        val targets = targetTab.detectedMediaList.filter { it.id in pendingFrameIds }
         targets.forEach { target ->
+            if (target.id in deletedSnifferIds) return@forEach
             attemptedFrameExtractionIds[target.id] = true
-            val pendingIdx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
+            val pendingIdx = targetTab.detectedMediaList.indexOfFirst { it.id == target.id }
             if (pendingIdx >= 0) {
-                activeTab.detectedMediaList[pendingIdx] = activeTab.detectedMediaList[pendingIdx].copy(
+                targetTab.detectedMediaList[pendingIdx] = targetTab.detectedMediaList[pendingIdx].copy(
                     isResolvingMetadata = true,
                 )
             }
-            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val job = coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 frameExtractSemaphore.withPermit {
+                    if (target.id in deletedSnifferIds) return@withPermit
                     val resolved = try {
                         SnifferMetadataResolver.resolveMetadata(
                             context = context,
@@ -546,16 +621,13 @@ fun BrowserScreen(
                         target
                     }.copy(isResolvingMetadata = false)
 
+                    if (target.id in deletedSnifferIds) return@withPermit
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        val idx = activeTab.detectedMediaList.indexOfFirst { it.id == target.id }
-                        if (idx >= 0) {
-                            activeTab.detectedMediaList[idx] = resolved
-                        }
-                        SnifferCacheRepository.upsertItem(resolved)
-                        com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
+                        applyResolvedMetadataIfAlive(targetTab, target.id, resolved)
                     }
                 }
             }
+            registerMetadataJob(target.id, job)
         }
     }
 
@@ -939,8 +1011,10 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     showSnifferSheet = true
 
                     if (isVideoMedia || initialSize == null) {
-                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        deletedSnifferIds.remove(targetItem.id)
+                        val job = coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             val resolved = metadataSemaphore.withPermit {
+                                if (targetItem.id in deletedSnifferIds) return@launch
                                 try {
                                     SnifferMetadataResolver.resolveMetadata(
                                         context = context,
@@ -952,22 +1026,21 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                                 }
                             }.copy(isResolvingMetadata = false)
 
+                            if (targetItem.id in deletedSnifferIds) return@launch
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                val idx = targetTab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                                if (idx >= 0) {
-                                    targetTab.detectedMediaList[idx] = resolved
-                                }
-                                SnifferCacheRepository.upsertItem(resolved)
-                                com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
+                                applyResolvedMetadataIfAlive(targetTab, targetItem.id, resolved)
                             }
                         }
+                        registerMetadataJob(targetItem.id, job)
                     }
                 }
             }
 
-            val tabSniffer = WebMediaSniffer(
+            lateinit var tabSniffer: WebMediaSniffer
+            tabSniffer = WebMediaSniffer(
                 onMediaDetected = { item ->
                     mainHandler.post {
+                        if (tabSniffer.isRecentlyDeleted(item.url)) return@post
                         val existingIdx = tab.detectedMediaList.indexOfFirst {
                             isSameMediaUrl(it.url, item.url)
                         }
@@ -989,8 +1062,10 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                         SnifferCacheRepository.upsertItem(targetItem)
 
                         if (existingIdx < 0) {
-                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            deletedSnifferIds.remove(targetItem.id)
+                            val job = coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                 val resolved = metadataSemaphore.withPermit {
+                                    if (targetItem.id in deletedSnifferIds) return@launch
                                     try {
                                         SnifferMetadataResolver.resolveMetadata(
                                             context = context,
@@ -1002,15 +1077,12 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                                     }
                                 }.copy(isResolvingMetadata = false)
 
+                                if (targetItem.id in deletedSnifferIds) return@launch
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                                    if (idx >= 0) {
-                                        tab.detectedMediaList[idx] = resolved
-                                    }
-                                    SnifferCacheRepository.upsertItem(resolved)
-                                    com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(resolved)
+                                    applyResolvedMetadataIfAlive(tab, targetItem.id, resolved)
                                 }
                             }
+                            registerMetadataJob(targetItem.id, job)
                         }
                     }
                 }
@@ -1547,8 +1619,25 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
         }
     }
 
+    val browserLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(browserLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            val currentWv = activeTabRef.get()?.id?.let { liveWebViews[it] }
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> currentWv?.onPause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> currentWv?.onResume()
+                else -> Unit
+            }
+        }
+        browserLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            browserLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
+            cancelAllMetadataJobs()
             mainHandler.removeCallbacksAndMessages(null)
             linkHrefHandler.removeCallbacksAndMessages(null)
             customFullscreenView?.second?.onCustomViewHidden()
@@ -2104,8 +2193,18 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
             .toList()
 
         fun removeFromAllTabsAndCache(target: SniffedMediaItem) {
+            val matchingIds = mutableSetOf(target.id)
             tabs.forEach { tab ->
+                tab.detectedMediaList.forEach { candidate ->
+                    if (candidate.id == target.id || isSameMediaUrl(candidate.url, target.url)) {
+                        matchingIds.add(candidate.id)
+                    }
+                }
                 tab.detectedMediaList.removeAll { it.id == target.id || isSameMediaUrl(it.url, target.url) }
+            }
+            matchingIds.forEach { id ->
+                deletedSnifferIds.add(id)
+                cancelMetadataJob(id)
             }
             tabSniffers.values.forEach { it.removeItem(target) }
             SnifferCacheRepository.removeItem(target.id, target.url)
@@ -2115,16 +2214,37 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
             items = activeTab.detectedMediaList.toList(),
             savedItems = savedPreviousItems,
             onDismiss = { showSnifferSheet = false },
+            onBeforeLaunchStream = {
+                liveWebViews[activeTab.id]?.evaluateJavascript(
+                    "(function(){document.querySelectorAll('video,audio').forEach(function(el){try{el.pause();}catch(e){}});})();",
+                    null,
+                )
+            },
             onClearAll = {
-                tabs.forEach { it.detectedMediaList.clear() }
+                tabs.forEach { tab ->
+                    tab.detectedMediaList.forEach { deletedSnifferIds.add(it.id) }
+                    tab.detectedMediaList.clear()
+                }
+                cachedSnifferItems.forEach { deletedSnifferIds.add(it.id) }
+                cancelAllMetadataJobs()
                 tabSniffers.values.forEach { it.clear() }
                 SnifferCacheRepository.clearAll()
             },
             onClearSaved = {
                 tabs.filter { it.id != activeTab.id }.forEach { otherTab ->
+                    otherTab.detectedMediaList.forEach { item ->
+                        deletedSnifferIds.add(item.id)
+                        cancelMetadataJob(item.id)
+                    }
                     otherTab.detectedMediaList.clear()
                     tabSniffers[otherTab.id]?.clear()
                 }
+                cachedSnifferItems
+                    .filter { it.url !in currentTabUrls }
+                    .forEach { item ->
+                        deletedSnifferIds.add(item.id)
+                        cancelMetadataJob(item.id)
+                    }
                 SnifferCacheRepository.clearExceptUrls(currentTabUrls)
             },
             onDeleteItem = { item ->
@@ -2134,14 +2254,22 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 removeFromAllTabsAndCache(item)
             },
             onRestoreItem = { index, item ->
-                if (activeTab.detectedMediaList.none { it.id == item.id || isSameMediaUrl(it.url, item.url) }) {
+                val cleanRestored = item.copy(isResolvingMetadata = false)
+                deletedSnifferIds.remove(cleanRestored.id)
+                attemptedFrameExtractionIds.remove(cleanRestored.id)
+                tabSniffers.values.forEach { it.unmarkDeleted(cleanRestored.url) }
+                if (activeTab.detectedMediaList.none { it.id == cleanRestored.id || isSameMediaUrl(it.url, cleanRestored.url) }) {
                     val target = index.coerceIn(0, activeTab.detectedMediaList.size)
-                    activeTab.detectedMediaList.add(target, item)
+                    activeTab.detectedMediaList.add(target, cleanRestored)
                 }
-                SnifferCacheRepository.upsertItem(item)
+                SnifferCacheRepository.upsertItem(cleanRestored)
             },
             onRestoreSavedItem = { item ->
-                SnifferCacheRepository.upsertItem(item)
+                val cleanRestored = item.copy(isResolvingMetadata = false)
+                deletedSnifferIds.remove(cleanRestored.id)
+                attemptedFrameExtractionIds.remove(cleanRestored.id)
+                tabSniffers.values.forEach { it.unmarkDeleted(cleanRestored.url) }
+                SnifferCacheRepository.upsertItem(cleanRestored)
             },
             onMoveItem = { fromIndex, toIndex ->
                 val list = activeTab.detectedMediaList
@@ -2177,43 +2305,43 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 SnifferCacheRepository.updateCustomGroups(updatesById, urlsById)
             },
             onRefreshItemMetadata = { targetItem ->
+                deletedSnifferIds.remove(targetItem.id)
                 tabs.forEach { tab ->
                     val idx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
                     if (idx >= 0) {
                         tab.detectedMediaList[idx] = targetItem.copy(isResolvingMetadata = true)
                     }
                 }
-                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val job = coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    if (targetItem.id in deletedSnifferIds) return@launch
                     val refreshed = try {
                         SnifferMetadataResolver.resolveMetadata(context, targetItem, forceRefresh = true)
                     } catch (_: Throwable) {
                         targetItem
                     }.copy(isResolvingMetadata = false)
 
+                    if (targetItem.id in deletedSnifferIds) return@launch
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        tabs.forEach { tab ->
-                            val curIdx = tab.detectedMediaList.indexOfFirst { it.id == targetItem.id }
-                            if (curIdx >= 0) {
-                                tab.detectedMediaList[curIdx] = refreshed
+                        val stillAlive = applyResolvedMetadataIfAlive(null, targetItem.id, refreshed)
+                        if (stillAlive) {
+                            val msg = if (refreshed.isLinkExpired && refreshed.httpStatusCode != null) {
+                                context.getString(R.string.sniffer_link_expired_toast, refreshed.httpStatusCode)
+                            } else {
+                                val sizePart = refreshed.formattedSize ?: refreshed.effectiveQuality ?: "OK"
+                                context.getString(R.string.sniffer_link_active_toast, sizePart)
                             }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
-                        SnifferCacheRepository.upsertItem(refreshed)
-                        com.suzu.downloader.data.repository.StreamPlaylistRepository.updateItem(refreshed)
-                        val msg = if (refreshed.isLinkExpired && refreshed.httpStatusCode != null) {
-                            context.getString(R.string.sniffer_link_expired_toast, refreshed.httpStatusCode)
-                        } else {
-                            val sizePart = refreshed.formattedSize ?: refreshed.effectiveQuality ?: "OK"
-                            context.getString(R.string.sniffer_link_active_toast, sizePart)
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
+                registerMetadataJob(targetItem.id, job)
             },
             onRescanPage = {
                 val activeWv = liveWebViews[activeTab.id]
                 val sniffer = tabSniffers[activeTab.id]
                 val currentUrl = activeTab.activeUrlRef.get().orEmpty().ifBlank { activeTab.url }
                 if (activeWv != null && sniffer != null && currentUrl.isNotBlank()) {
+                    sniffer.clearDeletedCooldown()
                     scanDomForMedia(activeWv, activeTab, sniffer, currentUrl)
                 }
             },

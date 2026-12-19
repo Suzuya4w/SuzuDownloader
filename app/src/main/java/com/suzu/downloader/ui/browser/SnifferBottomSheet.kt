@@ -245,6 +245,7 @@ fun SnifferBottomSheet(
     onRefreshItemMetadata: ((item: SniffedMediaItem) -> Unit)? = null,
     onRescanPage: (() -> Unit)? = null,
     onDeleteBatch: ((items: List<SniffedMediaItem>) -> Unit)? = null,
+    onBeforeLaunchStream: (() -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val context = LocalContext.current
@@ -290,6 +291,8 @@ fun SnifferBottomSheet(
     val haptic = LocalHapticFeedback.current
     var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var deletingIds by remember { mutableStateOf(setOf<String>()) }
+    var lastStreamLaunchElapsedMs by remember { mutableStateOf(0L) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val currentItemsSnapshot = items.toList()
     val savedItemsSnapshot = savedItems.toList()
     val totalCount = currentItemsSnapshot.size + savedItemsSnapshot.size
@@ -440,13 +443,30 @@ fun SnifferBottomSheet(
         }
     }
 
+    fun launchStreamSafely(launchAction: () -> Unit) {
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nowElapsed - lastStreamLaunchElapsedMs < 600L) return
+        lastStreamLaunchElapsedMs = nowElapsed
+        onBeforeLaunchStream?.invoke()
+        onDismiss()
+        mainHandler.post { launchAction() }
+    }
+
     fun playStreamItemsNow(streamTargets: List<SniffedMediaItem>) {
         val streamable = streamTargets.filter { !isSniffedArchive(it) }
         if (streamable.isEmpty()) {
             Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
             return
         }
-        MediaViewerActivity.startOnlineStreamPlaylist(context, streamable, 0)
+        launchStreamSafely {
+            MediaViewerActivity.startOnlineStreamPlaylist(context, streamable, 0)
+        }
+    }
+
+    fun playSingleStreamNow(item: SniffedMediaItem) {
+        launchStreamSafely {
+            MediaViewerActivity.startOnlineStream(context, item)
+        }
     }
 
     fun toggleSelection(id: String) {
@@ -952,7 +972,11 @@ fun SnifferBottomSheet(
 
                         if (queuedItems.isNotEmpty()) {
                             FilledTonalButton(
-                                onClick = { MediaViewerActivity.startPlaylist(context) },
+                                onClick = {
+                                    launchStreamSafely {
+                                        MediaViewerActivity.startPlaylist(context)
+                                    }
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
@@ -1345,6 +1369,16 @@ fun SnifferBottomSheet(
                                             onGroupDragEnd = { finishGroupDrag(commitDrop = true) },
                                             onGroupDragCancel = { finishGroupDrag(commitDrop = false) },
                                             onDismiss = onDismiss,
+                                            onPlaySingleStream = { playSingleStreamNow(item) },
+                                            onPlayResolvedStreamPlaylist = { resolvedItems ->
+                                                launchStreamSafely {
+                                                    MediaViewerActivity.startOnlineStreamPlaylist(
+                                                        context = context,
+                                                        items = resolvedItems,
+                                                        initialIndex = 0,
+                                                    )
+                                                }
+                                            },
                                             onDeleteSwipe = {
                                                 val origIdx = if (isFromSaved) {
                                                     filteredSavedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
@@ -1436,6 +1470,16 @@ fun SnifferBottomSheet(
                                         }
                                     },
                                     onDismiss = onDismiss,
+                                    onPlaySingleStream = { playSingleStreamNow(item) },
+                                    onPlayResolvedStreamPlaylist = { resolvedItems ->
+                                        launchStreamSafely {
+                                            MediaViewerActivity.startOnlineStreamPlaylist(
+                                                context = context,
+                                                items = resolvedItems,
+                                                initialIndex = 0,
+                                            )
+                                        }
+                                    },
                                     onDeleteSwipe = {
                                         performDeleteItem(index, item, isFromSaved = false, withExitAnim = false)
                                     },
@@ -1517,6 +1561,16 @@ fun SnifferBottomSheet(
                                     onDragEnd = {},
                                     onMoveByKeys = { _, _ -> false },
                                     onDismiss = onDismiss,
+                                    onPlaySingleStream = { playSingleStreamNow(item) },
+                                    onPlayResolvedStreamPlaylist = { resolvedItems ->
+                                        launchStreamSafely {
+                                            MediaViewerActivity.startOnlineStreamPlaylist(
+                                                context = context,
+                                                items = resolvedItems,
+                                                initialIndex = 0,
+                                            )
+                                        }
+                                    },
                                     onDeleteSwipe = {
                                         performDeleteItem(index, item, isFromSaved = true, withExitAnim = false)
                                     },
@@ -1683,6 +1737,8 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     onGroupDragEnd: (() -> Unit)? = null,
     onGroupDragCancel: (() -> Unit)? = null,
     onDismiss: () -> Unit = {},
+    onPlaySingleStream: () -> Unit = {},
+    onPlayResolvedStreamPlaylist: (List<SniffedMediaItem>) -> Unit = {},
     onDeleteSwipe: () -> Unit,
     onDeleteButton: () -> Unit,
     onDownload: (saveToVault: Boolean) -> Unit,
@@ -1986,6 +2042,8 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     onRefreshMetadataClick = onRefreshMetadataClick,
                     onSelectVariant = onSelectVariant,
                     onDismissSheet = onDismiss,
+                    onPlaySingleStream = onPlaySingleStream,
+                    onPlayResolvedStreamPlaylist = onPlayResolvedStreamPlaylist,
                 )
             }
         }
@@ -2013,6 +2071,8 @@ private fun SniffedItemCard(
     onRefreshMetadataClick: (() -> Unit)? = null,
     onSelectVariant: ((variantUrl: String?) -> Unit)? = null,
     onDismissSheet: () -> Unit = {},
+    onPlaySingleStream: () -> Unit = {},
+    onPlayResolvedStreamPlaylist: (List<SniffedMediaItem>) -> Unit = {},
 ) {
     val context = LocalContext.current
     val cardScope = rememberCoroutineScope()
@@ -2542,7 +2602,7 @@ private fun SniffedItemCard(
                     ) {
                         Button(
                             onClick = {
-                                MediaViewerActivity.startOnlineStream(context, item)
+                                onPlaySingleStream()
                             },
                             modifier = Modifier.weight(1.1f),
                             shape = RoundedCornerShape(10.dp),
@@ -2619,11 +2679,7 @@ private fun SniffedItemCard(
                                 cardScope.launch {
                                     when (val result = StreamUrlResolver.resolveSniffedArchiveItem(context, item)) {
                                         is StreamUrlResolver.BatchResolveResult.Success -> {
-                                            MediaViewerActivity.startOnlineStreamPlaylist(
-                                                context = context,
-                                                items = result.sniffedItems,
-                                                initialIndex = 0,
-                                            )
+                                            onPlayResolvedStreamPlaylist(result.sniffedItems)
                                         }
                                         is StreamUrlResolver.BatchResolveResult.Error -> {
                                             Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()

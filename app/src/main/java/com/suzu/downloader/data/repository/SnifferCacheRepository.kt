@@ -141,6 +141,22 @@ object SnifferCacheRepository {
         }
     }
 
+    /**
+     * Memperbarui metadata item di cache HANYA jika item tersebut masih ada (belum dihapus pengguna).
+     * Mencegah item yang sudah dihapus saat proses pemindaian metadata hidup kembali (zombie item).
+     */
+    @Synchronized
+    fun updateIfPresent(item: SniffedMediaItem, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val current = _cachedItems.value
+        val updated = updateIfPresentInList(current, item, nowMs) ?: return false
+        if (updated != current) {
+            _cachedItems.value = updated
+            cleanupOrphanThumbnails(current, updated)
+            scheduleSavePersistedCache()
+        }
+        return true
+    }
+
     @Synchronized
     fun updateCustomGroups(updatesById: Map<String, String?>, urlsById: Map<String, String> = emptyMap()) {
         if (updatesById.isEmpty()) return
@@ -258,6 +274,40 @@ object SnifferCacheRepository {
         }
         val withoutDuplicate = current.filterNot { it.id == merged.id || it.url == merged.url }
         return pruneAndCap(listOf(merged) + withoutDuplicate, nowMs, ttlMs, maxItems)
+    }
+
+    internal fun updateIfPresentInList(
+        current: List<SniffedMediaItem>,
+        incoming: SniffedMediaItem,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = CACHE_TTL_MS,
+        maxItems: Int = MAX_CACHED_ITEMS,
+    ): List<SniffedMediaItem>? {
+        val sanitized = incoming.copy(isResolvingMetadata = false)
+        val idx = current.indexOfFirst { it.id == sanitized.id || it.url == sanitized.url }
+        if (idx < 0) return null
+        val existing = current[idx]
+        val merged = existing.copy(
+            mimeType = sanitized.mimeType ?: existing.mimeType,
+            title = sanitized.title.ifBlank { existing.title },
+            headers = sanitized.headers.ifEmpty { existing.headers },
+            isHls = sanitized.isHls,
+            isDash = sanitized.isDash,
+            isVideo = sanitized.isVideo,
+            sizeBytes = sanitized.sizeBytes?.takeIf { it > 0L } ?: existing.sizeBytes,
+            quality = sanitized.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
+            durationMs = sanitized.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
+            thumbnailUri = sanitized.thumbnailUri?.takeIf { it.isNotBlank() } ?: existing.thumbnailUri,
+            hlsVariants = sanitized.hlsVariants.ifEmpty { existing.hlsVariants },
+            selectedVariantUrl = existing.selectedVariantUrl ?: sanitized.selectedVariantUrl,
+            httpStatusCode = sanitized.httpStatusCode ?: existing.httpStatusCode,
+            customGroup = existing.customGroup?.trim()?.takeIf { it.isNotBlank() }
+                ?: sanitized.customGroup?.trim()?.takeIf { it.isNotBlank() },
+            timestamp = maxOf(sanitized.timestamp, existing.timestamp),
+            isResolvingMetadata = false,
+        )
+        val replaced = current.toMutableList().apply { this[idx] = merged }
+        return pruneAndCap(replaced, nowMs, ttlMs, maxItems)
     }
 
     internal fun serializeToJson(items: List<SniffedMediaItem>): String {

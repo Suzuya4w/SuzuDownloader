@@ -41,8 +41,10 @@ class MediaViewerActivity : ComponentActivity() {
     private var isNavigatingAway = false
     private var slidesState by mutableStateOf<List<MediaSlide>>(emptyList())
     private var initialIndexState by mutableStateOf(0)
-    private var isStreamingActive = false
-    private val streamHeadersMap = mutableMapOf<String, Map<String, String>>()
+    private var isStreamingState by mutableStateOf(false)
+    private var streamHeadersState by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
+    private var sessionVersion by mutableStateOf(0)
+    private var siblingResolveJob: kotlinx.coroutines.Job? = null
 
     companion object {
         const val EXTRA_ITEM_ID = "extra_item_id"
@@ -69,6 +71,17 @@ class MediaViewerActivity : ComponentActivity() {
             return app?.container?.localPlaylistStore ?: fallbackPlaylistStore
         }
 
+        private fun launchViewerIntent(context: Context, intent: Intent) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            val hostActivity = context.findActivity()
+            if (hostActivity != null) {
+                hostActivity.startActivity(intent)
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
+
         fun start(context: Context, item: DownloadHistoryItem) {
             val mainActivity = context.findMainActivity()
             if (mainActivity != null) {
@@ -87,11 +100,8 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_FILE_SIZE, item.totalBytes)
                 putExtra(EXTRA_IS_STREAMING, false)
                 putExtra(EXTRA_IS_VAULT, item.isVault)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
 
         fun startOnlineStream(context: Context, item: com.suzu.downloader.sniffer.SniffedMediaItem) {
@@ -117,11 +127,8 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_FILE_SIZE, item.sizeBytes ?: 0L)
                 putExtra(EXTRA_IS_STREAMING, true)
                 putExtra(EXTRA_STREAM_HEADERS_JSON, item.headersJson)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
 
         fun startOnlineStreamPlaylist(
@@ -153,13 +160,11 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_TIMESTAMP, initialItem.timestamp)
                 putExtra(EXTRA_FILE_SIZE, initialItem.sizeBytes ?: 0L)
                 putExtra(EXTRA_IS_STREAMING, true)
+                putExtra(EXTRA_STREAM_HEADERS_JSON, initialItem.headersJson)
                 putExtra(EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, safeIdx)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
 
         fun startPlaylist(context: Context, initialIndex: Int = 0) {
@@ -182,13 +187,11 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_TIMESTAMP, initialItem.timestamp)
                 putExtra(EXTRA_FILE_SIZE, initialItem.sizeBytes ?: 0L)
                 putExtra(EXTRA_IS_STREAMING, true)
+                putExtra(EXTRA_STREAM_HEADERS_JSON, initialItem.headersJson)
                 putExtra(EXTRA_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, initialIndex)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
 
         fun startLocalPlaylist(context: Context, slides: List<MediaSlide>, initialIndex: Int = 0) {
@@ -215,11 +218,8 @@ class MediaViewerActivity : ComponentActivity() {
                 putExtra(EXTRA_LOCAL_PLAYLIST_MODE, true)
                 putExtra(EXTRA_INITIAL_PLAYLIST_INDEX, safeIdx)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
 
         fun startExternal(context: Context, uri: Uri) {
@@ -237,37 +237,29 @@ class MediaViewerActivity : ComponentActivity() {
                 setDataAndType(uri, mimeType)
                 setClass(context, MediaViewerActivity::class.java)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (context.findActivity() == null) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
             }
-            context.startActivity(intent)
+            launchViewerIntent(context, intent)
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    private fun applyViewerIntent(incomingIntent: Intent) {
+        siblingResolveJob?.cancel()
+        siblingResolveJob = null
 
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
-        MediaViewerHelper.configureDisplayCutout(this)
+        var itemId = incomingIntent.getLongExtra(EXTRA_ITEM_ID, 0L)
+        var fileName = incomingIntent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
+        var mediaUri = incomingIntent.getStringExtra(EXTRA_MEDIA_URI).orEmpty()
+        var isVideo = incomingIntent.getBooleanExtra(EXTRA_IS_VIDEO, false)
+        var sourcePlatform = incomingIntent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
+        var sourceUrl = incomingIntent.getStringExtra(EXTRA_SOURCE_URL)
+        val thumbnailUri = incomingIntent.getStringExtra(EXTRA_THUMBNAIL_URI)
+        var timestamp = incomingIntent.getLongExtra(EXTRA_TIMESTAMP, 0L)
+        var fileSize = incomingIntent.getLongExtra(EXTRA_FILE_SIZE, 0L)
+        var isStreaming = incomingIntent.getBooleanExtra(EXTRA_IS_STREAMING, false)
 
-        var itemId = intent.getLongExtra(EXTRA_ITEM_ID, 0L)
-        var fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
-        var mediaUri = intent.getStringExtra(EXTRA_MEDIA_URI).orEmpty()
-        var isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
-        var sourcePlatform = intent.getStringExtra(EXTRA_SOURCE_PLATFORM).orEmpty()
-        var sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
-        val thumbnailUri = intent.getStringExtra(EXTRA_THUMBNAIL_URI)
-        var timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, 0L)
-        var fileSize = intent.getLongExtra(EXTRA_FILE_SIZE, 0L)
-        var isStreaming = intent.getBooleanExtra(EXTRA_IS_STREAMING, false)
-
-        val incomingUri: Uri? = intent.data
+        val incomingUri: Uri? = incomingIntent.data
         if (mediaUri.isBlank() && incomingUri != null) {
-            val (builtSlide, builtStreaming) = MediaViewerHelper.buildExternalSlide(this, incomingUri, intent.type)
+            val (builtSlide, builtStreaming) = MediaViewerHelper.buildExternalSlide(this, incomingUri, incomingIntent.type)
             itemId = builtSlide.id
             fileName = builtSlide.fileName
             mediaUri = builtSlide.mediaUri
@@ -279,15 +271,71 @@ class MediaViewerActivity : ComponentActivity() {
             isStreaming = builtStreaming
         }
 
-        isStreamingActive = isStreaming
-        val isPlaylistMode = intent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
-        val isEphemeralStreamPlaylistMode = intent.getBooleanExtra(EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE, false)
-        val isLocalPlaylistMode = intent.getBooleanExtra(EXTRA_LOCAL_PLAYLIST_MODE, false)
-        val streamHeadersJson = intent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
-        val initialPlaylistIndex = intent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
-        val extraIsVault = intent.getBooleanExtra(EXTRA_IS_VAULT, false)
-        streamHeadersMap.clear()
+        val isPlaylistMode = incomingIntent.getBooleanExtra(EXTRA_PLAYLIST_MODE, false)
+        val isEphemeralStreamPlaylistMode = incomingIntent.getBooleanExtra(EXTRA_EPHEMERAL_STREAM_PLAYLIST_MODE, false)
+        val isLocalPlaylistMode = incomingIntent.getBooleanExtra(EXTRA_LOCAL_PLAYLIST_MODE, false)
+        val streamHeadersJson = incomingIntent.getStringExtra(EXTRA_STREAM_HEADERS_JSON)
+        val initialPlaylistIndex = incomingIntent.getIntExtra(EXTRA_INITIAL_PLAYLIST_INDEX, 0)
+        val extraIsVault = incomingIntent.getBooleanExtra(EXTRA_IS_VAULT, false)
+        val builtHeadersMap = mutableMapOf<String, Map<String, String>>()
 
+        fun populateFallbackStreamHeaders() {
+            if (!isStreaming || mediaUri.isBlank()) return
+            val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+                .parseHeadersJson(streamHeadersJson)
+                .toMutableMap()
+            if (!hMap.containsKey("Cookie")) {
+                val liveCookie = runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(mediaUri)
+                        ?: sourceUrl?.takeIf { it.isNotBlank() }?.let {
+                            android.webkit.CookieManager.getInstance().getCookie(it)
+                        }
+                }.getOrNull()
+                if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
+            }
+            if (hMap.isNotEmpty()) {
+                builtHeadersMap[mediaUri] = hMap
+            }
+        }
+
+        fun buildSniffedSlides(playlist: List<com.suzu.downloader.sniffer.SniffedMediaItem>): List<MediaSlide> {
+            return playlist.map { sniffed ->
+                val streamUrl = sniffed.effectiveMediaUrl
+                val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
+                    .parseHeadersJson(sniffed.headersJson)
+                    .toMutableMap()
+                if (!hMap.containsKey("Cookie")) {
+                    val liveCookie = runCatching {
+                        android.webkit.CookieManager.getInstance().getCookie(streamUrl)
+                            ?: sniffed.pageUrl.takeIf { it.isNotBlank() }?.let {
+                                android.webkit.CookieManager.getInstance().getCookie(it)
+                            }
+                    }.getOrNull()
+                    if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
+                }
+                if (hMap.isNotEmpty()) {
+                    builtHeadersMap[streamUrl] = hMap
+                }
+                val platformTag = when {
+                    sniffed.isHls -> "HLS"
+                    sniffed.isDash -> "DASH"
+                    else -> sniffed.displayExt
+                }
+                MediaSlide(
+                    id = sniffed.id.hashCode().toLong(),
+                    fileName = sniffed.title,
+                    mediaUri = streamUrl,
+                    isVideo = sniffed.isVideo,
+                    thumbnailUri = sniffed.thumbnailUri,
+                    platform = platformTag,
+                    sourceUrl = sniffed.pageUrl,
+                    timestamp = sniffed.timestamp,
+                    fileSize = sniffed.sizeBytes ?: 0L,
+                )
+            }
+        }
+
+        isStreamingState = isStreaming
         isVideoSlide = isVideo || isStreaming
 
         val isVaultDirect = extraIsVault || MediaViewerHelper.isVaultUri(this, mediaUri)
@@ -305,115 +353,41 @@ class MediaViewerActivity : ComponentActivity() {
             isVault = isVaultDirect,
         )
 
-        slidesState = listOf(fallbackSlide)
-        initialIndexState = 0
+        var resolvedSlides = listOf(fallbackSlide)
+        var resolvedInitialIndex = 0
 
         if (isLocalPlaylistMode) {
             val localSlides = resolvePlaylistStore(this).consumePendingPlaylist()
             if (localSlides.isNotEmpty()) {
-                slidesState = localSlides
-                initialIndexState = initialPlaylistIndex.coerceIn(0, (localSlides.size - 1).coerceAtLeast(0))
-                isVideoSlide = localSlides[initialIndexState].isVideo
+                resolvedSlides = localSlides
+                resolvedInitialIndex = initialPlaylistIndex.coerceIn(0, (localSlides.size - 1).coerceAtLeast(0))
+                isVideoSlide = localSlides[resolvedInitialIndex].isVideo
             }
         } else if (isEphemeralStreamPlaylistMode) {
             val playlist = resolvePlaylistStore(this).consumePendingStreamPlaylist()
             if (playlist.isNotEmpty()) {
-                val slideList = playlist.map { sniffed ->
-                    val streamUrl = sniffed.effectiveMediaUrl
-                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
-                        .parseHeadersJson(sniffed.headersJson)
-                        .toMutableMap()
-                    if (!hMap.containsKey("Cookie")) {
-                        val liveCookie = runCatching {
-                            android.webkit.CookieManager.getInstance().getCookie(streamUrl)
-                                ?: sniffed.pageUrl.takeIf { it.isNotBlank() }?.let {
-                                    android.webkit.CookieManager.getInstance().getCookie(it)
-                                }
-                        }.getOrNull()
-                        if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
-                    }
-                    if (hMap.isNotEmpty()) {
-                        streamHeadersMap[streamUrl] = hMap
-                    }
-                    val platformTag = when {
-                        sniffed.isHls -> "HLS"
-                        sniffed.isDash -> "DASH"
-                        else -> sniffed.displayExt
-                    }
-                    MediaSlide(
-                        id = sniffed.id.hashCode().toLong(),
-                        fileName = sniffed.title,
-                        mediaUri = streamUrl,
-                        isVideo = sniffed.isVideo,
-                        thumbnailUri = sniffed.thumbnailUri,
-                        platform = platformTag,
-                        sourceUrl = sniffed.pageUrl,
-                        timestamp = sniffed.timestamp,
-                        fileSize = sniffed.sizeBytes ?: 0L,
-                    )
-                }
-                slidesState = slideList
-                initialIndexState = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
-                isVideoSlide = slideList[initialIndexState].isVideo
+                val slideList = buildSniffedSlides(playlist)
+                resolvedSlides = slideList
+                resolvedInitialIndex = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
+                isVideoSlide = slideList[resolvedInitialIndex].isVideo
+            } else {
+                populateFallbackStreamHeaders()
             }
         } else if (isPlaylistMode) {
             val playlist = com.suzu.downloader.data.repository.StreamPlaylistRepository.getPlaylist()
             if (playlist.isNotEmpty()) {
-                val slideList = playlist.map { sniffed ->
-                    val streamUrl = sniffed.effectiveMediaUrl
-                    val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
-                        .parseHeadersJson(sniffed.headersJson)
-                        .toMutableMap()
-                    if (!hMap.containsKey("Cookie")) {
-                        val liveCookie = runCatching {
-                            android.webkit.CookieManager.getInstance().getCookie(streamUrl)
-                                ?: sniffed.pageUrl.takeIf { it.isNotBlank() }?.let {
-                                    android.webkit.CookieManager.getInstance().getCookie(it)
-                                }
-                        }.getOrNull()
-                        if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
-                    }
-                    if (hMap.isNotEmpty()) {
-                        streamHeadersMap[streamUrl] = hMap
-                    }
-                    val platformTag = when {
-                        sniffed.isHls -> "HLS"
-                        sniffed.isDash -> "DASH"
-                        else -> sniffed.displayExt
-                    }
-                    MediaSlide(
-                        id = sniffed.id.hashCode().toLong(),
-                        fileName = sniffed.title,
-                        mediaUri = streamUrl,
-                        isVideo = sniffed.isVideo,
-                        thumbnailUri = sniffed.thumbnailUri,
-                        platform = platformTag,
-                        sourceUrl = sniffed.pageUrl,
-                        timestamp = sniffed.timestamp,
-                        fileSize = sniffed.sizeBytes ?: 0L,
-                    )
-                }
-                slidesState = slideList
-                initialIndexState = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
+                val slideList = buildSniffedSlides(playlist)
+                resolvedSlides = slideList
+                resolvedInitialIndex = initialPlaylistIndex.coerceIn(0, (slideList.size - 1).coerceAtLeast(0))
+                isVideoSlide = slideList[resolvedInitialIndex].isVideo
+            } else {
+                populateFallbackStreamHeaders()
             }
         } else if (isStreaming) {
-            val hMap = com.suzu.downloader.data.network.DualNetworkDataSourceFactory
-                .parseHeadersJson(streamHeadersJson)
-                .toMutableMap()
-            if (!hMap.containsKey("Cookie")) {
-                val liveCookie = runCatching {
-                    android.webkit.CookieManager.getInstance().getCookie(mediaUri)
-                        ?: sourceUrl?.takeIf { it.isNotBlank() }?.let {
-                            android.webkit.CookieManager.getInstance().getCookie(it)
-                        }
-                }.getOrNull()
-                if (!liveCookie.isNullOrBlank()) hMap["Cookie"] = liveCookie
-            }
-            if (hMap.isNotEmpty()) {
-                streamHeadersMap[mediaUri] = hMap
-            }
+            populateFallbackStreamHeaders()
         } else {
-            lifecycleScope.launch {
+            val capturedSessionVersion = sessionVersion + 1
+            siblingResolveJob = lifecycleScope.launch {
                 val resolved = MediaViewerHelper.resolveSiblingSlidesForHistoryItem(
                     appContext = applicationContext,
                     itemId = itemId,
@@ -422,77 +396,100 @@ class MediaViewerActivity : ComponentActivity() {
                     sourceUrl = sourceUrl,
                     isVault = isVaultDirect,
                 )
-                if (resolved != null) {
+                if (resolved != null && sessionVersion == capturedSessionVersion) {
                     slidesState = resolved.first
                     initialIndexState = resolved.second
                 }
             }
         }
 
-        val isVaultMedia = isVaultDirect || slidesState.any { it.isVault }
-        MediaViewerHelper.setSecureWindow(window, isVaultMedia)
+        slidesState = resolvedSlides
+        initialIndexState = resolvedInitialIndex
+        streamHeadersState = builtHeadersMap.toMap()
+        sessionVersion++
 
+        val isVaultMedia = isVaultDirect || resolvedSlides.any { it.isVault }
+        MediaViewerHelper.setSecureWindow(window, isVaultMedia)
         MediaViewerHelper.applyImmersiveSystemBars(this, isVideoSlide && !isInPiPMode)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        MediaViewerHelper.configureDisplayCutout(this)
+        applyViewerIntent(intent)
 
         setContent {
             SuzuActivityTheme(syncSystemBars = false) {
-                MediaViewerScreen(
-                    slides = slidesState,
-                    initialIndex = initialIndexState,
-                    isInPiP = isInPiPMode,
-                    onBackPressed = { finish() },
-                    onPipRequested = {
-                        MediaViewerHelper.enterPiP(
-                            activity = this,
-                            aspectRatio = pipAspectRatio,
-                            sourceRectHint = pipSourceRect,
-                            autoEnterEnabled = allowAutoEnterPiP,
-                        )
-                    },
-                    onOpenExternal = { slide ->
-                        MediaViewerHelper.openInExternalApp(
-                            activity = this,
-                            slide = slide,
-                            isStreamingActive = isStreamingActive,
-                            streamHeadersMap = streamHeadersMap,
-                            onNavigatingAway = { isNavigatingAway = it },
-                        )
-                    },
-                    onShare = { slide ->
-                        MediaViewerHelper.shareMedia(
-                            activity = this,
-                            slide = slide,
-                            isStreamingActive = isStreamingActive,
-                            onNavigatingAway = { isNavigatingAway = it },
-                        )
-                    },
-                    onOpenSourceUrl = { url ->
-                        MediaViewerHelper.openSourceUrl(this, url) { isNavigatingAway = it }
-                    },
-                    onOpenExternalUrl = { url ->
-                        MediaViewerHelper.openExternalUrl(this, url) { isNavigatingAway = it }
-                    },
-                    isStreaming = isStreaming,
-                    headersMap = streamHeadersMap,
-                    onActiveSlideIsVideoChanged = { activeIsVideo ->
-                        isVideoSlide = activeIsVideo
-                        MediaViewerHelper.applyImmersiveSystemBars(this, activeIsVideo && !isInPiPMode)
-                    },
-                    onPiPConfigChanged = { autoEnter, aspectRatio, sourceRect ->
-                        allowAutoEnterPiP = autoEnter
-                        pipAspectRatio = aspectRatio
-                        pipSourceRect = sourceRect
-                        MediaViewerHelper.updatePiPParams(
-                            activity = this,
-                            autoEnterEnabled = autoEnter && !isInPiPMode,
-                            aspectRatio = aspectRatio,
-                            sourceRectHint = sourceRect,
-                        )
-                    },
-                    onNavigatingAway = { isNavigatingAway = it },
-                )
+                androidx.compose.runtime.key(sessionVersion) {
+                    MediaViewerScreen(
+                        slides = slidesState,
+                        initialIndex = initialIndexState,
+                        isInPiP = isInPiPMode,
+                        onBackPressed = { finish() },
+                        onPipRequested = {
+                            MediaViewerHelper.enterPiP(
+                                activity = this,
+                                aspectRatio = pipAspectRatio,
+                                sourceRectHint = pipSourceRect,
+                                autoEnterEnabled = allowAutoEnterPiP,
+                            )
+                        },
+                        onOpenExternal = { slide ->
+                            MediaViewerHelper.openInExternalApp(
+                                activity = this,
+                                slide = slide,
+                                isStreamingActive = isStreamingState,
+                                streamHeadersMap = streamHeadersState,
+                                onNavigatingAway = { isNavigatingAway = it },
+                            )
+                        },
+                        onShare = { slide ->
+                            MediaViewerHelper.shareMedia(
+                                activity = this,
+                                slide = slide,
+                                isStreamingActive = isStreamingState,
+                                onNavigatingAway = { isNavigatingAway = it },
+                            )
+                        },
+                        onOpenSourceUrl = { url ->
+                            MediaViewerHelper.openSourceUrl(this, url) { isNavigatingAway = it }
+                        },
+                        onOpenExternalUrl = { url ->
+                            MediaViewerHelper.openExternalUrl(this, url) { isNavigatingAway = it }
+                        },
+                        isStreaming = isStreamingState,
+                        headersMap = streamHeadersState,
+                        onActiveSlideIsVideoChanged = { activeIsVideo ->
+                            isVideoSlide = activeIsVideo
+                            MediaViewerHelper.applyImmersiveSystemBars(this, activeIsVideo && !isInPiPMode)
+                        },
+                        onPiPConfigChanged = { autoEnter, aspectRatio, sourceRect ->
+                            allowAutoEnterPiP = autoEnter
+                            pipAspectRatio = aspectRatio
+                            pipSourceRect = sourceRect
+                            MediaViewerHelper.updatePiPParams(
+                                activity = this,
+                                autoEnterEnabled = autoEnter && !isInPiPMode,
+                                aspectRatio = aspectRatio,
+                                sourceRectHint = sourceRect,
+                            )
+                        },
+                        onNavigatingAway = { isNavigatingAway = it },
+                    )
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyViewerIntent(intent)
     }
 
     override fun onResume() {

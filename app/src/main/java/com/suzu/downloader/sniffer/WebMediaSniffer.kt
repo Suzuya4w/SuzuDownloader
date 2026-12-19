@@ -5,6 +5,7 @@ import android.webkit.WebResourceRequest
 import com.suzu.downloader.data.network.NetworkClientProvider
 import okhttp3.Request
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -14,8 +15,10 @@ class WebMediaSniffer(
     private val detectedItems = CopyOnWriteArrayList<SniffedMediaItem>()
     private val seenUrlKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val probedUrlKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val deletedUrlTombstones = ConcurrentHashMap<String, Long>()
 
     companion object {
+        internal const val DELETED_COOLDOWN_MS = 5_000L
         private val SPAM_SEGMENT_REGEX = Regex(
             """(?:\.ts|\.m4s|\.m4f|\.vtt|\.srt|\.key|\.enc)(?:[?&#].*)?$""",
             RegexOption.IGNORE_CASE,
@@ -319,13 +322,15 @@ class WebMediaSniffer(
         onMediaDetected(item)
     }
 
-    fun clear() {
+    fun clear(nowMs: Long = System.currentTimeMillis()) {
+        val snapshot = detectedItems.toList()
+        snapshot.forEach { recordDeletedTombstone(it.url, nowMs) }
         detectedItems.clear()
         seenUrlKeys.clear()
         probedUrlKeys.clear()
     }
 
-fun removeItem(item: SniffedMediaItem) {
+    fun removeItem(item: SniffedMediaItem, nowMs: Long = System.currentTimeMillis()) {
         detectedItems.removeAll { it.id == item.id || it.url == item.url }
         val dedupKey = buildMediaDedupKey(item.url)
         val exactKey = item.url.trim().substringBefore('#')
@@ -334,6 +339,49 @@ fun removeItem(item: SniffedMediaItem) {
         seenUrlKeys.remove(item.url)
         probedUrlKeys.remove(exactKey)
         probedUrlKeys.remove(dedupKey)
+        recordDeletedTombstone(item.url, nowMs)
+    }
+
+    fun unmarkDeleted(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return
+        deletedUrlTombstones.remove(buildMediaDedupKey(trimmed))
+        deletedUrlTombstones.remove(trimmed.substringBefore('#'))
+        deletedUrlTombstones.remove(trimmed)
+    }
+
+    fun clearDeletedCooldown() {
+        deletedUrlTombstones.clear()
+    }
+
+    private fun recordDeletedTombstone(url: String, nowMs: Long) {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return
+        val exactKey = trimmed.substringBefore('#')
+        val dedupKey = buildMediaDedupKey(trimmed)
+        deletedUrlTombstones[dedupKey] = nowMs
+        deletedUrlTombstones[exactKey] = nowMs
+        if (deletedUrlTombstones.size > 200) {
+            deletedUrlTombstones.entries.removeIf { nowMs - it.value >= DELETED_COOLDOWN_MS }
+        }
+    }
+
+    internal fun isRecentlyDeleted(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return false
+        val exactKey = trimmed.substringBefore('#')
+        val dedupKey = buildMediaDedupKey(trimmed)
+        val keys = listOf(dedupKey, exactKey, trimmed)
+        var suppressed = false
+        for (key in keys) {
+            val ts = deletedUrlTombstones[key] ?: continue
+            if (nowMs - ts in 0L until DELETED_COOLDOWN_MS) {
+                suppressed = true
+            } else {
+                deletedUrlTombstones.remove(key, ts)
+            }
+        }
+        return suppressed
     }
 
     fun getDetectedItems(): List<SniffedMediaItem> = detectedItems.toList()
@@ -343,7 +391,8 @@ fun removeItem(item: SniffedMediaItem) {
         if (trimmed.isBlank()) return true
         val exactKey = trimmed.substringBefore('#')
         val dedupKey = buildMediaDedupKey(trimmed)
-        return probedUrlKeys.contains(exactKey) ||
+        return isRecentlyDeleted(trimmed) ||
+            probedUrlKeys.contains(exactKey) ||
             probedUrlKeys.contains(dedupKey) ||
             seenUrlKeys.contains(exactKey) ||
             seenUrlKeys.contains(dedupKey)
@@ -366,6 +415,7 @@ fun removeItem(item: SniffedMediaItem) {
             .firstOrNull { it.key.equals("Accept", ignoreCase = true) }
             ?.value
         if (!isCandidateMediaUrl(url, secFetchDest, acceptHeader)) return null
+        if (isRecentlyDeleted(url)) return null
 
         val dedupKey = buildMediaDedupKey(url)
         if (!seenUrlKeys.add(dedupKey)) {
@@ -435,6 +485,9 @@ appendDetectedItem(item)
             return null
         }
         if (SPAM_SEGMENT_REGEX.containsMatchIn(lowerUrl) || INIT_SEGMENT_REGEX.containsMatchIn(lowerUrl)) {
+            return null
+        }
+        if (isRecentlyDeleted(trimmed)) {
             return null
         }
 
@@ -542,6 +595,7 @@ appendDetectedItem(item)
 
         val exactKey = trimmedUrl.substringBefore('#')
         val dedupKey = buildMediaDedupKey(trimmedUrl)
+        if (isRecentlyDeleted(trimmedUrl)) return null
         if (!probedUrlKeys.add(dedupKey)) return null
         probedUrlKeys.add(exactKey)
         if (seenUrlKeys.contains(exactKey) || seenUrlKeys.contains(dedupKey)) return null
@@ -617,6 +671,7 @@ appendDetectedItem(item)
                 else -> ""
             }
             if (resolvedMime.isBlank()) return null
+            if (isRecentlyDeleted(trimmedUrl) || isRecentlyDeleted(finalUrl)) return null
 
             return interceptResponse(
                 finalUrl = finalUrl,
