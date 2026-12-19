@@ -3,9 +3,15 @@ package com.suzu.downloader.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,22 +19,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalCafe
@@ -56,14 +67,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1234,4 +1253,183 @@ internal fun UnifiedBackupRestoreDialog(
             }
         },
     )
+}
+
+@Composable
+internal fun ClearHistorySwipeConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DeleteForever,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp),
+            )
+        },
+        title = { Text(stringResource(R.string.clear_history_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.clear_history_dialog_msg),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SwipeToConfirmDangerSlider(
+                    hintText = stringResource(R.string.clear_history_swipe_hint),
+                    releaseText = stringResource(R.string.clear_history_swipe_release),
+                    onConfirmed = onConfirm,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SwipeToConfirmDangerSlider(
+    hintText: String,
+    releaseText: String,
+    onConfirmed: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val thumbSizeDp = 46.dp
+    val trackPaddingDp = 4.dp
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var didTriggerThresholdHaptic by remember { mutableStateOf(false) }
+    var isCompleted by remember { mutableStateOf(false) }
+
+    val animatedFraction by animateFloatAsState(
+        targetValue = dragFraction,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "swipe_confirm_fraction",
+    )
+    val effectiveFraction = if (isDragging) dragFraction else animatedFraction
+    val reachedThreshold = effectiveFraction >= 0.90f
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(thumbSizeDp + trackPaddingDp * 2),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(trackPaddingDp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val maxDragPx = with(density) { (maxWidth - thumbSizeDp).toPx().coerceAtLeast(1f) }
+            val thumbOffsetPx = (effectiveFraction.coerceIn(0f, 1f) * maxDragPx).roundToInt()
+
+            // Dynamic fill track behind thumb
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(thumbSizeDp + with(density) { thumbOffsetPx.toDp() })
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        MaterialTheme.colorScheme.error.copy(
+                            alpha = 0.16f + (effectiveFraction * 0.65f),
+                        )
+                    ),
+            )
+
+            // Centered hint / release label
+            Text(
+                text = if (reachedThreshold) releaseText else hintText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (reachedThreshold) {
+                    MaterialTheme.colorScheme.onError
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(start = if (reachedThreshold) 0.dp else 36.dp, end = 12.dp)
+                    .alpha(
+                        if (reachedThreshold) 1f else (1f - effectiveFraction * 1.15f).coerceIn(0.25f, 1f)
+                    ),
+            )
+
+            // Draggable circular thumb
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.error,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .offset { IntOffset(thumbOffsetPx, 0) }
+                    .size(thumbSizeDp)
+                    .pointerInput(maxDragPx, isCompleted) {
+                        if (isCompleted) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                didTriggerThresholdHaptic = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val next = (dragFraction + dragAmount / maxDragPx).coerceIn(0f, 1f)
+                                dragFraction = next
+                                if (next >= 0.90f && !didTriggerThresholdHaptic) {
+                                    didTriggerThresholdHaptic = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                } else if (next < 0.85f) {
+                                    didTriggerThresholdHaptic = false
+                                }
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                dragFraction = 0f
+                                didTriggerThresholdHaptic = false
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                if (dragFraction >= 0.90f) {
+                                    dragFraction = 1f
+                                    isCompleted = true
+                                    onConfirmed()
+                                } else {
+                                    dragFraction = 0f
+                                    didTriggerThresholdHaptic = false
+                                }
+                            },
+                        )
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (reachedThreshold) {
+                            Icons.Outlined.DeleteForever
+                        } else {
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
 }

@@ -1823,4 +1823,7 @@
     <string name="unified_summary_bookmarks">%1$d bookmarks</string>
     <string name="unified_summary_settings">App Settings</string>
     <string name="unified_summary_items_generic">%1$d items</string>
+    <string name="action_restore">Restore</string>
+    <string name="clear_history_swipe_hint">Slide to clear all history</string>
+    <string name="clear_history_swipe_release">Release to clear</string>
 </resources>

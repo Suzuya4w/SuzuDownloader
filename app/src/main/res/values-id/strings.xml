@@ -1821,4 +1821,7 @@
     <string name="unified_summary_bookmarks">%1$d bookmark</string>
     <string name="unified_summary_settings">Pengaturan</string>
     <string name="unified_summary_items_generic">%1$d item</string>
+    <string name="action_restore">Pulihkan</string>
+    <string name="clear_history_swipe_hint">Geser untuk hapus semua</string>
+    <string name="clear_history_swipe_release">Lepaskan untuk menghapus</string>
 </resources>

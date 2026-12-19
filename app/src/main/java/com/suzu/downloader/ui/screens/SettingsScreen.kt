@@ -2566,7 +2566,7 @@ fun SettingsScreen(
                             },
                             trailingContent = {
                                 FilledTonalButton(onClick = { showUnifiedRestoreDialog = true }) {
-                                    Text(stringResource(R.string.scan))
+                                    Text(stringResource(R.string.action_restore))
                                 }
                             },
                             modifier = Modifier.clickable { showUnifiedRestoreDialog = true },
@@ -3204,30 +3204,13 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog Konfirmasi Hapus Semua Riwayat
+    // Dialog Konfirmasi Hapus Semua Riwayat (Swipe-to-Confirm)
     if (showClearHistoryDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearHistoryDialog = false },
-            title = { Text(stringResource(R.string.clear_history_dialog_title)) },
-            text = { Text(stringResource(R.string.clear_history_dialog_msg)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onClearAllHistory()
-                        showClearHistoryDialog = false
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.clear_history),
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearHistoryDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        ClearHistorySwipeConfirmDialog(
+            onDismiss = { showClearHistoryDialog = false },
+            onConfirm = {
+                onClearAllHistory()
+                showClearHistoryDialog = false
             },
         )
     }
