@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.ElectricBolt
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -219,6 +220,7 @@ fun SettingsScreen(
     var showSearchEngineDialog by remember { mutableStateOf(false) }
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
+    var showSupportSheet by remember { mutableStateOf(false) }
     val settingsContext = LocalContext.current
     val settingsLifecycleOwner = LocalLifecycleOwner.current
     var hasAllFilesAccess by remember {
@@ -2193,6 +2195,24 @@ fun SettingsScreen(
                     modifier = Modifier.clickable { showAboutSheet = true },
                 )
             }
+            item {
+                ListItem(
+                    headlineContent = {
+                        Text(stringResource(R.string.support_dev_item))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.support_dev_item_desc))
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable { showSupportSheet = true },
+                )
+            }
 
             item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
@@ -2202,6 +2222,13 @@ fun SettingsScreen(
         AboutAppBottomSheet(
             onDismiss = { showAboutSheet = false },
             onCheckForUpdates = onCheckForUpdates,
+            onOpenSupport = { showSupportSheet = true },
+        )
+    }
+
+    if (showSupportSheet) {
+        SupportDevelopmentBottomSheet(
+            onDismiss = { showSupportSheet = false },
         )
     }
 

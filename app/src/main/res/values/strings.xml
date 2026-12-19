@@ -1717,4 +1717,21 @@
     <string name="convert_slideshow_transition_none">Instant Cut</string>
     <string name="convert_slideshow_aspect_label">Video Canvas</string>
     <string name="convert_slideshow_aspect_auto">Auto</string>
+
+    <!-- Support Development -->
+    <string name="support_dev_item">Support Development</string>
+    <string name="support_dev_item_desc">Buy the developer a coffee via Ko-fi, Saweria (QRIS), or star on GitHub</string>
+    <string name="support_dev_sheet_title">Support SuzuDownloader</string>
+    <string name="support_dev_sheet_tagline">Free, ad-free, and open-source</string>
+    <string name="support_dev_sheet_message">SuzuDownloader is developed independently with zero ads and zero trackers. Any support is completely optional and helps keep updates, scrapers, and new features coming.</string>
+    <string name="support_dev_donate_section">Donate / Buy a Coffee</string>
+    <string name="support_dev_kofi_title">Ko-fi (International)</string>
+    <string name="support_dev_kofi_desc">PayPal / Card · ko-fi.com/sulthanmarzuq</string>
+    <string name="support_dev_saweria_title">Saweria (Indonesia)</string>
+    <string name="support_dev_saweria_desc">QRIS, GoPay, OVO, DANA · saweria.co/sulthanmarzuq</string>
+    <string name="support_dev_free_section">Other Ways to Support</string>
+    <string name="support_dev_github_star_title">Star on GitHub</string>
+    <string name="support_dev_github_star_desc">Help others discover SuzuDownloader</string>
+    <string name="support_dev_report_issue_title">Report Bug / Request Feature</string>
+    <string name="support_dev_report_issue_desc">Share feedback directly on GitHub Issues</string>
 </resources>

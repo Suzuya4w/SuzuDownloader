@@ -27,10 +27,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -630,6 +635,7 @@ internal fun YouTubeFallbackDialog(
 internal fun AboutAppBottomSheet(
     onDismiss: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    onOpenSupport: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -785,6 +791,20 @@ internal fun AboutAppBottomSheet(
                             openUrl("https://github.com/Suzuya4w/SuzuDownloader/releases")
                         },
                     )
+                    if (onOpenSupport != null) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.support_dev_item)) },
+                            supportingContent = { Text(stringResource(R.string.support_dev_item_desc)) },
+                            leadingContent = {
+                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            },
+                            modifier = Modifier.clickable {
+                                onDismiss()
+                                onOpenSupport()
+                            },
+                        )
+                    }
                 }
             }
 
@@ -859,5 +879,218 @@ private fun AboutMetaRow(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+private const val KOFI_SUPPORT_URL = "https://ko-fi.com/sulthanmarzuq"
+private const val SAWERIA_SUPPORT_URL = "https://saweria.co/sulthanmarzuq"
+private const val GITHUB_REPO_URL = "https://github.com/Suzuya4w/SuzuDownloader"
+private const val GITHUB_ISSUES_URL = "https://github.com/Suzuya4w/SuzuDownloader/issues"
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun SupportDevelopmentBottomSheet(
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+
+    fun openExternalUrl(url: String) {
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = { WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FavoriteBorder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.support_dev_sheet_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = stringResource(R.string.support_dev_sheet_tagline),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.support_dev_sheet_message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.support_dev_donate_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(R.string.support_dev_kofi_title),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        supportingContent = { Text(stringResource(R.string.support_dev_kofi_desc)) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.LocalCafe,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        modifier = Modifier.clickable { openExternalUrl(KOFI_SUPPORT_URL) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(R.string.support_dev_saweria_title),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        supportingContent = { Text(stringResource(R.string.support_dev_saweria_desc)) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.VolunteerActivism,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        modifier = Modifier.clickable { openExternalUrl(SAWERIA_SUPPORT_URL) },
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.support_dev_free_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.support_dev_github_star_title)) },
+                        supportingContent = { Text(stringResource(R.string.support_dev_github_star_desc)) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.StarOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        modifier = Modifier.clickable { openExternalUrl(GITHUB_REPO_URL) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.support_dev_report_issue_title)) },
+                        supportingContent = { Text(stringResource(R.string.support_dev_report_issue_desc)) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.BugReport,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        modifier = Modifier.clickable { openExternalUrl(GITHUB_ISSUES_URL) },
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.close), maxLines = 1)
+            }
+        }
     }
 }
