@@ -73,6 +73,7 @@ fun DownloadHistoryListItem(
     onInfoClick: (() -> Unit)? = null,
     onRenameClick: (() -> Unit)? = null,
     onConvertClick: (() -> Unit)? = null,
+    onSendToPcClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -378,6 +379,15 @@ fun DownloadHistoryListItem(
                                     onClick = {
                                         showMenu = false
                                         onConvert()
+                                    },
+                                )
+                            }
+                            onSendToPcClick?.let { onSendToPc ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_send_to_pc)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onSendToPc()
                                     },
                                 )
                             }

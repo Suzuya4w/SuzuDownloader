@@ -1734,4 +1734,19 @@
     <string name="support_dev_github_star_desc">Help others discover SuzuDownloader</string>
     <string name="support_dev_report_issue_title">Report Bug / Request Feature</string>
     <string name="support_dev_report_issue_desc">Share feedback directly on GitHub Issues</string>
+
+    <!-- PC Companion Transfer & Direct PC Download -->
+    <string name="player_save_rar_episode_pc">Save Episode to PC</string>
+    <string name="player_save_rar_episode_pc_saving">Saving episode to PC…</string>
+    <string name="player_save_rar_episode_pc_saved">Saved to PC (%1$s): %2$s</string>
+    <string name="player_save_rar_episode_pc_queued">Queued on PC (%1$s): will save automatically once buffering finishes</string>
+    <string name="player_save_rar_episode_pc_failed">Failed to save to PC: %1$s</string>
+    <string name="sniffer_download_to_pc">Download Directly to PC</string>
+    <string name="sniffer_download_to_pc_started">Downloading on PC (%1$s): %2$s</string>
+    <string name="sniffer_download_to_pc_failed">PC download failed: %1$s</string>
+    <string name="action_send_to_pc">Send to PC</string>
+    <string name="pc_transfer_not_found">No active PC Relay found on local Wi-Fi.</string>
+    <string name="pc_transfer_sending">Sending to PC…</string>
+    <string name="pc_transfer_sent">Sent to PC (%1$s): %2$s</string>
+    <string name="pc_transfer_failed">Send to PC failed: %1$s</string>
 </resources>

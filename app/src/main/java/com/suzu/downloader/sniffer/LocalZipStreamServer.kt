@@ -268,6 +268,51 @@ object LocalZipStreamServer {
     }
 
     /**
+     * Menyimpan episode RAR yang sedang/sudah di-buffer langsung ke folder permanen PC (`Downloads/SuzuDownloader`).
+     * - Jika dibuffer di PC Relay: salin instan dari temp PC ke folder permanen (0 download ulang).
+     * - Jika dibuffer lokal di HP & sudah selesai: streaming upload cepat via Wi-Fi LAN ke PC Relay.
+     */
+    fun saveRollingEpisodeToPc(
+        context: Context,
+        token: String?,
+        displayName: String,
+    ): RarRelayClient.PcTransferResult {
+        if (token.isNullOrBlank()) {
+            return RarRelayClient.PcTransferResult(ok = false, error = "Token sesi RAR tidak ditemukan.")
+        }
+        val session = rollingSessions[token]
+            ?: return RarRelayClient.PcTransferResult(ok = false, error = "Sesi RAR tidak aktif.")
+        if (session.isCancelledOrFailed()) {
+            return RarRelayClient.PcTransferResult(ok = false, error = "Sesi RAR sudah berakhir atau gagal.")
+        }
+
+        if (session is PcRelayRollingSession) {
+            val pair = session.getRelayAndSessionId()
+                ?: return RarRelayClient.PcTransferResult(ok = false, error = "Sesi PC Relay belum siap.")
+            return RarRelayClient.saveRarSessionToPc(
+                relay = pair.first,
+                sessionId = pair.second,
+                filename = displayName,
+            )
+        }
+
+        val localReady = session.getCompletedLocalCacheFile()
+        if (localReady == null || !localReady.exists() || localReady.length() <= 0L) {
+            return RarRelayClient.PcTransferResult(ok = false, error = "Tunggu buffering lokal mencapai 100% terlebih dahulu.")
+        }
+        val relay = RarRelayClient.resolveActiveRelayForContext(context)
+            ?: return RarRelayClient.PcTransferResult(ok = false, error = "PC Relay tidak ditemukan di Wi-Fi lokal.")
+        return localReady.inputStream().use { input ->
+            RarRelayClient.uploadStreamToPc(
+                relay = relay,
+                filename = displayName.ifBlank { localReady.name },
+                contentLength = localReady.length(),
+                inputStream = input,
+            )
+        }
+    }
+
+    /**
      * Menjadwalkan pembersihan cache RAR dengan grace period (default 3 menit) saat pengguna
      * keluar dari layar pemutar—jika tidak sengaja ter-close lalu dibuka lagi, cache langsung lanjut!
      */

@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
@@ -952,6 +953,56 @@ internal fun VideoPlayerControlsOverlay(
                                                 context,
                                                 if (savedUri != null) savedFmt else failedMsg,
                                                 android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+
+                        val isCurrentRarSaveToPcEligible = isCurrentRarRolling &&
+                            currentRarToken != null &&
+                            (isCurrentRarSaveReady || liveRarProg?.isPcRelay == true)
+                        if (isCurrentRarSaveToPcEligible) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.player_save_rar_episode_pc)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Computer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                onClick = {
+                                    onShowOverflowMenuChange(false)
+                                    val tok = currentRarToken
+                                    val name = currentSlide.fileName
+                                    val savingMsg = context.getString(R.string.player_save_rar_episode_pc_saving)
+                                    android.widget.Toast.makeText(context, savingMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                    saveScope.launch(Dispatchers.IO) {
+                                        val res = LocalZipStreamServer.saveRollingEpisodeToPc(context, tok, name)
+                                        withContext(Dispatchers.Main) {
+                                            val hostLabel = res.hostName.ifBlank { "PC" }
+                                            val savedName = res.filename.ifBlank { name }
+                                            val msg = when {
+                                                res.ok && res.immediate -> context.getString(
+                                                    R.string.player_save_rar_episode_pc_saved,
+                                                    hostLabel,
+                                                    savedName,
+                                                )
+                                                res.ok -> context.getString(
+                                                    R.string.player_save_rar_episode_pc_queued,
+                                                    hostLabel,
+                                                )
+                                                else -> context.getString(
+                                                    R.string.player_save_rar_episode_pc_failed,
+                                                    res.error ?: "Error",
+                                                )
+                                            }
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                msg,
+                                                android.widget.Toast.LENGTH_LONG,
                                             ).show()
                                         }
                                     }

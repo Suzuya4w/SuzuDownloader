@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -231,6 +232,7 @@ fun SnifferBottomSheet(
     savedItems: List<SniffedMediaItem> = emptyList(),
     onDismiss: () -> Unit,
     onDownload: (item: SniffedMediaItem, saveToVault: Boolean) -> Unit,
+    onDownloadToPc: ((item: SniffedMediaItem) -> Unit)? = null,
     onClearAll: () -> Unit,
     onClearSaved: () -> Unit = {},
     onDeleteItem: (item: SniffedMediaItem) -> Unit = {},
@@ -1396,6 +1398,9 @@ fun SnifferBottomSheet(
                                                 performDeleteItem(origIdx, item, isFromSaved = isFromSaved, withExitAnim = true)
                                             },
                                             onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                            onDownloadToPcClick = if (onDownloadToPc != null) {
+                                                { onDownloadToPc(item) }
+                                            } else null,
                                             onCopyUrl = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                 clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
@@ -1487,6 +1492,9 @@ fun SnifferBottomSheet(
                                         performDeleteItem(index, item, isFromSaved = false, withExitAnim = true)
                                     },
                                     onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                    onDownloadToPcClick = if (onDownloadToPc != null) {
+                                        { onDownloadToPc(item) }
+                                    } else null,
                                     onCopyUrl = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
@@ -1578,6 +1586,9 @@ fun SnifferBottomSheet(
                                         performDeleteItem(index, item, isFromSaved = true, withExitAnim = true)
                                     },
                                     onDownload = { saveToVault -> onDownload(item, saveToVault) },
+                                    onDownloadToPcClick = if (onDownloadToPc != null) {
+                                        { onDownloadToPc(item) }
+                                    } else null,
                                     onCopyUrl = {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         clipboard.setPrimaryClip(ClipData.newPlainText("Media URL", item.effectiveMediaUrl))
@@ -1742,6 +1753,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
     onDeleteSwipe: () -> Unit,
     onDeleteButton: () -> Unit,
     onDownload: (saveToVault: Boolean) -> Unit,
+    onDownloadToPcClick: (() -> Unit)? = null,
     onCopyUrl: () -> Unit,
     onRenameClick: (() -> Unit)? = null,
     onMoveToGroupClick: (() -> Unit)? = null,
@@ -2034,6 +2046,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
                     isSelected = isSelected,
                     onToggleSelect = onToggleSelect,
                     onDownload = onDownload,
+                    onDownloadToPcClick = onDownloadToPcClick,
                     onCopyUrl = onCopyUrl,
                     onDelete = onDeleteButton,
                     onRenameClick = onRenameClick,
@@ -2063,6 +2076,7 @@ private fun SniffedItemCard(
     isSelected: Boolean = false,
     onToggleSelect: () -> Unit = {},
     onDownload: (saveToVault: Boolean) -> Unit,
+    onDownloadToPcClick: (() -> Unit)? = null,
     onCopyUrl: () -> Unit,
     onDelete: () -> Unit = {},
     onRenameClick: (() -> Unit)? = null,
@@ -2363,7 +2377,7 @@ private fun SniffedItemCard(
                                     Spacer(modifier = Modifier.width(2.dp))
                                 }
 
-                                if (onRenameClick != null || onMoveToGroupClick != null || onScheduleClick != null || onRefreshMetadataClick != null) {
+                                if (onRenameClick != null || onMoveToGroupClick != null || onScheduleClick != null || onRefreshMetadataClick != null || onDownloadToPcClick != null) {
                                     Box {
                                         IconButton(
                                             onClick = { showOverflowMenu = true },
@@ -2397,6 +2411,23 @@ private fun SniffedItemCard(
                                                     onClick = {
                                                         showOverflowMenu = false
                                                         onRenameClick()
+                                                    },
+                                                )
+                                            }
+                                            if (onDownloadToPcClick != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.sniffer_download_to_pc)) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Default.Computer,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onDownloadToPcClick()
                                                     },
                                                 )
                                             }

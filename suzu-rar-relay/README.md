@@ -17,12 +17,19 @@ Ultra-lightweight companion server (Python 3 standard library only, zero `pip in
 - **Direct PC-to-Internet & Lazy RAR On-Demand:** For online streams (MP4/MKV/HLS with headers/cookies), remote ZIP/RAR Store (`-m0` direct byte-slice), and compressed remote RARs (`rarMeta` lazy extraction on episode switch), the PC fetches directly from the upstream source without hopping through the phone, keeping playback smooth even when the phone screen is off.
 - **Resilient & Instant Start:** Configures `mpv` reconnect/cache flags (`384 MiB`), up to 8× HTTP `Range` auto-resume in `proxy_cast_stream`, and progressive Cast headers (`Accept-Ranges: none` while RAR extraction is still running) so `mpv` begins playback immediately instead of blocking on MKV Cues at EOF.
 
+### 3. Direct PC Downloads, Save Buffered RAR & Phone-to-PC Transfer (`pc_transfer.py`)
+- **Save Buffered RAR to PC (`POST /api/session/<sid>/save-to-pc`):** Instantly copies an extracted RAR episode from PC temp cache to `~/Downloads/SuzuDownloader` (or custom `--save-dir`) with zero re-downloading; if buffering is still in progress, automatically saves once it reaches 100%.
+- **Direct PC-to-Internet Download (`POST /api/pc/download`):** Triggered straight from the Android Media Sniffer ("Download Directly to PC"), letting the PC download large MP4/MKV/ZIP/RAR/HLS files directly with captured session headers & cookies while saving phone storage and battery.
+- **1-Tap Send from Phone to PC (`POST /api/pc/upload`):** Streams local downloaded files from Android History directly to `~/Downloads/SuzuDownloader` over local Wi-Fi in constant-memory chunks, monitored live on `/dashboard`.
+
 ## Module Structure
 
-All three Python files must remain together in the `suzu-rar-relay/` folder:
+All five Python files must remain together in the `suzu-rar-relay/` folder:
 - `relay.py` — CLI entrypoint (`main`), `RelayManager`, HTTP server (`make_handler`, `ThreadingHttpServer`), and UDP discovery responder.
 - `rar_engine.py` — `NativeLibArchive`, `KeepAliveRangeClient`, `SlidingWindowVirtualSource`, `MkvClusterScanner`, `RelaySession`, and byte-range utilities.
 - `cast_manager.py` — Desktop player discovery, `CAST_WEB_PLAYER_HTML`, `CastManager`, HLS manifest rewriting, and `proxy_cast_stream`.
+- `pc_transfer.py` — `PcFileTransferManager` for permanent PC saves, direct PC-to-Internet downloads (HTTP/HTTPS + HLS), and chunked Android-to-PC streaming uploads.
+- `dashboard.py` — Built-in Web Dashboard (`/dashboard`) showing disk headroom, active Cast, RAR streams, and PC transfers/downloads.
 
 ## Quick Start
 

@@ -2370,6 +2370,37 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 }
                 showSnifferSheet = false
             },
+            onDownloadToPc = { item ->
+                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val relay = com.suzu.downloader.sniffer.RarRelayClient.resolveActiveRelayForContext(context)
+                    val res = if (relay != null) {
+                        com.suzu.downloader.sniffer.RarRelayClient.startDirectDownloadOnPc(
+                            relay = relay,
+                            url = item.effectiveMediaUrl,
+                            filename = item.title,
+                            headers = item.headers,
+                            isHls = item.isHls,
+                        )
+                    } else {
+                        null
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        val msg = when {
+                            relay == null -> context.getString(R.string.pc_transfer_not_found)
+                            res != null && res.ok -> context.getString(
+                                R.string.sniffer_download_to_pc_started,
+                                relay.hostName,
+                                res.filename.ifBlank { item.title },
+                            )
+                            else -> context.getString(
+                                R.string.sniffer_download_to_pc_failed,
+                                res?.error ?: "Error",
+                            )
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
             onBatchDownload = { targets, saveToVault ->
                 coroutineScope.launch {
                     var enqueuedCount = 0

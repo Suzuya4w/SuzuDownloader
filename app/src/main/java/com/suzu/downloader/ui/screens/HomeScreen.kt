@@ -446,6 +446,31 @@ fun HomeScreen(
     var itemPendingRename by remember { mutableStateOf<DownloadHistoryItem?>(null) }
     var itemForQuickConvert by remember { mutableStateOf<QuickConvertTarget?>(null) }
 
+    fun sendHistoryItemToPc(item: DownloadHistoryItem) {
+        val uriStr = item.mediaUri
+        if (uriStr.isNullOrBlank()) return
+        Toast.makeText(context, context.getString(R.string.pc_transfer_sending), Toast.LENGTH_SHORT).show()
+        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = com.suzu.downloader.sniffer.RarRelayClient.uploadUriToPc(
+                context = context,
+                mediaUri = uriStr,
+                filename = item.fileName,
+            )
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val msg = if (res.ok) {
+                    context.getString(
+                        R.string.pc_transfer_sent,
+                        res.hostName.ifBlank { "PC" },
+                        res.filename.ifBlank { item.fileName },
+                    )
+                } else {
+                    context.getString(R.string.pc_transfer_failed, res.error ?: "Error")
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // Helper untuk mengekstrak list riwayat dari uiState
     val currentHistoryList = (uiState as? HomeUiState.Success)?.history.orEmpty()
     val audioPlaybackState by PlaybackService.playbackState.collectAsState()
@@ -1613,6 +1638,12 @@ fun HomeScreen(
                                                     )
                                                 }
                                             } else null,
+                                            onSendToPcClick = if (!item.isMissingPhysicalFile &&
+                                                item.status == "COMPLETED" &&
+                                                !item.mediaUri.isNullOrBlank()
+                                            ) {
+                                                { sendHistoryItemToPc(item) }
+                                            } else null,
                                         )
                                     } else {
                                         DownloadHistoryListItem(
@@ -1666,6 +1697,12 @@ fun HomeScreen(
                                                         sourceUrl = item.sourceUrl,
                                                     )
                                                 }
+                                            } else null,
+                                            onSendToPcClick = if (!item.isMissingPhysicalFile &&
+                                                item.status == "COMPLETED" &&
+                                                !item.mediaUri.isNullOrBlank()
+                                            ) {
+                                                { sendHistoryItemToPc(item) }
                                             } else null,
                                         )
                                     }
@@ -1771,6 +1808,12 @@ fun HomeScreen(
                                                         )
                                                     }
                                                 } else null,
+                                                onSendToPcClick = if (!item.isMissingPhysicalFile &&
+                                                    item.status == "COMPLETED" &&
+                                                    !item.mediaUri.isNullOrBlank()
+                                                ) {
+                                                    { sendHistoryItemToPc(item) }
+                                                } else null,
                                             )
                                         } else {
                                             DownloadHistoryListItem(
@@ -1824,6 +1867,12 @@ fun HomeScreen(
                                                             sourceUrl = item.sourceUrl,
                                                         )
                                                     }
+                                                } else null,
+                                                onSendToPcClick = if (!item.isMissingPhysicalFile &&
+                                                    item.status == "COMPLETED" &&
+                                                    !item.mediaUri.isNullOrBlank()
+                                                ) {
+                                                    { sendHistoryItemToPc(item) }
                                                 } else null,
                                             )
                                         }

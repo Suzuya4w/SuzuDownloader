@@ -48,6 +48,7 @@ object RarRelayClient {
         val extractor: String = "",
         val freeMb: Long = -1L,
         val castSupported: Boolean = false,
+        val pcTransferSupported: Boolean = false,
         val availablePlayers: List<String> = emptyList(),
         val authRequired: Boolean = false,
         val discoveredAtMs: Long = System.currentTimeMillis(),
@@ -55,6 +56,16 @@ object RarRelayClient {
         val addressLabel: String
             get() = "$host:$port"
     }
+
+    data class PcTransferResult(
+        val ok: Boolean,
+        val taskId: String = "",
+        val filename: String = "",
+        val saveDir: String = "",
+        val hostName: String = "",
+        val immediate: Boolean = false,
+        val error: String? = null,
+    )
 
     data class RelayArchiveEntry(
         val entryName: String,
@@ -219,6 +230,7 @@ object RarRelayClient {
             val extractor = obj.optNonNullString("extractor").orEmpty()
             val freeMb = obj.optLong("freeMb", -1L)
             val castSupported = obj.optBoolean("castSupported", false)
+            val pcTransferSupported = obj.optBoolean("pcTransferSupported", false)
             val availablePlayers = parsePlayersArray(obj)
             val authRequired = obj.optBoolean("authRequired", false)
             DiscoveredRelay(
@@ -228,6 +240,7 @@ object RarRelayClient {
                 extractor = extractor,
                 freeMb = freeMb,
                 castSupported = castSupported,
+                pcTransferSupported = pcTransferSupported,
                 availablePlayers = availablePlayers,
                 authRequired = authRequired,
             )
@@ -369,6 +382,7 @@ object RarRelayClient {
                 extractor = obj.optNonNullString("extractor").orEmpty(),
                 freeMb = obj.optLong("freeMb", -1L),
                 castSupported = obj.optBoolean("castSupported", false),
+                pcTransferSupported = obj.optBoolean("pcTransferSupported", false),
                 availablePlayers = parsePlayersArray(obj),
                 authRequired = obj.optBoolean("authRequired", false),
             )
@@ -536,6 +550,295 @@ object RarRelayClient {
             JSONObject(resp.bodyText).optNonNullString("sessionId")
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Menyelaraskan PIN + Manual Host dari preferensi lalu menemukan PC Relay aktif di Wi-Fi lokal.
+     */
+    fun resolveActiveRelayForContext(
+        context: android.content.Context,
+        forceRefresh: Boolean = false,
+    ): DiscoveredRelay? {
+        val pin = com.suzu.downloader.data.preferences.UserPreferencesRepository.getRarRelayPinSync(context)
+        setAuthPin(pin)
+        val manualHost = com.suzu.downloader.data.preferences.UserPreferencesRepository.getRarRelayManualHostSync(context)
+        return resolveActiveRelay(manualHostInput = manualHost, forceRefresh = forceRefresh)
+    }
+
+    internal fun parsePcTransferResult(
+        statusCode: Int,
+        bodyText: String,
+        hostName: String = "",
+    ): PcTransferResult {
+        return try {
+            val obj = JSONObject(bodyText)
+            val ok = statusCode in 200..299 && obj.optBoolean("ok", false)
+            val taskObj = obj.optJSONObject("task")
+            val taskId = taskObj?.optNonNullString("taskId").orEmpty()
+            val filename = taskObj?.optNonNullString("filename").orEmpty()
+            val saveDir = obj.optNonNullString("saveDir").orEmpty()
+            val immediate = obj.optBoolean("immediate", false)
+            val err = obj.optNonNullString("error")
+                ?: taskObj?.optNonNullString("error")
+                ?: if (!ok) "HTTP $statusCode" else null
+            PcTransferResult(
+                ok = ok,
+                taskId = taskId,
+                filename = filename,
+                saveDir = saveDir,
+                hostName = hostName,
+                immediate = immediate,
+                error = err,
+            )
+        } catch (_: Exception) {
+            if (statusCode == 401 || statusCode == 403) {
+                PcTransferResult(ok = false, hostName = hostName, error = "PIN PC Relay salah atau diperlukan.")
+            } else if (statusCode == 404) {
+                PcTransferResult(ok = false, hostName = hostName, error = "PC Relay perlu diperbarui ke versi v5.")
+            } else {
+                PcTransferResult(ok = false, hostName = hostName, error = "Respons PC tidak valid (HTTP $statusCode).")
+            }
+        }
+    }
+
+    /**
+     * Menyimpan file RAR yang sudah/sedang di-buffer di temp PC langsung ke folder simpan permanen PC
+     * tanpa mengunduh ulang dari internet.
+     */
+    fun saveRarSessionToPc(
+        relay: DiscoveredRelay,
+        sessionId: String,
+        filename: String = "",
+    ): PcTransferResult {
+        if (sessionId.isBlank()) {
+            return PcTransferResult(ok = false, hostName = relay.hostName, error = "Sesi RAR tidak valid.")
+        }
+        val payload = JSONObject().apply {
+            if (filename.isNotBlank()) put("filename", filename)
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/session/$sessionId/save-to-pc",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 3000,
+            readTimeoutMs = 60_000,
+        ) ?: return PcTransferResult(
+            ok = false,
+            hostName = relay.hostName,
+            error = "Gagal terhubung ke PC Relay (${relay.hostName}).",
+        )
+        return parsePcTransferResult(resp.statusCode, resp.bodyText, relay.hostName)
+    }
+
+    /**
+     * Memerintahkan PC Relay untuk mengunduh URL langsung dari PC ke folder simpan permanen PC
+     * (menghemat baterai & storage HP, mendukung Headers/Cookies & HLS).
+     */
+    fun startDirectDownloadOnPc(
+        relay: DiscoveredRelay,
+        url: String,
+        filename: String = "",
+        headers: Map<String, String> = emptyMap(),
+        isHls: Boolean = false,
+    ): PcTransferResult {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) {
+            return PcTransferResult(ok = false, hostName = relay.hostName, error = "URL kosong.")
+        }
+        val payload = JSONObject().apply {
+            put("url", cleanUrl)
+            if (filename.isNotBlank()) put("filename", filename)
+            put("isHls", isHls)
+            if (headers.isNotEmpty()) {
+                val hObj = JSONObject()
+                headers.forEach { (k, v) -> hObj.put(k, v) }
+                put("headers", hObj)
+            }
+        }
+        val resp = executeLanHttpRequest(
+            host = relay.host,
+            port = relay.port,
+            method = "POST",
+            path = "/api/pc/download",
+            jsonBody = payload.toString(),
+            connectTimeoutMs = 3000,
+            readTimeoutMs = 15_000,
+        ) ?: return PcTransferResult(
+            ok = false,
+            hostName = relay.hostName,
+            error = "Gagal terhubung ke PC Relay (${relay.hostName}).",
+        )
+        return parsePcTransferResult(resp.statusCode, resp.bodyText, relay.hostName)
+    }
+
+    /**
+     * Mengirim file biner secara streaming (chunk 128 KB, RAM konstan) dari HP Android ke PC Relay.
+     */
+    fun uploadStreamToPc(
+        relay: DiscoveredRelay,
+        filename: String,
+        contentLength: Long,
+        inputStream: InputStream,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): PcTransferResult {
+        if (!isPrivateLanHost(relay.host)) {
+            return PcTransferResult(ok = false, hostName = relay.hostName, error = "Host PC bukan alamat LAN privat.")
+        }
+        if (contentLength <= 0L) {
+            return PcTransferResult(ok = false, hostName = relay.hostName, error = "Ukuran file kosong atau tidak valid.")
+        }
+        val encodedName = java.net.URLEncoder.encode(filename.ifBlank { "suzu_upload.bin" }, "UTF-8")
+            .replace("+", "%20")
+        var sock: Socket? = null
+        return try {
+            sock = Socket().apply {
+                tcpNoDelay = true
+                keepAlive = true
+                connect(InetSocketAddress(relay.host, relay.port), 4000)
+                soTimeout = 10 * 60 * 1000
+            }
+            val out = java.io.BufferedOutputStream(sock.getOutputStream(), 128 * 1024)
+            val header = buildString {
+                append("POST /api/pc/upload?filename=$encodedName HTTP/1.1\r\n")
+                append("Host: ${relay.host}:${relay.port}\r\n")
+                val pin = getAuthPin()
+                if (pin.isNotEmpty()) append("X-Suzu-Pin: $pin\r\n")
+                append("X-Suzu-Filename: $encodedName\r\n")
+                append("Content-Type: application/octet-stream\r\n")
+                append("Content-Length: $contentLength\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(header.toByteArray(StandardCharsets.US_ASCII))
+
+            val buf = ByteArray(128 * 1024)
+            var sent = 0L
+            while (sent < contentLength) {
+                val toRead = minOf(buf.size.toLong(), contentLength - sent).toInt()
+                val n = inputStream.read(buf, 0, toRead)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                sent += n
+                onProgress(sent, contentLength)
+            }
+            out.flush()
+
+            val respIn = BufferedInputStream(sock.getInputStream(), 16 * 1024)
+            val statusLine = readAsciiLine(respIn) ?: return PcTransferResult(
+                ok = false,
+                hostName = relay.hostName,
+                error = "Tidak ada respons dari PC Relay.",
+            )
+            val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: -1
+            var respLen = -1L
+            while (true) {
+                val line = readAsciiLine(respIn) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0 && line.substring(0, colon).trim().equals("Content-Length", ignoreCase = true)) {
+                    respLen = line.substring(colon + 1).trim().toLongOrNull() ?: -1L
+                }
+            }
+            val bodyBuf = ByteArrayOutputStream()
+            val readBuf = ByteArray(4096)
+            if (respLen > 0L) {
+                var rem = respLen
+                while (rem > 0L) {
+                    val n = respIn.read(readBuf, 0, minOf(readBuf.size.toLong(), rem).toInt())
+                    if (n <= 0) break
+                    bodyBuf.write(readBuf, 0, n)
+                    rem -= n
+                }
+            } else if (respLen < 0L) {
+                while (true) {
+                    val n = respIn.read(readBuf)
+                    if (n <= 0) break
+                    bodyBuf.write(readBuf, 0, n)
+                }
+            }
+            val bodyText = bodyBuf.toString(StandardCharsets.UTF_8.name())
+            parsePcTransferResult(statusCode, bodyText, relay.hostName)
+        } catch (e: Exception) {
+            PcTransferResult(ok = false, hostName = relay.hostName, error = e.message ?: "Gagal mengirim file ke PC.")
+        } finally {
+            try {
+                sock?.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Mengirim file lokal (content:// atau file://) ke PC Relay aktif secara otomatis.
+     */
+    fun uploadUriToPc(
+        context: android.content.Context,
+        mediaUri: String,
+        filename: String,
+        relayOverride: DiscoveredRelay? = null,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): PcTransferResult {
+        val relay = relayOverride ?: resolveActiveRelayForContext(context)
+            ?: return PcTransferResult(ok = false, error = "PC Relay tidak ditemukan di Wi-Fi lokal.")
+        val parsedUri = android.net.Uri.parse(mediaUri)
+        return try {
+            if (parsedUri.scheme.equals("file", ignoreCase = true)) {
+                val file = File(parsedUri.path.orEmpty())
+                if (!file.exists() || file.length() <= 0L) {
+                    return PcTransferResult(ok = false, hostName = relay.hostName, error = "File lokal tidak ditemukan.")
+                }
+                file.inputStream().use { input ->
+                    uploadStreamToPc(
+                        relay = relay,
+                        filename = filename.ifBlank { file.name },
+                        contentLength = file.length(),
+                        inputStream = input,
+                        onProgress = onProgress,
+                    )
+                }
+            } else {
+                var sizeBytes = -1L
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(parsedUri, "r")?.use { afd ->
+                        if (afd.length > 0L) sizeBytes = afd.length
+                    }
+                }
+                if (sizeBytes <= 0L) {
+                    runCatching {
+                        context.contentResolver.query(
+                            parsedUri,
+                            arrayOf(android.provider.OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                if (idx >= 0 && !cursor.isNull(idx)) {
+                                    sizeBytes = cursor.getLong(idx)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (sizeBytes <= 0L) {
+                    return PcTransferResult(ok = false, hostName = relay.hostName, error = "Gagal membaca ukuran file.")
+                }
+                val stream = context.contentResolver.openInputStream(parsedUri)
+                    ?: return PcTransferResult(ok = false, hostName = relay.hostName, error = "Gagal membuka file lokal.")
+                stream.use { input ->
+                    uploadStreamToPc(
+                        relay = relay,
+                        filename = filename,
+                        contentLength = sizeBytes,
+                        inputStream = input,
+                        onProgress = onProgress,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            PcTransferResult(ok = false, hostName = relay.hostName, error = e.message ?: "Gagal mengirim file ke PC.")
         }
     }
 
@@ -1107,6 +1410,12 @@ class PcRelayRollingSession(
         if (cancelled.get()) return
         onProgressUpdate(0L, expectedSize, 0L, null)
         pollFuture = producerExecutor.submit { runRelayLifecycle() }
+    }
+
+    fun getRelayAndSessionId(): Pair<RarRelayClient.DiscoveredRelay, String>? {
+        val sid = lock.withLock { remoteSessionId } ?: awaitSessionId()
+        if (sid.isNullOrBlank()) return null
+        return relay to sid
     }
 
     private fun runRelayLifecycle() {

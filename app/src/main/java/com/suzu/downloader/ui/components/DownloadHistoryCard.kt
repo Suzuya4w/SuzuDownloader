@@ -78,6 +78,7 @@ fun DownloadHistoryCard(
     onInfoClick: (() -> Unit)? = null,
     onRenameClick: (() -> Unit)? = null,
     onConvertClick: (() -> Unit)? = null,
+    onSendToPcClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -289,6 +290,15 @@ fun DownloadHistoryCard(
                                             onClick = {
                                                 showMenu = false
                                                 onConvert()
+                                            },
+                                        )
+                                    }
+                                    onSendToPcClick?.let { onSendToPc ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_send_to_pc)) },
+                                            onClick = {
+                                                showMenu = false
+                                                onSendToPc()
                                             },
                                         )
                                     }

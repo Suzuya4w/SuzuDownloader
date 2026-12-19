@@ -466,6 +466,121 @@ class RarRelayClientTest {
         assertNull(LocalLanMediaServer.parseByteRange("invalid", 1000L))
     }
 
+    @Test
+    fun parseDiscoveryPayload_readsPcTransferSupportedFlag() {
+        val raw = """
+            {"app":"suzu-rar-relay","version":5,"host":"MY-PC","port":8765,"extractor":"libarchive","freeMb":2048,"castSupported":true,"pcTransferSupported":true,"availablePlayers":["mpv","browser"],"authRequired":false}
+        """.trimIndent()
+        val parsed = RarRelayClient.parseDiscoveryPayload(raw, "192.168.1.50")
+        assertNotNull(parsed)
+        assertTrue(parsed!!.pcTransferSupported)
+        assertTrue(parsed.castSupported)
+        assertEquals("MY-PC", parsed.hostName)
+    }
+
+    @Test
+    fun pcTransferApis_saveRarDownloadAndStreamingUploadWorkOverLanSocket() {
+        val uploadedBytes = java.util.concurrent.atomic.AtomicReference<ByteArray>(ByteArray(0))
+        val receivedUploadFilename = java.util.concurrent.atomic.AtomicReference("")
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val exec = Executors.newCachedThreadPool()
+
+        Thread {
+            while (!server.isClosed) {
+                try {
+                    val sock = server.accept()
+                    exec.execute {
+                        sock.use { s ->
+                            val input = s.getInputStream().buffered()
+                            val firstLine = RarRelayClient.readAsciiLine(input) ?: return@use
+                            val parts = firstLine.split(' ')
+                            val method = parts[0]
+                            val fullPath = parts[1]
+                            val path = fullPath.substringBefore('?')
+                            var contentLen = 0
+                            var filenameHdr = ""
+                            while (true) {
+                                val line = RarRelayClient.readAsciiLine(input) ?: break
+                                if (line.isEmpty()) break
+                                if (line.lowercase().startsWith("content-length:")) {
+                                    contentLen = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                                } else if (line.lowercase().startsWith("x-suzu-filename:")) {
+                                    filenameHdr = line.substringAfter(':').trim()
+                                }
+                            }
+                            val bodyBytes = if (contentLen > 0) input.readNBytes(contentLen) else ByteArray(0)
+                            val out = s.getOutputStream()
+                            when {
+                                method == "POST" && path == "/api/session/sid99/save-to-pc" -> {
+                                    writeJson(
+                                        out,
+                                        """{"ok":true,"immediate":true,"saveDir":"C:/Users/Test/Downloads/SuzuDownloader","task":{"taskId":"t1","filename":"Ep01.mkv","status":"completed"}}""",
+                                    )
+                                }
+                                method == "POST" && path == "/api/pc/download" -> {
+                                    writeJson(
+                                        out,
+                                        """{"ok":true,"saveDir":"C:/Users/Test/Downloads/SuzuDownloader","task":{"taskId":"t2","filename":"movie.mp4","status":"running"}}""",
+                                    )
+                                }
+                                method == "POST" && path == "/api/pc/upload" -> {
+                                    uploadedBytes.set(bodyBytes)
+                                    receivedUploadFilename.set(java.net.URLDecoder.decode(filenameHdr, "UTF-8"))
+                                    writeJson(
+                                        out,
+                                        """{"ok":true,"saveDir":"C:/Users/Test/Downloads/SuzuDownloader","task":{"taskId":"t3","filename":"clip 01.mp4","status":"completed"}}""",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            val relay = RarRelayClient.DiscoveredRelay(host = "127.0.0.1", port = port, hostName = "DESK-PC")
+
+            val saveRes = RarRelayClient.saveRarSessionToPc(relay, "sid99", "Ep01.mkv")
+            assertTrue(saveRes.ok)
+            assertTrue(saveRes.immediate)
+            assertEquals("Ep01.mkv", saveRes.filename)
+            assertEquals("DESK-PC", saveRes.hostName)
+
+            val dlRes = RarRelayClient.startDirectDownloadOnPc(
+                relay = relay,
+                url = "https://cdn.example.com/movie.mp4",
+                filename = "movie.mp4",
+                headers = mapOf("Referer" to "https://example.com"),
+                isHls = false,
+            )
+            assertTrue(dlRes.ok)
+            assertEquals("t2", dlRes.taskId)
+            assertEquals("movie.mp4", dlRes.filename)
+
+            val sampleData = ByteArray(10_000) { (it * 7 and 0xFF).toByte() }
+            var reportedTotal = 0L
+            val upRes = RarRelayClient.uploadStreamToPc(
+                relay = relay,
+                filename = "clip 01.mp4",
+                contentLength = sampleData.size.toLong(),
+                inputStream = sampleData.inputStream(),
+                onProgress = { sent, total -> if (sent == total) reportedTotal = total },
+            )
+            assertTrue(upRes.ok)
+            assertEquals("clip 01.mp4", upRes.filename)
+            assertEquals("clip 01.mp4", receivedUploadFilename.get())
+            assertEquals(sampleData.size.toLong(), reportedTotal)
+            assertTrue(sampleData.contentEquals(uploadedBytes.get()))
+        } finally {
+            server.close()
+            exec.shutdownNow()
+        }
+    }
+
     private fun writeJson(out: java.io.OutputStream, body: String) {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"

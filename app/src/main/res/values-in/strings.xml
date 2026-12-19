@@ -1732,4 +1732,19 @@
     <string name="support_dev_github_star_desc">Bantu orang lain menemukan SuzuDownloader</string>
     <string name="support_dev_report_issue_title">Laporkan Bug / Saran Fitur</string>
     <string name="support_dev_report_issue_desc">Kirim masukan langsung melalui GitHub Issues</string>
+
+    <!-- PC Companion Transfer & Direct PC Download -->
+    <string name="player_save_rar_episode_pc">Simpan Episode ke PC</string>
+    <string name="player_save_rar_episode_pc_saving">Menyimpan episode ke PC…</string>
+    <string name="player_save_rar_episode_pc_saved">Tersimpan di PC (%1$s): %2$s</string>
+    <string name="player_save_rar_episode_pc_queued">Dijadwalkan di PC (%1$s): otomatis tersimpan setelah buffering selesai</string>
+    <string name="player_save_rar_episode_pc_failed">Gagal menyimpan ke PC: %1$s</string>
+    <string name="sniffer_download_to_pc">Unduh Langsung ke PC</string>
+    <string name="sniffer_download_to_pc_started">Mengunduh di PC (%1$s): %2$s</string>
+    <string name="sniffer_download_to_pc_failed">Unduhan PC gagal: %1$s</string>
+    <string name="action_send_to_pc">Kirim ke PC</string>
+    <string name="pc_transfer_not_found">PC Relay tidak ditemukan di Wi-Fi lokal.</string>
+    <string name="pc_transfer_sending">Mengirim ke PC…</string>
+    <string name="pc_transfer_sent">Terkirim ke PC (%1$s): %2$s</string>
+    <string name="pc_transfer_failed">Gagal kirim ke PC: %1$s</string>
 </resources>

@@ -67,6 +67,10 @@ from cast_manager import (
     proxy_cast_stream,
 )
 from dashboard import DASHBOARD_HTML
+from pc_transfer import (
+    PcFileTransferManager,
+    default_pc_save_dir,
+)
 from rar_engine import (
     RelaySession,
     detect_cli_extractor,
@@ -85,6 +89,7 @@ class RelayManager:
         auth_pin: str = "",
         min_free_mb: int = 512,
         idle_ttl_sec: int = IDLE_SESSION_TTL_SEC,
+        save_dir: Path | None = None,
     ):
         self.cache_dir = cache_dir
         self.http_port = http_port
@@ -103,6 +108,7 @@ class RelayManager:
         self.sessions: dict[str, RelaySession] = {}
         self.lock = threading.Lock()
         self.cast = CastManager(http_port=http_port, mpv_path=mpv_path, vlc_path=vlc_path)
+        self.transfers = PcFileTransferManager(save_dir=save_dir, min_free_mb=self.min_free_mb)
         self._cleanup_stale_dir()
 
     def _cleanup_stale_dir(self):
@@ -198,6 +204,8 @@ class RelayManager:
             "availablePlayers": self.cast.available_player_names(),
             "cast": self.cast.get_status(),
             "sessions": sessions_list,
+            "saveDir": str(self.transfers.save_dir),
+            "transfers": self.transfers.list_tasks(),
         }
 
     def create_or_get_session(self, payload: dict) -> RelaySession:
@@ -569,6 +577,8 @@ def make_handler(manager: RelayManager):
                         "cacheUsedMb": manager.cache_used_mb(),
                         "activeSessions": len(manager.sessions),
                         "castSupported": True,
+                        "pcTransferSupported": True,
+                        "saveDir": str(manager.transfers.save_dir),
                         "availablePlayers": manager.cast.available_player_names(),
                         "castActive": manager.cast.active,
                         "authRequired": bool(manager.auth_pin),
@@ -612,6 +622,27 @@ def make_handler(manager: RelayManager):
 
             if path == "/api/cast/status":
                 self._send_json(200, manager.cast.get_status())
+                return
+
+            if path == "/api/pc/transfers":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "saveDir": str(manager.transfers.save_dir),
+                        "freeMb": manager.transfers.free_space_mb(),
+                        "transfers": manager.transfers.list_tasks(),
+                    },
+                )
+                return
+
+            if path.startswith("/api/pc/transfers/"):
+                tid = path[len("/api/pc/transfers/"):].strip("/")
+                task = manager.transfers.get_task(tid)
+                if not task:
+                    self._send_json(404, {"ok": False, "error": "Task transfer tidak ditemukan"})
+                    return
+                self._send_json(200, {"ok": True, "task": task, "saveDir": str(manager.transfers.save_dir)})
                 return
 
             if path == "/api/cast/browser/poll":
@@ -792,11 +823,76 @@ def make_handler(manager: RelayManager):
             if not self._require_auth():
                 return
             length = int(self.headers.get("Content-Length") or "0")
+
+            # Streaming binary upload dari HP Android -> PC (dibaca bertahap, tanpa meload ke RAM)
+            if path == "/api/pc/upload":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                q_name = qs.get("filename", [""])[0]
+                hdr_name = self.headers.get("X-Suzu-Filename") or ""
+                if hdr_name:
+                    hdr_name = urllib.parse.unquote(hdr_name)
+                target_name = hdr_name or q_name or "suzu_upload.bin"
+                sender_ip = (self.client_address[0] if self.client_address else "Android")
+                try:
+                    res = manager.transfers.receive_uploaded_file(
+                        rfile=self.rfile,
+                        content_length=length,
+                        filename=target_name,
+                        sender_label=f"HP ({sender_ip})",
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                except OSError as exc:
+                    self._send_json(507, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except Exception:
                 self._send_json(400, {"error": "Payload JSON tidak valid"})
+                return
+
+            if path == "/api/pc/download":
+                try:
+                    res = manager.transfers.start_remote_download(
+                        url=str(payload.get("url") or ""),
+                        filename=str(payload.get("filename") or ""),
+                        headers=payload.get("headers") if isinstance(payload.get("headers"), dict) else None,
+                        is_hls=bool(payload.get("isHls", False)),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                except OSError as exc:
+                    self._send_json(507, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/pc/open-folder":
+                if not self._is_loopback_client():
+                    self._send_json(403, {"ok": False, "error": "Hanya tersedia dari Dashboard lokal PC"})
+                    return
+                ok, info = manager.transfers.open_save_folder()
+                self._send_json(200 if ok else 500, {"ok": ok, "saveDir": info})
+                return
+
+            if path.startswith("/api/session/") and path.endswith("/save-to-pc"):
+                sid = path[len("/api/session/"):-len("/save-to-pc")].strip("/")
+                sess = manager.get_session(sid)
+                if not sess:
+                    self._send_json(404, {"ok": False, "error": "Sesi RAR tidak ditemukan di PC"})
+                    return
+                try:
+                    res = manager.transfers.save_relay_session(
+                        session=sess,
+                        requested_filename=str(payload.get("filename") or ""),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                except OSError as exc:
+                    self._send_json(507, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
             if path == "/api/session":
@@ -883,6 +979,11 @@ def make_handler(manager: RelayManager):
                 manager.delete_session(sid)
                 self._send_json(200, {"ok": True})
                 return
+            if path.startswith("/api/pc/transfers/"):
+                tid = path[len("/api/pc/transfers/"):].strip("/")
+                ok = manager.transfers.cancel_or_remove_task(tid)
+                self._send_json(200 if ok else 404, {"ok": ok})
+                return
             self._send_json(404, {"error": "Not Found"})
 
     return RelayHttpHandler
@@ -904,12 +1005,13 @@ def run_udp_discovery_responder(manager: RelayManager):
                 reply = json.dumps(
                     {
                         "app": "suzu-rar-relay",
-                        "version": 4,
+                        "version": 5,
                         "host": manager.host_name,
                         "port": manager.http_port,
                         "extractor": manager.extractor_label,
                         "freeMb": manager.free_space_mb(),
                         "castSupported": True,
+                        "pcTransferSupported": True,
                         "availablePlayers": manager.cast.available_player_names(),
                         "authRequired": bool(manager.auth_pin),
                     }
@@ -946,9 +1048,10 @@ class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SuzuDownloader PC/Laptop RAR Companion Relay v4")
+    parser = argparse.ArgumentParser(description="SuzuDownloader PC/Laptop RAR Companion Relay v5")
     parser.add_argument("--port", type=int, default=DEFAULT_HTTP_PORT, help="Port HTTP Relay (default: 8765)")
     parser.add_argument("--cache-dir", type=str, default="", help="Folder cache sementara")
+    parser.add_argument("--save-dir", type=str, default="", help="Folder simpan permanen PC (default: ~/Downloads/SuzuDownloader)")
     parser.add_argument("--mpv-path", type=str, default="", help="Path manual ke mpv.exe (opsional)")
     parser.add_argument("--vlc-path", type=str, default="", help="Path manual ke vlc.exe (opsional)")
     parser.add_argument("--pin", type=str, default="", help="PIN keamanan LAN 4-6 digit opsional (kosong = tanpa PIN)")
@@ -962,6 +1065,7 @@ def main():
         effective_pin = f"{secrets.randbelow(900000) + 100000}"
 
     cache_dir = Path(args.cache_dir) if args.cache_dir else Path(tempfile.gettempdir()) / "suzu_rar_relay_cache"
+    save_dir = Path(args.save_dir) if args.save_dir else default_pc_save_dir()
     manager = RelayManager(
         cache_dir=cache_dir,
         http_port=args.port,
@@ -970,6 +1074,7 @@ def main():
         auth_pin=effective_pin,
         min_free_mb=args.min_free_mb,
         idle_ttl_sec=args.idle_ttl,
+        save_dir=save_dir,
     )
 
     print(f"[Relay] Engine aktif: {manager.extractor_label}")
@@ -980,8 +1085,9 @@ def main():
 
     lan_ips = get_local_lan_ips()
     ip_hint = ", ".join(f"{ip}:{args.port}" for ip in lan_ips) if lan_ips else f"0.0.0.0:{args.port}"
-    print(f"[Relay] Suzu RAR Relay v4 aktif di http://{ip_hint} (Host: {manager.host_name})")
+    print(f"[Relay] Suzu RAR Relay v5 aktif di http://{ip_hint} (Host: {manager.host_name})")
     print(f"[Relay] Web Dashboard PC: http://127.0.0.1:{args.port}/dashboard")
+    print(f"[Relay] Folder Simpan Permanen PC: {manager.transfers.save_dir}")
     if effective_pin:
         print(f"[Relay] KEAMANAN LAN AKTIF — PIN Pairing: {effective_pin}")
     print(f"[Relay] Cache sementara: {cache_dir} (tersedia ~{manager.free_space_mb()} MB, batas aman {manager.min_free_mb} MB)")

@@ -103,6 +103,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="session-meta" id="castMeta">—</div>
 </div>
 
+<div class="card" style="margin-bottom:18px;">
+  <div class="section-head">
+    <div>
+      <div class="section-title">Unduhan &amp; File Tersimpan di PC</div>
+      <div class="subtitle" id="saveDirLine">Folder simpan: —</div>
+    </div>
+    <button class="btn" id="openSaveDirBtn">Buka Folder</button>
+  </div>
+  <div id="transfersWrap"><div class="empty">Belum ada file yang diunduh atau dikirim ke PC.</div></div>
+</div>
+
 <div class="card">
   <div class="section-head">
     <div class="section-title">Sesi Streaming Arsip (RAR / 7z / ZIP)</div>
@@ -154,6 +165,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         castCard.hidden = true;
       }
 
+      const saveDirEl = document.getElementById('saveDirLine');
+      if (saveDirEl) {
+        saveDirEl.textContent = 'Folder simpan: ' + (d.saveDir || '—');
+      }
+      const transfersWrap = document.getElementById('transfersWrap');
+      const transfers = d.transfers || [];
+      if (!transfers.length) {
+        transfersWrap.innerHTML = '<div class="empty">Belum ada file yang diunduh atau dikirim ke PC.</div>';
+      } else {
+        const kindLabel = (k) => k === 'rar_save' ? 'RAR Save' : (k === 'phone_upload' ? 'Dari HP' : 'PC Download');
+        transfersWrap.innerHTML = transfers.map((t) => {
+          const pct = Math.max(0, Math.min(100, Number(t.percent || 0)));
+          const stClass = t.status === 'completed' ? 'ok' : (t.status === 'failed' || t.status === 'cancelled' ? 'warn' : '');
+          const stText = t.status === 'completed' ? 'Selesai' : (t.status === 'running' ? `${pct.toFixed(1)}%` : (t.error || t.status));
+          const spd = t.speedBps > 0 ? `${(t.speedBps / (1024 * 1024)).toFixed(2)} MB/s` : '—';
+          const sizePart = t.totalBytes > 0 ? `${fmtMb(t.downloadedBytes)} / ${fmtMb(t.totalBytes)}` : fmtMb(t.downloadedBytes);
+          const actionLabel = t.status === 'running' ? 'Batal' : 'Hapus';
+          return `<div class="session">
+            <div class="session-top">
+              <div class="session-name">${esc(t.filename || t.taskId)}</div>
+              <div class="pill-row">
+                <span class="pill">${esc(kindLabel(t.kind))}</span>
+                <span class="pill ${stClass}">${esc(stText)}</span>
+                <button class="btn danger" style="padding:4px 9px;font-size:11px;" onclick="window._suzuRemoveTransfer('${esc(t.taskId)}')">${actionLabel}</button>
+              </div>
+            </div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+            <div class="session-meta">
+              <span>${sizePart}</span>
+              <span>Kecepatan: ${spd}</span>
+              <span>Sumber: ${esc(t.sourceLabel || '—')}</span>
+            </div>
+          </div>`;
+        }).join('');
+      }
+
       const wrap = document.getElementById('sessionsWrap');
       const sessions = d.sessions || [];
       if (!sessions.length) {
@@ -165,7 +212,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           return `<div class="session">
             <div class="session-top">
               <div class="session-name">${esc(s.entryName || s.sessionId)}</div>
-              <span class="pill ${s.error ? 'warn' : (s.completed ? 'ok' : '')}">${esc(status)}</span>
+              <div class="pill-row">
+                <span class="pill ${s.error ? 'warn' : (s.completed ? 'ok' : '')}">${esc(status)}</span>
+                ${!s.error ? `<button class="btn" style="padding:4px 10px;font-size:11px;" onclick="window._suzuSaveRar('${esc(s.sessionId)}', '${esc(s.entryName || '')}')">Simpan ke PC</button>` : ''}
+              </div>
             </div>
             <div class="bar-bg"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
             <div class="session-meta">
@@ -182,6 +232,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     } catch (e) {}
   }
 
+  window._suzuRemoveTransfer = async (tid) => {
+    await fetch('/api/pc/transfers/' + encodeURIComponent(tid), { method: 'DELETE' });
+    refresh();
+  };
+  window._suzuSaveRar = async (sid, name) => {
+    await fetch('/api/session/' + encodeURIComponent(sid) + '/save-to-pc', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ filename: name || '' }),
+    });
+    refresh();
+  };
+
+  document.getElementById('openSaveDirBtn').addEventListener('click', async () => {
+    await fetch('/api/pc/open-folder', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+  });
   document.getElementById('clearCacheBtn').addEventListener('click', async () => {
     await fetch('/api/dashboard/clear-cache', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
     refresh();
