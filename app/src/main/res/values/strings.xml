@@ -1749,4 +1749,14 @@
     <string name="pc_transfer_sending">Sending to PC…</string>
     <string name="pc_transfer_sent">Sent to PC (%1$s): %2$s</string>
     <string name="pc_transfer_failed">Send to PC failed: %1$s</string>
+
+    <!-- Settings Search -->
+    <string name="settings_search_action">Search settings</string>
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_search_close">Close search</string>
+    <string name="settings_search_clear">Clear search</string>
+    <string name="settings_search_results_count">%1$d settings found</string>
+    <string name="settings_search_empty_title">No matching settings</string>
+    <string name="settings_search_empty_desc">No settings match \"%1$s\". Try a different keyword such as Proxy, DoH, RAR, or Backup.</string>
+    <string name="settings_search_reset_btn">Reset search</string>
 </resources>

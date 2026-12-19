@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -89,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -221,6 +223,9 @@ fun SettingsScreen(
     var showYoutubeFallbackDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
     var showSupportSheet by remember { mutableStateOf(false) }
+    var isSearchActive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
     val settingsContext = LocalContext.current
     val settingsLifecycleOwner = LocalLifecycleOwner.current
     var hasAllFilesAccess by remember {
@@ -236,131 +241,538 @@ fun SettingsScreen(
         onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotBlank() && listState.firstVisibleItemIndex > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    val isFiltering = searchQuery.isNotBlank()
+    fun matchesSetting(
+        sectionTitle: String,
+        title: String,
+        desc: String = "",
+        keywords: String = "",
+    ): Boolean {
+        if (!isFiltering) return true
+        return SettingsSearchMatcher.matches(searchQuery, sectionTitle, title, desc, keywords)
+    }
+
+    // Section 1: Appearance
+    val secAppearanceTitle = stringResource(R.string.section_appearance)
+    val showThemeItem = matchesSetting(
+        secAppearanceTitle,
+        stringResource(R.string.theme_title),
+        currentTheme.getLabel(),
+        SettingsSearchKeywords.THEME,
+    )
+    val showLanguageItem = matchesSetting(
+        secAppearanceTitle,
+        stringResource(R.string.language_title),
+        currentLanguage.getLabel(),
+        SettingsSearchKeywords.LANGUAGE,
+    )
+    val showAppearanceSection = showThemeItem || showLanguageItem
+
+    // Section 2: Background Service
+    val secBackgroundTitle = stringResource(R.string.section_background_service)
+    val showStandbyItem = matchesSetting(
+        secBackgroundTitle,
+        stringResource(R.string.standby_notification),
+        stringResource(R.string.standby_notification_desc),
+        SettingsSearchKeywords.STANDBY_NOTIFICATION,
+    )
+    val showClipboardItem = matchesSetting(
+        secBackgroundTitle,
+        stringResource(R.string.setting_auto_detect_clipboard),
+        stringResource(R.string.setting_auto_detect_clipboard_desc),
+        SettingsSearchKeywords.AUTO_DETECT_CLIPBOARD,
+    )
+    val showBatteryItem = matchesSetting(
+        secBackgroundTitle,
+        stringResource(R.string.battery_optimization_setting_title),
+        "",
+        SettingsSearchKeywords.BATTERY_OPTIMIZATION,
+    )
+    val showBackgroundSection = showStandbyItem || showClipboardItem || showBatteryItem
+
+    // Section 3: Network & Data
+    val secNetworkTitle = stringResource(R.string.section_network)
+    val showWifiOnlyItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.download_wifi_only),
+        stringResource(R.string.download_wifi_only_desc),
+        SettingsSearchKeywords.WIFI_ONLY,
+    )
+    val showMaxConcurrentItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.max_concurrent_title),
+        "",
+        SettingsSearchKeywords.MAX_CONCURRENT,
+    )
+    val showDownloadThreadsItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.download_threads_title),
+        "",
+        SettingsSearchKeywords.DOWNLOAD_THREADS,
+    )
+    val showDohItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.doh_title),
+        networkConfig.dohMode.displayName,
+        SettingsSearchKeywords.DOH,
+    )
+    val showSearchEngineItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.browser_search_engine_title),
+        stringResource(R.string.browser_search_engine_desc),
+        SettingsSearchKeywords.SEARCH_ENGINE,
+    )
+    val showProxyItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.proxy_title),
+        networkConfig.proxyType.displayName,
+        SettingsSearchKeywords.PROXY,
+    )
+    val showSpeedLimitItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.speed_limiter_title),
+        "",
+        SettingsSearchKeywords.SPEED_LIMIT,
+    )
+    val showYoutubeFallbackItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.youtube_fallback_title),
+        stringResource(R.string.youtube_fallback_desc),
+        SettingsSearchKeywords.YOUTUBE_FALLBACK,
+    )
+    val showDualNetworkItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.dual_network_title),
+        stringResource(R.string.dual_network_desc),
+        SettingsSearchKeywords.DUAL_NETWORK,
+    )
+    val showAdblockItem = matchesSetting(
+        secNetworkTitle,
+        stringResource(R.string.adblock_filter_title),
+        "",
+        SettingsSearchKeywords.ADBLOCK_FILTERS,
+    )
+    val showNetworkSection = showWifiOnlyItem || showMaxConcurrentItem || showDownloadThreadsItem ||
+        showDohItem || showSearchEngineItem || showProxyItem || showSpeedLimitItem ||
+        showYoutubeFallbackItem || showDualNetworkItem || showAdblockItem
+
+    // Section 4: Storage
+    val secStorageTitle = stringResource(R.string.section_storage)
+    val showCustomStorageItem = matchesSetting(
+        secStorageTitle,
+        stringResource(R.string.custom_storage_title),
+        customDownloadFolderLabel.orEmpty(),
+        SettingsSearchKeywords.CUSTOM_STORAGE,
+    )
+    val showAllFilesAccessItem = com.suzu.downloader.util.StoragePermissionHelper.needsAllFilesAccessPrompt() &&
+        matchesSetting(
+            secStorageTitle,
+            stringResource(R.string.all_files_access_title),
+            "",
+            SettingsSearchKeywords.ALL_FILES_ACCESS,
+        )
+    val showGroupByPlatformItem = matchesSetting(
+        secStorageTitle,
+        stringResource(R.string.group_by_platform_title),
+        stringResource(R.string.group_by_platform_desc),
+        SettingsSearchKeywords.GROUP_BY_PLATFORM,
+    )
+    val showFileNamingItem = matchesSetting(
+        secStorageTitle,
+        stringResource(R.string.file_naming_title),
+        stringResource(R.string.file_naming_desc),
+        SettingsSearchKeywords.FILE_NAMING,
+    )
+    val showLivePhotoModeItem = matchesSetting(
+        secStorageTitle,
+        stringResource(R.string.live_photo_mode_title),
+        stringResource(R.string.live_photo_mode_desc),
+        SettingsSearchKeywords.LIVE_PHOTO_MODE,
+    )
+    val showStorageLocationItem = matchesSetting(
+        secStorageTitle,
+        stringResource(R.string.storage_location),
+        stringResource(R.string.storage_location_desc),
+        SettingsSearchKeywords.STORAGE_LOCATION,
+    )
+    val showStorageSection = showCustomStorageItem || showAllFilesAccessItem || showGroupByPlatformItem ||
+        showFileNamingItem || showLivePhotoModeItem || showStorageLocationItem
+
+    // Section 5: Media Player
+    val secMediaPlayerTitle = stringResource(R.string.section_media_player)
+    val showPlayerSkipItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.player_skip_duration_title),
+        "",
+        SettingsSearchKeywords.PLAYER_SKIP_DURATION,
+    )
+    val showStreamDataSaverItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.stream_data_saver_title),
+        stringResource(R.string.stream_data_saver_desc),
+        SettingsSearchKeywords.STREAM_DATA_SAVER,
+    )
+    val showRarBufferingItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.rar_buffering_mode_title),
+        "",
+        SettingsSearchKeywords.RAR_BUFFERING_MODE,
+    )
+    val showRarInstantStartItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.rar_instant_start_title),
+        stringResource(R.string.rar_instant_start_desc),
+        SettingsSearchKeywords.RAR_INSTANT_START,
+    )
+    val showRarStreamStrategyItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.rar_stream_strategy_title),
+        "",
+        SettingsSearchKeywords.RAR_STREAM_STRATEGY,
+    )
+    val showMusicDynamicIslandItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.music_dynamic_island_toggle),
+        stringResource(R.string.music_dynamic_island_toggle_desc),
+        SettingsSearchKeywords.MUSIC_DYNAMIC_ISLAND,
+    )
+    val showMusicVisualPerfItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.music_visual_perf_title),
+        "",
+        SettingsSearchKeywords.MUSIC_VISUAL_PERF,
+    )
+    val showMusicSpectrumSyncItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.music_spectrum_sync_title),
+        stringResource(R.string.music_spectrum_sync_desc),
+        SettingsSearchKeywords.MUSIC_SPECTRUM_SYNC,
+    )
+    val showVideoResumeItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.player_resume_mode_title),
+        "",
+        SettingsSearchKeywords.VIDEO_RESUME_MODE,
+    )
+    val showChapterMarkersItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.chapter_markers_title),
+        stringResource(R.string.chapter_markers_desc),
+        SettingsSearchKeywords.CHAPTER_MARKERS,
+    )
+    val showSponsorBlockItem = matchesSetting(
+        secMediaPlayerTitle,
+        stringResource(R.string.sponsorblock_settings_title),
+        stringResource(R.string.sponsorblock_settings_desc),
+        SettingsSearchKeywords.SPONSORBLOCK,
+    )
+    val showMediaPlayerSection = showPlayerSkipItem || showStreamDataSaverItem || showRarBufferingItem ||
+        showRarInstantStartItem || showRarStreamStrategyItem || showMusicDynamicIslandItem ||
+        showMusicVisualPerfItem || showMusicSpectrumSyncItem || showVideoResumeItem ||
+        showChapterMarkersItem || showSponsorBlockItem
+
+    // Section 6: Accounts & Cookies
+    val secAccountsTitle = stringResource(R.string.section_accounts)
+    val allAccountRows = listOf(
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM,
+            titleRes = R.string.account_instagram,
+            connectedRes = R.string.account_instagram_connected,
+            disconnectedRes = R.string.account_instagram_not_connected,
+            fallbackConnected = isInstagramLoggedIn,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE,
+            titleRes = R.string.account_youtube,
+            connectedRes = R.string.account_youtube_connected,
+            disconnectedRes = R.string.account_youtube_not_connected,
+            fallbackConnected = isYouTubeLoggedIn,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT,
+            titleRes = R.string.account_reddit,
+            connectedRes = R.string.account_reddit_connected,
+            disconnectedRes = R.string.account_reddit_not_connected,
+            fallbackConnected = isRedditLoggedIn,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_X,
+            titleRes = R.string.account_x,
+            connectedRes = R.string.account_x_connected,
+            disconnectedRes = R.string.account_x_not_connected,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_FACEBOOK,
+            titleRes = R.string.account_facebook,
+            connectedRes = R.string.account_facebook_connected,
+            disconnectedRes = R.string.account_facebook_not_connected,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_TIKTOK,
+            titleRes = R.string.account_tiktok,
+            connectedRes = R.string.account_tiktok_connected,
+            disconnectedRes = R.string.account_tiktok_not_connected,
+        ),
+        AccountCookieUiSpec(
+            platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_THREADS,
+            titleRes = R.string.account_threads,
+            connectedRes = R.string.account_threads_connected,
+            disconnectedRes = R.string.account_threads_not_connected,
+        ),
+    )
+    val visibleAccountRows = allAccountRows.filter { spec ->
+        matchesSetting(
+            secAccountsTitle,
+            stringResource(spec.titleRes),
+            "",
+            SettingsSearchKeywords.accountKeywords(spec.platformId),
+        )
+    }
+    val showAccountsSection = visibleAccountRows.isNotEmpty()
+
+    // Section 7: Data Management
+    val secDataTitle = stringResource(R.string.section_data)
+    val showClearCacheItem = matchesSetting(
+        secDataTitle,
+        stringResource(R.string.clear_cache),
+        "",
+        SettingsSearchKeywords.CLEAR_CACHE,
+    )
+    val showRestoreDownloadsItem = matchesSetting(
+        secDataTitle,
+        stringResource(R.string.restore_downloads),
+        stringResource(R.string.restore_downloads_desc),
+        SettingsSearchKeywords.RESTORE_DOWNLOADS,
+    )
+    val showBackupHistoryItem = matchesSetting(
+        secDataTitle,
+        stringResource(R.string.backup_history_title),
+        stringResource(R.string.backup_history_desc),
+        SettingsSearchKeywords.BACKUP_HISTORY,
+    )
+    val showRestoreHistoryItem = matchesSetting(
+        secDataTitle,
+        stringResource(R.string.restore_history_title),
+        stringResource(R.string.restore_history_desc),
+        SettingsSearchKeywords.RESTORE_HISTORY,
+    )
+    val showClearHistoryItem = matchesSetting(
+        secDataTitle,
+        stringResource(R.string.clear_history),
+        stringResource(R.string.clear_history_desc),
+        SettingsSearchKeywords.CLEAR_HISTORY,
+    )
+    val showDataSection = showClearCacheItem || showRestoreDownloadsItem || showBackupHistoryItem ||
+        showRestoreHistoryItem || showClearHistoryItem
+
+    // Section 8: About & Updates
+    val secAboutTitle = stringResource(R.string.section_about)
+    val showAppVersionItem = matchesSetting(
+        secAboutTitle,
+        stringResource(R.string.app_version),
+        stringResource(R.string.check_updates),
+        SettingsSearchKeywords.APP_VERSION,
+    )
+    val showAboutAppItem = matchesSetting(
+        secAboutTitle,
+        stringResource(R.string.about_app_item),
+        stringResource(R.string.about_app_item_desc),
+        SettingsSearchKeywords.ABOUT_APP,
+    )
+    val showSupportDevItem = matchesSetting(
+        secAboutTitle,
+        stringResource(R.string.support_dev_item),
+        stringResource(R.string.support_dev_item_desc),
+        SettingsSearchKeywords.SUPPORT_DEV,
+    )
+    val showAboutSection = showAppVersionItem || showAboutAppItem || showSupportDevItem
+
+    val matchedSettingsCount = listOf(
+        showThemeItem, showLanguageItem,
+        showStandbyItem, showClipboardItem, showBatteryItem,
+        showWifiOnlyItem, showMaxConcurrentItem, showDownloadThreadsItem,
+        showDohItem, showSearchEngineItem, showProxyItem, showSpeedLimitItem,
+        showYoutubeFallbackItem, showDualNetworkItem, showAdblockItem,
+        showCustomStorageItem, showAllFilesAccessItem, showGroupByPlatformItem,
+        showFileNamingItem, showLivePhotoModeItem, showStorageLocationItem,
+        showPlayerSkipItem, showStreamDataSaverItem, showRarBufferingItem,
+        showRarInstantStartItem, showRarStreamStrategyItem, showMusicDynamicIslandItem,
+        showMusicVisualPerfItem, showMusicSpectrumSyncItem, showVideoResumeItem,
+        showChapterMarkersItem, showSponsorBlockItem,
+        showClearCacheItem, showRestoreDownloadsItem, showBackupHistoryItem,
+        showRestoreHistoryItem, showClearHistoryItem,
+        showAppVersionItem, showAboutAppItem, showSupportDevItem,
+    ).count { it } + visibleAccountRows.size
+
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cancel),
-                        )
-                    }
-                },
-            )
+            Column {
+                SettingsTopBar(
+                    isSearchActive = isSearchActive,
+                    searchQuery = searchQuery,
+                    onSearchActiveChange = { isSearchActive = it },
+                    onSearchQueryChange = { searchQuery = it },
+                    onNavigateBack = onNavigateBack,
+                )
+                SettingsQuickSearchChips(
+                    visible = isSearchActive && searchQuery.isBlank(),
+                    onSuggestionClick = { suggestion -> searchQuery = suggestion },
+                )
+            }
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            if (isFiltering && matchedSettingsCount == 0) {
+                item(key = "settings_search_empty") {
+                    SettingsSearchEmptyState(
+                        query = searchQuery,
+                        onResetSearch = { searchQuery = "" },
+                    )
+                }
+            }
+            if (isFiltering && matchedSettingsCount > 0) {
+                item(key = "settings_search_count") {
+                    Text(
+                        text = stringResource(R.string.settings_search_results_count, matchedSettingsCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
             // Section 1: Appearance (Theme & Language)
-            item {
-                SectionHeader(title = stringResource(R.string.section_appearance))
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.theme_title))
-                    },
-                    supportingContent = {
-                        Text(currentTheme.getLabel())
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.DarkMode,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+            if (showAppearanceSection) {
+                item(key = "header_appearance") {
+                    SectionHeader(title = secAppearanceTitle)
+                }
+                if (showThemeItem) {
+                    item(key = "setting_theme") {
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.theme_title))
+                            },
+                            supportingContent = {
+                                Text(currentTheme.getLabel())
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.DarkMode,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                showThemeDialog = true
+                            },
                         )
-                    },
-                    modifier = Modifier.clickable {
-                        showThemeDialog = true
-                    },
-                )
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.language_title))
-                    },
-                    supportingContent = {
-                        Text(currentLanguage.getLabel())
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Translate,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                    }
+                }
+                if (showLanguageItem) {
+                    item(key = "setting_language") {
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.language_title))
+                            },
+                            supportingContent = {
+                                Text(currentLanguage.getLabel())
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Translate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                showLanguageDialog = true
+                            },
                         )
-                    },
-                    modifier = Modifier.clickable {
-                        showLanguageDialog = true
-                    },
-                )
+                    }
+                }
+                if (!isFiltering || showBackgroundSection || showNetworkSection || showStorageSection ||
+                    showMediaPlayerSection || showAccountsSection || showDataSection || showAboutSection
+                ) {
+                    item(key = "divider_appearance") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             // Section 2: Background Service (Section 7.2)
-            item {
-                SectionHeader(title = stringResource(R.string.section_background_service))
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.standby_notification))
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.standby_notification_desc))
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+            if (showBackgroundSection) {
+                item(key = "header_background") {
+                    SectionHeader(title = secBackgroundTitle)
+                }
+                if (showStandbyItem) {
+                    item(key = "setting_standby") {
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.standby_notification))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.standby_notification_desc))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = standbyNotificationEnabled,
+                                    onCheckedChange = onStandbyNotificationToggle,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                onStandbyNotificationToggle(!standbyNotificationEnabled)
+                            },
                         )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = standbyNotificationEnabled,
-                            onCheckedChange = onStandbyNotificationToggle,
+                    }
+                }
+                if (showClipboardItem) {
+                    item(key = "setting_clipboard") {
+                        ListItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.setting_auto_detect_clipboard))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.setting_auto_detect_clipboard_desc))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPaste,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = autoDetectClipboardEnabled,
+                                    onCheckedChange = onAutoDetectClipboardToggle,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                onAutoDetectClipboardToggle(!autoDetectClipboardEnabled)
+                            },
                         )
-                    },
-                    modifier = Modifier.clickable {
-                        onStandbyNotificationToggle(!standbyNotificationEnabled)
-                    },
-                )
-            }
-            item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.setting_auto_detect_clipboard))
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.setting_auto_detect_clipboard_desc))
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.ContentPaste,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = autoDetectClipboardEnabled,
-                            onCheckedChange = onAutoDetectClipboardToggle,
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        onAutoDetectClipboardToggle(!autoDetectClipboardEnabled)
-                    },
-                )
-            }
-            item {
+                    }
+                }
+                if (showBatteryItem) {
+                    item(key = "setting_battery") {
                 val context = LocalContext.current
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 var isBatteryOptimized by remember {
@@ -441,15 +853,24 @@ fun SettingsScreen(
                             .requestIgnoreBatteryOptimization(context)
                     },
                 )
+                    }
+                }
+                if (!isFiltering || showNetworkSection || showStorageSection ||
+                    showMediaPlayerSection || showAccountsSection || showDataSection || showAboutSection
+                ) {
+                    item(key = "divider_background") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             // Section: Network & Data
-            item {
-                SectionHeader(title = stringResource(R.string.section_network))
-            }
-            item {
+            if (showNetworkSection) {
+                item(key = "header_network") {
+                    SectionHeader(title = secNetworkTitle)
+                }
+                if (showWifiOnlyItem) {
+                    item(key = "setting_wifi_only") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.download_wifi_only))
@@ -474,8 +895,10 @@ fun SettingsScreen(
                         onDownloadOnlyWifiToggle(!downloadOnlyWifi)
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showMaxConcurrentItem) {
+                    item(key = "setting_max_concurrent") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.max_concurrent_title))
@@ -494,8 +917,10 @@ fun SettingsScreen(
                         showMaxConcurrentDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showDownloadThreadsItem) {
+                    item(key = "setting_download_threads") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.download_threads_title))
@@ -514,8 +939,10 @@ fun SettingsScreen(
                         showDownloadThreadsDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showDohItem) {
+                    item(key = "setting_doh") {
                 val dohCustomLabel = stringResource(R.string.doh_custom_label)
                 val dohLabel = when (networkConfig.dohMode) {
                     DohMode.CUSTOM -> networkConfig.customDohUrl.ifBlank { dohCustomLabel }
@@ -539,8 +966,10 @@ fun SettingsScreen(
                         showDohDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showSearchEngineItem) {
+                    item(key = "setting_search_engine") {
                 val context = LocalContext.current
                 val searchEngine by remember {
                     UserPreferencesRepository.observeBrowserSearchEngine(context)
@@ -575,8 +1004,10 @@ fun SettingsScreen(
                         showSearchEngineDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showProxyItem) {
+                    item(key = "setting_proxy") {
                 val proxyLabel = when (networkConfig.proxyType) {
                     AppProxyType.NONE -> networkConfig.proxyType.displayName
                     else -> "${networkConfig.proxyType.displayName} (${networkConfig.proxyHost}:${networkConfig.proxyPort})"
@@ -599,8 +1030,10 @@ fun SettingsScreen(
                         showProxyDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showSpeedLimitItem) {
+                    item(key = "setting_speed_limit") {
                 val speedLabel = if (networkConfig.speedLimitBytesPerSec <= 0L) {
                     stringResource(R.string.speed_unlimited)
                 } else {
@@ -624,8 +1057,10 @@ fun SettingsScreen(
                         showSpeedLimitDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showYoutubeFallbackItem) {
+                    item(key = "setting_youtube_fallback") {
                 val customTargets = listOfNotNull(
                     networkConfig.customCobaltUrl.takeIf { it.isNotBlank() }?.let { "Cobalt" },
                     networkConfig.customInvidiousUrl.takeIf { it.isNotBlank() }?.let { "Invidious" },
@@ -661,8 +1096,10 @@ fun SettingsScreen(
                         showYoutubeFallbackDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showDualNetworkItem) {
+                    item(key = "setting_dual_network") {
                 val dualNetworkDisabled = downloadOnlyWifi
                 ListItem(
                     headlineContent = {
@@ -712,9 +1149,10 @@ fun SettingsScreen(
                         onExperimentalDualNetworkToggle(!experimentalDualNetwork)
                     },
                 )
-            }
-
-            item {
+                    }
+                }
+                if (showAdblockItem) {
+                    item(key = "setting_adblock") {
                 val lastUpdatedText = if (lastAdblockUpdateTimestamp > 0L) {
                     val formattedDate = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
                         .format(java.util.Date(lastAdblockUpdateTimestamp))
@@ -755,15 +1193,24 @@ fun SettingsScreen(
                         onUpdateAdblockFilters()
                     },
                 )
+                    }
+                }
+                if (!isFiltering || showStorageSection || showMediaPlayerSection ||
+                    showAccountsSection || showDataSection || showAboutSection
+                ) {
+                    item(key = "divider_network") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             // Section 2: Storage Preferences (Section 7.2)
-            item {
-                SectionHeader(title = stringResource(R.string.section_storage))
-            }
-            item {
+            if (showStorageSection) {
+                item(key = "header_storage") {
+                    SectionHeader(title = secStorageTitle)
+                }
+                if (showCustomStorageItem) {
+                    item(key = "setting_custom_storage") {
                 val hasCustomFolder = !customDownloadFolderLabel.isNullOrBlank()
                 ListItem(
                     headlineContent = {
@@ -820,9 +1267,10 @@ fun SettingsScreen(
                         onRequestSelectFolder()
                     },
                 )
-            }
-            if (com.suzu.downloader.util.StoragePermissionHelper.needsAllFilesAccessPrompt()) {
-                item {
+                    }
+                }
+                if (showAllFilesAccessItem) {
+                    item(key = "setting_all_files_access") {
                     ListItem(
                         headlineContent = {
                             Text(stringResource(R.string.all_files_access_title))
@@ -862,9 +1310,10 @@ fun SettingsScreen(
                             com.suzu.downloader.util.StoragePermissionHelper.openAllFilesAccessSettings(settingsContext)
                         },
                     )
+                    }
                 }
-            }
-            item {
+                if (showGroupByPlatformItem) {
+                    item(key = "setting_group_by_platform") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.group_by_platform_title))
@@ -889,8 +1338,10 @@ fun SettingsScreen(
                         onGroupByPlatformToggle(!groupByPlatform)
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showFileNamingItem) {
+                    item(key = "setting_file_naming") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.file_naming_title))
@@ -922,8 +1373,10 @@ fun SettingsScreen(
                         showFileNamingDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showLivePhotoModeItem) {
+                    item(key = "setting_live_photo_mode") {
                 val context = LocalContext.current
                 val livePhotoMode by remember {
                     UserPreferencesRepository.observeLivePhotoDownloadMode(context)
@@ -963,8 +1416,10 @@ fun SettingsScreen(
                         showLivePhotoModeDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showStorageLocationItem) {
+                    item(key = "setting_storage_location") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.storage_location))
@@ -1007,15 +1462,24 @@ fun SettingsScreen(
                         }
                     },
                 )
+                    }
+                }
+                if (!isFiltering || showMediaPlayerSection || showAccountsSection ||
+                    showDataSection || showAboutSection
+                ) {
+                    item(key = "divider_storage") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             // Section: Pemutar Media
-            item {
-                SectionHeader(title = stringResource(R.string.section_media_player))
-            }
-            item {
+            if (showMediaPlayerSection) {
+                item(key = "header_media_player") {
+                    SectionHeader(title = secMediaPlayerTitle)
+                }
+                if (showPlayerSkipItem) {
+                    item(key = "setting_player_skip") {
                 val skipSec = (playerSkipDurationMs / 1000).toInt()
                 ListItem(
                     headlineContent = {
@@ -1035,8 +1499,10 @@ fun SettingsScreen(
                         showSkipDurationDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showStreamDataSaverItem) {
+                    item(key = "setting_stream_data_saver") {
                 val context = LocalContext.current
                 val streamDataSaverEnabled by remember {
                     UserPreferencesRepository.observeStreamDataSaverEnabled(context)
@@ -1070,8 +1536,10 @@ fun SettingsScreen(
                         )
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showRarBufferingItem) {
+                    item(key = "setting_rar_buffering") {
                 val context = LocalContext.current
                 val rarMode by remember {
                     UserPreferencesRepository.observeRarBufferingMode(context)
@@ -1405,8 +1873,10 @@ fun SettingsScreen(
                         },
                     )
                 }
-            }
-            item {
+                    }
+                }
+                if (showRarInstantStartItem) {
+                    item(key = "setting_rar_instant_start") {
                 val context = LocalContext.current
                 val rarInstantStartEnabled by remember {
                     UserPreferencesRepository.observeRarInstantStartMkvEnabled(context)
@@ -1440,8 +1910,10 @@ fun SettingsScreen(
                         )
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showRarStreamStrategyItem) {
+                    item(key = "setting_rar_stream_strategy") {
                 val context = LocalContext.current
                 val rarStrategy by remember {
                     UserPreferencesRepository.observeRarStreamStrategy(context)
@@ -1553,8 +2025,10 @@ fun SettingsScreen(
                         },
                     )
                 }
-            }
-            item {
+                    }
+                }
+                if (showMusicDynamicIslandItem) {
+                    item(key = "setting_music_dynamic_island") {
                 val context = LocalContext.current
                 val dynamicIslandEnabled by remember {
                     UserPreferencesRepository.observeMusicDynamicIslandEnabled(context)
@@ -1588,8 +2062,10 @@ fun SettingsScreen(
                         )
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showMusicVisualPerfItem) {
+                    item(key = "setting_music_visual_perf") {
                 val context = LocalContext.current
                 val visualPerfMode by remember {
                     UserPreferencesRepository.observeMusicVisualPerformanceMode(context)
@@ -1628,8 +2104,10 @@ fun SettingsScreen(
                         onDismiss = { showVisualPerfDialog = false },
                     )
                 }
-            }
-            item {
+                    }
+                }
+                if (showMusicSpectrumSyncItem) {
+                    item(key = "setting_music_spectrum_sync") {
                 val context = LocalContext.current
                 val offsetMs by remember {
                     UserPreferencesRepository.observeSpectrumLatencyOffsetMs(context)
@@ -1707,8 +2185,10 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-            item {
+                    }
+                }
+                if (showVideoResumeItem) {
+                    item(key = "setting_video_resume") {
                 val context = LocalContext.current
                 val resumeMode by remember {
                     UserPreferencesRepository.observeVideoResumeMode(context)
@@ -1736,8 +2216,10 @@ fun SettingsScreen(
                         showVideoResumeModeDialog = true
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showChapterMarkersItem) {
+                    item(key = "setting_chapter_markers") {
                 val context = LocalContext.current
                 val chaptersEnabled by remember {
                     UserPreferencesRepository.observeChapterMarkersEnabled(context)
@@ -1768,8 +2250,10 @@ fun SettingsScreen(
                         UserPreferencesRepository.saveChapterMarkersEnabledSync(context, !chaptersEnabled)
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showSponsorBlockItem) {
+                    item(key = "setting_sponsorblock") {
                 val context = LocalContext.current
                 val sbEnabled by remember {
                     UserPreferencesRepository.observeSponsorBlockEnabled(context)
@@ -1934,86 +2418,51 @@ fun SettingsScreen(
                         },
                     )
                 }
-            }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-
-            // Section: Akun & Sesi Privat (Cookies)
-            item {
-                SectionHeader(title = stringResource(R.string.section_accounts))
-            }
-            val accountRows = listOf(
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_INSTAGRAM,
-                    titleRes = R.string.account_instagram,
-                    connectedRes = R.string.account_instagram_connected,
-                    disconnectedRes = R.string.account_instagram_not_connected,
-                    fallbackConnected = isInstagramLoggedIn,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_YOUTUBE,
-                    titleRes = R.string.account_youtube,
-                    connectedRes = R.string.account_youtube_connected,
-                    disconnectedRes = R.string.account_youtube_not_connected,
-                    fallbackConnected = isYouTubeLoggedIn,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_REDDIT,
-                    titleRes = R.string.account_reddit,
-                    connectedRes = R.string.account_reddit_connected,
-                    disconnectedRes = R.string.account_reddit_not_connected,
-                    fallbackConnected = isRedditLoggedIn,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_X,
-                    titleRes = R.string.account_x,
-                    connectedRes = R.string.account_x_connected,
-                    disconnectedRes = R.string.account_x_not_connected,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_FACEBOOK,
-                    titleRes = R.string.account_facebook,
-                    connectedRes = R.string.account_facebook_connected,
-                    disconnectedRes = R.string.account_facebook_not_connected,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_TIKTOK,
-                    titleRes = R.string.account_tiktok,
-                    connectedRes = R.string.account_tiktok_connected,
-                    disconnectedRes = R.string.account_tiktok_not_connected,
-                ),
-                AccountCookieUiSpec(
-                    platformId = com.suzu.downloader.data.repository.CookieStorageRepository.PLATFORM_THREADS,
-                    titleRes = R.string.account_threads,
-                    connectedRes = R.string.account_threads_connected,
-                    disconnectedRes = R.string.account_threads_not_connected,
-                ),
-            )
-            accountRows.forEach { spec ->
-                item(key = "cookie_account_${spec.platformId}") {
-                    val loginUrl = com.suzu.downloader.data.repository.CookieStorageRepository
-                        .findPlatformSpec(spec.platformId)?.loginUrl
-                        ?: "https://www.instagram.com/"
-                    val isConnected = platformCookieStates[spec.platformId] ?: spec.fallbackConnected
-                    AccountCookieItem(
-                        title = stringResource(spec.titleRes),
-                        isConnected = isConnected,
-                        connectedText = stringResource(spec.connectedRes),
-                        disconnectedText = stringResource(spec.disconnectedRes),
-                        onLoginClick = { onPlatformLoginClick(spec.platformId, loginUrl) },
-                        onImportCookiesClick = { onImportCookiesClick(spec.platformId) },
-                        onLogoutClick = { onPlatformLogoutClick(spec.platformId) },
-                    )
+                    }
+                }
+                if (!isFiltering || showAccountsSection || showDataSection || showAboutSection) {
+                    item(key = "divider_media_player") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
                 }
             }
 
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            // Section: Akun & Sesi Privat (Cookies)
+            if (showAccountsSection) {
+                item(key = "header_accounts") {
+                    SectionHeader(title = secAccountsTitle)
+                }
+                visibleAccountRows.forEach { spec ->
+                    item(key = "cookie_account_${spec.platformId}") {
+                        val loginUrl = com.suzu.downloader.data.repository.CookieStorageRepository
+                            .findPlatformSpec(spec.platformId)?.loginUrl
+                            ?: "https://www.instagram.com/"
+                        val isConnected = platformCookieStates[spec.platformId] ?: spec.fallbackConnected
+                        AccountCookieItem(
+                            title = stringResource(spec.titleRes),
+                            isConnected = isConnected,
+                            connectedText = stringResource(spec.connectedRes),
+                            disconnectedText = stringResource(spec.disconnectedRes),
+                            onLoginClick = { onPlatformLoginClick(spec.platformId, loginUrl) },
+                            onImportCookiesClick = { onImportCookiesClick(spec.platformId) },
+                            onLogoutClick = { onPlatformLogoutClick(spec.platformId) },
+                        )
+                    }
+                }
+                if (!isFiltering || showDataSection || showAboutSection) {
+                    item(key = "divider_accounts") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
+            }
 
             // Section 4: Data Management (Cache & History)
-            item {
-                SectionHeader(title = stringResource(R.string.section_data))
-            }
-            item {
+            if (showDataSection) {
+                item(key = "header_data") {
+                    SectionHeader(title = secDataTitle)
+                }
+                if (showClearCacheItem) {
+                    item(key = "setting_clear_cache") {
                 val formattedCache = DownloadFormatUtils.formatBytes(stagingCacheBytes)
                 ListItem(
                     headlineContent = {
@@ -2041,8 +2490,10 @@ fun SettingsScreen(
                         onClearStagingCache()
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showRestoreDownloadsItem) {
+                    item(key = "setting_restore_downloads") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.restore_downloads))
@@ -2068,8 +2519,10 @@ fun SettingsScreen(
                         onScanAndRestoreDownloads()
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showBackupHistoryItem) {
+                    item(key = "setting_backup_history") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.backup_history_title))
@@ -2091,8 +2544,10 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable { onBackupHistory() },
                 )
-            }
-            item {
+                    }
+                }
+                if (showRestoreHistoryItem) {
+                    item(key = "setting_restore_history") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.restore_history_title))
@@ -2114,8 +2569,10 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable { onRestoreHistory() },
                 )
-            }
-            item {
+                    }
+                }
+                if (showClearHistoryItem) {
+                    item(key = "setting_clear_history") {
                 ListItem(
                     headlineContent = {
                         Text(
@@ -2137,15 +2594,22 @@ fun SettingsScreen(
                         showClearHistoryDialog = true
                     },
                 )
+                    }
+                }
+                if (!isFiltering || showAboutSection) {
+                    item(key = "divider_data") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
             // Section 5: About & In-App Updates (Roadmap Fitur C)
-            item {
-                SectionHeader(title = stringResource(R.string.section_about))
-            }
-            item {
+            if (showAboutSection) {
+                item(key = "header_about") {
+                    SectionHeader(title = secAboutTitle)
+                }
+                if (showAppVersionItem) {
+                    item(key = "setting_app_version") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.app_version))
@@ -2176,8 +2640,10 @@ fun SettingsScreen(
                         }
                     },
                 )
-            }
-            item {
+                    }
+                }
+                if (showAboutAppItem) {
+                    item(key = "setting_about_app") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.about_app_item))
@@ -2194,8 +2660,10 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable { showAboutSheet = true },
                 )
-            }
-            item {
+                    }
+                }
+                if (showSupportDevItem) {
+                    item(key = "setting_support_dev") {
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.support_dev_item))
@@ -2212,9 +2680,14 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable { showSupportSheet = true },
                 )
+                    }
+                }
+                if (!isFiltering) {
+                    item(key = "divider_about") {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
             }
-
-            item { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
     }
 

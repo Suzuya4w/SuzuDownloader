@@ -1747,4 +1747,14 @@
     <string name="pc_transfer_sending">Mengirim ke PC…</string>
     <string name="pc_transfer_sent">Terkirim ke PC (%1$s): %2$s</string>
     <string name="pc_transfer_failed">Gagal kirim ke PC: %1$s</string>
+
+    <!-- Settings Search -->
+    <string name="settings_search_action">Cari pengaturan</string>
+    <string name="settings_search_hint">Cari pengaturan…</string>
+    <string name="settings_search_close">Tutup pencarian</string>
+    <string name="settings_search_clear">Hapus pencarian</string>
+    <string name="settings_search_results_count">%1$d pengaturan ditemukan</string>
+    <string name="settings_search_empty_title">Pengaturan tidak ditemukan</string>
+    <string name="settings_search_empty_desc">Tidak ada pengaturan yang cocok dengan \"%1$s\". Coba kata kunci lain seperti Proxy, DoH, RAR, atau Backup.</string>
+    <string name="settings_search_reset_btn">Reset pencarian</string>
 </resources>
