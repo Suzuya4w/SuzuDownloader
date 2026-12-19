@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -141,6 +142,7 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.StreamPlaylistRepository
 import com.suzu.downloader.scraper.FileHosterResolver
 import com.suzu.downloader.sniffer.SniffedMediaItem
+import com.suzu.downloader.sniffer.SniffedSubtitleHelper
 import com.suzu.downloader.sniffer.SnifferGroupMode
 import com.suzu.downloader.sniffer.SnifferMediaGroup
 import com.suzu.downloader.sniffer.SnifferMediaGrouper
@@ -161,6 +163,7 @@ internal enum class SnifferMediaTypeFilter {
     VIDEO,
     AUDIO,
     STREAM,
+    SUBTITLE,
     ARCHIVE,
 }
 
@@ -173,6 +176,7 @@ internal enum class SnifferSortOrder {
 }
 
 internal fun isSniffedArchive(item: SniffedMediaItem): Boolean {
+    if (item.isSubtitle) return false
     return FileHosterResolver.isArchiveNameOrUrl(item.title) ||
         FileHosterResolver.isArchiveNameOrUrl(item.url) ||
         item.displayExt in setOf("RAR", "ZIP", "7Z", "File")
@@ -181,6 +185,7 @@ internal fun isSniffedArchive(item: SniffedMediaItem): Boolean {
 private val STREAMABLE_ARCHIVE_REGEX = Regex("(?i)\\.(zip|rar)(\\?.*|#.*)?$")
 
 internal fun isStreamableSniffedArchive(item: SniffedMediaItem): Boolean {
+    if (item.isSubtitle) return false
     if (item.displayExt in setOf("ZIP", "RAR")) return true
     val cleanTitle = item.title.trim()
     val cleanUrl = item.url.trim()
@@ -194,10 +199,11 @@ internal fun matchesSnifferTypeFilter(
 ): Boolean {
     return when (typeFilter) {
         SnifferMediaTypeFilter.ALL -> true
+        SnifferMediaTypeFilter.SUBTITLE -> item.isSubtitle
         SnifferMediaTypeFilter.ARCHIVE -> isSniffedArchive(item)
-        SnifferMediaTypeFilter.STREAM -> item.isHls || item.isDash
-        SnifferMediaTypeFilter.AUDIO -> !item.isVideo && !isSniffedArchive(item)
-        SnifferMediaTypeFilter.VIDEO -> item.isVideo && !isSniffedArchive(item)
+        SnifferMediaTypeFilter.STREAM -> !item.isSubtitle && (item.isHls || item.isDash)
+        SnifferMediaTypeFilter.AUDIO -> !item.isVideo && !item.isSubtitle && !isSniffedArchive(item)
+        SnifferMediaTypeFilter.VIDEO -> item.isVideo && !item.isSubtitle && !isSniffedArchive(item)
     }
 }
 
@@ -454,19 +460,54 @@ fun SnifferBottomSheet(
         mainHandler.post { launchAction() }
     }
 
+    fun launchStreamWithAutoSubtitle(
+        primaryVideo: SniffedMediaItem,
+        launchAction: () -> Unit,
+    ) {
+        val matchedSub = if (primaryVideo.isVideo && !primaryVideo.isSubtitle) {
+            SniffedSubtitleHelper.pickBestSubtitleForVideo(primaryVideo, allCombined)
+        } else {
+            null
+        }
+        if (matchedSub == null) {
+            launchStreamSafely(launchAction)
+            return
+        }
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nowElapsed - lastStreamLaunchElapsedMs < 600L) return
+        lastStreamLaunchElapsedMs = nowElapsed
+        onBeforeLaunchStream?.invoke()
+        val appCtx = context.applicationContext
+        val subLabel = matchedSub.subtitleLanguage ?: matchedSub.displayExt
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+            val attached = kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                SniffedSubtitleHelper.prefetchAndAttachSubtitleIfUnset(appCtx, primaryVideo, matchedSub)
+            } == true
+            if (attached) {
+                Toast.makeText(
+                    appCtx,
+                    appCtx.getString(R.string.sniffer_subtitle_auto_attached, subLabel),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            onDismiss()
+            mainHandler.post { launchAction() }
+        }
+    }
+
     fun playStreamItemsNow(streamTargets: List<SniffedMediaItem>) {
-        val streamable = streamTargets.filter { !isSniffedArchive(it) }
+        val streamable = streamTargets.filter { !isSniffedArchive(it) && !it.isSubtitle }
         if (streamable.isEmpty()) {
             Toast.makeText(context, context.getString(R.string.unified_preview_no_streamable), Toast.LENGTH_SHORT).show()
             return
         }
-        launchStreamSafely {
+        launchStreamWithAutoSubtitle(streamable.first()) {
             MediaViewerActivity.startOnlineStreamPlaylist(context, streamable, 0)
         }
     }
 
     fun playSingleStreamNow(item: SniffedMediaItem) {
-        launchStreamSafely {
+        launchStreamWithAutoSubtitle(item) {
             MediaViewerActivity.startOnlineStream(context, item)
         }
     }
@@ -1113,12 +1154,14 @@ fun SnifferBottomSheet(
                     val hasVideo = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.VIDEO) }
                     val hasAudio = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.AUDIO) }
                     val hasStream = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.STREAM) }
+                    val hasSubtitle = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.SUBTITLE) }
                     val hasArchive = allCombined.any { matchesSnifferTypeFilter(it, SnifferMediaTypeFilter.ARCHIVE) }
                     buildList {
                         add(SnifferMediaTypeFilter.ALL to R.string.sniffer_type_all)
                         if (hasVideo) add(SnifferMediaTypeFilter.VIDEO to R.string.sniffer_type_video)
                         if (hasAudio) add(SnifferMediaTypeFilter.AUDIO to R.string.sniffer_type_audio)
                         if (hasStream) add(SnifferMediaTypeFilter.STREAM to R.string.sniffer_type_stream)
+                        if (hasSubtitle) add(SnifferMediaTypeFilter.SUBTITLE to R.string.sniffer_type_subtitle)
                         if (hasArchive) add(SnifferMediaTypeFilter.ARCHIVE to R.string.sniffer_type_archive)
                     }
                 }
@@ -1333,6 +1376,9 @@ fun SnifferBottomSheet(
                                         val isBeingGroupDragged = draggingGroupItem?.id == item.id
                                         SnifferDismissibleItemRow(
                                             item = item,
+                                            matchedSubtitle = if (item.isVideo && !item.isSubtitle) {
+                                                SniffedSubtitleHelper.pickBestSubtitleForVideo(item, allCombined)
+                                            } else null,
                                             itemKey = itemKey,
                                             listState = listState,
                                             isQueued = isQueued,
@@ -1442,6 +1488,9 @@ fun SnifferBottomSheet(
                                 val isQueued = queuedItems.any { it.url == item.url || it.effectiveMediaUrl == item.effectiveMediaUrl }
                                 SnifferDismissibleItemRow(
                                     item = item,
+                                    matchedSubtitle = if (item.isVideo && !item.isSubtitle) {
+                                        SniffedSubtitleHelper.pickBestSubtitleForVideo(item, allCombined)
+                                    } else null,
                                     itemKey = itemKey,
                                     listState = listState,
                                     isQueued = isQueued,
@@ -1551,6 +1600,9 @@ fun SnifferBottomSheet(
                                 val isQueued = queuedItems.any { it.url == item.url || it.effectiveMediaUrl == item.effectiveMediaUrl }
                                 SnifferDismissibleItemRow(
                                     item = item,
+                                    matchedSubtitle = if (item.isVideo && !item.isSubtitle) {
+                                        SniffedSubtitleHelper.pickBestSubtitleForVideo(item, allCombined)
+                                    } else null,
                                     itemKey = itemKey,
                                     listState = listState,
                                     isQueued = isQueued,
@@ -1723,6 +1775,7 @@ fun SnifferBottomSheet(
 @Composable
 private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleItemRow(
     item: SniffedMediaItem,
+    matchedSubtitle: SniffedMediaItem? = null,
     itemKey: String,
     listState: androidx.compose.foundation.lazy.LazyListState,
     isQueued: Boolean,
@@ -2037,6 +2090,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
             ) {
                 SniffedItemCard(
                     item = item,
+                    matchedSubtitle = matchedSubtitle,
                     isQueued = isQueued,
                     showDragHandle = canReorder || canDragToGroup,
                     dragHandleModifier = dragHandleModifier,
@@ -2067,6 +2121,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.SnifferDismissibleIte
 @Composable
 private fun SniffedItemCard(
     item: SniffedMediaItem,
+    matchedSubtitle: SniffedMediaItem? = null,
     isQueued: Boolean = false,
     showDragHandle: Boolean = false,
     dragHandleModifier: Modifier = Modifier,
@@ -2138,22 +2193,32 @@ private fun SniffedItemCard(
                 }
 
                 // Visual Preview: Box thumbnail dengan fallback icon dan duration badge
-                val previewWidth = if (item.isVideo) 68.dp else 48.dp
+                val previewWidth = if (item.isVideo && !item.isSubtitle) 68.dp else 48.dp
                 Box(
                     modifier = Modifier
                         .size(width = previewWidth, height = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(
-                            if (item.isVideo) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                            when {
+                                item.isSubtitle -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                item.isVideo -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                            }
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (item.isVideo) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                        imageVector = when {
+                            item.isSubtitle -> Icons.Default.Subtitles
+                            item.isVideo -> Icons.Default.Videocam
+                            else -> Icons.Default.Audiotrack
+                        },
                         contentDescription = null,
-                        tint = if (item.isVideo) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                               else MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                        tint = when {
+                            item.isSubtitle -> MaterialTheme.colorScheme.tertiary
+                            item.isVideo -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
+                        },
                         modifier = Modifier.size(24.dp),
                     )
 
@@ -2230,16 +2295,41 @@ private fun SniffedItemCard(
                                 )
                             }
 
-                            // Badge 2: Kualitas / Resolusi (1080p FHD, 720p HD, dll)
-                            if (!item.effectiveQuality.isNullOrBlank()) {
+                            // Badge 2: Kualitas / Resolusi (1080p FHD, 720p HD, dll) atau Bahasa Subtitle
+                            val secondaryBadgeText = when {
+                                item.isSubtitle && !item.subtitleLanguage.isNullOrBlank() -> item.subtitleLanguage
+                                !item.effectiveQuality.isNullOrBlank() -> item.effectiveQuality
+                                else -> null
+                            }
+                            if (!secondaryBadgeText.isNullOrBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
                                 ) {
                                     Text(
-                                        text = item.effectiveQuality!!,
+                                        text = secondaryBadgeText,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.tertiary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+
+                            // Badge CC otomatis bila video ini memiliki subtitle yang terdeteksi di halaman yang sama
+                            if (!item.isSubtitle && matchedSubtitle != null) {
+                                val ccText = matchedSubtitle.subtitleLanguage?.takeIf { it.isNotBlank() }?.let {
+                                    "CC · $it"
+                                } ?: "CC"
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+                                ) {
+                                    Text(
+                                        text = ccText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -2626,7 +2716,7 @@ private fun SniffedItemCard(
                 // Streaming / Watch Playlist Actions
                 val isArchiveItem = isSniffedArchive(item)
                 val isStreamableArchive = isArchiveItem && isStreamableSniffedArchive(item)
-                if (!isArchiveItem) {
+                if (!isArchiveItem && !item.isSubtitle) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

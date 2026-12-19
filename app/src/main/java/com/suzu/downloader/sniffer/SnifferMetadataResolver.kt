@@ -89,6 +89,20 @@ object SnifferMetadataResolver {
         forceRefresh: Boolean = false,
         extractVideoFrame: Boolean = true,
     ): SniffedMediaItem = withContext(Dispatchers.IO) {
+        if (item.isSubtitle) {
+            val probe = if (forceRefresh || item.sizeBytes == null || item.sizeBytes <= 0L) {
+                probeContentLengthAndType(item)
+            } else {
+                null
+            }
+            val resolvedSize = probe?.sizeBytes?.takeIf { it > 0L } ?: item.sizeBytes
+            return@withContext item.copy(
+                sizeBytes = resolvedSize,
+                httpStatusCode = probe?.httpStatusCode ?: item.httpStatusCode,
+                isResolvingMetadata = false,
+            )
+        }
+
         var title = item.title
         var sizeBytes = item.sizeBytes
         var mimeType = item.mimeType

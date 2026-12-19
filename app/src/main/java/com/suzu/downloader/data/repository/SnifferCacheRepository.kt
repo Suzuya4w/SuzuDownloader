@@ -259,6 +259,8 @@ object SnifferCacheRepository {
                 mimeType = sanitized.mimeType ?: existing.mimeType,
                 title = sanitized.title.ifBlank { existing.title },
                 headers = sanitized.headers.ifEmpty { existing.headers },
+                isSubtitle = sanitized.isSubtitle || existing.isSubtitle,
+                subtitleLanguage = sanitized.subtitleLanguage?.takeIf { it.isNotBlank() } ?: existing.subtitleLanguage,
                 sizeBytes = sanitized.sizeBytes?.takeIf { it > 0L } ?: existing.sizeBytes,
                 quality = sanitized.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
                 durationMs = sanitized.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
@@ -294,6 +296,8 @@ object SnifferCacheRepository {
             isHls = sanitized.isHls,
             isDash = sanitized.isDash,
             isVideo = sanitized.isVideo,
+            isSubtitle = sanitized.isSubtitle || existing.isSubtitle,
+            subtitleLanguage = sanitized.subtitleLanguage?.takeIf { it.isNotBlank() } ?: existing.subtitleLanguage,
             sizeBytes = sanitized.sizeBytes?.takeIf { it > 0L } ?: existing.sizeBytes,
             quality = sanitized.quality?.takeIf { it.isNotBlank() } ?: existing.quality,
             durationMs = sanitized.durationMs?.takeIf { it > 0L } ?: existing.durationMs,
@@ -323,6 +327,8 @@ object SnifferCacheRepository {
                 put("isHls", item.isHls)
                 put("isDash", item.isDash)
                 put("isVideo", item.isVideo)
+                if (item.isSubtitle) put("isSubtitle", true)
+                item.subtitleLanguage?.takeIf { it.isNotBlank() }?.let { put("subtitleLanguage", it) }
                 put("timestamp", item.timestamp)
                 item.sizeBytes?.let { put("sizeBytes", it) }
                 item.quality?.let { put("quality", it) }
@@ -402,6 +408,8 @@ object SnifferCacheRepository {
                     isHls = obj.optBoolean("isHls", false),
                     isDash = obj.optBoolean("isDash", false),
                     isVideo = obj.optBoolean("isVideo", true),
+                    isSubtitle = obj.optBoolean("isSubtitle", false),
+                    subtitleLanguage = obj.optString("subtitleLanguage").takeIf { it.isNotBlank() },
                     timestamp = obj.optLong("timestamp", 0L),
                     sizeBytes = if (obj.has("sizeBytes")) obj.optLong("sizeBytes") else null,
                     quality = obj.optString("quality").takeIf { it.isNotBlank() },

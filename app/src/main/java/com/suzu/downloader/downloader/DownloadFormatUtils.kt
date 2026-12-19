@@ -109,6 +109,9 @@ object DownloadFormatUtils {
             lower.endsWith(".pdf") -> "application/pdf"
             lower.endsWith(".zip") -> "application/zip"
             lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+            lower.endsWith(".vtt") -> "text/vtt"
+            lower.endsWith(".srt") -> "application/x-subrip"
+            lower.endsWith(".ass") || lower.endsWith(".ssa") -> "text/x-ssa"
             else -> if (isVideo) "video/*" else "*/*"
         }
     }

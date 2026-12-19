@@ -761,13 +761,40 @@ fun BrowserScreen(
                 }
                 var links = document.querySelectorAll('a[href]');
                 var extRe = /\.(mp4|m3u8|mpd|mkv|webm|mov|mp3|m4a|flac|aac)(?:[?#].*)?$/i;
-                for (var j = 0; j < links.length; j++) {
-                    var href = links[j].href || '';
-                    if (href && (href.indexOf('http://') === 0 || href.indexOf('https://') === 0) && extRe.test(href)) {
-                        if (mediaUrls.indexOf(href) === -1) mediaUrls.push(href);
+                var subExtRe = /\.(vtt|srt|ass|ssa)(?:[?#].*)?$/i;
+                var subTracks = [];
+                var seenSubs = {};
+                var tracks = document.querySelectorAll('video track[src], track[src]');
+                for (var t = 0; t < tracks.length; t++) {
+                    var tr = tracks[t];
+                    var kind = (tr.kind || '').toLowerCase();
+                    if (kind === 'thumbnails' || kind === 'metadata' || kind === 'chapters') continue;
+                    var tSrc = tr.src || '';
+                    if (tSrc && (tSrc.indexOf('http://') === 0 || tSrc.indexOf('https://') === 0) && !seenSubs[tSrc]) {
+                        seenSubs[tSrc] = true;
+                        subTracks.push({
+                            url: tSrc,
+                            label: tr.label || '',
+                            srclang: tr.srclang || ''
+                        });
                     }
                 }
-                return JSON.stringify({ poster: poster, media: mediaUrls });
+                for (var j = 0; j < links.length; j++) {
+                    var href = links[j].href || '';
+                    if (href && (href.indexOf('http://') === 0 || href.indexOf('https://') === 0)) {
+                        if (extRe.test(href)) {
+                            if (mediaUrls.indexOf(href) === -1) mediaUrls.push(href);
+                        } else if (subExtRe.test(href) && !seenSubs[href]) {
+                            seenSubs[href] = true;
+                            subTracks.push({
+                                url: href,
+                                label: (links[j].textContent || '').trim().slice(0, 40),
+                                srclang: ''
+                            });
+                        }
+                    }
+                }
+                return JSON.stringify({ poster: poster, media: mediaUrls, subtitles: subTracks });
             })()"""
         ) { res ->
             try {
@@ -784,10 +811,10 @@ fun BrowserScreen(
                     ) {
                         tab.activePosterRef.set(cleanPoster)
                     }
+                    val pageTitle = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
+                    val ua = userAgentRef.get()
                     val mediaArr = obj.optJSONArray("media")
                     if (mediaArr != null) {
-                        val pageTitle = tab.activeTitleRef.get().takeIf { it.isNotBlank() }
-                        val ua = userAgentRef.get()
                         val posterUri = tab.activePosterRef.get().takeIf { it.isNotBlank() }
                         for (i in 0 until mediaArr.length()) {
                             val mUrl = mediaArr.optString(i).trim()
@@ -798,6 +825,23 @@ fun BrowserScreen(
                                     pageTitle = pageTitle,
                                     customUserAgent = ua,
                                     initialThumbnailUri = posterUri,
+                                )
+                            }
+                        }
+                    }
+                    val subArr = obj.optJSONArray("subtitles")
+                    if (subArr != null) {
+                        for (i in 0 until subArr.length()) {
+                            val sObj = subArr.optJSONObject(i) ?: continue
+                            val sUrl = sObj.optString("url").trim()
+                            if (sUrl.isNotBlank()) {
+                                tabSniffer.reportDirectSubtitleUrl(
+                                    url = sUrl,
+                                    pageUrl = currentPageUrl,
+                                    pageTitle = pageTitle,
+                                    htmlLabel = sObj.optString("label").takeIf { it.isNotBlank() },
+                                    htmlSrcLang = sObj.optString("srclang").takeIf { it.isNotBlank() },
+                                    customUserAgent = ua,
                                 )
                             }
                         }

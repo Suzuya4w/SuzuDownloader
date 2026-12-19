@@ -1795,4 +1795,8 @@
     <string name="convert_video_compress_size_savings">Original: %1$s → Est. ~%2$s (-%3$d%%)</string>
     <string name="convert_video_compress_size_compare">Original: %1$s → Est. ~%2$s</string>
     <string name="convert_video_compress_size_est_only">Estimated output: ~%1$s</string>
+
+    <!-- Automatic Subtitle Sniffer -->
+    <string name="sniffer_type_subtitle">Subtitle</string>
+    <string name="sniffer_subtitle_auto_attached">Subtitle auto-attached: %1$s</string>
 </resources>

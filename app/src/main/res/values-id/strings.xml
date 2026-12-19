@@ -1793,4 +1793,8 @@
     <string name="convert_video_compress_size_savings">Asli: %1$s → Est. ~%2$s (-%3$d%%)</string>
     <string name="convert_video_compress_size_compare">Asli: %1$s → Est. ~%2$s</string>
     <string name="convert_video_compress_size_est_only">Estimasi hasil: ~%1$s</string>
+
+    <!-- Automatic Subtitle Sniffer -->
+    <string name="sniffer_type_subtitle">Subtitle</string>
+    <string name="sniffer_subtitle_auto_attached">Subtitle otomatis terpasang: %1$s</string>
 </resources>

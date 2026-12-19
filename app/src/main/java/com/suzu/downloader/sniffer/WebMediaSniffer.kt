@@ -20,7 +20,7 @@ class WebMediaSniffer(
     companion object {
         internal const val DELETED_COOLDOWN_MS = 5_000L
         private val SPAM_SEGMENT_REGEX = Regex(
-            """(?:\.ts|\.m4s|\.m4f|\.vtt|\.srt|\.key|\.enc)(?:[?&#].*)?$""",
+            """(?:\.ts|\.m4s|\.m4f|\.key|\.enc)(?:[?&#].*)?$""",
             RegexOption.IGNORE_CASE,
         )
 
@@ -186,6 +186,14 @@ class WebMediaSniffer(
                 return false
             }
 
+            // Tangkap berkas subtitle utuh (.vtt / .srt / .ass / .ssa), sambil menyaring storyboard & fragmen HLS VTT
+            if (SniffedSubtitleHelper.isCandidateSubtitleUrl(trimmed, acceptHeader)) {
+                return true
+            }
+            if (lower.substringBefore('?').substringBefore('#').endsWith(".vtt")) {
+                return false
+            }
+
             // Tangkap stream video/audio tanpa ekstensi lewat header Sec-Fetch-Dest atau Accept dari Chromium
             if (secFetchDest.equals("video", ignoreCase = true) ||
                 secFetchDest.equals("audio", ignoreCase = true)
@@ -231,6 +239,8 @@ class WebMediaSniffer(
                 NON_STREAM_BINARY_EXT_REGEX.containsMatchIn(lower) ||
                 SPAM_SEGMENT_REGEX.containsMatchIn(lower) ||
                 INIT_SEGMENT_REGEX.containsMatchIn(lower) ||
+                SniffedSubtitleHelper.isCandidateSubtitleUrl(trimmed, acceptHeader) ||
+                lower.substringBefore('?').substringBefore('#').endsWith(".vtt") ||
                 lower.contains("/cdn-cgi/") ||
                 lower.contains("challenges.cloudflare.com") ||
                 lower.contains("/.well-known/ddos-guard")
@@ -424,12 +434,15 @@ class WebMediaSniffer(
         seenUrlKeys.add(url.substringBefore('#'))
 
         val lower = url.lowercase()
-        val isHls = lower.contains(".m3u8")
-        val isDash = lower.contains(".mpd")
-        val isAudioOnly = secFetchDest.equals("audio", ignoreCase = true) ||
+        val isSubtitle = SniffedSubtitleHelper.isCandidateSubtitleUrl(url, acceptHeader)
+        val isHls = !isSubtitle && lower.contains(".m3u8")
+        val isDash = !isSubtitle && lower.contains(".mpd")
+        val isAudioOnly = !isSubtitle && (
+            secFetchDest.equals("audio", ignoreCase = true) ||
                 lower.contains(".mp3") || lower.contains(".m4a") ||
                 lower.contains(".aac") || lower.contains(".wav") ||
                 lower.contains(".flac") || lower.contains(".ogg")
+            )
 
         val requestReferer = getHeaderIgnoreCase(headers, "Referer")
         val headersMap = collectCleanMediaHeaders(
@@ -438,23 +451,36 @@ class WebMediaSniffer(
             pageUrl = pageUrl,
             requestReferer = requestReferer,
             customUserAgent = customUserAgent,
-            includeOriginFallback = isHls || isDash,
+            includeOriginFallback = isHls || isDash || isSubtitle,
         )
 
-        val title = deriveTitleFromUrl(url, pageTitle)
-        val quality = SnifferMetadataResolver.extractQualityFromText("$title $url")
+        val subLang = if (isSubtitle) SniffedSubtitleHelper.extractLanguageLabel(url) else null
+        val title = if (isSubtitle) {
+            SniffedSubtitleHelper.buildSubtitleDisplayTitle(url, pageTitle, subLang)
+        } else {
+            deriveTitleFromUrl(url, pageTitle)
+        }
+        val quality = if (isSubtitle) null else SnifferMetadataResolver.extractQualityFromText("$title $url")
 
         val item = SniffedMediaItem(
             url = url,
-            mimeType = if (isHls) "application/x-mpegURL" else if (isDash) "application/dash+xml" else if (isAudioOnly) "audio/*" else "video/mp4",
+            mimeType = when {
+                isSubtitle -> SniffedSubtitleHelper.resolveSubtitleMimeType(url)
+                isHls -> "application/x-mpegURL"
+                isDash -> "application/dash+xml"
+                isAudioOnly -> "audio/*"
+                else -> "video/mp4"
+            },
             title = title,
             pageUrl = pageUrl,
             headers = headersMap,
             isHls = isHls,
             isDash = isDash,
-            isVideo = !isAudioOnly,
+            isVideo = !isAudioOnly && !isSubtitle,
+            isSubtitle = isSubtitle,
+            subtitleLanguage = subLang,
             quality = quality,
-            thumbnailUri = initialThumbnailUri,
+            thumbnailUri = if (isSubtitle) null else initialThumbnailUri,
         )
 
 appendDetectedItem(item)
@@ -710,6 +736,7 @@ appendDetectedItem(item)
             return null
         }
         val dedupKey = buildMediaDedupKey(trimmed)
+        if (isRecentlyDeleted(trimmed)) return null
         if (!seenUrlKeys.add(dedupKey)) return null
         seenUrlKeys.add(trimmed.substringBefore('#'))
 
@@ -737,7 +764,62 @@ appendDetectedItem(item)
             quality = SnifferMetadataResolver.extractQualityFromText("$title $trimmed"),
             thumbnailUri = initialThumbnailUri,
         )
-appendDetectedItem(item)
+        appendDetectedItem(item)
+        return item
+    }
+
+    /**
+     * Melaporkan URL subtitle yang ditemukan langsung dari DOM (`<track src="...">` atau `<a href="...">`).
+     */
+    fun reportDirectSubtitleUrl(
+        url: String,
+        pageUrl: String,
+        pageTitle: String?,
+        htmlLabel: String? = null,
+        htmlSrcLang: String? = null,
+        customUserAgent: String? = null,
+    ): SniffedMediaItem? {
+        val trimmed = url.trim()
+        if (!SniffedSubtitleHelper.isCandidateSubtitleUrl(trimmed)) return null
+        if (isRecentlyDeleted(trimmed)) return null
+
+        val dedupKey = buildMediaDedupKey(trimmed)
+        if (!seenUrlKeys.add(dedupKey)) return null
+        seenUrlKeys.add(trimmed.substringBefore('#'))
+
+        val headersMap = collectCleanMediaHeaders(
+            rawHeaders = null,
+            targetUrl = trimmed,
+            pageUrl = pageUrl,
+            requestReferer = pageUrl,
+            customUserAgent = customUserAgent,
+            includeOriginFallback = true,
+        )
+        val langLabel = SniffedSubtitleHelper.extractLanguageLabel(
+            url = trimmed,
+            htmlLabel = htmlLabel,
+            htmlSrcLang = htmlSrcLang,
+        )
+        val title = SniffedSubtitleHelper.buildSubtitleDisplayTitle(
+            url = trimmed,
+            pageTitle = pageTitle,
+            languageLabel = langLabel,
+        )
+        val item = SniffedMediaItem(
+            url = trimmed,
+            mimeType = SniffedSubtitleHelper.resolveSubtitleMimeType(trimmed),
+            title = title,
+            pageUrl = pageUrl,
+            headers = headersMap,
+            isHls = false,
+            isDash = false,
+            isVideo = false,
+            isSubtitle = true,
+            subtitleLanguage = langLabel,
+            quality = null,
+            thumbnailUri = null,
+        )
+        appendDetectedItem(item)
         return item
     }
 }

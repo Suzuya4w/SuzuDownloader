@@ -18,6 +18,8 @@ data class SniffedMediaItem(
     val isHls: Boolean = false,
     val isDash: Boolean = false,
     val isVideo: Boolean = true,
+    val isSubtitle: Boolean = false,
+    val subtitleLanguage: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val sizeBytes: Long? = null,
     val quality: String? = null,
@@ -49,6 +51,16 @@ data class SniffedMediaItem(
 
     val displayExt: String
         get() = when {
+            isSubtitle || url.substringBefore('?').substringBefore('#').endsWith(".vtt", ignoreCase = true) ||
+                mimeType?.contains("vtt", ignoreCase = true) == true -> {
+                val clean = url.substringBefore('?').substringBefore('#').lowercase()
+                when {
+                    clean.endsWith(".srt") || mimeType?.contains("subrip", ignoreCase = true) == true -> "SRT"
+                    clean.endsWith(".ass") || clean.endsWith(".ssa") || mimeType?.contains("ssa", ignoreCase = true) == true -> "ASS"
+                    clean.endsWith(".vtt") || mimeType?.contains("vtt", ignoreCase = true) == true -> "VTT"
+                    else -> "SUB"
+                }
+            }
             isHls -> "HLS"
             isDash -> "DASH"
             url.contains(".rar", ignoreCase = true) || title.endsWith(".rar", ignoreCase = true) || mimeType?.contains("rar", ignoreCase = true) == true -> "RAR"
