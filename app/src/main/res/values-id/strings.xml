@@ -1757,4 +1757,40 @@
     <string name="settings_search_empty_title">Pengaturan tidak ditemukan</string>
     <string name="settings_search_empty_desc">Tidak ada pengaturan yang cocok dengan \"%1$s\". Coba kata kunci lain seperti Proxy, DoH, RAR, atau Backup.</string>
     <string name="settings_search_reset_btn">Reset pencarian</string>
+
+    <!-- Quick Convert: Video Trimmer & Compress -->
+    <string name="convert_video_trim_title">Potong Video (MP4)</string>
+    <string name="convert_video_trim_desc">Potong rentang awal–akhir instan lossless atau presisi frame</string>
+    <string name="convert_video_compress_title">Kompres Video (MP4)</string>
+    <string name="convert_video_compress_desc">Perkecil ukuran video dengan preset GPU H.264</string>
+    <string name="convert_video_trim_range_label">Rentang Potongan</string>
+    <string name="convert_video_trim_result_duration">Durasi %1$s</string>
+    <string name="convert_video_trim_reset_full">Reset penuh</string>
+    <string name="convert_video_trim_start_point">Titik awal</string>
+    <string name="convert_video_trim_start_short">Awal</string>
+    <string name="convert_video_trim_end_point">Titik akhir</string>
+    <string name="convert_video_trim_end_dialog_title">Atur waktu akhir potongan</string>
+    <string name="convert_video_trim_end_short">Akhir</string>
+    <string name="convert_video_trim_set_start_preview">Set awal (%1$s)</string>
+    <string name="convert_video_trim_set_end_preview">Set akhir (%1$s)</string>
+    <string name="convert_video_trim_mode_label">Mode Potong</string>
+    <string name="convert_video_trim_mode_fast">Cepat (Lossless)</string>
+    <string name="convert_video_trim_mode_exact">Presisi (Re-encode)</string>
+    <string name="convert_video_trim_mode_fast_desc">Potong instan tanpa penurunan kualitas (mengikuti keyframe terdekat).</string>
+    <string name="convert_video_trim_mode_exact_desc">Potong akurat tepat di detik pilihan memakai encoder hardware H.264.</string>
+    <string name="convert_video_strip_audio_title">Hapus audio (Bisu)</string>
+    <string name="convert_video_strip_audio_desc">Simpan video hasil tanpa trek suara</string>
+    <string name="convert_video_compress_preset_label">Preset Kompresi</string>
+    <string name="convert_video_compress_1080p">1080p Tinggi</string>
+    <string name="convert_video_compress_720p">720p Seimbang</string>
+    <string name="convert_video_compress_480p">480p Sosmed</string>
+    <string name="convert_video_compress_360p">360p Ringan</string>
+    <string name="convert_video_compress_1080p_desc">Pertahankan ketajaman Full HD sambil memangkas bitrate berlebih (~4.8 Mbps).</string>
+    <string name="convert_video_compress_720p_desc">Keseimbangan terbaik antara kualitas HD tajam dan ukuran hemat (~2.4 Mbps, 30 fps).</string>
+    <string name="convert_video_compress_480p_desc">Ideal untuk WhatsApp, Telegram, dan kirim cepat di HP (~1.1 Mbps).</string>
+    <string name="convert_video_compress_360p_desc">Ukuran berkas paling kecil untuk hemat memori atau unggah cepat (~650 Kbps).</string>
+    <string name="convert_video_compress_resolution_preview">Resolusi: %1$s → %2$s</string>
+    <string name="convert_video_compress_size_savings">Asli: %1$s → Est. ~%2$s (-%3$d%%)</string>
+    <string name="convert_video_compress_size_compare">Asli: %1$s → Est. ~%2$s</string>
+    <string name="convert_video_compress_size_est_only">Estimasi hasil: ~%1$s</string>
 </resources>

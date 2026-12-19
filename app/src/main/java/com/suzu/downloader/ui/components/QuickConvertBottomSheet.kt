@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -127,6 +129,8 @@ import com.suzu.downloader.downloader.QuickMediaConverter
 import com.suzu.downloader.downloader.SavedAudioPickItem
 import com.suzu.downloader.downloader.SlideshowAspectMode
 import com.suzu.downloader.downloader.SlideshowTransition
+import com.suzu.downloader.downloader.VideoCompressPreset
+import com.suzu.downloader.downloader.VideoTrimMode
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -162,6 +166,11 @@ fun QuickConvertBottomSheet(
     var startMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var livePreviewPosMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
     var clipDurationSec by remember(target.mediaUri) { mutableIntStateOf(3) }
+    var videoTrimStartMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
+    var videoTrimEndMs by remember(target.mediaUri) { mutableLongStateOf(0L) }
+    var videoTrimMode by remember(target.mediaUri) { mutableStateOf(VideoTrimMode.FAST_LOSSLESS) }
+    var videoCompressPreset by remember(target.mediaUri) { mutableStateOf(VideoCompressPreset.BALANCED_720P) }
+    var stripVideoAudio by remember(target.mediaUri) { mutableStateOf(false) }
     var motionCoverSource by remember(target.mediaUri) { mutableStateOf(MotionCoverSource.AUTO_SHARPEST) }
     var coverSharpenLevel by remember(target.mediaUri) { mutableStateOf(CoverSharpenLevel.OFF) }
     var customGalleryCoverUri by remember(target.mediaUri) { mutableStateOf<String?>(null) }
@@ -261,8 +270,12 @@ fun QuickConvertBottomSheet(
             isVideoHint = target.isVideo,
         )
         probe = result
+        if (result.isVideo && result.durationMs > 0L) {
+            videoTrimStartMs = 0L
+            videoTrimEndMs = result.durationMs
+        }
         selectedAction = when {
-            result.isVideo -> QuickConvertAction.VIDEO_TO_MOTION_PHOTO
+            result.isVideo -> QuickConvertAction.VIDEO_TRIM
             result.isAudio -> QuickConvertAction.AUDIO_TRIM
             result.isMotionPhoto -> QuickConvertAction.MOTION_PHOTO_TO_MP4
             result.isImage -> QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4
@@ -349,6 +362,9 @@ fun QuickConvertBottomSheet(
                     if (currentProbe.width > 0 && currentProbe.height > 0) {
                         add("${currentProbe.width}×${currentProbe.height}")
                     }
+                    if (currentProbe.fileSizeBytes > 0L) {
+                        add(DownloadFormatUtils.formatBytes(currentProbe.fileSizeBytes))
+                    }
                 }
                 if (metaParts.isNotEmpty()) {
                     Surface(
@@ -364,17 +380,38 @@ fun QuickConvertBottomSheet(
                     }
                 }
 
-                // Live Preview Box (video segmen berulang saat trim Motion/GIF, atau foto/Motion Photo)
+                // Live Preview Box (video segmen berulang saat trim Video/Motion/GIF, atau foto/Motion Photo)
                 if (currentProbe.isVideo) {
-                    val isRangeMode = selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO ||
+                    val isVideoTrimAction = selectedAction == QuickConvertAction.VIDEO_TRIM
+                    val isRangeMode = isVideoTrimAction ||
+                        selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO ||
                         selectedAction == QuickConvertAction.VIDEO_TO_GIF
+                    val previewStartMs = when {
+                        isVideoTrimAction -> videoTrimStartMs
+                        isRangeMode -> startMs
+                        else -> 0L
+                    }
+                    val previewClipDurMs = when {
+                        isVideoTrimAction -> {
+                            val resolvedEnd = if (videoTrimEndMs > videoTrimStartMs) {
+                                videoTrimEndMs
+                            } else {
+                                currentProbe.durationMs
+                            }
+                            (resolvedEnd - videoTrimStartMs).coerceAtLeast(1_000L)
+                        }
+                        isRangeMode -> clipDurationSec * 1000L
+                        else -> currentProbe.durationMs
+                    }
+                    val previewMuted = selectedAction == QuickConvertAction.VIDEO_TO_GIF ||
+                        (stripVideoAudio && (isVideoTrimAction || selectedAction == QuickConvertAction.VIDEO_COMPRESS))
                     QuickConvertVideoPreviewBox(
                         mediaUri = target.mediaUri,
                         totalDurationMs = currentProbe.durationMs,
-                        startMs = if (isRangeMode) startMs else 0L,
-                        clipDurationMs = if (isRangeMode) clipDurationSec * 1000L else currentProbe.durationMs,
+                        startMs = previewStartMs,
+                        clipDurationMs = previewClipDurMs,
                         loopSegment = isRangeMode,
-                        defaultMuted = selectedAction == QuickConvertAction.VIDEO_TO_GIF,
+                        defaultMuted = previewMuted,
                         pausePreview = isConverting,
                         onPreviewPositionChanged = { pos -> livePreviewPosMs = pos },
                     )
@@ -393,6 +430,32 @@ fun QuickConvertBottomSheet(
 
                 // Opsi konversi sesuai tipe media
                 if (currentProbe.isVideo) {
+                    ConvertOptionCard(
+                        title = stringResource(R.string.convert_video_trim_title),
+                        subtitle = stringResource(R.string.convert_video_trim_desc),
+                        icon = Icons.Default.ContentCut,
+                        selected = selectedAction == QuickConvertAction.VIDEO_TRIM,
+                        enabled = !isConverting,
+                        onClick = {
+                            selectedAction = QuickConvertAction.VIDEO_TRIM
+                            if (videoTrimEndMs <= videoTrimStartMs && currentProbe.durationMs > 0L) {
+                                videoTrimStartMs = 0L
+                                videoTrimEndMs = currentProbe.durationMs
+                            }
+                            errorMsg = null
+                        },
+                    )
+                    ConvertOptionCard(
+                        title = stringResource(R.string.convert_video_compress_title),
+                        subtitle = stringResource(R.string.convert_video_compress_desc),
+                        icon = Icons.Default.Compress,
+                        selected = selectedAction == QuickConvertAction.VIDEO_COMPRESS,
+                        enabled = !isConverting,
+                        onClick = {
+                            selectedAction = QuickConvertAction.VIDEO_COMPRESS
+                            errorMsg = null
+                        },
+                    )
                     ConvertOptionCard(
                         title = stringResource(R.string.convert_video_to_motion_title),
                         subtitle = stringResource(R.string.convert_video_to_motion_desc),
@@ -428,6 +491,35 @@ fun QuickConvertBottomSheet(
                             errorMsg = null
                         },
                     )
+
+                    if (selectedAction == QuickConvertAction.VIDEO_TRIM) {
+                        QuickConvertVideoTrimPanel(
+                            totalDurationMs = currentProbe.durationMs,
+                            trimStartMs = videoTrimStartMs,
+                            trimEndMs = if (videoTrimEndMs > 0L) videoTrimEndMs else currentProbe.durationMs,
+                            livePreviewPosMs = livePreviewPosMs,
+                            trimMode = videoTrimMode,
+                            stripAudio = stripVideoAudio,
+                            enabled = !isConverting,
+                            onRangeChanged = { s, e ->
+                                videoTrimStartMs = s
+                                videoTrimEndMs = e
+                            },
+                            onTrimModeChanged = { videoTrimMode = it },
+                            onStripAudioChanged = { stripVideoAudio = it },
+                        )
+                    }
+
+                    if (selectedAction == QuickConvertAction.VIDEO_COMPRESS) {
+                        QuickConvertVideoCompressPanel(
+                            probe = currentProbe,
+                            selectedPreset = videoCompressPreset,
+                            stripAudio = stripVideoAudio,
+                            enabled = !isConverting,
+                            onPresetChanged = { videoCompressPreset = it },
+                            onStripAudioChanged = { stripVideoAudio = it },
+                        )
+                    }
 
                     // Pengaturan potong durasi untuk Motion Photo & GIF
                     val needsClipRange = selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO ||
@@ -1577,10 +1669,17 @@ fun QuickConvertBottomSheet(
                                 }
                                 else -> clipDurationSec * 1000L
                             }
-                            val resolvedClipDurMs = if (act == QuickConvertAction.AUDIO_TRIM) {
-                                audioTrimDurationSec * 1000L
-                            } else {
-                                clipDurationSec * 1000L
+                            val resolvedClipDurMs = when (act) {
+                                QuickConvertAction.AUDIO_TRIM -> audioTrimDurationSec * 1000L
+                                QuickConvertAction.VIDEO_TRIM -> {
+                                    val end = if (videoTrimEndMs > videoTrimStartMs) {
+                                        videoTrimEndMs
+                                    } else {
+                                        currentProbe.durationMs
+                                    }
+                                    (end - videoTrimStartMs).coerceAtLeast(1_000L)
+                                }
+                                else -> clipDurationSec * 1000L
                             }
                             activeJob = scope.launch {
                                 val res = QuickMediaConverter.convertAndSave(
@@ -1591,7 +1690,7 @@ fun QuickConvertBottomSheet(
                                     platform = target.platform,
                                     action = act,
                                     options = QuickConvertOptions(
-                                        startMs = startMs,
+                                        startMs = if (act == QuickConvertAction.VIDEO_TRIM) videoTrimStartMs else startMs,
                                         durationMs = resolvedClipDurMs,
                                         gifMaxDimension = if (gifHighQuality) 480 else 360,
                                         gifFps = if (gifHighQuality) 12 else 10,
@@ -1631,6 +1730,16 @@ fun QuickConvertBottomSheet(
                                         },
                                         slideshowAspectMode = slideshowAspectMode,
                                         slideshowTransition = slideshowTransition,
+                                        videoTrimEndMs = if (act == QuickConvertAction.VIDEO_TRIM) {
+                                            if (videoTrimEndMs > videoTrimStartMs) videoTrimEndMs else currentProbe.durationMs
+                                        } else {
+                                            null
+                                        },
+                                        videoTrimMode = videoTrimMode,
+                                        videoCompressPreset = videoCompressPreset,
+                                        stripAudio = stripVideoAudio &&
+                                            (act == QuickConvertAction.VIDEO_TRIM || act == QuickConvertAction.VIDEO_COMPRESS),
+                                        sourceBitrateBps = currentProbe.bitrateBps,
                                     ),
                                     onProgress = { p -> progress = p },
                                 )

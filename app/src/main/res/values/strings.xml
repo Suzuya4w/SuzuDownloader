@@ -1759,4 +1759,40 @@
     <string name="settings_search_empty_title">No matching settings</string>
     <string name="settings_search_empty_desc">No settings match \"%1$s\". Try a different keyword such as Proxy, DoH, RAR, or Backup.</string>
     <string name="settings_search_reset_btn">Reset search</string>
+
+    <!-- Quick Convert: Video Trimmer & Compress -->
+    <string name="convert_video_trim_title">Trim Video (MP4)</string>
+    <string name="convert_video_trim_desc">Cut any start–end range losslessly or frame-accurately</string>
+    <string name="convert_video_compress_title">Compress Video (MP4)</string>
+    <string name="convert_video_compress_desc">Shrink file size with hardware GPU H.264 presets</string>
+    <string name="convert_video_trim_range_label">Trim Range</string>
+    <string name="convert_video_trim_result_duration">Duration %1$s</string>
+    <string name="convert_video_trim_reset_full">Reset full</string>
+    <string name="convert_video_trim_start_point">Start point</string>
+    <string name="convert_video_trim_start_short">Start</string>
+    <string name="convert_video_trim_end_point">End point</string>
+    <string name="convert_video_trim_end_dialog_title">Set trim end time</string>
+    <string name="convert_video_trim_end_short">End</string>
+    <string name="convert_video_trim_set_start_preview">Set start (%1$s)</string>
+    <string name="convert_video_trim_set_end_preview">Set end (%1$s)</string>
+    <string name="convert_video_trim_mode_label">Trim Mode</string>
+    <string name="convert_video_trim_mode_fast">Fast (Lossless)</string>
+    <string name="convert_video_trim_mode_exact">Exact (Re-encode)</string>
+    <string name="convert_video_trim_mode_fast_desc">Instant cut with zero quality loss (snaps to nearest keyframe).</string>
+    <string name="convert_video_trim_mode_exact_desc">Frame-accurate cut at exact timestamps using hardware H.264 encoder.</string>
+    <string name="convert_video_strip_audio_title">Remove audio (Mute)</string>
+    <string name="convert_video_strip_audio_desc">Save output video without sound track</string>
+    <string name="convert_video_compress_preset_label">Compression Preset</string>
+    <string name="convert_video_compress_1080p">1080p High</string>
+    <string name="convert_video_compress_720p">720p Balanced</string>
+    <string name="convert_video_compress_480p">480p Social</string>
+    <string name="convert_video_compress_360p">360p Compact</string>
+    <string name="convert_video_compress_1080p_desc">Keeps Full HD clarity while trimming excess bitrate (~4.8 Mbps).</string>
+    <string name="convert_video_compress_720p_desc">Best balance of crisp HD quality and smaller file size (~2.4 Mbps, 30 fps).</string>
+    <string name="convert_video_compress_480p_desc">Optimized for WhatsApp, Telegram, and fast mobile sharing (~1.1 Mbps).</string>
+    <string name="convert_video_compress_360p_desc">Smallest possible file size for tight storage or slow uploads (~650 Kbps).</string>
+    <string name="convert_video_compress_resolution_preview">Resolution: %1$s → %2$s</string>
+    <string name="convert_video_compress_size_savings">Original: %1$s → Est. ~%2$s (-%3$d%%)</string>
+    <string name="convert_video_compress_size_compare">Original: %1$s → Est. ~%2$s</string>
+    <string name="convert_video_compress_size_est_only">Estimated output: ~%1$s</string>
 </resources>

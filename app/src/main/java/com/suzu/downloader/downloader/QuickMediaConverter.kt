@@ -24,6 +24,7 @@ import com.suzu.downloader.scraper.YouTubeScraper
 import com.suzu.downloader.ui.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -33,6 +34,8 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 enum class QuickConvertAction {
+    VIDEO_TRIM,
+    VIDEO_COMPRESS,
     VIDEO_TO_MOTION_PHOTO,
     VIDEO_TO_GIF,
     VIDEO_TO_AUDIO,
@@ -49,6 +52,8 @@ data class QuickConvertMediaProbe(
     val durationMs: Long = 0L,
     val width: Int = 0,
     val height: Int = 0,
+    val fileSizeBytes: Long = 0L,
+    val bitrateBps: Int = 0,
     val isVideo: Boolean = false,
     val isImage: Boolean = false,
     val isAudio: Boolean = false,
@@ -109,6 +114,11 @@ data class QuickConvertOptions(
     val slideshowImageUris: List<String> = emptyList(),
     val slideshowAspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
     val slideshowTransition: SlideshowTransition = SlideshowTransition.CROSSFADE,
+    val videoTrimEndMs: Long? = null,
+    val videoTrimMode: VideoTrimMode = VideoTrimMode.FAST_LOSSLESS,
+    val videoCompressPreset: VideoCompressPreset = VideoCompressPreset.BALANCED_720P,
+    val stripAudio: Boolean = false,
+    val sourceBitrateBps: Int = 0,
 )
 
 data class SavedAudioPickItem(
@@ -215,10 +225,24 @@ object QuickMediaConverter {
                     ?.toIntOrNull() ?: 0
                 val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                     ?.toIntOrNull() ?: 0
+                val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                    ?.toIntOrNull() ?: 0
+                val displayW = if (rot == 90 || rot == 270) h else w
+                val displayH = if (rot == 90 || rot == 270) w else h
+                val sizeBytes = resolveUriSizeBytes(context, mediaUri)
+                val metaBitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                    ?.toIntOrNull() ?: 0
+                val effectiveBitrate = when {
+                    metaBitrate > 0 -> metaBitrate
+                    sizeBytes > 0L && dur > 500L -> ((sizeBytes * 8_000L) / dur).toInt().coerceAtLeast(0)
+                    else -> 0
+                }
                 QuickConvertMediaProbe(
                     durationMs = dur,
-                    width = w,
-                    height = h,
+                    width = displayW,
+                    height = displayH,
+                    fileSizeBytes = sizeBytes,
+                    bitrateBps = effectiveBitrate,
                     isVideo = true,
                     isImage = false,
                     isMotionPhoto = false,
@@ -1028,6 +1052,102 @@ object QuickMediaConverter {
             val timestampTag = (System.currentTimeMillis() / 1000L) % 100000L
 
             val (outputFile, outputFileName, outputIsVideo, outputMime) = when (action) {
+                QuickConvertAction.VIDEO_TRIM -> {
+                    val srcFile = stageSourceToFile(context, sourceUri, File(workDir, "src_video.mp4"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.15f)
+                    coroutineContext.ensureActive()
+                    val totalDurMs = probeLocalVideoDurationMs(srcFile)
+                    val requestedEndMs = options.videoTrimEndMs
+                        ?: (options.startMs.coerceAtLeast(0L) + options.durationMs.coerceAtLeast(1_000L))
+                    val (normStartMs, normEndMs) = VideoTranscoder.normalizeTrimRange(
+                        startMs = options.startMs,
+                        endMs = requestedEndMs,
+                        totalDurationMs = totalDurMs,
+                        minDurationMs = 1_000L,
+                    )
+                    val outFile = File(workDir, "trimmed_video.mp4")
+                    val startUs = normStartMs * 1000L
+                    val endUs = normEndMs * 1000L
+
+                    val trimSucceeded = if (options.videoTrimMode == VideoTrimMode.FAST_LOSSLESS) {
+                        val fastRes = trimMp4LosslessWithMeta(
+                            sourceFile = srcFile,
+                            destFile = outFile,
+                            startUs = startUs,
+                            endUs = endUs,
+                            stripAudio = options.stripAudio,
+                        )
+                        if (fastRes.success && outFile.exists() && outFile.length() > 1024L) {
+                            onProgress(0.90f)
+                            true
+                        } else {
+                            // Fallback otomatis ke GPU transcode jika sumber tidak bisa di-remux langsung (mis. MKV/WebM)
+                            outFile.delete()
+                            val gpuFallback = VideoTranscoder.transcodeVideo(
+                                sourceVideo = srcFile,
+                                outputMp4 = outFile,
+                                startUs = startUs,
+                                endUs = endUs,
+                                compressPreset = null,
+                                stripAudio = options.stripAudio,
+                                sourceBitrateBps = options.sourceBitrateBps,
+                                isCancelled = { !coroutineContext.isActive },
+                                onProgress = { p -> onProgress(0.18f + p * 0.72f) },
+                            )
+                            gpuFallback.success && outFile.exists() && outFile.length() > 1024L
+                        }
+                    } else {
+                        val exactRes = VideoTranscoder.transcodeVideo(
+                            sourceVideo = srcFile,
+                            outputMp4 = outFile,
+                            startUs = startUs,
+                            endUs = endUs,
+                            compressPreset = null,
+                            stripAudio = options.stripAudio,
+                            sourceBitrateBps = options.sourceBitrateBps,
+                            isCancelled = { !coroutineContext.isActive },
+                            onProgress = { p -> onProgress(0.15f + p * 0.75f) },
+                        )
+                        if (!exactRes.success) {
+                            throw IOException(exactRes.errorMessage ?: locCtx.getString(R.string.convert_error_generic))
+                        }
+                        outFile.exists() && outFile.length() > 1024L
+                    }
+                    if (!trimSucceeded) {
+                        throw IOException(locCtx.getString(R.string.convert_error_generic))
+                    }
+                    Quad(outFile, "${baseStem}_Trim_${timestampTag}.mp4", true, "video/mp4")
+                }
+
+                QuickConvertAction.VIDEO_COMPRESS -> {
+                    val srcFile = stageSourceToFile(context, sourceUri, File(workDir, "src_video.mp4"))
+                        ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+                    onProgress(0.12f)
+                    coroutineContext.ensureActive()
+                    val outFile = File(workDir, "compressed_video.mp4")
+                    val compRes = VideoTranscoder.transcodeVideo(
+                        sourceVideo = srcFile,
+                        outputMp4 = outFile,
+                        startUs = 0L,
+                        endUs = -1L,
+                        compressPreset = options.videoCompressPreset,
+                        stripAudio = options.stripAudio,
+                        sourceBitrateBps = options.sourceBitrateBps,
+                        isCancelled = { !coroutineContext.isActive },
+                        onProgress = { p -> onProgress(0.12f + p * 0.78f) },
+                    )
+                    if (!compRes.success || !outFile.exists() || outFile.length() <= 1024L) {
+                        throw IOException(compRes.errorMessage ?: locCtx.getString(R.string.convert_error_generic))
+                    }
+                    Quad(
+                        outFile,
+                        "${baseStem}_${options.videoCompressPreset.fileSuffix}_${timestampTag}.mp4",
+                        true,
+                        "video/mp4",
+                    )
+                }
+
                 QuickConvertAction.VIDEO_TO_MOTION_PHOTO -> {
                     val srcFile = stageSourceToFile(context, sourceUri, File(workDir, "src_video.mp4"))
                         ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
@@ -1431,6 +1551,7 @@ object QuickMediaConverter {
         destFile: File,
         startUs: Long,
         endUs: Long,
+        stripAudio: Boolean = false,
     ): LosslessTrimResult {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -1461,7 +1582,7 @@ object QuickMediaConverter {
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
                 val isVid = mime.startsWith("video/")
                 val supported = isVid ||
-                    (mime.startsWith("audio/") && AudioExtractor.isSupportedMp4AudioMime(mime))
+                    (!stripAudio && mime.startsWith("audio/") && AudioExtractor.isSupportedMp4AudioMime(mime))
                 if (supported) {
                     val dstTrack = runCatching { muxer.addTrack(format) }.getOrNull() ?: continue
                     trackMap[i] = dstTrack
@@ -1721,6 +1842,44 @@ object QuickMediaConverter {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun probeLocalVideoDurationMs(file: File): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun resolveUriSizeBytes(context: Context, mediaUri: String): Long {
+        return runCatching {
+            when {
+                mediaUri.startsWith("content://", ignoreCase = true) -> {
+                    val uri = Uri.parse(mediaUri)
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        afd.length.takeIf { it > 0L }
+                    } ?: context.contentResolver.query(
+                        uri,
+                        arrayOf(android.provider.OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it > 0L } else null
+                    } ?: 0L
+                }
+                mediaUri.startsWith("file://", ignoreCase = true) -> {
+                    Uri.parse(mediaUri).path?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
+                }
+                else -> File(mediaUri).takeIf(File::exists)?.length() ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
