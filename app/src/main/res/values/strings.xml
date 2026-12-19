@@ -1554,6 +1554,9 @@
     <string name="browser_bookmark_auto_backup_failed">Failed to save bookmark backup snapshot</string>
     <string name="browser_bookmark_auto_backup_found_title">Bookmark Backup Found</string>
     <string name="browser_bookmark_auto_backup_found_desc">%1$d saved bookmark(s) ready to restore.</string>
+    <string name="browser_bookmark_auto_restore_success_toast">Restored %1$d pinned site(s) from backup</string>
+    <string name="browser_bookmark_all_files_title">Restore Previous Pinned Sites</string>
+    <string name="browser_bookmark_all_files_desc">On Android 11+, grant All Files Access so Suzu can automatically read your saved bookmark backup in Download/SuzuDownloader after reinstalling.</string>
 
     <!-- TikTok Live Photo & Android Motion Photo -->
     <string name="format_tiktok_all_live_videos">All Live Clips (%1$d MP4 Videos)</string>

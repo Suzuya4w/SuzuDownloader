@@ -2,6 +2,7 @@ package com.suzu.downloader.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,6 +128,9 @@ object BrowserBookmarkRepository {
         val existing = current.firstOrNull { normalizeUrlKey(it.url) == key }
         return if (existing != null) {
             _bookmarks.value = current.filterNot { it.id == existing.id }
+            if (_bookmarks.value.isEmpty()) {
+                appContext?.let { UserPreferencesRepository.setBrowserBookmarksExplicitlyClearedSync(it, true) }
+            }
             saveToDisk()
             false
         } else {
@@ -136,6 +140,7 @@ object BrowserBookmarkRepository {
                 url = url.trim(),
             )
             _bookmarks.value = (listOf(newItem) + current).take(MAX_BOOKMARKS)
+            appContext?.let { UserPreferencesRepository.setBrowserBookmarksExplicitlyClearedSync(it, false) }
             saveToDisk()
             true
         }
@@ -146,6 +151,9 @@ object BrowserBookmarkRepository {
         val updated = _bookmarks.value.filterNot { it.id == id }
         if (updated.size != _bookmarks.value.size) {
             _bookmarks.value = updated
+            if (updated.isEmpty()) {
+                appContext?.let { UserPreferencesRepository.setBrowserBookmarksExplicitlyClearedSync(it, true) }
+            }
             saveToDisk()
         }
     }
@@ -172,6 +180,9 @@ object BrowserBookmarkRepository {
         }
         val delta = if (mergeExisting) (combined.size - _bookmarks.value.size).coerceAtLeast(0) else combined.size
         _bookmarks.value = combined
+        if (combined.isNotEmpty()) {
+            appContext?.let { UserPreferencesRepository.setBrowserBookmarksExplicitlyClearedSync(it, false) }
+        }
         saveToDisk()
         return delta
     }
@@ -179,6 +190,7 @@ object BrowserBookmarkRepository {
     @Synchronized
     fun clearAll() {
         _bookmarks.value = emptyList()
+        appContext?.let { UserPreferencesRepository.setBrowserBookmarksExplicitlyClearedSync(it, true) }
         saveToDisk()
     }
 

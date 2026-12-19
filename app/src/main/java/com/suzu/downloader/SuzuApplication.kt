@@ -120,10 +120,15 @@ class SuzuApplication : Application(), ImageLoaderFactory {
         com.suzu.downloader.service.AudioEffectsController.init(this)
         com.suzu.downloader.sniffer.LocalZipStreamServer.init(this)
 
-        // Pulihkan otomatis playlist & lagu disukai dari snapshot auto-backup pada instalasi baru (opsional)
+        // Pulihkan otomatis playlist, lagu disukai, & bookmark browser dari snapshot auto-backup pada instalasi baru
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 com.suzu.downloader.data.backup.MusicPlaylistBackupManager
+                    .autoRestoreOnFreshInstallIfEnabled(this@SuzuApplication)
+            } catch (_: Throwable) {
+            }
+            try {
+                com.suzu.downloader.data.backup.BrowserBookmarkBackupManager
                     .autoRestoreOnFreshInstallIfEnabled(this@SuzuApplication)
             } catch (_: Throwable) {
             }

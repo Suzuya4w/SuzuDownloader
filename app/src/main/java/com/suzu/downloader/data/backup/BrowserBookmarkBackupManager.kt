@@ -14,12 +14,15 @@ import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.BrowserBookmark
 import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.ui.util.AppStrings
+import com.suzu.downloader.util.StoragePermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,6 +55,7 @@ object BrowserBookmarkBackupManager {
     private const val TAG = "BrowserBookmarkBackup"
 
     private val autoBackupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoRestoreMutex = Mutex()
     @Volatile
     private var pendingAutoBackupJob: Job? = null
     @Volatile
@@ -326,7 +330,7 @@ object BrowserBookmarkBackupManager {
         if (!UserPreferencesRepository.isBrowserBookmarkAutoBackupEnabledSync(appContext)) return
         pendingAutoBackupJob?.cancel()
         pendingAutoBackupJob = autoBackupScope.launch {
-            delay(800L)
+            delay(400L)
             writeAutoBackupSnapshotNow(appContext)
         }
     }
@@ -353,7 +357,9 @@ object BrowserBookmarkBackupManager {
                     writtenLocation = "SAF/$AUTO_BACKUP_FILE_NAME"
                 }
             }
-            val publicWritten = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val publicWritten = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && StoragePermissionHelper.hasAllFilesAccess()) {
+                writeAutoBackupToLegacyPublic(jsonText) || writeAutoBackupToMediaStoreDownloads(appContext, jsonText)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 writeAutoBackupToMediaStoreDownloads(appContext, jsonText)
             } else {
                 writeAutoBackupToLegacyPublic(jsonText)
@@ -381,6 +387,57 @@ object BrowserBookmarkBackupManager {
         }
     }
 
+    internal fun matchesAutoBackupFileName(fileName: String): Boolean {
+        val clean = fileName.trim()
+        return clean.startsWith("suzu_browser_bookmarks_auto", ignoreCase = true) &&
+            clean.endsWith(".json", ignoreCase = true)
+    }
+
+    internal fun shouldAutoRestoreOnStartup(
+        alreadyAttempted: Boolean,
+        explicitlyCleared: Boolean,
+        localBookmarksEmpty: Boolean,
+        lastAutoBackupTs: Long,
+    ): Boolean {
+        if (alreadyAttempted) return false
+        if (explicitlyCleared) return false
+        if (!localBookmarksEmpty) return false
+        if (lastAutoBackupTs > 0L) return false
+        return true
+    }
+
+    /**
+     * Memulihkan otomatis situs yang di-pin (bookmark browser) dari snapshot auto-backup
+     * pada instalasi bersih ketika daftar bookmark masih kosong & belum pernah dihapus sengaja.
+     * Aman dipanggil ulang setelah pengguna memberi izin storage / All Files Access / folder SAF.
+     */
+    suspend fun autoRestoreOnFreshInstallIfEnabled(context: Context): Int = withContext(Dispatchers.IO) {
+        autoRestoreMutex.withLock {
+            val appContext = context.applicationContext
+            BrowserBookmarkRepository.init(appContext)
+            val shouldRun = shouldAutoRestoreOnStartup(
+                alreadyAttempted = UserPreferencesRepository.isBrowserBookmarkAutoRestoreDoneSync(appContext),
+                explicitlyCleared = UserPreferencesRepository.isBrowserBookmarksExplicitlyClearedSync(appContext),
+                localBookmarksEmpty = BrowserBookmarkRepository.bookmarks.value.isEmpty(),
+                lastAutoBackupTs = UserPreferencesRepository.getBrowserBookmarkAutoBackupTsSync(appContext),
+            )
+            if (!shouldRun) return@withLock 0
+
+            val snap = findLatestAutoBackupSnapshot(appContext) ?: return@withLock 0
+            if (snap.bookmarks.isEmpty()) return@withLock 0
+
+            val added = BrowserBookmarkRepository.replaceAllForImport(
+                imported = snap.bookmarks,
+                mergeExisting = true,
+            )
+            if (added > 0) {
+                UserPreferencesRepository.markBrowserBookmarkAutoRestoreDoneSync(appContext, true)
+                Log.i(TAG, "Auto-restore bookmark browser berhasil: $added situs")
+            }
+            added
+        }
+    }
+
     suspend fun findLatestAutoBackupSnapshot(context: Context): AutoBackupSnapshot? = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val candidates = mutableListOf<Pair<String, String>>()
@@ -396,8 +453,8 @@ object BrowserBookmarkBackupManager {
                 candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME" to raw)
             }
         }
-        readAutoBackupFromLegacyPublic()?.let { raw ->
-            candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$AUTO_BACKUP_FILE_NAME" to raw)
+        readAutoBackupsFromLegacyPublic().forEach { (fileName, raw) ->
+            candidates.add("$AUTO_BACKUP_RELATIVE_SUBDIR/$fileName" to raw)
         }
 
         selectLatestAutoBackupCandidate(candidates)
@@ -609,7 +666,13 @@ object BrowserBookmarkBackupManager {
             val targetDir = File(downloadsDir, "SuzuDownloader")
             if (!targetDir.exists()) targetDir.mkdirs()
             val targetFile = File(targetDir, AUTO_BACKUP_FILE_NAME)
-            targetFile.writeText(jsonText, Charsets.UTF_8)
+            val tmpFile = File(targetDir, "$AUTO_BACKUP_FILE_NAME.tmp")
+            tmpFile.writeText(jsonText, Charsets.UTF_8)
+            if (targetFile.exists()) targetFile.delete()
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
             true
         } catch (_: Exception) {
             false
@@ -617,17 +680,27 @@ object BrowserBookmarkBackupManager {
     }
 
     @Suppress("DEPRECATION")
-    private fun readAutoBackupFromLegacyPublic(): String? {
-        return try {
+    private fun readAutoBackupsFromLegacyPublic(): List<Pair<String, String>> {
+        val results = mutableListOf<Pair<String, String>>()
+        try {
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val targetFile = File(File(downloadsDir, "SuzuDownloader"), AUTO_BACKUP_FILE_NAME)
-            if (targetFile.exists() && targetFile.length() > 0L) {
-                targetFile.readText(Charsets.UTF_8)
-            } else {
-                null
+            val targetDir = File(downloadsDir, "SuzuDownloader")
+            if (!targetDir.exists() || !targetDir.isDirectory) return emptyList()
+            val files = targetDir.listFiles() ?: arrayOf(File(targetDir, AUTO_BACKUP_FILE_NAME))
+            for (file in files) {
+                if (!file.isFile || !matchesAutoBackupFileName(file.name)) continue
+                try {
+                    if (file.canRead() && file.length() > 0L) {
+                        val content = file.readText(Charsets.UTF_8)
+                        if (content.isNotBlank()) {
+                            results.add(file.name to content)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
             }
         } catch (_: Exception) {
-            null
         }
+        return results
     }
 }

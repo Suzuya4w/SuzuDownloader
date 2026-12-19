@@ -1552,6 +1552,9 @@
     <string name="browser_bookmark_auto_backup_failed">Gagal menyimpan snapshot cadangan bookmark</string>
     <string name="browser_bookmark_auto_backup_found_title">Cadangan Bookmark Ditemukan</string>
     <string name="browser_bookmark_auto_backup_found_desc">%1$d bookmark tersimpan siap dipulihkan.</string>
+    <string name="browser_bookmark_auto_restore_success_toast">Berhasil memulihkan %1$d situs yang di-pin dari cadangan</string>
+    <string name="browser_bookmark_all_files_title">Pulihkan Situs yang Di-pin Sebelumnya</string>
+    <string name="browser_bookmark_all_files_desc">Di Android 11+, aktifkan Akses Semua File agar Suzu bisa langsung memulihkan cadangan bookmark di Download/SuzuDownloader setelah install ulang.</string>
 
     <!-- TikTok Live Photo & Android Motion Photo -->
     <string name="format_tiktok_all_live_videos">Semua Klip Video Live (%1$d MP4)</string>

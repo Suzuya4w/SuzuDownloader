@@ -2,6 +2,7 @@ package com.suzu.downloader.data.backup
 
 import com.suzu.downloader.data.repository.BrowserBookmark
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -100,5 +101,58 @@ class BrowserBookmarkBackupManagerTest {
         assertEquals("newer", winner!!.locationLabel)
         assertEquals(2, winner.bookmarks.size)
         assertEquals(5_000L, winner.exportedAtMs)
+    }
+
+    @Test
+    fun matchesAutoBackupFileName_matchesCanonicalAndNumberedVariantsOnly() {
+        assertTrue(BrowserBookmarkBackupManager.matchesAutoBackupFileName("suzu_browser_bookmarks_auto.json"))
+        assertTrue(BrowserBookmarkBackupManager.matchesAutoBackupFileName("suzu_browser_bookmarks_auto (1).json"))
+        assertTrue(BrowserBookmarkBackupManager.matchesAutoBackupFileName("SUZU_BROWSER_BOOKMARKS_AUTO (2).JSON"))
+        assertFalse(BrowserBookmarkBackupManager.matchesAutoBackupFileName("suzu_browser_bookmarks_auto.json.tmp"))
+        assertFalse(BrowserBookmarkBackupManager.matchesAutoBackupFileName("suzu_music_playlists_auto.json"))
+    }
+
+    @Test
+    fun shouldAutoRestoreOnStartup_onlyRunsOnCleanFreshInstall() {
+        assertTrue(
+            BrowserBookmarkBackupManager.shouldAutoRestoreOnStartup(
+                alreadyAttempted = false,
+                explicitlyCleared = false,
+                localBookmarksEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        assertFalse(
+            BrowserBookmarkBackupManager.shouldAutoRestoreOnStartup(
+                alreadyAttempted = true,
+                explicitlyCleared = false,
+                localBookmarksEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        assertFalse(
+            BrowserBookmarkBackupManager.shouldAutoRestoreOnStartup(
+                alreadyAttempted = false,
+                explicitlyCleared = true,
+                localBookmarksEmpty = true,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        assertFalse(
+            BrowserBookmarkBackupManager.shouldAutoRestoreOnStartup(
+                alreadyAttempted = false,
+                explicitlyCleared = false,
+                localBookmarksEmpty = false,
+                lastAutoBackupTs = 0L,
+            )
+        )
+        assertFalse(
+            BrowserBookmarkBackupManager.shouldAutoRestoreOnStartup(
+                alreadyAttempted = false,
+                explicitlyCleared = false,
+                localBookmarksEmpty = true,
+                lastAutoBackupTs = 1_700_000_000_000L,
+            )
+        )
     }
 }

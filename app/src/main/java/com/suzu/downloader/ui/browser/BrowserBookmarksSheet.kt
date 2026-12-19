@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +64,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.suzu.downloader.R
 import com.suzu.downloader.data.backup.BrowserBookmarkBackupManager
 import com.suzu.downloader.data.preferences.UserPreferencesRepository
 import com.suzu.downloader.data.repository.BrowserBookmark
 import com.suzu.downloader.data.repository.BrowserBookmarkRepository
 import com.suzu.downloader.ui.util.LocaleHelper
+import com.suzu.downloader.util.StoragePermissionHelper
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,10 +102,39 @@ fun BrowserBookmarksSheet(
     var detectedAutoBackup by remember {
         mutableStateOf<BrowserBookmarkBackupManager.AutoBackupSnapshot?>(null)
     }
+    var hasAllFilesAccess by remember {
+        mutableStateOf(StoragePermissionHelper.hasAllFilesAccess())
+    }
     var pendingImportBookmarks by remember { mutableStateOf<List<BrowserBookmark>?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(bookmarks.size) {
         detectedAutoBackup = BrowserBookmarkBackupManager.findLatestAutoBackupSnapshot(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = StoragePermissionHelper.hasAllFilesAccess()
+                hasAllFilesAccess = granted
+                scope.launch {
+                    if (granted) {
+                        val restored = BrowserBookmarkBackupManager.autoRestoreOnFreshInstallIfEnabled(context)
+                        if (restored > 0) {
+                            val locCtx = LocaleHelper.getLocalizedContext(context)
+                            Toast.makeText(
+                                context,
+                                locCtx.getString(R.string.browser_bookmark_auto_restore_success_toast, restored),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                    detectedAutoBackup = BrowserBookmarkBackupManager.findLatestAutoBackupSnapshot(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -430,6 +464,78 @@ fun BrowserBookmarksSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                             )
+                        }
+                    }
+                }
+            } else if (bookmarks.isEmpty() && StoragePermissionHelper.needsAllFilesAccessPrompt() && !hasAllFilesAccess) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Restore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.browser_bookmark_all_files_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    text = stringResource(R.string.browser_bookmark_all_files_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { StoragePermissionHelper.openAllFilesAccessSettings(context) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.music_auto_restore_grant_access),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importBookmarksLauncher.launch(
+                                        arrayOf("application/json", "text/html", "text/plain", "*/*")
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.music_auto_restore_pick_file),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                 }

@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.suzu.downloader.data.backup.BrowserBookmarkBackupManager
 import com.suzu.downloader.data.backup.MusicPlaylistBackupManager
 import com.suzu.downloader.data.model.AppLanguage
 import com.suzu.downloader.data.model.AppThemeMode
@@ -552,6 +553,17 @@ fun MainApp(
                         summary.likedSongsAdded,
                     ),
                     Toast.LENGTH_LONG,
+                ).show()
+            }
+            val restoredBookmarks = BrowserBookmarkBackupManager.autoRestoreOnFreshInstallIfEnabled(context)
+            if (restoredBookmarks > 0) {
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        R.string.browser_bookmark_auto_restore_success_toast,
+                        restoredBookmarks,
+                    ),
+                    Toast.LENGTH_SHORT,
                 ).show()
             }
         }

@@ -182,6 +182,8 @@ class UserPreferencesRepository(
         private const val KEY_MUSIC_COLLECTION_EXPLICITLY_CLEARED = "music_collection_explicitly_cleared"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP = "browser_bookmark_auto_backup_enabled"
         private const val KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS = "browser_bookmark_auto_backup_ts"
+        private const val KEY_BROWSER_BOOKMARK_AUTO_RESTORE_DONE = "browser_bookmark_auto_restore_done"
+        private const val KEY_BROWSER_BOOKMARKS_EXPLICITLY_CLEARED = "browser_bookmarks_explicitly_cleared"
         private const val KEY_VIDEO_RESUME_MODE = "video_resume_mode"
         private const val KEY_LIVE_PHOTO_DOWNLOAD_MODE = "live_photo_download_mode"
         private const val KEY_MOTION_PHOTO_LOOP = "motion_photo_loop_enabled"
@@ -944,6 +946,38 @@ class UserPreferencesRepository(
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putLong(KEY_BROWSER_BOOKMARK_AUTO_BACKUP_TS, timestampMs).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isBrowserBookmarkAutoRestoreDoneSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_BROWSER_BOOKMARK_AUTO_RESTORE_DONE, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun markBrowserBookmarkAutoRestoreDoneSync(context: Context, done: Boolean = true) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_BROWSER_BOOKMARK_AUTO_RESTORE_DONE, done).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun isBrowserBookmarksExplicitlyClearedSync(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_BROWSER_BOOKMARKS_EXPLICITLY_CLEARED, false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun setBrowserBookmarksExplicitlyClearedSync(context: Context, cleared: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putBoolean(KEY_BROWSER_BOOKMARKS_EXPLICITLY_CLEARED, cleared).apply()
             } catch (_: Exception) {}
         }
 
