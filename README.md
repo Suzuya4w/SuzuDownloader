@@ -1,4 +1,4 @@
-# 📱 Suzu Downloader
+# Suzu Downloader
 
 <p align="center">
   <strong>The Invisible Android Downloader</strong><br />
@@ -31,29 +31,29 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/01_home.png" width="220" alt="Home Dashboard" /><br />
+      <img src="docs/screenshots/01_home.jpg" width="220" alt="Home Dashboard" /><br />
       <sub><b>Home & Download Queue</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/02_music_hub.png" width="220" alt="Smart Music Hub & Radio" /><br />
+      <img src="docs/screenshots/02_music_hub.jpg" width="220" alt="Smart Music Hub & Radio" /><br />
       <sub><b>Smart Music Hub & Spectrum</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/03_browser_sniffer.png" width="220" alt="Browser & Universal Media Sniffer" /><br />
+      <img src="docs/screenshots/03_browser_sniffer.jpg" width="220" alt="Browser & Universal Media Sniffer" /><br />
       <sub><b>Browser, Adblock & Sniffer</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/04_video_player.png" width="220" alt="In-App Video Player" /><br />
+      <img src="docs/screenshots/04_video_player.jpg" width="220" alt="In-App Video Player" /><br />
       <sub><b>Video Player, Subs & PC Cast</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/05_quick_convert.png" width="220" alt="Quick Media Convert" /><br />
+      <img src="docs/screenshots/05_quick_convert.jpg" width="220" alt="Quick Media Convert" /><br />
       <sub><b>Quick Media Convert</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/06_settings_vault.png" width="220" alt="Settings & Private Vault" /><br />
+      <img src="docs/screenshots/06_settings_vault.jpg" width="220" alt="Settings & Private Vault" /><br />
       <sub><b>Settings & Private Vault</b></sub>
     </td>
   </tr>
