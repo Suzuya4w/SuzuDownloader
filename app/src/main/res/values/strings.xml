@@ -1669,7 +1669,7 @@
     <string name="convert_motion_cover_lightbox_done">Done</string>
     <string name="convert_motion_live_style_label">Transition style</string>
     <string name="convert_motion_live_duration_label">Transition &amp; hold duration</string>
-    <string name="convert_motion_style_crisp">Crisp (0% Blur)</string>
+    <string name="convert_motion_style_crisp" formatted="false">Crisp (0% Blur)</string>
     <string name="convert_motion_style_shutter">Camera Shutter</string>
     <string name="convert_motion_style_zoom">Zoom Snap</string>
     <string name="convert_motion_style_soft_blur">Soft Focus</string>

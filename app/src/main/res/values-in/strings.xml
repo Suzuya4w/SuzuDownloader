@@ -1667,7 +1667,7 @@
     <string name="convert_motion_cover_lightbox_done">Selesai</string>
     <string name="convert_motion_live_style_label">Gaya transisi</string>
     <string name="convert_motion_live_duration_label">Durasi transisi &amp; tahan cover</string>
-    <string name="convert_motion_style_crisp">Tajam Halus (0% Blur)</string>
+    <string name="convert_motion_style_crisp" formatted="false">Tajam Halus (0% Blur)</string>
     <string name="convert_motion_style_shutter">Jepretan Kamera</string>
     <string name="convert_motion_style_zoom">Zoom Sinematik</string>
     <string name="convert_motion_style_soft_blur">Fokus Lembut</string>

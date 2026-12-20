@@ -30,7 +30,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Check PC Companion Relay Python Syntax
-        run: python3 -m py_compile suzu-rar-relay/relay.py suzu-rar-relay/rar_engine.py suzu-rar-relay/cast_manager.py
+        run: python3 -m py_compile suzu-rar-relay/relay.py suzu-rar-relay/rar_engine.py suzu-rar-relay/cast_manager.py suzu-rar-relay/pc_transfer.py suzu-rar-relay/dashboard.py
 
       - name: Run Lint
         run: ./gradlew lintDebug
