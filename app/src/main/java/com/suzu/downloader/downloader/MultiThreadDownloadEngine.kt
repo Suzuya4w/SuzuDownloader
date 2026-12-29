@@ -245,6 +245,7 @@ class MultiThreadDownloadEngine(
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
         allowHtml: Boolean = false,
+        onChunksUpdate: ((chunkProgress: List<Float>, isResumable: Boolean, isResumed: Boolean) -> Unit)? = null,
     ): DownloadResult = withContext(Dispatchers.IO) {
         var currentUrl = url
         var refreshAttempts = 0
@@ -260,6 +261,7 @@ class MultiThreadDownloadEngine(
                     headers = headers,
                     secondaryClient = secondaryClient,
                     allowHtml = allowHtml,
+                    onChunksUpdate = onChunksUpdate,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -287,6 +289,7 @@ class MultiThreadDownloadEngine(
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
         allowHtml: Boolean = false,
+        onChunksUpdate: ((chunkProgress: List<Float>, isResumable: Boolean, isResumed: Boolean) -> Unit)? = null,
     ): DownloadResult {
         destinationFile.parentFile?.mkdirs()
 
@@ -358,7 +361,7 @@ class MultiThreadDownloadEngine(
 
         return if (useMultiThread) {
             try {
-                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers, secondaryClient, allowHtml)
+                val isResumed = downloadMultiThreaded(url, destinationFile, contentLength, chunks, onProgress, headers, secondaryClient, allowHtml, onChunksUpdate)
                 DownloadResult(
                     success = true,
                     totalBytes = contentLength,
@@ -382,6 +385,7 @@ class MultiThreadDownloadEngine(
                     onProgress = onProgress,
                     headers = headers,
                     allowHtml = allowHtml,
+                    onChunksUpdate = onChunksUpdate,
                 )
                 DownloadResult(
                     success = true,
@@ -404,6 +408,7 @@ class MultiThreadDownloadEngine(
                     onProgress = onProgress,
                     headers = headers,
                     allowHtml = allowHtml,
+                    onChunksUpdate = onChunksUpdate,
                 )
                 DownloadResult(
                     success = true,
@@ -414,7 +419,7 @@ class MultiThreadDownloadEngine(
                 )
             }
         } else {
-            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers, allowHtml)
+            val (totalBytes, isResumed) = downloadSingleStream(url, destinationFile, contentLength, acceptRanges, onProgress, headers, allowHtml, onChunksUpdate)
             DownloadResult(
                 success = true,
                 totalBytes = totalBytes,
@@ -434,6 +439,7 @@ class MultiThreadDownloadEngine(
         headers: Map<String, String>? = null,
         secondaryClient: OkHttpClient? = null,
         allowHtml: Boolean = false,
+        onChunksUpdate: ((chunkProgress: List<Float>, isResumable: Boolean, isResumed: Boolean) -> Unit)? = null,
     ): Boolean = coroutineScope {
         val metaFile = getMetaFile(destinationFile)
         var metadata = ResumeMetadata.loadFromFile(metaFile)
@@ -493,6 +499,14 @@ class MultiThreadDownloadEngine(
                     val currentSmooth = smoothedSpeed.get()
                     val nextSmooth = if (currentSmooth == 0L) instantSpeed else (currentSmooth * 3 + instantSpeed) / 4
                     smoothedSpeed.set(nextSmooth)
+                    onChunksUpdate?.invoke(
+                        safeMetadata.chunks.map { c ->
+                            val cTotal = (c.end - c.start + 1L).coerceAtLeast(1L)
+                            (c.downloaded.toFloat() / cTotal.toFloat()).coerceIn(0f, 1f)
+                        },
+                        true,
+                        canResume,
+                    )
                     onProgress?.invoke(currentTotal, totalBytes, nextSmooth)
                 }
             }
@@ -653,6 +667,7 @@ class MultiThreadDownloadEngine(
         onProgress: ((bytesDownloaded: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit)?,
         headers: Map<String, String>? = null,
         allowHtml: Boolean = false,
+        onChunksUpdate: ((chunkProgress: List<Float>, isResumable: Boolean, isResumed: Boolean) -> Unit)? = null,
     ): Pair<Long, Boolean> {
         val existingBytes = if (destinationFile.exists()) destinationFile.length() else 0L
         val canResume = acceptRanges && knownLength > 0 && existingBytes > 0 && existingBytes < knownLength
@@ -705,6 +720,8 @@ class MultiThreadDownloadEngine(
                     smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 3 + instantSpeed) / 4
                     lastProgressTime = now
                     lastProgressBytes = currentTotal
+                    val ratio = if (effectiveLength > 0L) (currentTotal.toFloat() / effectiveLength.toFloat()).coerceIn(0f, 1f) else 0f
+                    onChunksUpdate?.invoke(listOf(ratio), acceptRanges, isResumed)
                     onProgress?.invoke(currentTotal, effectiveLength, smoothedSpeed)
                 }
             }

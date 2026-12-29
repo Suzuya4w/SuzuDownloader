@@ -93,12 +93,20 @@ class DownloadWorker(
     }
 
     override suspend fun doWork(): Result {
+        val taskId = inputData.getLong(KEY_TASK_ID, -1L)
+        return try {
+            doWorkInternal(taskId)
+        } finally {
+            com.suzu.downloader.downloader.DownloadTelemetryTracker.clear(taskId)
+        }
+    }
+
+    private suspend fun doWorkInternal(taskId: Long): Result {
         try {
             setForeground(getForegroundInfo())
         } catch (_: Exception) {}
 
         val localizedContext = LocaleHelper.getLocalizedContext(applicationContext)
-        val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         val targetUrl = inputData.getString(KEY_URL)?.trim().orEmpty()
         val isAudioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
         val directMediaUrl = inputData.getString(KEY_DIRECT_URL)?.trim()
@@ -270,6 +278,11 @@ class DownloadWorker(
                 isIndeterminate = false,
                 cancelWorkId = id.toString(),
             )
+            com.suzu.downloader.downloader.DownloadTelemetryTracker.start(
+                taskId = taskId,
+                initialDownloaded = resumeBytes,
+                totalBytes = resumeTotal,
+            )
             setProgress(
                 workDataOf(
                     KEY_PROGRESS to initialPercent,
@@ -303,6 +316,18 @@ class DownloadWorker(
                 val allowHtmlTarget = DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, displayName)
 
                 val onProgressUpdate: (Long, Long, Long) -> Unit = { bytesRead, totalBytes, speedBytesPerSec ->
+                    val modeTag = when {
+                        isHls -> "HLS"
+                        isDash -> "DASH"
+                        else -> null
+                    }
+                    com.suzu.downloader.downloader.DownloadTelemetryTracker.recordProgress(
+                        taskId = taskId,
+                        downloadedBytes = bytesRead,
+                        totalBytes = totalBytes,
+                        speedBytesPerSec = speedBytesPerSec,
+                        engineMode = modeTag,
+                    )
                     if (isStopped) {
                         DownloadNotificationManager.cancelNotification(applicationContext, activeNotificationId)
                     } else if (totalBytes > 0) {
@@ -402,6 +427,14 @@ class DownloadWorker(
                         downloadEngine = downloadEngine,
                         onProgressUpdate = onProgressUpdate,
                         refreshCallback = refreshCallback,
+                        onChunksUpdate = { chunks, isResumable, isResumed ->
+                            com.suzu.downloader.downloader.DownloadTelemetryTracker.recordChunks(
+                                taskId = taskId,
+                                chunkProgress = chunks,
+                                isResumable = isResumable,
+                                isResumed = isResumed,
+                            )
+                        },
                     )
                     downloadSuccess = true
                 } catch (e: com.suzu.downloader.downloader.ExpiredUrlException) {
@@ -527,11 +560,20 @@ class DownloadWorker(
                 }
             }
 
+            val lowerFinal = finalDisplayName.lowercase()
             val isArchiveOrDoc = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(finalDisplayName) ||
-                finalDisplayName.endsWith(".bin", ignoreCase = true) ||
-                finalDisplayName.endsWith(".pdf", ignoreCase = true) ||
-                finalDisplayName.endsWith(".apk", ignoreCase = true) ||
-                finalDisplayName.endsWith(".exe", ignoreCase = true) ||
+                lowerFinal.endsWith(".bin") ||
+                lowerFinal.endsWith(".pdf") ||
+                lowerFinal.endsWith(".apk") ||
+                lowerFinal.endsWith(".aab") ||
+                lowerFinal.endsWith(".exe") ||
+                lowerFinal.endsWith(".msi") ||
+                lowerFinal.endsWith(".iso") ||
+                lowerFinal.endsWith(".img") ||
+                lowerFinal.endsWith(".dmg") ||
+                lowerFinal.endsWith(".deb") ||
+                lowerFinal.endsWith(".rpm") ||
+                lowerFinal.endsWith(".torrent") ||
                 DownloadPostProcessor.isExplicitHtmlTarget(currentDirectUrl, finalDisplayName)
 
             val detectedImageExt = if (!isAudioOnly && !isArchiveOrDoc) {
@@ -838,10 +880,20 @@ class DownloadWorker(
             val title = customTitle?.takeIf { it.isNotBlank() }
                 ?: (targetUrl.substringAfterLast('/').substringBefore('?').takeIf { it.isNotBlank() }
                 ?: "Suzu_Download_${System.currentTimeMillis()}.${if (isAudioOnly) "m4a" else "mp4"}")
+            val lowerTitle = title.lowercase()
             val isNonMediaArchiveOrDoc = com.suzu.downloader.scraper.FileHosterResolver.isArchiveNameOrUrl(title) ||
-                title.endsWith(".bin", ignoreCase = true) ||
-                title.endsWith(".pdf", ignoreCase = true) ||
-                title.endsWith(".apk", ignoreCase = true) ||
+                lowerTitle.endsWith(".bin") ||
+                lowerTitle.endsWith(".pdf") ||
+                lowerTitle.endsWith(".apk") ||
+                lowerTitle.endsWith(".aab") ||
+                lowerTitle.endsWith(".exe") ||
+                lowerTitle.endsWith(".msi") ||
+                lowerTitle.endsWith(".iso") ||
+                lowerTitle.endsWith(".img") ||
+                lowerTitle.endsWith(".dmg") ||
+                lowerTitle.endsWith(".deb") ||
+                lowerTitle.endsWith(".rpm") ||
+                lowerTitle.endsWith(".torrent") ||
                 DownloadPostProcessor.isExplicitHtmlTarget(directMediaUrl, title)
             val isExplicitImage = isImageNameOrUrl(title) || isImageNameOrUrl(directMediaUrl)
             val resolvedIsVideo = when {
@@ -1057,6 +1109,7 @@ class DownloadWorker(
         downloadEngine: MultiThreadDownloadEngine,
         onProgressUpdate: (Long, Long, Long) -> Unit,
         refreshCallback: suspend (String) -> String?,
+        onChunksUpdate: ((chunkProgress: List<Float>, isResumable: Boolean, isResumed: Boolean) -> Unit)? = null,
     ) {
         if (isHls) {
             val hlsRes = hlsEngine.download(
@@ -1099,6 +1152,7 @@ class DownloadWorker(
                     headers = requestHeaders,
                     secondaryClient = cellularClient,
                     allowHtml = allowHtmlTarget,
+                    onChunksUpdate = onChunksUpdate,
                 )
             } finally {
                 boundNetworks?.cleanup?.invoke()

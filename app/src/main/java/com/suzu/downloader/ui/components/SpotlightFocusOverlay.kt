@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,13 +30,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -45,6 +53,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Info
@@ -58,12 +67,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -78,9 +96,12 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.suzu.downloader.R
+import com.suzu.downloader.data.media.MediaStoreManager
 import com.suzu.downloader.data.model.DownloadHistoryItem
 import com.suzu.downloader.data.model.SupportedPlatform
 import com.suzu.downloader.downloader.DownloadFormatUtils
+import com.suzu.downloader.downloader.DownloadTelemetrySnapshot
+import com.suzu.downloader.downloader.DownloadTelemetryTracker
 import com.suzu.downloader.ui.screens.ActiveDownloadTask
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,6 +121,20 @@ fun SpotlightActiveDownloadDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val allTelemetry by DownloadTelemetryTracker.snapshots.collectAsState()
+    val taskIdLong = remember(task.id) { task.id.toLongOrNull() }
+    val telemetry = taskIdLong?.let { allTelemetry[it] }
+    val isActivelyDownloading = !task.isPaused && !task.isQueued && !task.isScheduled
+    val fileBadge = remember(task.title, task.isAudioOnly) { resolveActiveFileBadge(task) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(isActivelyDownloading, telemetry?.startedAtMs) {
+        if (!isActivelyDownloading || telemetry == null) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
 
     val backdropAlpha = remember { Animatable(0f) }
     val cardScale = remember { Animatable(0.80f) }
@@ -246,12 +281,12 @@ fun SpotlightActiveDownloadDialog(
                                         task.isPaused -> Icons.Default.PauseCircle
                                         task.isScheduled -> Icons.Default.Schedule
                                         task.isQueued -> Icons.Default.HourglassTop
-                                        else -> Icons.Default.Downloading
+                                        else -> fileBadge.icon
                                     },
                                     contentDescription = null,
                                     tint = when {
-                                        task.isPaused -> MaterialTheme.colorScheme.onTertiaryContainer
-                                        task.isScheduled -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        task.isPaused -> MaterialTheme.colorScheme.tertiary
+                                        task.isScheduled -> MaterialTheme.colorScheme.secondary
                                         task.isQueued -> MaterialTheme.colorScheme.onSurfaceVariant
                                         else -> MaterialTheme.colorScheme.onPrimaryContainer
                                     },
@@ -267,24 +302,37 @@ fun SpotlightActiveDownloadDialog(
                                     task.platform?.takeIf { it.isNotBlank() }?.let { plat ->
                                         PlatformBadge(platform = SupportedPlatform.fromString(plat))
                                     }
-                                    val typeLabel = when {
-                                        task.isAudioOnly -> "Audio"
-                                        task.title.endsWith(".rar", ignoreCase = true) -> "RAR"
-                                        task.title.endsWith(".zip", ignoreCase = true) -> "ZIP"
-                                        task.title.endsWith(".7z", ignoreCase = true) -> "7Z"
-                                        else -> "Video"
-                                    }
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                     ) {
                                         Text(
-                                            text = typeLabel,
+                                            text = fileBadge.label,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
+                                    }
+                                    if (isActivelyDownloading && telemetry != null) {
+                                        val modeBadge = when {
+                                            telemetry.engineMode != null -> telemetry.engineMode
+                                            telemetry.isMultiThreaded -> stringResource(R.string.spotlight_threads_active, telemetry.activeThreads)
+                                            telemetry.isResumable -> stringResource(R.string.spotlight_resumable)
+                                            else -> stringResource(R.string.spotlight_single_stream)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        ) {
+                                            Text(
+                                                text = modeBadge,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -313,23 +361,59 @@ fun SpotlightActiveDownloadDialog(
                                         null
                                     }
                                 }
-                                if (!hostLabel.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Language,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(12.dp),
+                                val targetFolder = remember(task.title, task.isAudioOnly, fileBadge.isVideo) {
+                                    if (task.isAudioOnly) {
+                                        "Music/SuzuDownloader"
+                                    } else {
+                                        MediaStoreManager.resolveRelativeSubDir(
+                                            displayName = task.title,
+                                            isVideo = fileBadge.isVideo,
                                         )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = hostLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                    }
+                                }
+                                if (!hostLabel.isNullOrBlank() || targetFolder.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (!hostLabel.isNullOrBlank()) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Language,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = hostLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = targetFolder,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -337,14 +421,41 @@ fun SpotlightActiveDownloadDialog(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
+                        // Steam-style Live Telemetry Panel (Sparkline + Current/Peak/Avg + Chunk Map)
+                        if (isActivelyDownloading && telemetry != null) {
+                            SteamTelemetryPanel(
+                                telemetry = telemetry,
+                                fallbackSpeedText = task.speed,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+
                         // Progress Section
+                        val effectiveDownloaded = maxOf(task.downloadedBytes, telemetry?.downloadedBytes ?: 0L)
+                        val effectiveTotal = if (task.totalBytes > 0L) task.totalBytes else (telemetry?.totalBytes ?: 0L)
                         val sizeSummary = when {
-                            task.totalBytes > 0L -> "${DownloadFormatUtils.formatBytes(task.downloadedBytes)} / ${DownloadFormatUtils.formatBytes(task.totalBytes)}"
-                            task.downloadedBytes > 0L -> DownloadFormatUtils.formatBytes(task.downloadedBytes)
+                            effectiveTotal > 0L -> "${DownloadFormatUtils.formatBytes(effectiveDownloaded)} / ${DownloadFormatUtils.formatBytes(effectiveTotal)}"
+                            effectiveDownloaded > 0L -> DownloadFormatUtils.formatBytes(effectiveDownloaded)
                             else -> null
                         }
-                        val etaText = remember(task.downloadedBytes, task.totalBytes, task.speed) {
-                            estimateRemainingTime(task.downloadedBytes, task.totalBytes, task.speed)
+                        val etaText = remember(effectiveDownloaded, effectiveTotal, task.speed, telemetry?.avgSpeedBytesPerSec, telemetry?.currentSpeedBytesPerSec) {
+                            val stableBps = when {
+                                telemetry != null && telemetry.avgSpeedBytesPerSec > 0L -> telemetry.avgSpeedBytesPerSec
+                                telemetry != null && telemetry.currentSpeedBytesPerSec > 0L -> telemetry.currentSpeedBytesPerSec
+                                else -> 0L
+                            }
+                            if (stableBps > 0L && effectiveTotal > 0L && effectiveDownloaded < effectiveTotal) {
+                                val remSec = ((effectiveTotal - effectiveDownloaded) / stableBps).coerceAtLeast(1L)
+                                formatDurationCompact(remSec)
+                            } else {
+                                estimateRemainingTime(effectiveDownloaded, effectiveTotal, task.speed)
+                            }
+                        }
+                        val elapsedLabel = if (isActivelyDownloading && telemetry != null) {
+                            val elapsedSec = ((nowMs - telemetry.startedAtMs) / 1000L).coerceAtLeast(0L)
+                            stringResource(R.string.spotlight_elapsed_format, formatDurationCompact(elapsedSec))
+                        } else {
+                            null
                         }
 
                         Column {
@@ -380,7 +491,7 @@ fun SpotlightActiveDownloadDialog(
                                 }
                                 Text(
                                     text = leftInfo,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
@@ -388,14 +499,14 @@ fun SpotlightActiveDownloadDialog(
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
                                 val rightInfo = listOfNotNull(
-                                    task.speed?.takeIf { it.isNotBlank() },
+                                    elapsedLabel,
                                     etaText?.let { stringResource(R.string.spotlight_eta_format, it) },
                                 ).joinToString(" • ")
                                 if (rightInfo.isNotBlank()) {
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = rightInfo,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                     )
@@ -885,6 +996,242 @@ private fun SpotlightMenuItem(
     }
 }
 
+private data class ActiveFileBadge(
+    val label: String,
+    val icon: ImageVector,
+    val isVideo: Boolean,
+)
+
+private fun resolveActiveFileBadge(task: ActiveDownloadTask): ActiveFileBadge {
+    val ext = task.title.substringBefore('?').substringAfterLast('.', "").lowercase()
+    return when {
+        task.isAudioOnly || ext in setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac") ->
+            ActiveFileBadge(label = if (ext.isNotBlank() && !task.isAudioOnly) ext.uppercase() else "Audio", icon = Icons.Default.MusicNote, isVideo = false)
+        ext in setOf("iso", "img", "dmg") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.Default.Album, isVideo = false)
+        ext in setOf("rar", "zip", "7z", "tar", "gz", "bz2", "xz", "tgz") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.Default.FolderZip, isVideo = false)
+        ext in setOf("apk", "aab") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.Default.Android, isVideo = false)
+        ext in setOf("exe", "msi", "deb", "rpm", "bin", "torrent") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.AutoMirrored.Filled.InsertDriveFile, isVideo = false)
+        ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "html", "htm") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.Default.Description, isVideo = false)
+        ext in setOf("jpg", "jpeg", "png", "webp", "gif", "svg", "avif", "heic", "bmp") ->
+            ActiveFileBadge(label = ext.uppercase(), icon = Icons.Default.Image, isVideo = false)
+        ext in setOf("mp4", "mkv", "webm", "mov", "avi", "flv", "3gp", "m4v") ->
+            ActiveFileBadge(label = "Video", icon = Icons.Default.Downloading, isVideo = true)
+        else ->
+            ActiveFileBadge(label = "File", icon = Icons.AutoMirrored.Filled.InsertDriveFile, isVideo = false)
+    }
+}
+
+@Composable
+private fun SteamTelemetryPanel(
+    telemetry: DownloadTelemetrySnapshot,
+    fallbackSpeedText: String?,
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val currentText = if (telemetry.currentSpeedBytesPerSec > 0L) {
+        DownloadFormatUtils.formatSpeed(telemetry.currentSpeedBytesPerSec)
+    } else {
+        fallbackSpeedText?.takeIf { it.isNotBlank() } ?: "—"
+    }
+    val peakText = if (telemetry.peakSpeedBytesPerSec > 0L) {
+        DownloadFormatUtils.formatSpeed(telemetry.peakSpeedBytesPerSec)
+    } else {
+        currentText
+    }
+    val avgText = if (telemetry.avgSpeedBytesPerSec > 0L) {
+        DownloadFormatUtils.formatSpeed(telemetry.avgSpeedBytesPerSec)
+    } else {
+        currentText
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(surfaceColor)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 3-Column Metrics Row ala Steam Downloads
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SteamMetricItem(
+                label = stringResource(R.string.spotlight_metric_current),
+                value = currentText,
+                valueColor = primaryColor,
+                modifier = Modifier.weight(1f),
+            )
+            SteamMetricItem(
+                label = stringResource(R.string.spotlight_metric_peak),
+                value = peakText,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            SteamMetricItem(
+                label = stringResource(R.string.spotlight_metric_average),
+                value = avgText,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Real-time Speed Histogram (ala Steam)
+        val history = telemetry.speedHistory
+        if (history.isNotEmpty()) {
+            val peakRef = maxOf(telemetry.peakSpeedBytesPerSec, history.maxOrNull() ?: 0L, 1L)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+            ) {
+                val maxBars = 40
+                val barGap = 2.dp.toPx()
+                val slotWidth = size.width / maxBars
+                val barWidth = (slotWidth - barGap).coerceAtLeast(1.5f)
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+
+                // Subtle peak line
+                drawLine(
+                    color = primaryColor.copy(alpha = 0.25f),
+                    start = Offset(0f, 2f),
+                    end = Offset(size.width, 2f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dashEffect,
+                )
+                // Baseline
+                drawLine(
+                    color = trackColor,
+                    start = Offset(0f, size.height - 1f),
+                    end = Offset(size.width, size.height - 1f),
+                    strokeWidth = 1.dp.toPx(),
+                )
+
+                val offsetSlots = (maxBars - history.size).coerceAtLeast(0)
+                history.forEachIndexed { idx, speed ->
+                    val ratio = (speed.toFloat() / peakRef.toFloat()).coerceIn(0.06f, 1f)
+                    val barHeight = (size.height - 4f) * ratio
+                    val x = (offsetSlots + idx) * slotWidth
+                    val y = size.height - 2f - barHeight
+                    val isLatest = idx == history.lastIndex
+                    val barColor = if (isLatest) primaryColor else primaryColor.copy(alpha = 0.42f)
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(x, y),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
+            }
+        }
+
+        // Multi-Thread Chunk Segment Map
+        if (telemetry.chunkProgress.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Speed,
+                            contentDescription = null,
+                            tint = primaryColor,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.spotlight_threads_active, telemetry.chunkProgress.size),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (telemetry.isResumed) {
+                        Text(
+                            text = stringResource(R.string.spotlight_resumed),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = primaryColor,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    telemetry.chunkProgress.forEach { chunkRatio ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(trackColor),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(chunkRatio.coerceIn(0f, 1f))
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(primaryColor.copy(alpha = 0.78f), primaryColor),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SteamMetricItem(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun formatDurationCompact(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0L)
+    val hrs = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val secs = safe % 60L
+    return when {
+        hrs > 0 -> "${hrs}j ${mins}m"
+        mins > 0 -> "${mins}m ${secs}d"
+        else -> "${secs}d"
+    }
+}
+
 private fun estimateRemainingTime(
     downloadedBytes: Long,
     totalBytes: Long,
@@ -902,12 +1249,5 @@ private fun estimateRemainingTime(
     }
     val bytesPerSec = num * unitMultiplier
     val remainingSec = ((totalBytes - downloadedBytes) / bytesPerSec).toLong().coerceAtLeast(1L)
-    val hrs = remainingSec / 3600L
-    val mins = (remainingSec % 3600L) / 60L
-    val secs = remainingSec % 60L
-    return when {
-        hrs > 0 -> "${hrs}j ${mins}m"
-        mins > 0 -> "${mins}m ${secs}d"
-        else -> "${secs}d"
-    }
+    return formatDurationCompact(remainingSec)
 }

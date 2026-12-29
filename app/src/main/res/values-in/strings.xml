@@ -1824,4 +1824,12 @@
     <string name="action_restore">Pulihkan</string>
     <string name="clear_history_swipe_hint">Geser untuk hapus semua</string>
     <string name="clear_history_swipe_release">Lepaskan untuk menghapus</string>
+    <string name="spotlight_metric_current">Sekarang</string>
+    <string name="spotlight_metric_peak">Puncak</string>
+    <string name="spotlight_metric_average">Rata-rata</string>
+    <string name="spotlight_threads_active">%1$d Koneksi</string>
+    <string name="spotlight_resumable">Resumable</string>
+    <string name="spotlight_single_stream">Single Stream</string>
+    <string name="spotlight_resumed">Dilanjutkan</string>
+    <string name="spotlight_elapsed_format">Berjalan %1$s</string>
 </resources>

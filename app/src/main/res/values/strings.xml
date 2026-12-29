@@ -1826,4 +1826,12 @@
     <string name="action_restore">Restore</string>
     <string name="clear_history_swipe_hint">Slide to clear all history</string>
     <string name="clear_history_swipe_release">Release to clear</string>
+    <string name="spotlight_metric_current">Current</string>
+    <string name="spotlight_metric_peak">Peak</string>
+    <string name="spotlight_metric_average">Average</string>
+    <string name="spotlight_threads_active">%1$d Threads</string>
+    <string name="spotlight_resumable">Resumable</string>
+    <string name="spotlight_single_stream">Single Stream</string>
+    <string name="spotlight_resumed">Resumed</string>
+    <string name="spotlight_elapsed_format">Elapsed %1$s</string>
 </resources>

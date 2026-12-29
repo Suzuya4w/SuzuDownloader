@@ -925,19 +925,27 @@ class HomeViewModel(
                                 mediaItem.formatOptions
                             } else {
                                 val isVid = mediaItem.isVideo
-                                val ext = if (isVid) "mp4" else "bin"
                                 val directUrl = mediaItem.downloadUrls.firstOrNull() ?: targetUrl
+                                val inferredExt = inferPreservedExtension(mediaItem.title, directUrl)
+                                val ext = if (isVid) {
+                                    inferredExt ?: "mp4"
+                                } else {
+                                    inferredExt ?: "bin"
+                                }
+                                val fileLabel = if (isVid) {
+                                    AppStrings.get(R.string.format_video_original_label, "Video (Original Quality)")
+                                } else {
+                                    val baseLabel = AppStrings.get(R.string.format_download_file, "Download File")
+                                    if (ext != "bin") "$baseLabel (${ext.uppercase()})" else baseLabel
+                                }
                                 val opts = mutableListOf<MediaFormatOption>()
                                 opts.add(
                                     MediaFormatOption(
                                         id = "default_media",
-                                        label = if (isVid) {
-                                            AppStrings.get(R.string.format_video_original_label, "Video (Original Quality)")
-                                        } else {
-                                            AppStrings.get(R.string.format_download_file, "Download File")
-                                        },
+                                        label = fileLabel,
                                         downloadUrl = directUrl,
                                         isVideo = isVid,
+                                        qualityLabel = if (!isVid && ext != "bin") ext.uppercase() else null,
                                         ext = ext,
                                     )
                                 )
@@ -1207,6 +1215,28 @@ class HomeViewModel(
             } else it
         }
         _unifiedPreviewState.value = current.copy(items = updated)
+    }
+
+    private fun inferPreservedExtension(title: String, directUrl: String): String? {
+        val knownExts = setOf(
+            "mp4", "mkv", "webm", "mov", "avi", "3gp", "flv", "m4v",
+            "mp3", "wav", "m4a", "aac", "ogg", "opus", "flac",
+            "jpg", "jpeg", "png", "webp", "gif", "svg", "avif", "heic", "bmp",
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "json", "xml",
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz",
+            "apk", "aab", "exe", "msi", "deb", "rpm", "dmg", "iso", "img", "bin", "torrent",
+            "html", "htm", "xhtml", "epub", "srt", "vtt", "ass",
+        )
+        val candidates = listOf(
+            title.substringBefore('?').substringBefore('#'),
+            directUrl.substringBefore('?').substringBefore('#').substringAfterLast('/'),
+        )
+        for (candidate in candidates) {
+            if (!candidate.contains('.')) continue
+            val ext = candidate.substringAfterLast('.').lowercase()
+            if (ext in knownExts) return ext
+        }
+        return null
     }
 
     private fun isAudioFormatOption(opt: MediaFormatOption?): Boolean {
