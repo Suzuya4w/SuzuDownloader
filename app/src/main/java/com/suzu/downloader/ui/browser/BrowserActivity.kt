@@ -463,6 +463,7 @@ fun BrowserScreen(
     val liveWebViews = remember { mutableMapOf<String, WebView>() }
     val liveTabLruList = remember { mutableListOf<String>() }
     val tabSniffers = remember { mutableMapOf<String, WebMediaSniffer>() }
+    val pendingProbeWebViews = remember { mutableSetOf<WebView>() }
 
     val linkHrefHandler = remember {
         android.os.Handler(android.os.Looper.getMainLooper()) { msg ->
@@ -733,6 +734,11 @@ fun BrowserScreen(
         if (adblockManager.shouldBlockRequest(url = targetUrl, sourceUrl = sourceUrl, requestType = requestType, method = method)) {
             return true
         }
+        if (requestType == "popup" &&
+            adblockManager.shouldBlockRequest(url = targetUrl, sourceUrl = sourceUrl, requestType = "main_frame", method = method)
+        ) {
+            return true
+        }
         return checkPopupHijack && BraveAdblockManager.isPopupHijackUrl(targetUrl, sourceUrl)
     }
 
@@ -909,7 +915,8 @@ fun BrowserScreen(
         if (tabs.size > 1 && tabs.any { it.id == popupTab.id }) {
             closeTab(popupTab)
             if (opener != null && tabs.any { it.id == opener.id }) {
-                selectTab(opener)
+                activeTabId = opener.id
+                inputUrlText = opener.url
             }
         }
         Toast.makeText(context, context.getString(R.string.browser_ad_redirect_blocked), Toast.LENGTH_SHORT).show()
@@ -920,7 +927,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(android.graphics.Color.WHITE)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
             @SuppressLint("SetJavaScriptEnabled")
             settings.apply {
@@ -1192,19 +1199,18 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
 
                     val hitTest = view?.hitTestResult
                     val targetUrl = hitTest?.extra
-                    val isRealLink = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                        hitTest?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    val isRealAnchor = hitTest?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE
 
-                    if (isRealLink && !targetUrl.isNullOrBlank() &&
+                    if (isRealAnchor && !targetUrl.isNullOrBlank() &&
                         (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))
                     ) {
                         val sourcePage = tab.activeUrlRef.get().orEmpty()
                         val isAd = isBlockedAdOrHijack(
                             targetUrl = targetUrl,
                             sourceUrl = sourcePage,
-                            requestType = "main_frame",
+                            requestType = "popup",
                             method = "GET",
-                            checkPopupHijack = false,
+                            checkPopupHijack = true,
                         )
                         if (!isAd) {
                             mainHandler.post {
@@ -1227,30 +1233,128 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     }
 
                     val sourcePageUrl = tab.activeUrlRef.get().orEmpty()
-                    val currentActive = activeTabRef.get() ?: activeTab
-                    updateTabThumbnail(currentActive, liveWebViews[currentActive.id])
-                    liveTabLruList.remove(currentActive.id)
-                    liveTabLruList.add(currentActive.id)
+                    val handled = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val probeWebView = WebView(context)
+                    lateinit var cleanupProbe: () -> Unit
 
-                    val newTab = BrowserTab(
-                        initialUrl = "about:blank",
-                        openerTabId = tab.id,
-                        openerUrl = sourcePageUrl,
-                        isAutoOpenedPopup = true,
-                    )
-                    val popupWebView = WebView(context)
-                    attachTabToWebView(popupWebView, newTab)
+                    val timeoutRunnable = Runnable {
+                        if (handled.compareAndSet(false, true)) {
+                            cleanupProbe()
+                        }
+                    }
 
-                    liveWebViews[newTab.id] = popupWebView
-                    liveTabLruList.remove(newTab.id)
-                    liveTabLruList.add(newTab.id)
-                    evictOldestIfNeeded(newTab.id)
+                    cleanupProbe = {
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        pendingProbeWebViews.remove(probeWebView)
+                        try {
+                            probeWebView.stopLoading()
+                            probeWebView.loadUrl("about:blank")
+                            probeWebView.destroy()
+                        } catch (_: Throwable) {}
+                    }
 
-                    tabs.add(newTab)
-                    activeTabId = newTab.id
-                    inputUrlText = ""
+                    fun handleProbeUrl(navUrl: String, method: String) {
+                        if (navUrl.isBlank() || navUrl == "about:blank") return
+                        if (!handled.compareAndSet(false, true)) return
 
-                    transport.webView = popupWebView
+                        val isExternalScheme = !navUrl.startsWith("http://", ignoreCase = true) &&
+                            !navUrl.startsWith("https://", ignoreCase = true)
+                        val isBlocked = isExternalScheme || isBlockedAdOrHijack(
+                            targetUrl = navUrl,
+                            sourceUrl = sourcePageUrl,
+                            requestType = "popup",
+                            method = method,
+                            checkPopupHijack = true,
+                        )
+
+                        mainHandler.post {
+                            cleanupProbe()
+                            if (tabs.none { it.id == tab.id }) return@post
+                            if (isBlocked) {
+                                incrementBlockedAds(tab)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.browser_ad_redirect_blocked),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                openNewTab(
+                                    url = navUrl,
+                                    switchToTab = true,
+                                    openerTabId = tab.id,
+                                    openerUrl = sourcePageUrl,
+                                    isAutoOpenedPopup = true,
+                                )
+                            }
+                        }
+                    }
+
+                    probeWebView.apply {
+                        @SuppressLint("SetJavaScriptEnabled")
+                        settings.javaScriptEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = true
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                pView: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                if (request?.isForMainFrame == false) return true
+                                val reqUrl = request?.url?.toString().orEmpty()
+                                if (reqUrl.isBlank() || reqUrl == "about:blank") return false
+                                handleProbeUrl(reqUrl, request?.method ?: "GET")
+                                return true
+                            }
+
+                            override fun shouldInterceptRequest(
+                                pView: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                if (request == null) return null
+                                val reqUrl = request.url?.toString().orEmpty()
+                                if (reqUrl.isBlank() || reqUrl == "about:blank") return null
+                                if (!request.isForMainFrame) return buildBlockedWebResponse()
+                                handleProbeUrl(reqUrl, request.method ?: "GET")
+                                return buildBlockedWebResponse()
+                            }
+
+                            override fun onPageStarted(
+                                pView: WebView?,
+                                url: String?,
+                                favicon: Bitmap?,
+                            ) {
+                                val startedUrl = url.orEmpty()
+                                if (startedUrl.isNotBlank() && startedUrl != "about:blank") {
+                                    pView?.stopLoading()
+                                    handleProbeUrl(startedUrl, "GET")
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                pView: WebView?,
+                                request: WebResourceRequest?,
+                                error: android.webkit.WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame == true && handled.compareAndSet(false, true)) {
+                                    mainHandler.post { cleanupProbe() }
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                pView: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                if (handled.compareAndSet(false, true)) {
+                                    mainHandler.post { cleanupProbe() }
+                                }
+                                return true
+                            }
+                        }
+                    }
+
+                    pendingProbeWebViews.add(probeWebView)
+                    mainHandler.postDelayed(timeoutRunnable, 8_000L)
+
+                    transport.webView = probeWebView
                     resultMsg.sendToTarget()
                     return true
                 }
@@ -1276,8 +1380,12 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     }
 
                     val sourcePage = tab.openerUrl?.takeIf { isRecentPopup } ?: tab.activeUrlRef.get().orEmpty()
-                    val reqType = if (request.isForMainFrame) "main_frame" else "sub_frame"
-                    val shouldCheckHijack = isRecentPopup || !request.isForMainFrame
+                    val reqType = when {
+                        isRecentPopup && request.isForMainFrame -> "popup"
+                        request.isForMainFrame -> "main_frame"
+                        else -> "sub_frame"
+                    }
+                    val shouldCheckHijack = true
                     if (isBlockedAdOrHijack(
                             targetUrl = url,
                             sourceUrl = sourcePage,
@@ -1316,7 +1424,7 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                         if (isBlockedAdOrHijack(
                                 targetUrl = url,
                                 sourceUrl = origin,
-                                requestType = "main_frame",
+                                requestType = "popup",
                                 method = "GET",
                                 checkPopupHijack = true,
                             )
@@ -1343,11 +1451,14 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
                     if (shieldsEnabledRef.get() && !url.isNullOrBlank() && !isWafChallengeUrl(url)) {
                         coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             try {
+                                if (tab.activeUrlRef.get() != url) return@launch
                                 val cosmetic = adblockManager.awaitAndGetCosmeticResources(url)
                                 val cosmeticScript = adblockManager.generateCosmeticScript(cosmetic)
                                 if (cosmeticScript.isNotBlank()) {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                        view?.evaluateJavascript(cosmeticScript, null)
+                                        if (tab.activeUrlRef.get() == url) {
+                                            view?.evaluateJavascript(cosmeticScript, null)
+                                        }
                                     }
                                 }
                             } catch (_: Throwable) {}
@@ -1699,6 +1810,14 @@ fun attachTabToWebView(wv: WebView, tab: BrowserTab) {
             liveWebViews.clear()
             liveTabLruList.clear()
             tabSniffers.clear()
+            pendingProbeWebViews.toList().forEach { pv ->
+                try {
+                    pv.stopLoading()
+                    pv.loadUrl("about:blank")
+                    pv.destroy()
+                } catch (_: Throwable) {}
+            }
+            pendingProbeWebViews.clear()
             tabs.forEach { tab ->
                 tab.previewBitmap = null
             }
