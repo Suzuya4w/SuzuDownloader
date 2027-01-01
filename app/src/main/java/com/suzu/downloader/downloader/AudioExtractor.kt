@@ -3,6 +3,7 @@ package com.suzu.downloader.downloader
 import com.suzu.downloader.R
 import com.suzu.downloader.ui.util.AppStrings
 
+import android.media.MediaMetadataRetriever
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -245,7 +246,8 @@ object AudioExtractor {
                             } else {
                                 decoder.queueInputBuffer(
                                     inIdx, 0, sampleSize,
-                                    extractor.sampleTime, extractor.sampleFlags
+                                    extractor.sampleTime.coerceAtLeast(0L),
+                                    mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
                                 )
                                 extractor.advance()
                             }
@@ -331,7 +333,14 @@ object AudioExtractor {
                     muxer.stop()
                 } catch (_: Exception) {}
             }
-            Result.success(outputAacFile)
+            if (!muxerStarted || !encoderSawEos || !outputAacFile.exists() || outputAacFile.length() == 0L) {
+                outputAacFile.delete()
+                Result.failure(
+                    IOException("Transkoding audio ke AAC tidak selesai atau berkas hasil kosong.")
+                )
+            } else {
+                Result.success(outputAacFile)
+            }
         } catch (e: Exception) {
             outputAacFile.delete()
             Result.failure(e)
@@ -453,7 +462,13 @@ object AudioExtractor {
      * menjadi satu file MP4 utuh secara native menggunakan MediaMuxer Android.
      * Dilengkapi dengan transkoder ringan dan proteksi fallback jika audio berupa Opus/Vorbis.
      */
-    fun muxVideoAndAudio(sourceVideo: File, sourceAudio: File, outputFile: File): Result<File> {
+    fun muxVideoAndAudio(
+        sourceVideo: File,
+        sourceAudio: File,
+        outputFile: File,
+        failOnAudioError: Boolean = false,
+        maxAudioDurationUs: Long = -1L,
+    ): Result<File> {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -479,8 +494,30 @@ object AudioExtractor {
                 return Result.failure(IOException(AppStrings.get(R.string.err_video_no_track_found, "No video track found.")))
             }
 
+            // Baca rotasi video agar video vertikal tidak miring setelah remux
+            val rawVideoRotation = if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                runCatching { videoFormat.getInteger(MediaFormat.KEY_ROTATION) }.getOrNull()
+            } else {
+                null
+            } ?: run {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(sourceVideo.absolutePath)
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                        ?.toIntOrNull()
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } ?: 0
+            val videoRotation = ((rawVideoRotation % 360) + 360) % 360
+
             // Periksa track audio awal
             val (initialAudioTrackIdx, initialAudioFormat) = getAudioTrackInfo(sourceAudio)
+            if (failOnAudioError && (initialAudioTrackIdx == -1 || initialAudioFormat == null)) {
+                return Result.failure(IOException("Berkas audio pilihan tidak memiliki trek audio yang valid."))
+            }
             var effectiveAudioFile: File? = if (initialAudioTrackIdx != -1) sourceAudio else null
 
             if (effectiveAudioFile != null && initialAudioFormat != null) {
@@ -492,12 +529,17 @@ object AudioExtractor {
                         "suzu_transcoded_${System.currentTimeMillis()}.m4a"
                     )
                     val transcodeRes = transcodeAudioToAac(sourceAudio, tempAac)
-                    if (transcodeRes.isSuccess && tempAac.exists() && tempAac.length() > 0) {
+                    if (transcodeRes.isSuccess && tempAac.exists() && tempAac.length() > 0L) {
                         tempTranscodedAudio = tempAac
                         effectiveAudioFile = tempAac
                     } else {
-                        // Proteksi Fallback: jika transkoding gagal, jangan crash - abaikan audio agar video tetap ter-mux
                         tempAac.delete()
+                        if (failOnAudioError) {
+                            return Result.failure(
+                                transcodeRes.exceptionOrNull()
+                                    ?: IOException("Gagal mengonversi audio pilihan ke AAC.")
+                            )
+                        }
                         effectiveAudioFile = null
                     }
                 }
@@ -517,21 +559,32 @@ object AudioExtractor {
                             break
                         }
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (failOnAudioError) {
+                        return Result.failure(IOException("Gagal membaca berkas audio pilihan: ${e.message}", e))
+                    }
                     audioTrackIdx = -1
                     audioFormat = null
                 }
             }
+            if (failOnAudioError && (audioTrackIdx == -1 || audioFormat == null)) {
+                return Result.failure(IOException("Trek audio tidak dapat dibaca untuk digabungkan."))
+            }
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (videoRotation in setOf(0, 90, 180, 270)) {
+                muxer.setOrientationHint(videoRotation)
+            }
             val muxerVideoTrack = muxer.addTrack(videoFormat)
             var muxerAudioTrack = -1
 
             if (audioTrackIdx != -1 && audioFormat != null) {
                 try {
                     muxerAudioTrack = muxer.addTrack(audioFormat)
-                } catch (_: Exception) {
-                    // Proteksi Fallback ekstra jika muxer menolak format audio
+                } catch (e: Exception) {
+                    if (failOnAudioError) {
+                        throw IOException("Format audio tidak didukung oleh MP4: ${e.message}", e)
+                    }
                     muxerAudioTrack = -1
                 }
             }
@@ -550,22 +603,27 @@ object AudioExtractor {
             val videoBuffer = ByteBuffer.allocate(maxVideoBufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
             var maxVideoPtsUs = 0L
+            var wroteVideoSample = false
 
             while (true) {
                 bufferInfo.offset = 0
                 bufferInfo.size = videoExtractor.readSampleData(videoBuffer, 0)
                 if (bufferInfo.size < 0) break
-                val ptsUs = videoExtractor.sampleTime
-                if (ptsUs > maxVideoPtsUs) maxVideoPtsUs = ptsUs
-                bufferInfo.presentationTimeUs = ptsUs
+                val rawPtsUs = videoExtractor.sampleTime
+                val safePtsUs = if (rawPtsUs < 0L) {
+                    if (wroteVideoSample) maxVideoPtsUs + 1L else 0L
+                } else {
+                    rawPtsUs
+                }
+                if (safePtsUs > maxVideoPtsUs) maxVideoPtsUs = safePtsUs
+                wroteVideoSample = true
+                bufferInfo.presentationTimeUs = safePtsUs
                 bufferInfo.flags = mapExtractorFlagsToBufferFlags(videoExtractor.sampleFlags)
                 muxer.writeSampleData(muxerVideoTrack, videoBuffer, bufferInfo)
                 videoExtractor.advance()
             }
 
             // 2. Salin Sampel Audio (jika ada dan didukung)
-            // Jika trek audio jauh lebih panjang dari video (>2 detik, misal lagu TikTok 45s
-            // pada klip Live Photo 2.5s), potong audio mengikuti durasi video agar frame akhir tidak membeku.
             if (muxerAudioTrack != -1 && audioTrackIdx != -1 && audioFormat != null) {
                 val audioDurationUs = try {
                     if (audioFormat.containsKey(MediaFormat.KEY_DURATION)) {
@@ -574,9 +632,15 @@ object AudioExtractor {
                 } catch (_: Exception) {
                     0L
                 }
-                val shouldTrimAudioToVideo = maxVideoPtsUs > 0L &&
-                    (audioDurationUs == 0L || audioDurationUs > maxVideoPtsUs + 2_000_000L)
-                val maxAllowedAudioPtsUs = maxVideoPtsUs + 200_000L
+                val shouldTrimAudioToVideo = when {
+                    maxAudioDurationUs > 0L -> true
+                    maxVideoPtsUs > 0L && (audioDurationUs == 0L || audioDurationUs > maxVideoPtsUs + 2_000_000L) -> true
+                    else -> false
+                }
+                val maxAllowedAudioPtsUs = when {
+                    maxAudioDurationUs > 0L -> if (maxVideoPtsUs > 0L) minOf(maxAudioDurationUs, maxVideoPtsUs) else maxAudioDurationUs
+                    else -> maxVideoPtsUs + 200_000L
+                }
 
                 audioExtractor.selectTrack(audioTrackIdx)
                 val maxAudioBufferSize = try {
@@ -587,15 +651,25 @@ object AudioExtractor {
                     256 * 1024
                 }
                 val audioBuffer = ByteBuffer.allocate(maxAudioBufferSize)
+                var lastAudioPtsUs = -1L
                 while (true) {
                     bufferInfo.offset = 0
                     bufferInfo.size = audioExtractor.readSampleData(audioBuffer, 0)
                     if (bufferInfo.size < 0) break
-                    val audioPtsUs = audioExtractor.sampleTime
-                    if (shouldTrimAudioToVideo && audioPtsUs > maxAllowedAudioPtsUs) {
+                    val rawAudioPtsUs = audioExtractor.sampleTime
+                    if (rawAudioPtsUs >= 0L && shouldTrimAudioToVideo && rawAudioPtsUs > maxAllowedAudioPtsUs) {
                         break
                     }
-                    bufferInfo.presentationTimeUs = audioPtsUs
+                    val safeAudioPtsUs = when {
+                        rawAudioPtsUs < 0L -> if (lastAudioPtsUs >= 0L) lastAudioPtsUs + 1L else 0L
+                        lastAudioPtsUs >= 0L && rawAudioPtsUs <= lastAudioPtsUs -> lastAudioPtsUs + 1L
+                        else -> rawAudioPtsUs
+                    }
+                    if (shouldTrimAudioToVideo && safeAudioPtsUs > maxAllowedAudioPtsUs) {
+                        break
+                    }
+                    lastAudioPtsUs = safeAudioPtsUs
+                    bufferInfo.presentationTimeUs = safeAudioPtsUs
                     bufferInfo.flags = mapExtractorFlagsToBufferFlags(audioExtractor.sampleFlags)
                     muxer.writeSampleData(muxerAudioTrack, audioBuffer, bufferInfo)
                     audioExtractor.advance()

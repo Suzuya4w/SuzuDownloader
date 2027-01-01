@@ -449,6 +449,7 @@ internal fun QuickConvertPhotoMusicPanel(
     onClearAudio: () -> Unit,
     onStartMsChanged: (Long) -> Unit,
     onDurationSecChanged: (Int, Boolean) -> Unit,
+    showDurationControls: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -627,14 +628,11 @@ internal fun QuickConvertPhotoMusicPanel(
             if (selectedAudio != null) {
                 val totalDurMs = selectedAudio.durationMs
                 val maxClipSec = if (totalDurMs > 0L) {
-                    (totalDurMs / 1000L).toInt().coerceIn(3, 180)
+                    (totalDurMs / 1000L).toInt().coerceIn(2, 180)
                 } else {
                     60
                 }
-                val safeDurSec = audioDurationSec.coerceIn(3, maxClipSec)
-                if (!useFullAudio && safeDurSec != audioDurationSec) {
-                    onDurationSecChanged(safeDurSec, false)
-                }
+                val safeDurSec = audioDurationSec.coerceIn(2, maxClipSec)
                 val effectiveDurMs = if (useFullAudio && totalDurMs > 0L) {
                     minOf(totalDurMs, 180_000L)
                 } else {
@@ -643,8 +641,16 @@ internal fun QuickConvertPhotoMusicPanel(
                 }
                 val maxStartMs = (totalDurMs - effectiveDurMs).coerceAtLeast(0L)
                 val safeStartMs = audioStartMs.coerceIn(0L, maxStartMs)
-                if (safeStartMs != audioStartMs) {
-                    onStartMsChanged(safeStartMs)
+
+                LaunchedEffect(showDurationControls, useFullAudio, safeDurSec, audioDurationSec) {
+                    if (showDurationControls && !useFullAudio && safeDurSec != audioDurationSec) {
+                        onDurationSecChanged(safeDurSec, false)
+                    }
+                }
+                LaunchedEffect(safeStartMs, audioStartMs) {
+                    if (safeStartMs != audioStartMs) {
+                        onStartMsChanged(safeStartMs)
+                    }
                 }
 
                 Row(
@@ -674,74 +680,82 @@ internal fun QuickConvertPhotoMusicPanel(
                     pausePreview = pausePreview,
                 )
 
-                Text(
-                    text = stringResource(R.string.convert_clip_duration_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(10, 15, 30, 60).forEach { sec ->
-                        val fits = totalDurMs <= 0L || totalDurMs >= (sec * 1000L - 1000L)
-                        if (fits || sec == 10) {
+                if (showDurationControls) {
+                    Text(
+                        text = stringResource(R.string.convert_clip_duration_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 15, 30, 60).forEach { sec ->
+                            val fits = totalDurMs <= 0L || totalDurMs >= (sec * 1000L - 1000L)
+                            if (fits || sec == 10) {
+                                FilterChip(
+                                    selected = !useFullAudio && safeDurSec == sec,
+                                    enabled = enabled,
+                                    onClick = { onDurationSecChanged(sec.coerceAtMost(maxClipSec), false) },
+                                    label = { Text("${sec}s") },
+                                )
+                            }
+                        }
+                        if (totalDurMs in 2_000L..180_000L) {
                             FilterChip(
-                                selected = !useFullAudio && safeDurSec == sec,
+                                selected = useFullAudio,
                                 enabled = enabled,
-                                onClick = { onDurationSecChanged(sec.coerceAtMost(maxClipSec), false) },
-                                label = { Text("${sec}s") },
+                                onClick = { onDurationSecChanged((totalDurMs / 1000L).toInt().coerceAtLeast(2), true) },
+                                label = {
+                                    Text(
+                                        "${stringResource(R.string.convert_duration_full)} (${
+                                            DownloadFormatUtils.formatDuration(totalDurMs)
+                                        })"
+                                    )
+                                },
                             )
                         }
                     }
-                    if (totalDurMs in 2_000L..180_000L) {
-                        FilterChip(
-                            selected = useFullAudio,
+
+                    // Slider durasi kustom (2s .. maxClipSec)
+                    if (maxClipSec > 2) {
+                        val displayedDurMs = if (useFullAudio) effectiveDurMs else safeDurSec * 1000L
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.convert_trim_custom_duration),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = DownloadFormatUtils.formatDuration(displayedDurMs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Slider(
+                            value = (displayedDurMs / 1000L).toFloat().coerceIn(2f, maxClipSec.toFloat()),
+                            onValueChange = { onDurationSecChanged(it.roundToInt().coerceIn(2, maxClipSec), false) },
+                            valueRange = 2f..maxClipSec.toFloat(),
                             enabled = enabled,
-                            onClick = { onDurationSecChanged((totalDurMs / 1000L).toInt().coerceAtLeast(3), true) },
-                            label = {
-                                Text(
-                                    "${stringResource(R.string.convert_duration_full)} (${
-                                        DownloadFormatUtils.formatDuration(totalDurMs)
-                                    })"
-                                )
+                        )
+                        TimePrecisionControlBar(
+                            currentMs = displayedDurMs,
+                            minMs = 2_000L,
+                            maxMs = maxClipSec * 1000L,
+                            enabled = enabled,
+                            dialogTitle = stringResource(R.string.convert_set_duration_title),
+                            buttonPrefix = stringResource(R.string.convert_set_duration_short),
+                            onValueMsChanged = { ms ->
+                                onDurationSecChanged((ms / 1000L).toInt().coerceIn(2, maxClipSec), false)
                             },
                         )
                     }
-                }
-
-                // Slider durasi kustom (3s .. maxClipSec)
-                if (maxClipSec > 3) {
-                    val displayedDurMs = if (useFullAudio) effectiveDurMs else safeDurSec * 1000L
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.convert_trim_custom_duration),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = DownloadFormatUtils.formatDuration(displayedDurMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Slider(
-                        value = (displayedDurMs / 1000L).toFloat().coerceIn(3f, maxClipSec.toFloat()),
-                        onValueChange = { onDurationSecChanged(it.roundToInt().coerceIn(3, maxClipSec), false) },
-                        valueRange = 3f..maxClipSec.toFloat(),
-                        enabled = enabled,
-                    )
-                    TimePrecisionControlBar(
-                        currentMs = displayedDurMs,
-                        minMs = 3_000L,
-                        maxMs = maxClipSec * 1000L,
-                        enabled = enabled,
-                        dialogTitle = stringResource(R.string.convert_set_duration_title),
-                        buttonPrefix = stringResource(R.string.convert_set_duration_short),
-                        onValueMsChanged = { ms ->
-                            onDurationSecChanged((ms / 1000L).toInt().coerceIn(3, maxClipSec), false)
-                        },
+                } else if (totalDurMs > 0L && totalDurMs < audioDurationSec * 1000L - 300L) {
+                    Text(
+                        text = "Durasi lagu (${DownloadFormatUtils.formatDuration(totalDurMs)}) lebih pendek dari klip (${audioDurationSec}s); sisa akhir klip akan bisu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -1582,14 +1596,19 @@ internal fun QuickConvertAudioTrimPanel(
         60
     }
     val safeDurSec = durationSec.coerceIn(3, maxClipSec)
-    if (safeDurSec != durationSec) {
-        onDurationSecChanged(safeDurSec)
-    }
     val clipDurMs = safeDurSec * 1000L
     val maxStartMs = (totalDurationMs - clipDurMs).coerceAtLeast(0L)
     val safeStartMs = startMs.coerceIn(0L, maxStartMs)
-    if (safeStartMs != startMs) {
-        onStartMsChanged(safeStartMs)
+
+    LaunchedEffect(safeDurSec, durationSec) {
+        if (safeDurSec != durationSec) {
+            onDurationSecChanged(safeDurSec)
+        }
+    }
+    LaunchedEffect(safeStartMs, startMs) {
+        if (safeStartMs != startMs) {
+            onStartMsChanged(safeStartMs)
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

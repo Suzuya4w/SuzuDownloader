@@ -118,6 +118,7 @@ import com.suzu.downloader.downloader.CoverSharpenLevel
 import com.suzu.downloader.downloader.DownloadFormatUtils
 import com.suzu.downloader.downloader.LivePhotoTransitionPreset
 import com.suzu.downloader.downloader.LivePhotoTransitionStyle
+import com.suzu.downloader.downloader.MotionAudioMode
 import com.suzu.downloader.downloader.MotionCoverSource
 import com.suzu.downloader.downloader.MotionKeyPhotoPosition
 import com.suzu.downloader.downloader.MotionPhotoMuxer
@@ -178,12 +179,14 @@ fun QuickConvertBottomSheet(
     var enableLivePhotoTransition by remember(target.mediaUri) { mutableStateOf(true) }
     var liveTransitionStyle by remember(target.mediaUri) { mutableStateOf(LivePhotoTransitionStyle.CRISP_SETTLE) }
     var liveTransitionPreset by remember(target.mediaUri) { mutableStateOf(LivePhotoTransitionPreset.NORMAL) }
+    var motionAudioMode by remember(target.mediaUri) { mutableStateOf(MotionAudioMode.ORIGINAL) }
     var motionKeyPhotoFraction by remember(target.mediaUri) { mutableFloatStateOf(1f) }
     var customCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var sharpenedVideoCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var sharpenedGalleryCoverPreview by remember(target.mediaUri) { mutableStateOf<Bitmap?>(null) }
     var showCoverPreviewDialog by remember(target.mediaUri) { mutableStateOf(false) }
-    var gifHighQuality by remember(target.mediaUri) { mutableStateOf(false) }
+    var gifTargetShortSide by remember(target.mediaUri) { mutableIntStateOf(480) }
+    var gifTargetFps by remember(target.mediaUri) { mutableIntStateOf(15) }
 
     val frameScrubber = remember(target.mediaUri) {
         QuickMediaConverter.PersistentVideoFrameScrubber(context, target.mediaUri)
@@ -404,6 +407,8 @@ fun QuickConvertBottomSheet(
                         else -> currentProbe.durationMs
                     }
                     val previewMuted = selectedAction == QuickConvertAction.VIDEO_TO_GIF ||
+                        (selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO &&
+                            motionAudioMode != MotionAudioMode.ORIGINAL) ||
                         (stripVideoAudio && (isVideoTrimAction || selectedAction == QuickConvertAction.VIDEO_COMPRESS))
                     QuickConvertVideoPreviewBox(
                         mediaUri = target.mediaUri,
@@ -1216,6 +1221,80 @@ fun QuickConvertBottomSheet(
                                             }
                                         }
                                     }
+
+                                    Text(
+                                        text = "Audio Motion Photo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = motionAudioMode == MotionAudioMode.ORIGINAL,
+                                            enabled = !isConverting,
+                                            onClick = {
+                                                motionAudioMode = MotionAudioMode.ORIGINAL
+                                                errorMsg = null
+                                            },
+                                            label = { Text("Audio Asli") },
+                                        )
+                                        FilterChip(
+                                            selected = motionAudioMode == MotionAudioMode.MUTE,
+                                            enabled = !isConverting,
+                                            onClick = {
+                                                motionAudioMode = MotionAudioMode.MUTE
+                                                errorMsg = null
+                                            },
+                                            label = { Text("Bisukan") },
+                                        )
+                                        FilterChip(
+                                            selected = motionAudioMode == MotionAudioMode.CUSTOM_MUSIC,
+                                            enabled = !isConverting,
+                                            onClick = {
+                                                motionAudioMode = MotionAudioMode.CUSTOM_MUSIC
+                                                errorMsg = null
+                                            },
+                                            label = { Text("Musik Kustom") },
+                                        )
+                                    }
+                                    if (motionAudioMode == MotionAudioMode.ORIGINAL && currentProbe.hasAudio == false) {
+                                        Text(
+                                            text = "Video sumber tidak memiliki trek audio; hasil akan bisu kecuali Anda memilih Musik Kustom.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = motionAudioMode == MotionAudioMode.CUSTOM_MUSIC) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "Durasi lagu otomatis mengikuti durasi gerak klip (${effectiveClipDurSec}s).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            QuickConvertPhotoMusicPanel(
+                                                selectedAudio = selectedAudio,
+                                                audioStartMs = audioStartMs,
+                                                audioDurationSec = effectiveClipDurSec,
+                                                useFullAudio = false,
+                                                enabled = !isConverting,
+                                                pausePreview = isConverting,
+                                                showDurationControls = false,
+                                                onAudioSelected = { picked ->
+                                                    selectedAudio = picked
+                                                    audioStartMs = 0L
+                                                    errorMsg = null
+                                                },
+                                                onClearAudio = {
+                                                    selectedAudio = null
+                                                    audioStartMs = 0L
+                                                },
+                                                onStartMsChanged = { audioStartMs = it },
+                                                onDurationSecChanged = { _, _ -> },
+                                            )
+                                        }
+                                    }
                                 }
 
                                 if (isGif) {
@@ -1227,17 +1306,41 @@ fun QuickConvertBottomSheet(
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        FilterChip(
-                                            selected = !gifHighQuality,
-                                            enabled = !isConverting,
-                                            onClick = { gifHighQuality = false },
-                                            label = { Text(stringResource(R.string.convert_gif_quality_compact)) },
-                                        )
-                                        FilterChip(
-                                            selected = gifHighQuality,
-                                            enabled = !isConverting,
-                                            onClick = { gifHighQuality = true },
-                                            label = { Text(stringResource(R.string.convert_gif_quality_sharp)) },
+                                        listOf(
+                                            360 to "360p",
+                                            480 to "480p",
+                                            720 to "720p",
+                                        ).forEach { (res, label) ->
+                                            FilterChip(
+                                                selected = gifTargetShortSide == res,
+                                                enabled = !isConverting,
+                                                onClick = { gifTargetShortSide = res },
+                                                label = { Text(label) },
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Frame Rate (FPS)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        listOf(10, 12, 15, 20).forEach { fpsOpt ->
+                                            FilterChip(
+                                                selected = gifTargetFps == fpsOpt,
+                                                enabled = !isConverting,
+                                                onClick = { gifTargetFps = fpsOpt },
+                                                label = { Text("$fpsOpt fps") },
+                                            )
+                                        }
+                                    }
+                                    if (gifTargetShortSide >= 720 || gifTargetFps >= 20) {
+                                        Text(
+                                            text = "Catatan: 720p / 20 fps menghasilkan file lebih besar dan waktu encode CPU lebih lama.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -1651,9 +1754,12 @@ fun QuickConvertBottomSheet(
                     ) {
                         Text(stringResource(R.string.cancel))
                     }
+                    val needsCustomAudio = selectedAction == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 ||
+                        (selectedAction == QuickConvertAction.VIDEO_TO_MOTION_PHOTO &&
+                            motionAudioMode == MotionAudioMode.CUSTOM_MUSIC)
                     val canStartConvert = !isConverting &&
                         selectedAction != null &&
-                        (selectedAction != QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4 || selectedAudio != null)
+                        (!needsCustomAudio || selectedAudio != null)
                     Button(
                         enabled = canStartConvert,
                         onClick = {
@@ -1692,9 +1798,9 @@ fun QuickConvertBottomSheet(
                                     options = QuickConvertOptions(
                                         startMs = if (act == QuickConvertAction.VIDEO_TRIM) videoTrimStartMs else startMs,
                                         durationMs = resolvedClipDurMs,
-                                        gifMaxDimension = if (gifHighQuality) 480 else 360,
-                                        gifFps = if (gifHighQuality) 12 else 10,
-                                        audioUri = selectedAudio?.mediaUri,
+                                        gifMaxDimension = gifTargetShortSide,
+                                        gifFps = gifTargetFps,
+                                        audioUri = if (needsCustomAudio) selectedAudio?.mediaUri else null,
                                         audioStartMs = audioStartMs,
                                         audioDurationMs = resolvedAudioDurMs,
                                         motionKeyPhotoPosition = if (enableLivePhotoTransition) {
@@ -1723,6 +1829,11 @@ fun QuickConvertBottomSheet(
                                         enableLivePhotoTransition = enableLivePhotoTransition,
                                         livePhotoTransitionPreset = liveTransitionPreset,
                                         livePhotoTransitionStyle = liveTransitionStyle,
+                                        motionAudioMode = if (act == QuickConvertAction.VIDEO_TO_MOTION_PHOTO) {
+                                            motionAudioMode
+                                        } else {
+                                            MotionAudioMode.ORIGINAL
+                                        },
                                         slideshowImageUris = if (act == QuickConvertAction.IMAGE_WITH_MUSIC_TO_MP4) {
                                             slideshowPhotoUris
                                         } else {

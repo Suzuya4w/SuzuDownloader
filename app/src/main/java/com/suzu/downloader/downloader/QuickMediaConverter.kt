@@ -10,6 +10,9 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import com.suzu.downloader.R
 import com.suzu.downloader.data.local.AppDatabase
 import com.suzu.downloader.data.local.entity.DownloadHistoryEntity
@@ -30,7 +33,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
-import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 enum class QuickConvertAction {
@@ -58,12 +60,22 @@ data class QuickConvertMediaProbe(
     val isImage: Boolean = false,
     val isAudio: Boolean = false,
     val isMotionPhoto: Boolean = false,
+    val hasAudio: Boolean? = null,
 )
 
 enum class MotionKeyPhotoPosition {
     START,
     MIDDLE,
     END,
+}
+
+enum class MotionAudioMode {
+    /** Pertahankan audio asli dari video sumber. */
+    ORIGINAL,
+    /** Buang trek audio (hasil Motion Photo bisu). */
+    MUTE,
+    /** Ganti audio Motion Photo dengan lagu/audio kustom pilihan. */
+    CUSTOM_MUSIC,
 }
 
 enum class MotionCoverSource {
@@ -98,8 +110,8 @@ enum class LivePhotoTransitionPreset(
 data class QuickConvertOptions(
     val startMs: Long = 0L,
     val durationMs: Long = 3_000L,
-    val gifMaxDimension: Int = 360,
-    val gifFps: Int = 10,
+    val gifMaxDimension: Int = 480,
+    val gifFps: Int = 15,
     val audioUri: String? = null,
     val audioStartMs: Long = 0L,
     val audioDurationMs: Long = 15_000L,
@@ -111,6 +123,7 @@ data class QuickConvertOptions(
     val enableLivePhotoTransition: Boolean = true,
     val livePhotoTransitionPreset: LivePhotoTransitionPreset = LivePhotoTransitionPreset.NORMAL,
     val livePhotoTransitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
+    val motionAudioMode: MotionAudioMode = MotionAudioMode.ORIGINAL,
     val slideshowImageUris: List<String> = emptyList(),
     val slideshowAspectMode: SlideshowAspectMode = SlideshowAspectMode.AUTO,
     val slideshowTransition: SlideshowTransition = SlideshowTransition.CROSSFADE,
@@ -237,6 +250,12 @@ object QuickMediaConverter {
                     sizeBytes > 0L && dur > 500L -> ((sizeBytes * 8_000L) / dur).toInt().coerceAtLeast(0)
                     else -> 0
                 }
+                val hasAudioMeta = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                val hasAudio = if (hasAudioMeta?.equals("yes", ignoreCase = true) == true) {
+                    true
+                } else {
+                    detectHasAudioTrack(context, mediaUri)
+                }
                 QuickConvertMediaProbe(
                     durationMs = dur,
                     width = displayW,
@@ -246,6 +265,7 @@ object QuickMediaConverter {
                     isVideo = true,
                     isImage = false,
                     isMotionPhoto = false,
+                    hasAudio = hasAudio,
                 )
             } catch (_: Exception) {
                 QuickConvertMediaProbe(isVideo = true)
@@ -272,7 +292,7 @@ object QuickMediaConverter {
                 isAudio = false,
                 isMotionPhoto = motionFile != null,
             )
-        } else if (isAudio) {
+        } else {
             val dur = probeAudioDurationMs(context, mediaUri)
             QuickConvertMediaProbe(
                 durationMs = dur,
@@ -280,9 +300,8 @@ object QuickMediaConverter {
                 isImage = false,
                 isAudio = true,
                 isMotionPhoto = false,
+                hasAudio = true,
             )
-        } else {
-            QuickConvertMediaProbe()
         }
     }
 
@@ -329,11 +348,9 @@ object QuickMediaConverter {
                             raw
                         } else {
                             val scale = maxDim.toFloat() / longEdge.toFloat()
-                            val scaled = Bitmap.createScaledBitmap(
-                                raw,
+                            val scaled = raw.scale(
                                 (raw.width * scale).roundToInt().coerceAtLeast(16),
                                 (raw.height * scale).roundToInt().coerceAtLeast(16),
-                                true,
                             )
                             if (scaled !== raw) raw.recycle()
                             scaled
@@ -448,7 +465,7 @@ object QuickMediaConverter {
             val pixels = IntArray(w * h)
             argb.getPixels(pixels, 0, w, 0, 0, w, h)
             val sharpened = applyAdaptiveUnsharpMask(pixels, w, h, level.amount, level.noiseThreshold)
-            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            createBitmap(w, h).apply {
                 setPixels(sharpened, 0, w, 0, 0, w, h)
             }
         } finally {
@@ -488,7 +505,7 @@ object QuickMediaConverter {
         val sw = (bmp.width * scale).roundToInt().coerceAtLeast(8)
         val sh = (bmp.height * scale).roundToInt().coerceAtLeast(8)
         val sampled = if (sw != bmp.width || sh != bmp.height) {
-            Bitmap.createScaledBitmap(bmp, sw, sh, true)
+            bmp.scale(sw, sh)
         } else {
             bmp
         }
@@ -553,7 +570,7 @@ object QuickMediaConverter {
         imageUri: String,
         maxDim: Int = 2560,
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val parsed = runCatching { Uri.parse(imageUri) }.getOrNull() ?: return@withContext null
+        val parsed = runCatching { imageUri.toUri() }.getOrNull() ?: return@withContext null
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val src = if (parsed.scheme.equals("file", ignoreCase = true) && !parsed.path.isNullOrBlank()) {
@@ -588,58 +605,6 @@ object QuickMediaConverter {
             }
         } catch (_: Exception) {
             null
-        }
-    }
-
-    /**
-     * Mengekstrak thumbnail kecil (hemat RAM) pada stempel waktu [timeMs] untuk pratinjau langsung
-     * saat pengguna menggeser slider Foto Sampul Kustom (Key Photo).
-     */
-    suspend fun extractVideoFramePreview(
-        context: Context,
-        mediaUri: String,
-        timeMs: Long,
-        maxDim: Int = 280,
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        val retriever = MediaMetadataRetriever()
-        try {
-            setRetrieverDataSource(context, retriever, mediaUri)
-            val timeUs = timeMs.coerceAtLeast(0L) * 1000L
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST,
-                    maxDim,
-                    maxDim,
-                ) ?: retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    maxDim,
-                    maxDim,
-                )
-            } else {
-                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: return@withContext null
-                val longEdge = maxOf(raw.width, raw.height).coerceAtLeast(1)
-                if (longEdge <= maxDim) {
-                    raw
-                } else {
-                    val scale = maxDim.toFloat() / longEdge.toFloat()
-                    val scaled = Bitmap.createScaledBitmap(
-                        raw,
-                        (raw.width * scale).roundToInt().coerceAtLeast(16),
-                        (raw.height * scale).roundToInt().coerceAtLeast(16),
-                        true,
-                    )
-                    if (scaled !== raw) raw.recycle()
-                    scaled
-                }
-            }
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
         }
     }
 
@@ -1168,6 +1133,10 @@ object QuickMediaConverter {
                         enableLivePhotoTransition = options.enableLivePhotoTransition,
                         transitionPreset = options.livePhotoTransitionPreset,
                         transitionStyle = options.livePhotoTransitionStyle,
+                        motionAudioMode = options.motionAudioMode,
+                        customAudioUri = options.audioUri,
+                        customAudioStartMs = options.audioStartMs.coerceAtLeast(0L),
+                        sourceBitrateBps = options.sourceBitrateBps,
                         onProgress = { p -> onProgress(0.20f + p * 0.70f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}_MP.jpg", false, "image/jpeg")
@@ -1181,8 +1150,8 @@ object QuickMediaConverter {
                         outputFile = outFile,
                         startMs = options.startMs.coerceAtLeast(0L),
                         durationMs = options.durationMs.coerceIn(MIN_CLIP_DURATION_MS, MAX_GIF_DURATION_MS),
-                        maxDim = options.gifMaxDimension.coerceIn(240, 540),
-                        fps = options.gifFps.coerceIn(6, 15),
+                        maxDim = options.gifMaxDimension.coerceIn(240, 720),
+                        fps = options.gifFps.coerceIn(6, 20),
                         onProgress = { p -> onProgress(0.10f + p * 0.80f) },
                     )
                     Quad(outFile, "${baseStem}_${timestampTag}.gif", false, "image/gif")
@@ -1372,9 +1341,27 @@ object QuickMediaConverter {
         enableLivePhotoTransition: Boolean = true,
         transitionPreset: LivePhotoTransitionPreset = LivePhotoTransitionPreset.NORMAL,
         transitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
+        motionAudioMode: MotionAudioMode = MotionAudioMode.ORIGINAL,
+        customAudioUri: String? = null,
+        customAudioStartMs: Long = 0L,
+        sourceBitrateBps: Int = 0,
         onProgress: (Float) -> Unit,
-    ) {
+    ): Unit = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
+        val locCtx = LocaleHelper.getLocalizedContext(context)
+        val shouldStripOriginalAudio = motionAudioMode != MotionAudioMode.ORIGINAL
+        val stagedCustomAudio: File? = if (motionAudioMode == MotionAudioMode.CUSTOM_MUSIC) {
+            val uriStr = customAudioUri?.takeIf { it.isNotBlank() }
+                ?: throw IOException(locCtx.getString(R.string.convert_music_required))
+            val staged = stageSourceToFile(context, uriStr, File(workDir, "motion_custom_audio.bin"))
+                ?: throw IOException(locCtx.getString(R.string.convert_error_read_source))
+            if (AudioExtractor.getAudioTrackInfo(staged).first == -1) {
+                throw IOException("Berkas audio pilihan tidak memiliki trek audio yang valid.")
+            }
+            staged
+        } else {
+            null
+        }
         val retriever = MediaMetadataRetriever()
         val videoTotalDurMs: Long
         var coverOffsetInClipMs: Long
@@ -1461,8 +1448,10 @@ object QuickMediaConverter {
             }
             val clipFile = File(workDir, "trimmed_clip.mp4")
             var presentationTimestampUs = coverOffsetInClipMs * 1000L
+            var motionSpanUs = 0L
+            var baseMp4ToEmbed: File? = null
 
-            val mp4ToEmbed: File = if (enableLivePhotoTransition) {
+            if (enableLivePhotoTransition) {
                 val gpuClip = File(workDir, "live_transition_clip.mp4")
                 val gpuRes = MotionPhotoLiveTransitionEncoder.encodeWithCoverTransition(
                     sourceVideo = sourceVideo,
@@ -1474,41 +1463,61 @@ object QuickMediaConverter {
                     holdDurationUs = transitionPreset.holdDurationMs * 1000L,
                     transitionStyle = transitionStyle,
                     isExternalGalleryCover = usedExternalGalleryCover,
-                    onProgress = { p -> onProgress(0.25f + p * 0.60f) },
+                    stripAudio = shouldStripOriginalAudio,
+                    onProgress = { p -> onProgress(0.25f + p * 0.52f) },
                 )
                 if (gpuRes.success && gpuClip.exists() && gpuClip.length() > 1024L) {
                     // Cover sudah di-bake & di-hold di ujung akhir MP4: arahkan presentationTimestampUs ke tengah segmen hold
                     val holdUs = transitionPreset.holdDurationMs * 1000L
                     presentationTimestampUs = (gpuRes.encodedDurationUs - holdUs / 2L)
                         .coerceIn(0L, gpuRes.encodedDurationUs.coerceAtLeast(0L))
-                    gpuClip
-                } else {
-                    // Fallback aman ke pemotongan lossless bila hardware encoder perangkat menolak format sumber
-                    val needsTrim = videoTotalDurMs <= 0L ||
-                        startMs > 250L ||
-                        videoTotalDurMs > (startMs + durationMs + 400L)
-                    if (needsTrim) {
-                        val trimRes = trimMp4LosslessWithMeta(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
-                        if (trimRes.success && clipFile.exists() && clipFile.length() > 1024L) {
-                            presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
-                            clipFile
-                        } else {
-                            presentationTimestampUs = absoluteCoverMs * 1000L
-                            sourceVideo
-                        }
-                    } else {
-                        presentationTimestampUs = absoluteCoverMs * 1000L
-                        sourceVideo
-                    }
+                    motionSpanUs = gpuRes.motionDurationUs
+                    baseMp4ToEmbed = gpuClip
                 }
-            } else {
-                val needsTrim = videoTotalDurMs <= 0L ||
+            }
+
+            if (baseMp4ToEmbed == null) {
+                val needsRangeTrim = videoTotalDurMs <= 0L ||
                     startMs > 250L ||
                     videoTotalDurMs > (startMs + durationMs + 400L)
-                if (needsTrim) {
-                    val trimRes = trimMp4LosslessWithMeta(sourceVideo, clipFile, startMs * 1000L, endMs * 1000L)
+                val needsTrim = shouldStripOriginalAudio || needsRangeTrim
+                baseMp4ToEmbed = if (needsTrim) {
+                    val trimStartUs = if (needsRangeTrim) startMs * 1000L else 0L
+                    val trimEndUs = if (needsRangeTrim) endMs * 1000L else -1L
+                    val trimRes = trimMp4LosslessWithMeta(
+                        sourceFile = sourceVideo,
+                        destFile = clipFile,
+                        startUs = trimStartUs,
+                        endUs = trimEndUs,
+                        stripAudio = shouldStripOriginalAudio,
+                    )
                     if (trimRes.success && clipFile.exists() && clipFile.length() > 1024L) {
                         presentationTimestampUs = (absoluteCoverMs * 1000L - trimRes.actualStartUs).coerceAtLeast(0L)
+                        clipFile
+                    } else if (shouldStripOriginalAudio) {
+                        // Fallback bila wadah sumber (mis. MKV/WebM) gagal di-remux lossless tanpa audio
+                        clipFile.delete()
+                        val transcodeRes = VideoTranscoder.transcodeVideo(
+                            sourceVideo = sourceVideo,
+                            outputMp4 = clipFile,
+                            startUs = trimStartUs,
+                            endUs = trimEndUs,
+                            compressPreset = null,
+                            stripAudio = true,
+                            sourceBitrateBps = sourceBitrateBps,
+                            isCancelled = { !coroutineContext.isActive },
+                            onProgress = { p -> onProgress(0.25f + p * 0.52f) },
+                        )
+                        if (!transcodeRes.success || !clipFile.exists() || clipFile.length() <= 1024L) {
+                            throw IOException(
+                                transcodeRes.errorMessage ?: "Gagal memproses video tanpa audio asli."
+                            )
+                        }
+                        presentationTimestampUs = if (needsRangeTrim) {
+                            coverOffsetInClipMs * 1000L
+                        } else {
+                            absoluteCoverMs * 1000L
+                        }
                         clipFile
                     } else {
                         presentationTimestampUs = absoluteCoverMs * 1000L
@@ -1518,6 +1527,39 @@ object QuickMediaConverter {
                     presentationTimestampUs = absoluteCoverMs * 1000L
                     sourceVideo
                 }
+            }
+
+            onProgress(0.78f)
+            coroutineContext.ensureActive()
+
+            val mp4ToEmbed: File = if (motionAudioMode == MotionAudioMode.CUSTOM_MUSIC && stagedCustomAudio != null) {
+                val targetAudioDurationMs = if (motionSpanUs > 0L) {
+                    (motionSpanUs / 1000L).coerceAtLeast(500L)
+                } else {
+                    probeLocalVideoDurationMs(baseMp4ToEmbed)
+                        .takeIf { it >= 500L }
+                        ?: durationMs.coerceAtLeast(500L)
+                }
+                val trimmedM4a = File(workDir, "motion_custom_trimmed.m4a")
+                PhotoMusicVideoEncoder.trimAudioToM4a(
+                    sourceAudio = stagedCustomAudio,
+                    outputM4a = trimmedM4a,
+                    startMs = customAudioStartMs.coerceAtLeast(0L),
+                    durationMs = targetAudioDurationMs,
+                    onProgress = { p -> onProgress(0.78f + p * 0.10f) },
+                ).getOrThrow()
+
+                val muxedWithMusic = File(workDir, "motion_with_music.mp4")
+                AudioExtractor.muxVideoAndAudio(
+                    sourceVideo = baseMp4ToEmbed,
+                    sourceAudio = trimmedM4a,
+                    outputFile = muxedWithMusic,
+                    failOnAudioError = true,
+                    maxAudioDurationUs = targetAudioDurationMs * 1000L,
+                ).getOrThrow()
+                muxedWithMusic
+            } else {
+                baseMp4ToEmbed
             }
 
             onProgress(0.88f)
@@ -1620,7 +1662,7 @@ object QuickMediaConverter {
                 val rawPtsUs = extractor.sampleTime
                 // Jangan break pada PTS negatif (AAC priming/edit-list MP4 TikTok/IG sering -21ms!)
                 val ptsUs = if (rawPtsUs < 0L) 0L else rawPtsUs
-                if (endUs > 0L && ptsUs > endUs) {
+                if (endUs in 1L..<ptsUs) {
                     finishedTracks.add(trackIdx)
                     if (finishedTracks.size >= trackMap.size) break
                     if (!extractor.advance()) break
@@ -1666,7 +1708,7 @@ object QuickMediaConverter {
         maxDim: Int,
         fps: Int,
         onProgress: (Float) -> Unit,
-    ) {
+    ): Unit = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
         try {
             setRetrieverDataSource(context, retriever, sourceUri)
@@ -1679,8 +1721,10 @@ object QuickMediaConverter {
                 durationMs
             }
 
-            val stepMs = (1000.0 / fps).roundToInt().coerceAtLeast(66)
-            val totalFrames = (effectiveDurMs / stepMs).toInt().coerceIn(2, 120)
+            // Selaraskan stepMs ke kelipatan 10 ms (centisecond GIF89a) agar kecepatan tidak meleset
+            val delayCs = (100.0 / fps).roundToInt().coerceIn(4, 20)
+            val stepMs = delayCs * 10
+            val totalFrames = (effectiveDurMs / stepMs).toInt().coerceIn(2, 250)
 
             // Ambil frame pertama untuk menentukan dimensi output yang proporsional
             val firstFrame = extractScaledFrame(retriever, effectiveStartMs * 1000L, maxDim)
@@ -1745,15 +1789,22 @@ object QuickMediaConverter {
         } else {
             val w = raw.width.coerceAtLeast(1)
             val h = raw.height.coerceAtLeast(1)
-            val scale = minOf(1f, maxDim.toFloat() / maxOf(w, h).toFloat())
-            outW = (w * scale).roundToInt().coerceAtLeast(16)
-            outH = (h * scale).roundToInt().coerceAtLeast(16)
+            val shortSide = minOf(w, h).toFloat()
+            val longSide = maxOf(w, h).toFloat()
+            // Perlakukan maxDim sebagai target sisi pendek (480p = 854×480, 720p = 1280×720)
+            var scale = minOf(1f, maxDim.toFloat() / shortSide)
+            // Pengaman agar video ultra-wide / layar 20:9 tidak membengkak berlebih
+            if (longSide * scale > 1600f) {
+                scale = 1600f / longSide
+            }
+            outW = ((w * scale / 2f).roundToInt() * 2).coerceAtLeast(16)
+            outH = ((h * scale / 2f).roundToInt() * 2).coerceAtLeast(16)
         }
 
         if (raw.width == outW && raw.height == outH && raw.config == Bitmap.Config.ARGB_8888) {
             return raw
         }
-        val scaled = Bitmap.createScaledBitmap(raw, outW, outH, true)
+        val scaled = raw.scale(outW, outH)
         if (scaled !== raw) raw.recycle()
         return if (scaled.config == Bitmap.Config.ARGB_8888) {
             scaled
@@ -1803,10 +1854,10 @@ object QuickMediaConverter {
     ) {
         when {
             mediaUri.startsWith("content://", ignoreCase = true) -> {
-                retriever.setDataSource(context, Uri.parse(mediaUri))
+                retriever.setDataSource(context, mediaUri.toUri())
             }
             mediaUri.startsWith("file://", ignoreCase = true) -> {
-                val path = Uri.parse(mediaUri).path ?: throw IOException("Invalid file URI")
+                val path = mediaUri.toUri().path ?: throw IOException("Invalid file URI")
                 retriever.setDataSource(path)
             }
             else -> retriever.setDataSource(mediaUri)
@@ -1815,17 +1866,17 @@ object QuickMediaConverter {
 
     private fun openUriStream(context: Context, mediaUri: String) = when {
         mediaUri.startsWith("content://", ignoreCase = true) -> {
-            context.contentResolver.openInputStream(Uri.parse(mediaUri))
+            context.contentResolver.openInputStream(mediaUri.toUri())
         }
         mediaUri.startsWith("file://", ignoreCase = true) -> {
-            Uri.parse(mediaUri).path?.let { File(it).takeIf(File::exists)?.inputStream() }
+            mediaUri.toUri().path?.let { File(it).takeIf(File::exists)?.inputStream() }
         }
         else -> File(mediaUri).takeIf(File::exists)?.inputStream()
     }
 
     private fun stageSourceToFile(context: Context, mediaUri: String, targetFile: File): File? {
         if (mediaUri.startsWith("file://", ignoreCase = true)) {
-            val f = Uri.parse(mediaUri).path?.let { File(it) }
+            val f = mediaUri.toUri().path?.let { File(it) }
             if (f != null && f.exists()) return f
         } else if (mediaUri.startsWith("/")) {
             val f = File(mediaUri)
@@ -1841,6 +1892,32 @@ object QuickMediaConverter {
             targetFile.takeIf { it.exists() && it.length() > 0L }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun detectHasAudioTrack(context: Context, mediaUri: String): Boolean? {
+        val extractor = MediaExtractor()
+        return try {
+            when {
+                mediaUri.startsWith("content://", ignoreCase = true) -> {
+                    extractor.setDataSource(context, mediaUri.toUri(), null)
+                }
+                mediaUri.startsWith("file://", ignoreCase = true) -> {
+                    val path = mediaUri.toUri().path ?: return null
+                    extractor.setDataSource(path)
+                }
+                else -> extractor.setDataSource(mediaUri)
+            }
+            (0 until extractor.trackCount).any { idx ->
+                extractor.getTrackFormat(idx)
+                    .getString(MediaFormat.KEY_MIME)
+                    .orEmpty()
+                    .startsWith("audio/")
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { extractor.release() }
         }
     }
 
@@ -1861,7 +1938,7 @@ object QuickMediaConverter {
         return runCatching {
             when {
                 mediaUri.startsWith("content://", ignoreCase = true) -> {
-                    val uri = Uri.parse(mediaUri)
+                    val uri = mediaUri.toUri()
                     context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
                         afd.length.takeIf { it > 0L }
                     } ?: context.contentResolver.query(
@@ -1875,7 +1952,7 @@ object QuickMediaConverter {
                     } ?: 0L
                 }
                 mediaUri.startsWith("file://", ignoreCase = true) -> {
-                    Uri.parse(mediaUri).path?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
+                    mediaUri.toUri().path?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
                 }
                 else -> File(mediaUri).takeIf(File::exists)?.length() ?: 0L
             }

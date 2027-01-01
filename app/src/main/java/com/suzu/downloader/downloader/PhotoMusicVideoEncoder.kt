@@ -7,7 +7,9 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.AudioFormat
 import android.media.ExifInterface
+import java.nio.ByteOrder
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -357,6 +359,7 @@ object PhotoMusicVideoEncoder {
             val info = MediaCodec.BufferInfo()
             var basePtsUs = -1L
             var lastPtsUs = -1L
+            var lastRawPtsUs = -1L
             var written = 0
             val totalSpanUs = (endUs - startUs).coerceAtLeast(1L)
 
@@ -369,6 +372,7 @@ object PhotoMusicVideoEncoder {
                 val rawPtsUs = extractor.sampleTime
                 val ptsUs = if (rawPtsUs < 0L) 0L else rawPtsUs
                 if (ptsUs > endUs) break
+                lastRawPtsUs = ptsUs
                 if (basePtsUs < 0L) basePtsUs = ptsUs
                 val shifted = (ptsUs - basePtsUs).coerceAtLeast(0L)
                 val safePts = if (lastPtsUs >= 0L && shifted <= lastPtsUs) lastPtsUs + 1L else shifted
@@ -383,9 +387,9 @@ object PhotoMusicVideoEncoder {
                 if (!extractor.advance()) break
             }
             muxer.stop()
-            if (written == 0) {
+            if (written == 0 || lastPtsUs < 200_000L || (startUs > 0L && lastRawPtsUs < startUs - 200_000L)) {
                 outputM4a.delete()
-                Result.failure(IOException("No audio samples in selected range"))
+                Result.failure(IOException("Start offset is past the end of audio"))
             } else {
                 onProgress(1f)
                 Result.success(outputM4a)
@@ -465,6 +469,13 @@ object PhotoMusicVideoEncoder {
             var extractorEos = false
             var decoderEos = false
             var encoderEos = false
+            var pcmSampleRate = sampleRate
+            var pcmChannels = if (inputFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            } else channelCount
+            var pcmBytesPerSample = 2
+            var downmixBuf = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN)
+
             var basePcmPtsUs = -1L
             var lastEncPtsUs = -1L
             var idleCount = 0
@@ -527,7 +538,13 @@ object PhotoMusicVideoEncoder {
                                 decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 extractorEos = true
                             } else {
-                                decoder.queueInputBuffer(inIdx, 0, sampleSize, sampleTime, extractor.sampleFlags)
+                                decoder.queueInputBuffer(
+                                    inIdx,
+                                    0,
+                                    sampleSize,
+                                    sampleTime.coerceAtLeast(0L),
+                                    AudioExtractor.mapExtractorFlagsToBufferFlags(extractor.sampleFlags),
+                                )
                                 extractor.advance()
                             }
                             activity = true
@@ -547,32 +564,65 @@ object PhotoMusicVideoEncoder {
                         if (decInfo.size > 0 && decBuf != null && inRange) {
                             if (basePcmPtsUs < 0L) basePcmPtsUs = ptsUs
                             val rebasedPtsUs = (ptsUs - basePcmPtsUs).coerceAtLeast(0L)
-                            var remaining = decInfo.size
                             decBuf.position(decInfo.offset)
                             decBuf.limit(decInfo.offset + decInfo.size)
 
+                            // Downmix >2ch (mis. 5.1) ke stereo bila PCM 16-bit agar suara tidak lambat/rusak
+                            val pcmSrc: ByteBuffer
+                            val outChannelsForPts: Int
+                            if (pcmChannels > 2 && channelCount == 2 && pcmBytesPerSample == 2) {
+                                val frameCount = decBuf.remaining() / (pcmChannels * 2)
+                                val neededBytes = frameCount * 4
+                                if (downmixBuf.capacity() < neededBytes) {
+                                    downmixBuf = ByteBuffer.allocate(neededBytes).order(ByteOrder.LITTLE_ENDIAN)
+                                }
+                                downmixBuf.clear()
+                                downmixPcm16ToStereo(decBuf.slice().order(ByteOrder.LITTLE_ENDIAN), pcmChannels, frameCount, downmixBuf)
+                                downmixBuf.flip()
+                                pcmSrc = downmixBuf
+                                outChannelsForPts = 2
+                            } else {
+                                pcmSrc = decBuf
+                                outChannelsForPts = pcmChannels
+                            }
+
+                            val bytesPerSec = (pcmSampleRate.toLong() * outChannelsForPts.toLong() * pcmBytesPerSample.toLong())
+                                .coerceAtLeast(1L)
+                            var remaining = pcmSrc.remaining()
+                            var copiedOffsetBytes = 0L
+                            var waitLoops = 0
+
                             while (remaining > 0) {
+                                coroutineContext.ensureActive()
                                 val encInIdx = encoder.dequeueInputBuffer(timeoutUs)
                                 if (encInIdx >= 0) {
+                                    waitLoops = 0
                                     val encInBuf = encoder.getInputBuffer(encInIdx)
                                     if (encInBuf != null) {
                                         encInBuf.clear()
                                         val toCopy = minOf(remaining, encInBuf.remaining())
-                                        val savedLimit = decBuf.limit()
-                                        decBuf.limit(decBuf.position() + toCopy)
-                                        encInBuf.put(decBuf)
-                                        decBuf.limit(savedLimit)
+                                        val savedLimit = pcmSrc.limit()
+                                        pcmSrc.limit(pcmSrc.position() + toCopy)
+                                        encInBuf.put(pcmSrc)
+                                        pcmSrc.limit(savedLimit)
+                                        val chunkPtsUs = rebasedPtsUs + (copiedOffsetBytes * 1_000_000L) / bytesPerSec
+                                        copiedOffsetBytes += toCopy.toLong()
                                         remaining -= toCopy
                                         val flags = if (remaining == 0 && isEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
-                                        encoder.queueInputBuffer(encInIdx, 0, toCopy, rebasedPtsUs, flags)
+                                        encoder.queueInputBuffer(encInIdx, 0, toCopy, chunkPtsUs, flags)
                                     }
                                 } else {
                                     drainEncoder()
+                                    if (++waitLoops > 500) {
+                                        throw IOException("Audio encoder input timed out")
+                                    }
                                 }
                             }
                         } else if (isEos || ptsUs > endUs) {
                             var eosSent = false
-                            while (!eosSent) {
+                            var eosWaitLoops = 0
+                            while (!eosSent && eosWaitLoops <= 500) {
+                                coroutineContext.ensureActive()
                                 val encInIdx = encoder.dequeueInputBuffer(timeoutUs)
                                 if (encInIdx >= 0) {
                                     encoder.queueInputBuffer(
@@ -583,16 +633,32 @@ object PhotoMusicVideoEncoder {
                                     eosSent = true
                                 } else {
                                     drainEncoder()
+                                    eosWaitLoops++
                                 }
                             }
                             decoder.releaseOutputBuffer(outIdx, false)
                             decoderEos = true
+                            if (!eosSent) throw IOException("Audio encoder EOS timed out")
                             continue
                         }
 
                         decoder.releaseOutputBuffer(outIdx, false)
                         if (isEos) decoderEos = true
                     } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val outFmt = decoder.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            pcmSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            pcmChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmBytesPerSample = when (outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
+                                AudioFormat.ENCODING_PCM_8BIT -> 1
+                                AudioFormat.ENCODING_PCM_FLOAT -> 4
+                                else -> 2
+                            }
+                        }
                         activity = true
                     }
                 }
@@ -604,12 +670,12 @@ object PhotoMusicVideoEncoder {
             if (muxerStarted) {
                 runCatching { muxer.stop() }
             }
-            if (outputM4a.exists() && outputM4a.length() > 512L) {
+            if (encoderEos && lastEncPtsUs >= 100_000L && outputM4a.exists() && outputM4a.length() > 512L) {
                 onProgress(1f)
                 Result.success(outputM4a)
             } else {
                 outputM4a.delete()
-                Result.failure(IOException("Trimmed audio output is empty"))
+                Result.failure(IOException(if (!encoderEos) "Audio transcode did not finish" else "Trimmed audio output is empty"))
             }
         } catch (e: Exception) {
             outputM4a.delete()
@@ -727,6 +793,8 @@ object PhotoMusicVideoEncoder {
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, VIDEO_IFRAME_INTERVAL_SEC)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                } else {
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 }
             }
 
@@ -753,7 +821,7 @@ object PhotoMusicVideoEncoder {
                     if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!endOfStream) break
                         emptyPolls++
-                        if (emptyPolls > 200) break
+                        if (emptyPolls > 500) break
                     } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxerStarted) {
                             muxerTrack = muxer.addTrack(encoder.outputFormat)
@@ -793,19 +861,26 @@ object PhotoMusicVideoEncoder {
                 val canvas: Canvas = surface.lockCanvas(null)
                 try {
                     canvas.drawColor(Color.BLACK)
-                    if (currBmp != null) {
-                        val b = computeCenterFitBounds(currBmp.width, currBmp.height, videoW, videoH)
-                        drawRect.set(b[0], b[1], b[2], b[3])
-                        if (nextBmp != null && plan.nextAlpha > 0.005f) {
+                    val blending = nextBmp != null && plan.nextAlpha > 0.005f
+                    val currBounds = currBmp?.let { computeCenterFitBounds(it.width, it.height, videoW, videoH) }
+                    val nextBounds = if (blending) {
+                        computeCenterFitBounds(nextBmp!!.width, nextBmp.height, videoW, videoH)
+                    } else null
+                    val sameBounds = currBounds != null && nextBounds != null &&
+                        currBounds[0] == nextBounds[0] && currBounds[1] == nextBounds[1] &&
+                        currBounds[2] == nextBounds[2] && currBounds[3] == nextBounds[3]
+
+                    if (currBmp != null && currBounds != null) {
+                        drawRect.set(currBounds[0], currBounds[1], currBounds[2], currBounds[3])
+                        if (blending && !sameBounds) {
                             alphaPaint.alpha = ((1f - plan.nextAlpha) * 255f).roundToInt().coerceIn(0, 255)
                             canvas.drawBitmap(currBmp, null, drawRect, alphaPaint)
                         } else {
                             canvas.drawBitmap(currBmp, null, drawRect, opaquePaint)
                         }
                     }
-                    if (nextBmp != null && plan.nextAlpha > 0.005f) {
-                        val nb = computeCenterFitBounds(nextBmp.width, nextBmp.height, videoW, videoH)
-                        drawRect.set(nb[0], nb[1], nb[2], nb[3])
+                    if (blending && nextBmp != null && nextBounds != null) {
+                        drawRect.set(nextBounds[0], nextBounds[1], nextBounds[2], nextBounds[3])
                         alphaPaint.alpha = (plan.nextAlpha * 255f).roundToInt().coerceIn(0, 255)
                         canvas.drawBitmap(nextBmp, null, drawRect, alphaPaint)
                     }
@@ -903,6 +978,8 @@ object PhotoMusicVideoEncoder {
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, VIDEO_IFRAME_INTERVAL_SEC)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                } else {
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 }
             }
 
@@ -929,7 +1006,7 @@ object PhotoMusicVideoEncoder {
                     if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!endOfStream) break
                         emptyPolls++
-                        if (emptyPolls > 200) break
+                        if (emptyPolls > 500) break
                     } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxerStarted) {
                             muxerTrack = muxer.addTrack(encoder.outputFormat)
@@ -1026,6 +1103,14 @@ object PhotoMusicVideoEncoder {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
             else -> return decoded
         }
 
@@ -1046,4 +1131,32 @@ object PhotoMusicVideoEncoder {
             runCatching { retriever.release() }
         }
     }
+
+    private fun downmixPcm16ToStereo(
+        src: ByteBuffer,
+        srcChannels: Int,
+        frameCount: Int,
+        dst: ByteBuffer,
+    ) {
+        for (f in 0 until frameCount) {
+            val fl = src.short.toFloat()
+            val fr = src.short.toFloat()
+            var outL = fl
+            var outR = fr
+            if (srcChannels >= 6) {
+                val fc = src.short.toFloat()
+                src.short // skip LFE
+                val bl = src.short.toFloat()
+                val br = src.short.toFloat()
+                outL = fl + 0.707f * fc + 0.5f * bl
+                outR = fr + 0.707f * fc + 0.5f * br
+                for (c in 6 until srcChannels) src.short
+            } else {
+                for (c in 2 until srcChannels) src.short
+            }
+            dst.putShort(outL.roundToInt().coerceIn(-32768, 32767).toShort())
+            dst.putShort(outR.roundToInt().coerceIn(-32768, 32767).toShort())
+        }
+    }
+
 }

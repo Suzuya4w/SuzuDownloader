@@ -296,33 +296,40 @@ fun ImageCarouselSlide(
         (currentSlide.mediaUri.startsWith("content://", ignoreCase = true) ||
             currentSlide.mediaUri.startsWith("file://", ignoreCase = true))
 
-    // Deteksi otomatis berkas Android Motion Photo (*_MP.jpg / Google / Samsung / Xiaomi)
-    LaunchedEffect(currentSlide.mediaUri) {
-        isPlayingMotion = false
-        hasRenderedMotionFrame = false
-        isMotionFadingOut = false
-        motionVideoFile = null
-        val extracted = withContext(Dispatchers.IO) {
-            MotionPhotoMuxer.extractMotionVideoToCache(context, currentSlide.mediaUri)
-        }
-        motionVideoFile = extracted
-        if (extracted != null && isMotionLoopEnabled && !isCurrentImageZoomed && !isSlideshowActive) {
-            isPlayingMotion = true
-        }
-    }
-
-    // ExoPlayer ringan khusus pratinjau Motion Photo (USAGE_MEDIA agar volume penuh sesuai Dolby/sistem)
-    val motionExoPlayer = remember(context) {
-        val motionAttrs = androidx.media3.common.AudioAttributes.Builder()
+    val motionAttrs = remember {
+        androidx.media3.common.AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+    }
+
+    // ExoPlayer ringan khusus pratinjau Motion Photo (audio focus hanya diambil jika klip punya audio)
+    val motionExoPlayer = remember(context, motionAttrs) {
         ExoPlayer.Builder(context)
             .setAudioAttributes(motionAttrs, false)
             .build()
             .apply {
                 repeatMode = if (isMotionLoopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             }
+    }
+
+    // Deteksi otomatis berkas Android Motion Photo (*_MP.jpg / Google / Samsung / Xiaomi)
+    LaunchedEffect(currentSlide.mediaUri) {
+        isPlayingMotion = false
+        hasRenderedMotionFrame = false
+        isMotionFadingOut = false
+        motionVideoFile = null
+        val (extracted, hasMotionAudio) = withContext(Dispatchers.IO) {
+            val file = MotionPhotoMuxer.extractMotionVideoToCache(context, currentSlide.mediaUri)
+            val hasAudio = file != null &&
+                com.suzu.downloader.downloader.AudioExtractor.getAudioTrackInfo(file).first >= 0
+            file to hasAudio
+        }
+        motionExoPlayer.setAudioAttributes(motionAttrs, hasMotionAudio)
+        motionVideoFile = extracted
+        if (extracted != null && isMotionLoopEnabled && !isCurrentImageZoomed && !isSlideshowActive) {
+            isPlayingMotion = true
+        }
     }
 
     LaunchedEffect(isMotionLoopEnabled) {

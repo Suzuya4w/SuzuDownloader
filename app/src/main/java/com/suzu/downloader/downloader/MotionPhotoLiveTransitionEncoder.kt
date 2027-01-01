@@ -68,6 +68,7 @@ object MotionPhotoLiveTransitionEncoder {
         val success: Boolean,
         val actualStartUs: Long = 0L,
         val encodedDurationUs: Long = 0L,
+        val motionDurationUs: Long = 0L,
     )
 
     /**
@@ -139,6 +140,7 @@ object MotionPhotoLiveTransitionEncoder {
         holdDurationUs: Long = DEFAULT_HOLD_DURATION_US,
         transitionStyle: LivePhotoTransitionStyle = LivePhotoTransitionStyle.CRISP_SETTLE,
         isExternalGalleryCover: Boolean = false,
+        stripAudio: Boolean = false,
         onProgress: (Float) -> Unit = {},
     ): EncodeResult {
         val videoExtractor = MediaExtractor()
@@ -152,6 +154,7 @@ object MotionPhotoLiveTransitionEncoder {
         var decoderSurface: Surface? = null
         var frameThread: HandlerThread? = null
         var alignedCoverBitmap: Bitmap? = null
+        var tempTranscodedAudio: File? = null
 
         try {
             videoExtractor.setDataSource(sourceVideo.absolutePath)
@@ -166,7 +169,7 @@ object MotionPhotoLiveTransitionEncoder {
                 if (videoTrackIdx < 0 && mime.startsWith("video/")) {
                     videoTrackIdx = i
                     videoFormat = fmt
-                } else if (audioTrackIdx < 0 && mime.startsWith("audio/") && AudioExtractor.isSupportedMp4AudioMime(mime)) {
+                } else if (!stripAudio && audioTrackIdx < 0 && mime.startsWith("audio/")) {
                     audioTrackIdx = i
                     audioFormat = fmt
                 }
@@ -175,6 +178,33 @@ object MotionPhotoLiveTransitionEncoder {
                 return EncodeResult(false)
             }
             videoExtractor.selectTrack(videoTrackIdx)
+
+            var effectiveAudioSource: File = sourceVideo
+            val detectedAudioMime = audioFormat?.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (!stripAudio && audioTrackIdx >= 0 && audioFormat != null &&
+                !AudioExtractor.isSupportedMp4AudioMime(detectedAudioMime)
+            ) {
+                val tempAac = File(
+                    outputMp4.parentFile ?: sourceVideo.parentFile,
+                    "suzu_live_audio_${System.currentTimeMillis()}.m4a"
+                )
+                val transcodeRes = AudioExtractor.transcodeAudioToAac(sourceVideo, tempAac)
+                val (aacIdx, aacFmt) = if (transcodeRes.isSuccess && tempAac.exists() && tempAac.length() > 0L) {
+                    AudioExtractor.getAudioTrackInfo(tempAac)
+                } else {
+                    -1 to null
+                }
+                if (aacIdx >= 0 && aacFmt != null) {
+                    tempTranscodedAudio = tempAac
+                    effectiveAudioSource = tempAac
+                    audioTrackIdx = aacIdx
+                    audioFormat = aacFmt
+                } else {
+                    runCatching { tempAac.delete() }
+                    audioTrackIdx = -1
+                    audioFormat = null
+                }
+            }
 
             val rawW = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
             val rawH = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
@@ -186,7 +216,8 @@ object MotionPhotoLiveTransitionEncoder {
             val videoRotation = resolveVideoRotation(sourceVideo, videoFormat)
             val fps = runCatching {
                 if (videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                    videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE)
+                    runCatching { videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE) }
+                        .getOrElse { videoFormat.getFloat(MediaFormat.KEY_FRAME_RATE).roundToInt() }
                 } else 30
             }.getOrDefault(30).coerceIn(15, 60)
 
@@ -257,11 +288,12 @@ object MotionPhotoLiveTransitionEncoder {
                 muxer.setOrientationHint(videoRotation)
             }
             var muxerAudioTrack = -1
-            if (audioTrackIdx >= 0 && audioFormat != null) {
+            val finalAudioFormat = audioFormat
+            if (!stripAudio && audioTrackIdx >= 0 && finalAudioFormat != null) {
                 runCatching {
-                    audioExtractor.setDataSource(sourceVideo.absolutePath)
+                    audioExtractor.setDataSource(effectiveAudioSource.absolutePath)
                     audioExtractor.selectTrack(audioTrackIdx)
-                    muxerAudioTrack = muxer.addTrack(audioFormat)
+                    muxerAudioTrack = muxer.addTrack(finalAudioFormat)
                 }.onFailure {
                     muxerAudioTrack = -1
                 }
@@ -411,9 +443,10 @@ object MotionPhotoLiveTransitionEncoder {
             // agar suara video di luar batas potongan tidak bocor saat gambar sudah membeku jadi foto sampul.
             val actualStart = firstRenderedPtsUs ?: safeStartUs
             val audioEndUs = minOf(safeEndUs, actualStart + lastRenderedRelPtsUs)
-            if (muxerStarted && muxerAudioTrack >= 0 && audioEndUs > actualStart) {
+            if (!stripAudio && muxerStarted && muxerAudioTrack >= 0 && audioEndUs > actualStart) {
                 copyAudioTrackLossless(
                     audioExtractor = audioExtractor,
+                    audioFormat = finalAudioFormat,
                     muxer = muxer,
                     muxerAudioTrack = muxerAudioTrack,
                     startUs = actualStart,
@@ -431,6 +464,7 @@ object MotionPhotoLiveTransitionEncoder {
                 success = ok,
                 actualStartUs = actualStart,
                 encodedDurationUs = finalVideoDurationUs,
+                motionDurationUs = lastRenderedRelPtsUs,
             )
         } catch (e: Exception) {
             Log.w(TAG, "GPU Live Photo transition encode gagal, fallback ke lossless: ${e.message}")
@@ -450,11 +484,13 @@ object MotionPhotoLiveTransitionEncoder {
             runCatching { eglSurface?.release() }
             runCatching { frameThread?.quitSafely() }
             runCatching { alignedCoverBitmap?.recycle() }
+            runCatching { tempTranscodedAudio?.delete() }
         }
     }
 
     private fun copyAudioTrackLossless(
         audioExtractor: MediaExtractor,
+        audioFormat: MediaFormat?,
         muxer: MediaMuxer,
         muxerAudioTrack: Int,
         startUs: Long,
@@ -464,13 +500,22 @@ object MotionPhotoLiveTransitionEncoder {
             if (startUs > 0L) {
                 audioExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             }
-            val buf = ByteBuffer.allocate(256 * 1024)
+            val maxInputSize = runCatching {
+                if (audioFormat != null && audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxOf(64 * 1024, audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                } else 256 * 1024
+            }.getOrDefault(256 * 1024)
+            val buf = ByteBuffer.allocate(maxInputSize)
             val info = MediaCodec.BufferInfo()
             var lastWrittenPts = -1L
             while (true) {
                 val size = audioExtractor.readSampleData(buf, 0)
                 if (size < 0) break
                 val rawPts = audioExtractor.sampleTime
+                if (rawPts < 0L) {
+                    if (!audioExtractor.advance()) break
+                    continue
+                }
                 if (rawPts > endUs) break
                 if (rawPts >= startUs) {
                     val shifted = (rawPts - startUs).coerceAtLeast(0L)

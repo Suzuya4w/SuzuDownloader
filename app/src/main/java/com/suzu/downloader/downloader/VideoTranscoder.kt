@@ -15,6 +15,7 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -84,6 +85,8 @@ object VideoTranscoder {
         val encodedDurationUs: Long = 0L,
         val outputWidth: Int = 0,
         val outputHeight: Int = 0,
+        val audioPreserved: Boolean = true,
+        val needsAudioTranscode: Boolean = false,
         val errorMessage: String? = null,
     )
 
@@ -125,6 +128,7 @@ object VideoTranscoder {
         dstHeight: Int,
         preset: VideoCompressPreset,
         sourceBitrateBps: Int = 0,
+        sourceVideoMime: String? = null,
     ): Int {
         val refPixels = preset.maxShortSide.toLong() * ((preset.maxShortSide * 16L) / 9L)
         val dstPixels = dstWidth.coerceAtLeast(16).toLong() * dstHeight.coerceAtLeast(16).toLong()
@@ -132,10 +136,12 @@ object VideoTranscoder {
             .coerceIn(0.45, 1.35)
         var target = (preset.targetVideoBitrateBps * pixelScale).roundToInt()
 
-        if (sourceBitrateBps > 0) {
-            // Estimasi bitrate video sumber (~88% dari total container bitrate jika ada audio)
+        val isAlreadyAvc = sourceVideoMime == null ||
+            sourceVideoMime.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true)
+        if (sourceBitrateBps > 0 && isAlreadyAvc) {
+            // Estimasi bitrate video sumber (~88% total) agar file H.264 kecil tidak membengkak
             val estSourceVideoBps = (sourceBitrateBps * 0.88).roundToInt()
-            val cappedBySource = (estSourceVideoBps * 0.82).roundToInt()
+            val cappedBySource = (estSourceVideoBps * 0.90).roundToInt()
             if (cappedBySource > 0 && cappedBySource < target) {
                 target = cappedBySource
             }
@@ -251,6 +257,8 @@ object VideoTranscoder {
             var videoFormat: MediaFormat? = null
             var audioTrackIdx = -1
             var audioFormat: MediaFormat? = null
+            var hasAnyAudioTrack = false
+            var needsAudioTranscode = false
 
             for (i in 0 until videoExtractor.trackCount) {
                 val fmt = videoExtractor.getTrackFormat(i)
@@ -258,11 +266,15 @@ object VideoTranscoder {
                 if (videoTrackIdx < 0 && mime.startsWith("video/")) {
                     videoTrackIdx = i
                     videoFormat = fmt
-                } else if (!stripAudio && audioTrackIdx < 0 && mime.startsWith("audio/") &&
-                    AudioExtractor.isSupportedMp4AudioMime(mime)
-                ) {
-                    audioTrackIdx = i
-                    audioFormat = fmt
+                } else if (!stripAudio && mime.startsWith("audio/")) {
+                    hasAnyAudioTrack = true
+                    if (audioTrackIdx < 0 && AudioExtractor.isSupportedMp4AudioMime(mime)) {
+                        audioTrackIdx = i
+                        audioFormat = fmt
+                        needsAudioTranscode = false
+                    } else if (audioTrackIdx < 0) {
+                        needsAudioTranscode = true
+                    }
                 }
             }
 
@@ -279,11 +291,14 @@ object VideoTranscoder {
                 probeDurationUs(sourceVideo)
             }
             val videoRotation = resolveVideoRotation(sourceVideo, videoFormat)
+            val videoMimeForBitrate = videoFormat.getString(MediaFormat.KEY_MIME)
             val srcFps = runCatching {
-                if (videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                    videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE)
-                } else {
-                    30
+                when {
+                    !videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE) -> 30
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        videoFormat.getValueTypeForKey(MediaFormat.KEY_FRAME_RATE) == MediaFormat.TYPE_FLOAT ->
+                        videoFormat.getFloat(MediaFormat.KEY_FRAME_RATE).roundToInt()
+                    else -> videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE)
                 }
             }.getOrDefault(30).coerceIn(15, 60)
 
@@ -309,6 +324,7 @@ object VideoTranscoder {
                     dstHeight = encH,
                     preset = compressPreset,
                     sourceBitrateBps = resolvedSourceBitrate,
+                    sourceVideoMime = videoMimeForBitrate,
                 )
             } else {
                 computeExactTrimBitrate(
@@ -331,7 +347,7 @@ object VideoTranscoder {
                 srcDurationUs.coerceAtLeast(1_000_000L)
             }
 
-            // 1. Konfigurasi H.264 Hardware Encoder
+            // 1. Konfigurasi H.264 Hardware Encoder (utamakan High Profile + VBR dengan fallback aman)
             val encFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
@@ -339,7 +355,21 @@ object VideoTranscoder {
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, if (compressPreset != null) 2 else 1)
             }
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            encoder.configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val highConfigured = runCatching {
+                val highFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, if (compressPreset != null) 2 else 1)
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                }
+                encoder!!.configure(highFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }.isSuccess
+            if (!highConfigured) {
+                encoder.reset()
+                encoder.configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             val encoderInputSurface = encoder.createInputSurface()
             encoder.start()
 
@@ -401,6 +431,7 @@ object VideoTranscoder {
             var lastRenderedRelPtsUs = 0L
             var renderedFrames = 0
 
+            var idlePolls = 0
             val decimateFrames = compressPreset != null && srcFps > targetFps + 4
             val minFrameIntervalUs = if (decimateFrames) {
                 ((1_000_000.0 / targetFps.toDouble()) * 0.85).toLong()
@@ -462,19 +493,27 @@ object VideoTranscoder {
                         val inBuf = decoder.getInputBuffer(inIdx)!!
                         val sampleSize = videoExtractor.readSampleData(inBuf, 0)
                         val sampleTime = videoExtractor.sampleTime
-                        val pastEnd = hasExplicitEnd && safeEndUs > 0L && sampleTime > safeEndUs + 250_000L
+                        val pastEnd = hasExplicitEnd && safeEndUs > 0L && sampleTime > safeEndUs + 1_000_000L
                         if (sampleSize < 0 || pastEnd) {
                             decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            decoder.queueInputBuffer(inIdx, 0, sampleSize, sampleTime.coerceAtLeast(0L), 0)
+                            decoder.queueInputBuffer(
+                                inIdx,
+                                0,
+                                sampleSize,
+                                sampleTime.coerceAtLeast(0L),
+                                AudioExtractor.mapExtractorFlagsToBufferFlags(videoExtractor.sampleFlags),
+                            )
                             videoExtractor.advance()
                         }
+                        idlePolls = 0
                     }
                 }
 
                 val outIdx = decoder.dequeueOutputBuffer(decInfo, CODEC_TIMEOUT_US)
                 if (outIdx >= 0) {
+                    idlePolls = 0
                     val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                     val ptsUs = decInfo.presentationTimeUs
                     val withinRange = decInfo.size > 0 &&
@@ -516,6 +555,12 @@ object VideoTranscoder {
                     }
                 } else {
                     drainEncoder(endOfStream = false)
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        idlePolls = 0
+                    } else if (inputDone && ++idlePolls > 600) {
+                        Log.w(TAG, "Decoder watchdog triggered after input EOS")
+                        decoderDone = true
+                    }
                 }
             }
 
@@ -535,11 +580,13 @@ object VideoTranscoder {
             } else {
                 actualStart + lastRenderedRelPtsUs + 100_000L
             }
+            var audioCopyOk = true
             if (muxerStarted && muxerAudioTrack >= 0 && !stripAudio) {
-                copyAudioTrackLossless(
+                audioCopyOk = copyAudioTrackLossless(
                     audioExtractor = audioExtractor,
                     muxer = muxer,
                     muxerAudioTrack = muxerAudioTrack,
+                    audioFormat = audioFormat,
                     startUs = actualStart,
                     endUs = audioEndUs,
                     isCancelled = isCancelled,
@@ -552,11 +599,15 @@ object VideoTranscoder {
             onProgress(1f)
 
             val ok = muxerStarted && outputMp4.exists() && outputMp4.length() > 1024L
+            val audioPreserved = stripAudio || !hasAnyAudioTrack || (muxerAudioTrack >= 0 && audioCopyOk)
+            val fallbackTranscodeNeeded = !stripAudio && hasAnyAudioTrack && (needsAudioTranscode || !audioCopyOk)
             return TranscodeResult(
                 success = ok,
                 encodedDurationUs = lastRenderedRelPtsUs,
                 outputWidth = encW,
                 outputHeight = encH,
+                audioPreserved = audioPreserved,
+                needsAudioTranscode = fallbackTranscodeNeeded,
                 errorMessage = if (ok) null else "Output MP4 is empty",
             )
         } catch (e: Exception) {
@@ -583,17 +634,26 @@ object VideoTranscoder {
         audioExtractor: MediaExtractor,
         muxer: MediaMuxer,
         muxerAudioTrack: Int,
+        audioFormat: MediaFormat?,
         startUs: Long,
         endUs: Long,
         isCancelled: () -> Boolean,
-    ) {
-        try {
+    ): Boolean {
+        return try {
             if (startUs > 0L) {
                 audioExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             }
-            val buf = ByteBuffer.allocate(256 * 1024)
+            val maxBuf = runCatching {
+                if (audioFormat != null && audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxOf(256 * 1024, audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                } else {
+                    256 * 1024
+                }
+            }.getOrDefault(256 * 1024)
+            val buf = ByteBuffer.allocate(maxBuf)
             val info = MediaCodec.BufferInfo()
             var lastWrittenPts = -1L
+            var written = 0
             while (!isCancelled()) {
                 val size = audioExtractor.readSampleData(buf, 0)
                 if (size < 0) break
@@ -609,11 +669,14 @@ object VideoTranscoder {
                     info.presentationTimeUs = monoPts
                     info.flags = AudioExtractor.mapExtractorFlagsToBufferFlags(audioExtractor.sampleFlags)
                     muxer.writeSampleData(muxerAudioTrack, buf, info)
+                    written++
                 }
                 if (!audioExtractor.advance()) break
             }
+            written > 0
         } catch (e: Exception) {
             Log.w(TAG, "Audio passthrough copy failed during transcode: ${e.message}")
+            false
         }
     }
 

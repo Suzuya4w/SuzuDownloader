@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -144,14 +145,15 @@ object MotionPhotoMuxer {
         presentationTimestampUs: Long = 0L,
     ): ByteArray? {
         if (!isJpegBytes(jpegBytes) || mp4Bytes.size < 16) return null
-        val insertOffset = findXmpInsertionOffset(jpegBytes)
+        val cleanJpeg = stripExistingMotionPhotoMetadata(jpegBytes)
+        val insertOffset = findXmpInsertionOffset(cleanJpeg)
         if (insertOffset < 2) return null
 
         val app1Segment = buildApp1XmpSegment(buildMotionPhotoXmp(mp4Bytes.size.toLong(), presentationTimestampUs))
-        val out = ByteArrayOutputStream(jpegBytes.size + app1Segment.size + mp4Bytes.size)
-        out.write(jpegBytes, 0, insertOffset)
+        val out = ByteArrayOutputStream(cleanJpeg.size + app1Segment.size + mp4Bytes.size)
+        out.write(cleanJpeg, 0, insertOffset)
         out.write(app1Segment)
-        out.write(jpegBytes, insertOffset, jpegBytes.size - insertOffset)
+        out.write(cleanJpeg, insertOffset, cleanJpeg.size - insertOffset)
         out.write(mp4Bytes)
         return out.toByteArray()
     }
@@ -171,7 +173,7 @@ object MotionPhotoMuxer {
 
         val rawImageBytes = runCatching { imageFile.readBytes() }.getOrNull() ?: return false
         val jpegBytes: ByteArray = if (isJpegBytes(rawImageBytes)) {
-            rawImageBytes
+            stripExistingMotionPhotoMetadata(rawImageBytes)
         } else {
             val bitmap = runCatching {
                 BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size)
@@ -379,7 +381,9 @@ object MotionPhotoMuxer {
                 return cachedMp4
             }
             val mp4Start = findEmbeddedMp4OffsetInFile(localFile, fileLen) ?: return null
-            if (!copyFileTailToTarget(localFile, mp4Start, cachedMp4)) return null
+            val tempMp4 = File(cacheDir, "$cacheKey.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
+            if (!copyFileTailToTarget(localFile, mp4Start, tempMp4)) return null
+            if (!commitTempFile(tempMp4, cachedMp4)) return null
             pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
             return cachedMp4
         }
@@ -406,33 +410,47 @@ object MotionPhotoMuxer {
 
             if (totalLen != null && videoLen != null && videoLen in 32L until totalLen) {
                 val expectedStart = totalLen - videoLen
+                val tempMp4 = File(cacheDir, "$cacheKey.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
                 val extracted = resolver.openInputStream(parsedUri)?.use { input ->
-                    copyStreamTailWithFtypCheck(input, expectedStart, cachedMp4)
+                    copyStreamTailWithFtypCheck(input, expectedStart, tempMp4)
                 } == true
-                if (extracted) {
+                if (extracted && commitTempFile(tempMp4, cachedMp4)) {
                     pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
                     return cachedMp4
                 }
+                tempMp4.delete()
             }
 
             // Fallback untuk berkas Motion Photo tanpa length AFD atau format Samsung MotionPhoto_Data
             // (batasi ukuran baca penuh <= 25 MB agar hemat memori)
             if (totalLen == null || totalLen <= 25L * 1024L * 1024L) {
+                val displayName = queryDisplayName(resolver, parsedUri).orEmpty()
                 val hasMotionHint = xmp != null ||
                     mediaUri.contains("_MP", ignoreCase = true) ||
-                    mediaUri.contains("MVIMG", ignoreCase = true)
+                    mediaUri.contains("MVIMG", ignoreCase = true) ||
+                    displayName.contains("_MP", ignoreCase = true) ||
+                    displayName.contains("MVIMG", ignoreCase = true) ||
+                    displayName.contains("MOTION", ignoreCase = true)
                 if (!hasMotionHint) return null
                 val allBytes = resolver.openInputStream(parsedUri)?.use { it.readBytes() } ?: return null
                 val offset = findEmbeddedMp4OffsetInBytes(allBytes)
                 if (offset < 0 || offset >= allBytes.size - 16) return null
-                FileOutputStream(cachedMp4).use { fos ->
-                    fos.write(allBytes, offset, allBytes.size - offset)
-                    fos.flush()
+                val tempMp4 = File(cacheDir, "$cacheKey.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
+                val wroteOk = try {
+                    FileOutputStream(tempMp4).use { fos ->
+                        fos.write(allBytes, offset, allBytes.size - offset)
+                        fos.flush()
+                    }
+                    tempMp4.exists() && tempMp4.length() > 32L
+                } catch (_: Exception) {
+                    tempMp4.delete()
+                    false
                 }
-                if (cachedMp4.exists() && cachedMp4.length() > 32L) {
+                if (wroteOk && commitTempFile(tempMp4, cachedMp4)) {
                     pruneOldPreviewFiles(cacheDir, keepFile = cachedMp4)
                     return cachedMp4
                 }
+                tempMp4.delete()
             }
             null
         } catch (_: Exception) {
@@ -549,8 +567,110 @@ object MotionPhotoMuxer {
         return baos.toByteArray()
     }
 
+    private fun commitTempFile(tempFile: File, targetFile: File): Boolean {
+        if (!tempFile.exists() || tempFile.length() <= 32L) {
+            tempFile.delete()
+            return false
+        }
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+        if (tempFile.renameTo(targetFile)) {
+            return targetFile.exists() && targetFile.length() > 32L
+        }
+        return try {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+            targetFile.exists() && targetFile.length() > 32L
+        } catch (_: Exception) {
+            tempFile.delete()
+            targetFile.delete()
+            false
+        }
+    }
+
+    private fun queryDisplayName(resolver: android.content.ContentResolver, uri: Uri): String? {
+        return runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun stripExistingMotionPhotoMetadata(jpegBytes: ByteArray): ByteArray {
+        if (!isJpegBytes(jpegBytes)) return jpegBytes
+        val oldMp4Offset = findEmbeddedMp4OffsetInBytes(jpegBytes)
+        val endLimit = if (oldMp4Offset > 2) oldMp4Offset else jpegBytes.size
+        val out = ByteArrayOutputStream(endLimit)
+        out.write(jpegBytes, 0, 2) // SOI: FF D8
+        var pos = 2
+        while (pos < endLimit) {
+            val segStart = pos
+            if ((jpegBytes[pos].toInt() and 0xFF) != 0xFF) {
+                out.write(jpegBytes, pos, endLimit - pos)
+                break
+            }
+            while (pos < endLimit && (jpegBytes[pos].toInt() and 0xFF) == 0xFF) {
+                pos++
+            }
+            if (pos >= endLimit) {
+                out.write(jpegBytes, segStart, endLimit - segStart)
+                break
+            }
+            val marker = jpegBytes[pos].toInt() and 0xFF
+            pos++
+            if (marker == 0xDA || marker == 0xD9) {
+                out.write(jpegBytes, segStart, endLimit - segStart)
+                break
+            }
+            if (marker in 0xD0..0xD8 || marker == 0x01) {
+                out.write(jpegBytes, segStart, pos - segStart)
+                continue
+            }
+            if (pos + 2 > endLimit) {
+                out.write(jpegBytes, segStart, endLimit - segStart)
+                break
+            }
+            val segLen = ((jpegBytes[pos].toInt() and 0xFF) shl 8) or (jpegBytes[pos + 1].toInt() and 0xFF)
+            if (segLen < 2 || pos + segLen > endLimit) {
+                out.write(jpegBytes, segStart, endLimit - segStart)
+                break
+            }
+            val segEnd = pos + segLen
+            val payloadStart = pos + 2
+            var isMotionXmp = false
+            if (marker == 0xE1 && segEnd - payloadStart > XMP_HEADER_BYTES.size) {
+                var matchesHeader = true
+                for (i in XMP_HEADER_BYTES.indices) {
+                    if (jpegBytes[payloadStart + i] != XMP_HEADER_BYTES[i]) {
+                        matchesHeader = false
+                        break
+                    }
+                }
+                if (matchesHeader) {
+                    val xmlLen = segEnd - payloadStart - XMP_HEADER_BYTES.size
+                    val xml = String(jpegBytes, payloadStart + XMP_HEADER_BYTES.size, xmlLen, Charsets.UTF_8)
+                    isMotionXmp = xml.contains("MotionPhoto") || xml.contains("MicroVideo")
+                }
+            }
+            if (!isMotionXmp) {
+                out.write(jpegBytes, segStart, segEnd - segStart)
+            }
+            pos = segEnd
+        }
+        return out.toByteArray()
+    }
+
     private fun pruneOldPreviewFiles(dir: File, keepFile: File) {
-        val files = dir.listFiles()?.filter { it.isFile && it.absolutePath != keepFile.absolutePath } ?: return
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.endsWith(".tmp") && now - f.lastModified() > 60_000L) {
+                runCatching { f.delete() }
+            }
+        }
+        val files = dir.listFiles()?.filter {
+            it.isFile && !it.name.endsWith(".tmp") && it.absolutePath != keepFile.absolutePath
+        } ?: return
         if (files.size < MAX_CACHED_PREVIEW_FILES) return
         files.sortedByDescending { it.lastModified() }
             .drop(MAX_CACHED_PREVIEW_FILES - 1)
